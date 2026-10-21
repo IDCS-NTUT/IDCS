@@ -7,6 +7,15 @@ import argparse
 import json
 from pathlib import Path
 import time
+import math
+
+
+def target_left(frame_id):
+    return 400+int(120*math.sin((frame_id-1)/60))
+
+
+def seed_geometry(frame_id):
+    return target_left(frame_id)+10,290,80,100
 
 
 def main(argv=None):
@@ -33,13 +42,14 @@ def main(argv=None):
             host=args.host,port=15990,verified_rtp_headers=True,continuous_clock=True)
         yy,xx=np.indices((720,1280))
         base=np.stack([((xx//16+yy//16)%2*120+30).astype(np.uint8)]*3,axis=2)
+        texture=np.random.default_rng(17).integers(30,240,(120,100,3),dtype=np.uint8)
         deadline=time.monotonic()+args.duration_s
         next_frame=time.monotonic()
         while time.monotonic()<deadline:
             now=time.monotonic()
             if now>=next_frame:
-                image=base.copy();x=400+int(120*np.sin(frames/60))
-                image[280:400,x:x+100]=[15,220,245]
+                image=base.copy();x=target_left(frames+1)
+                image[280:400,x:x+100]=texture
                 stamp=time.monotonic_ns();frames+=1
                 if not writer.write(image,frame_id=frames,source_time_ns=stamp):
                     raise RuntimeError('fixture writer failed')

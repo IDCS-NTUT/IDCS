@@ -30,6 +30,7 @@ class RoiWorker:
         self.verify_count = int(os.environ.get('IDCS_RESIDENT_VERIFY_INPUT','0'))
         self.verifier = None
         self.submitted = self.processed = self.dropped = 0
+        self.coalesced=0
         self.tracking_lag_ms=deque(maxlen=600)
         self.tracking_native_ms=deque(maxlen=600)
         self.thread = threading.Thread(target=self.run, name='resident-roi', daemon=True)
@@ -88,6 +89,36 @@ class RoiWorker:
             self.results.clear()
             return value
 
+    def _next_frame_locked(self):
+        """Bound tracking lag without skipping the exact selecting/seed image.
+
+        Once seeded, sample queued images within half the existing native gap
+        budget, as bounded_catchup does for acquisition. Never interpolate,
+        retimestamp, or cross an identity/non-monotonic/real source-gap fault.
+        Returns retired pixels for release outside the producer mutex.
+        """
+        item=self.pending.popleft() if self.pending else None
+        retired=[]
+        roi=self.roi
+        lock=None if roi.session is None else roi.session.lock
+        reference=None if lock is None else lock.frame
+        if item is None or roi.active is None or reference is None:return item,retired
+        def valid(frame,generation,previous):
+            return (generation==roi.generation and frame.source_identity_verified is True
+                and frame.tracker_session==reference.tracker_session
+                and frame.source_clock_domain==reference.source_clock_domain
+                and (frame.width,frame.height)==(reference.width,reference.height)
+                and frame.frame_id>previous.frame_id
+                and 0<frame.source_time_ns-previous.source_time_ns<=lock.gates.max_gap_ns)
+        if not valid(item[0],item[3],reference):return item,retired
+        while self.pending:
+            candidate=self.pending[0]
+            if (not valid(candidate[0],candidate[3],item[0])
+                    or candidate[0].source_time_ns-reference.source_time_ns>lock.gates.max_gap_ns//2):break
+            retired.append(item[1]);item=self.pending.popleft()
+            self.dropped+=1;self.coalesced+=1
+        return item,retired
+
     def run(self):
         roi = self.roi
         try:
@@ -98,7 +129,8 @@ class RoiWorker:
                     if self.stopping: break
                     self.busy = True
                     control=self.controls.popleft() if self.controls else None
-                    item = self.pending.popleft() if self.pending and control is None else None
+                    item,retired=self._next_frame_locked() if control is None else (None,[])
+                for image in retired:image.close()
                 if control is not None:
                     action,future=control
                     if future.set_running_or_notify_cancel():
@@ -108,7 +140,10 @@ class RoiWorker:
                     continue
                 # Commands/expiry still progress with no source frames. Their
                 # mutations and all VPI/cache lifetime stay on this thread.
-                roi.begin_frame(allow_seed=True, count_frame=False)
+                seed_frame=(item[0] if item is not None and item[3]==roi.generation
+                    and item[0].tracker_session==roi.tracker_session else None)
+                roi.begin_frame(allow_seed=seed_frame is not None,count_frame=False,
+                    through_frame=seed_frame)
                 roi.service()
                 if item is not None:
                     frame,image,pts,generation = item
@@ -334,6 +369,7 @@ class ResidentRoiPipeline(RoiPipeline):
         if hasattr(self,'worker'):
             value.update(resident=True,roi_worker_pending=len(self.worker.pending),
                 roi_worker_processed=self.worker.processed,roi_worker_dropped=self.worker.dropped,
+                roi_worker_coalesced=self.worker.coalesced,
                 roi_worker_error=self.worker.error)
             if self.worker.verifier is not None:
                 value['roi_input_verification']=self.worker.verifier.report()

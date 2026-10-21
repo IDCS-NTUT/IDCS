@@ -1984,3 +1984,44 @@ HIL target are inactive. No trial unit remains active.
   Argus NRestarts3 unchanged, no physical activation or production deployment.
   Continue full textured-lock/pose loop, console/coordinator integration and
   managed service migration; do not claim completed13-role consolidation.
+- Committed native integration as4309d78 (no push/deployment), then continued
+  to an actual texture lock. New guarded test08 exposed a real asynchronous
+  ordering race: returned source-frame identity may precede that image's ROI
+  worker processing. A seed was consumed on an earlier queued frame, so exact
+  lookup failed. Worker now admits the seed only through its actual matching
+  source-frame boundary; no nearest-frame substitute or reseed. A queued seed
+  still expires within0.5s without video. Temporary legacy-window retirement
+  behavior is preserved. Stale-generation queued frames cannot admit seeds.
+- Actual native lock test09 passed41 selected observations, maximum horizontal
+  error0.264px on a deterministic moving random-texture patch, initialized from
+  exact returned identity. Three cloned NVMM images verified against fresh EGL
+  pixels: zero differences. However median worker lag274.8ms/p95 285.0ms exposed
+  a FIFO backlog even though native updates took17.1ms median. This passing
+  geometry result was not considered adequate timing evidence.
+- Added bounded steady-tracking queue coalescing: keep exact selecting/seed
+  images; after seeding choose known queued images within half the unchanged
+  native150ms gap budget. Real gaps, repeated/foreign identities and geometry
+  changes are never hidden. Retired images release on the worker outside its
+  producer mutex. Separate coalescing diagnostics distinguish intentional
+  sampling from overload drops. Actual source/completion times remain intact.
+- Guarded native test10 passed the full5 camera/RTP/YOLO/ROI handover phases
+  plus41 actual selected texture observations. Max x-error0.0026px on this short
+  controlled fixture; not real-target accuracy qualification. Worker lag fell
+  to26.7ms median/34.7ms p95 (113ms maximum including cold catch-up), versus
+ 274.8/285.0ms. Native updates15.7ms median/19.2ms p95. Same3-image pixel check
+  passed. No tracker/worker error. Guards restored previous PC/Jetson software;
+  physical units remained off. Native artifacts resident-production-canary-
+  20261022-{08,09,10}, corresponding guard receipts, PC uplink{03,04,05}.
+  Base02 (4309d78) SHA256de325c6897d04a164f669ad0cc92d651cc0f85c05ae0528ec4b09c16faf92e18;
+  delta13 SHA25628f632549a949ac1d791fc181e8a1b1f2df84dca8c6a8d8bcf64252f2098d743;
+  delta14 SHA256b7d5259701feac3581928a2684f7d5a57aa6ca668c8a29be619ede4e7b0ef589.
+  Subsequent coalesced-counter and stale-generation admission safeguards have
+  CPU regression coverage; native test10 used the delta14 snapshot.
+- Final expanded regression424 passed/1 skipped in23.63s, including panel,
+  legacy-window, exact-frame, resident owner, planner and deployment contracts.
+  Evidence copied to local idcs-dev/seamless-roi-evidence-20261021/
+  resident-handover-evidence-20261022; original remote trials/results preserved.
+  Final read-only check: prior PC mode agent and Jetson camera/shadow-controller/
+  operator active, physical controller/bridge/serial/HIL inactive, Argus active
+  with NRestarts3 unchanged. No native canary remains running. No push,
+  production deployment, service removal or physical qualification performed.

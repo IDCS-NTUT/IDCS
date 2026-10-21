@@ -313,7 +313,7 @@ class RoiRuntime:
               f"generation={self.generation} reason={reason}", flush=True)
 
     @on_native_owner
-    def begin_frame(self, *, allow_seed=True, count_frame=True):
+    def begin_frame(self, *, allow_seed=True, count_frame=True, through_frame=None):
         """Decide routing; retire a cancelled payload before reopening YOLO."""
         # Checked on the worker, not just at submission on GLib/Gst. Calls
         # already queued at the start of removal cannot consume the next lease.
@@ -335,9 +335,19 @@ class RoiRuntime:
                     break
                 if self.draining.is_set() or self.retirement_requested:
                     break
-                if not allow_seed and isinstance(self.commands.queue[0][0], VisualRoiSeed):
-                    break
                 request, received_s, generation = self.commands.queue[0]
+                expired_seed=(self.explicit_modes and not self.managed_window
+                    and isinstance(request,VisualRoiSeed) and self.clock()-received_s>.5)
+                if isinstance(request,VisualRoiSeed) and not expired_seed:
+                    if not allow_seed:break
+                    # Return video is intentionally independent of the ROI
+                    # worker. A displayed image can be queued behind older
+                    # images here; do not acquire/refuse it on an earlier one.
+                    # Missing/dropped images still fail the exact cache lookup
+                    # once their source frame is reached. No FIFO substitution.
+                    if (through_frame is not None
+                            and request.tracker_session==through_frame.tracker_session
+                            and request.frame_id>through_frame.frame_id):break
                 superseded = (self.managed_window and self.selecting is not None
                     and not self.owns_selection and isinstance(request, VisualRoiSelect)
                     and request.enabled and request.tracker_session == self.tracker_session
@@ -349,6 +359,9 @@ class RoiRuntime:
                 self._cancel("ROI selection superseded")
                 break
             current = self.active or self.acquiring or (self.pending[0] if self.pending else None)
+            if expired_seed:
+                self._notify(request,False,'exact source frame absent or stale',generation=generation)
+                continue
             if isinstance(request, VisualRoiMode):
                 duplicate = request.command_id in self._mode_commands
                 accepted = (not duplicate and request.tracker_session == self.tracker_session

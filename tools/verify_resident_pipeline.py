@@ -11,9 +11,61 @@ from pathlib import Path
 import platform
 import threading
 import time
+import uuid
 
 from common.runtime_ipc import OwnerCommand
 from common.runtime_state import RuntimeSelection,RuntimeToken,RuntimePerception
+
+
+def exercise_texture_lock(context,sub,token,report):
+    """Known initial box only; subsequent native updates receive pixels only."""
+    import zmq
+    from common.visual_roi_seed import VisualRoiSelect,VisualRoiSeed,VisualRoiRelease
+    from tools.resident_uplink_fixture import seed_geometry
+    commands=context.socket(zmq.PUSH);commands.setsockopt(zmq.LINGER,0)
+    commands.setsockopt(zmq.SNDTIMEO,500);commands.connect('tcp://127.0.0.1:15995')
+    identities=context.socket(zmq.SUB);identities.setsockopt(zmq.LINGER,0)
+    identities.setsockopt(zmq.SUBSCRIBE,b'');identities.connect('tcp://127.0.0.1:15996')
+    lease=VisualRoiSelect(str(uuid.uuid4()),token.source_session,True)
+    request=None
+    try:
+        deadline=time.monotonic()+2;next_lease=0;header=None
+        while time.monotonic()<deadline:
+            if time.monotonic()>=next_lease:
+                commands.send_json(lease.as_message());next_lease=time.monotonic()+.1
+            if not identities.poll(10):continue
+            value=identities.recv_json()
+            if (value.get('tracker_session')==token.source_session
+                    and value.get('source_clock_domain')=='pc_monotonic'
+                    and 'rtp_timestamp' in value):header=value;break
+        if header is None:raise AssertionError('exact returned frame did not become selectable')
+        request=VisualRoiSeed(str(uuid.uuid4()),token.source_session,header['frame_id'],
+            header['source_time_ns'],'pc_monotonic',*seed_geometry(header['frame_id']))
+        commands.send_json(request.as_message())
+        samples=[];errors=[];first=None;deadline=time.monotonic()+2
+        while time.monotonic()<deadline:
+            if time.monotonic()>=next_lease:
+                commands.send_json(lease.as_message());next_lease=time.monotonic()+.1
+            if not sub.poll(20):continue
+            result=RuntimePerception.model_validate_json(sub.recv())
+            if result.token!=token or result.snapshot.selection is None:continue
+            snapshot=result.snapshot
+            if snapshot.roi_state is None or snapshot.roi_state.request_id!=request.request_id:continue
+            track=next(t for t in snapshot.tracks if t.track_id==snapshot.selection.track_id)
+            if first is None:first=time.monotonic();deadline=first+.7
+            expected=seed_geometry(snapshot.frame.frame_id)
+            error=abs((track.box.x+track.box.w/2)*1280-(expected[0]+expected[2]/2))
+            samples.append(dict(frame_id=snapshot.frame.frame_id,error_x_px=error,
+                observed_ns=snapshot.frame.observed_time_ns,received_ns=time.monotonic_ns()))
+            errors.append(error)
+        report['texture_lock']=dict(seed=request.as_message(),samples=samples,
+            maximum_error_x_px=max(errors) if errors else None)
+        if len(samples)<10:raise AssertionError(f'native texture lock yielded only {len(samples)} observations')
+        if max(errors)>12:raise AssertionError('native texture tracking error exceeds 12px')
+    finally:
+        if request is not None:commands.send_json(VisualRoiRelease(request.request_id,token.source_session).as_message())
+        commands.send_json(VisualRoiSelect(lease.selection_id,token.source_session,False).as_message())
+        identities.close(0);commands.close(0)
 
 
 def main(argv=None):
@@ -22,7 +74,9 @@ def main(argv=None):
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--with-pc-rtp',action='store_true',
         help='requires the separately guarded PC fixture; metadata input only on LAN')
+    parser.add_argument('--lock-texture',action='store_true')
     args=parser.parse_args(argv)
+    if args.lock_texture and not args.with_pc_rtp:parser.error('texture lock requires PC fixture')
     args.output.mkdir(parents=True,exist_ok=False)
     root=Path(__file__).resolve().parents[1]
     from common.config import resolve_config_paths
@@ -104,6 +158,8 @@ def main(argv=None):
                         received_fps=(count-1)*1e9/(received[-1]-first) if count>1 else 0,
                         source_age_max_ms=max(source_ages) if source_ages else None)
                 if count<10:raise AssertionError(f'insufficient qualified frames: {mode} {count}')
+                if args.lock_texture and source=='sim' and mode=='roi':
+                    exercise_texture_lock(context,sub,token,report)
             if len({item['pid'] for item in report['transitions']})!=1:
                 raise AssertionError('perception restarted')
             report['passed']=True

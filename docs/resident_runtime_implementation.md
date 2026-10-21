@@ -191,3 +191,17 @@ package, driver or operational config was changed. Guards restored prior
 software units after every run. Argus restart count remained3; physical units
 were never started. Windows regression366 passed/1 skipped; Linux normal
 writer/legacy streamer checks25 passed (GLib deprecation warning).
+
+Actual textured native ROI qualification then exposed a seed-admission race:
+the return encoder could identify an image while the worker still held earlier
+queued images. The worker now waits for that exact frame before consuming the
+seed, with the existing0.5s expiry; no fuzzy lookup/reseed is used. Test09 passed
+41 selected observations but showed275ms median worker backlog. Steady tracking
+now samples known queued images within half the unchanged native gap budget;
+exact seed/cache admission remains unthinned, and real gaps/identity faults
+remain visible. Test10 passed all five source/processing phases and41 textured
+observations with worker lag26.7ms median/34.7ms p95 (cold maximum113ms), versus
+274.8/285.0ms before. Three NVMM clone/EGL pixel comparisons had zero difference.
+These short controlled runs do not qualify arbitrary target appearance,
+occlusion, sustained operation or closed-loop motion. See journal snapshots and
+`resident-production-canary-20261022-{08,09,10}` for retained results/failures.

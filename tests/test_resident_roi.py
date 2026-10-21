@@ -2,6 +2,7 @@
 import threading
 import time
 import uuid
+from collections import deque
 
 import pytest
 
@@ -319,3 +320,68 @@ def test_permanent_probes_survive_source_generation_and_stop_on_shutdown(adapter
     pipeline.stopping=True
     assert installed(None,None,None)==0
     callback.assert_called_once()
+
+
+def test_returned_seed_waits_for_its_exact_worker_frame_not_an_older_image(adapter):
+    roi,*_=adapter
+    roi.explicit_modes=True
+    roi.enqueue(command(roi,'roi').as_message());roi.begin_frame()
+    roi.enqueue(VisualRoiSelect(str(uuid.uuid4()),roi.tracker_session,True).as_message())
+    roi.begin_frame();roi.process(image_frame(),object())
+    request=seed(image_frame(2))
+    roi.enqueue(request.as_message())
+    try:
+        roi.begin_frame(through_frame=image_frame(1))
+        assert roi.pending is None and not roi.commands.empty()
+        assert roi.process(image_frame(1),object()) is None
+        roi.begin_frame(through_frame=image_frame(2))
+        assert roi.pending[0]==request
+        result=roi.process(image_frame(2),object())
+        assert result is not None and result.decision.state=='acquiring'
+        assert roi.active==request
+    finally:roi.close()
+
+
+def test_queued_seed_expires_without_video_and_does_not_hold_control_queue(adapter):
+    roi,_,_,clock=adapter
+    roi.explicit_modes=True
+    request=seed(image_frame(100))
+    roi.enqueue(request.as_message())
+    clock.t+=.51
+    roi.begin_frame(allow_seed=False,count_frame=False)
+    assert roi.commands.empty() and roi.pending is None
+    reply=roi.messages.get_nowait()
+    assert reply['request_id']==request.request_id and reply['accepted'] is False
+    assert reply['reason']=='exact source frame absent or stale'
+
+
+def queued_worker(*,active=True):
+    worker=RoiWorker.__new__(RoiWorker)
+    reference=image_frame()
+    worker.roi=NS(generation=1,active=object() if active else None,
+        session=NS(lock=NS(frame=reference,gates=NS(max_gap_ns=150_000_000))))
+    worker.pending=deque((image_frame(i),Pixels(),i,1) for i in range(1,10))
+    worker.dropped=worker.coalesced=0
+    return worker
+
+
+def test_tracking_backlog_samples_known_images_within_existing_gap_budget():
+    worker=queued_worker()
+    selected,retired=worker._next_frame_locked()
+    assert selected[0].source_time_ns-image_frame().source_time_ns<=75_000_000
+    assert worker.dropped==len(retired)>0 and len(worker.pending)<8
+    assert worker.coalesced==worker.dropped
+    assert not any(p.closed for p in retired)  # caller releases outside mutex
+
+
+def test_selecting_backlog_preserves_every_exact_image_and_real_gap_is_not_hidden():
+    worker=queued_worker(active=False)
+    selected,retired=worker._next_frame_locked()
+    assert selected[0].frame_id==image_frame(1).frame_id and not retired
+    worker=queued_worker()
+    frame,pixels,pts,generation=worker.pending[0]
+    worker.pending[0]=(frame.model_copy(update={'source_time_ns':image_frame().source_time_ns+151_000_000}),
+        pixels,pts,generation)
+    selected,retired=worker._next_frame_locked()
+    assert selected[0].source_time_ns-image_frame().source_time_ns==151_000_000
+    assert not retired and worker.dropped==0  # native preflight sees the fault

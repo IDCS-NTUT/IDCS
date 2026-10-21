@@ -1,0 +1,173 @@
+"""Persistent software motion owner; cannot select/open physical hardware.
+
+Separate from the existing physical idcs-bridge service. No deployment or real
+serial activation is implied by running this isolated software entry point.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import OrderedDict
+import json
+import os
+import time
+import zmq
+from common.runtime_ipc import OwnerCommand, loopback_endpoint
+from common.runtime_state import MotionIntent
+from common.runtime_state import RuntimeClockMapping
+from common.shutdown import install_signal_handlers
+from jetson.motion.backends import DisabledBackend, SimulatedBackend
+from jetson.motion.bridge import ApplyReceipt,ResidentMotionBridge
+
+
+class SoftwareMotionOwner:
+    def __init__(self):
+        self.bridge=ResidentMotionBridge()
+        self.prepared=None
+        self.receipts=OrderedDict()
+        self.last_request=None
+        self.inhibited=True
+        self.permit_allowed=False
+        self.permit_until_ns=None
+        self.last_permit_ns=-1
+
+    def poll(self, now_ns):
+        if self.permit_until_ns is not None and now_ns>=self.permit_until_ns:
+            self.inhibited=True
+            self.permit_allowed=False
+            self.permit_until_ns=None
+            self.bridge.stop(now_ns)
+
+    def apply(self, command, *, now_ns):
+        self.poll(now_ns)
+        if self.inhibited:return ApplyReceipt(False,'coordinator inhibited')
+        return self.bridge.apply(command,now_ns=now_ns)
+
+    def handle(self, command: OwnerCommand, *, now_ns: int):
+        self.poll(now_ns)
+        key=(command.request_id,command.phase)
+        if key in self.receipts:
+            body,result=self.receipts[key]
+            if body!=command:raise ValueError('request ID/body mismatch')
+            return result
+        if command.phase=='prepare':
+            if self.prepared is not None and self.prepared.request_id!=command.request_id:
+                raise ValueError('another preparation pending')
+            if command.token.backend!=command.selection.backend:raise ValueError('selection/backend mismatch')
+            self.prepared=command
+        elif command.phase=='commit':
+            if self.prepared is None or self.prepared.request_id!=command.request_id or self.prepared.token!=command.token:
+                raise ValueError('matching preparation required')
+            current=self.bridge.backend
+            backend=(current if current.kind==command.token.backend else
+                     SimulatedBackend() if command.token.backend=='simulated' else DisabledBackend())
+            execution=self.prepared.selection.execution
+            self.bridge.switch(command.token,backend,now_ns=now_ns)
+            self.prepared=None
+            self.last_request=command.request_id
+            # Commit binds state, but cannot start outputs. The coordinator
+            # grants a short lease only after all required commit receipts.
+            self.inhibited=True
+            self.permit_allowed=execution=='active' and self.bridge.backend.kind!='disabled'
+            self.permit_until_ns=None
+            self.last_permit_ns=-1
+        elif command.phase=='permit':
+            if (not self.permit_allowed or command.token!=self.bridge.token
+                    or not command.issued_ns<=now_ns<command.expires_ns
+                    or command.issued_ns<=self.last_permit_ns):
+                raise ValueError('stale, uncommitted or inhibited coordinator permit')
+            self.last_permit_ns=command.issued_ns
+            self.permit_until_ns=command.expires_ns
+            self.inhibited=False
+        elif command.phase=='abort':
+            self.inhibited=True
+            self.permit_allowed=False
+            self.permit_until_ns=None
+            if self.prepared is not None and self.prepared.request_id==command.request_id:self.prepared=None
+            self.bridge.stop(now_ns)
+        elif command.phase=='stop':
+            self.inhibited=True
+            self.permit_allowed=False
+            self.permit_until_ns=None
+            self.bridge.stop(now_ns)
+        result=dict(ok=True,owner='bridge',pid=os.getpid(),phase=command.phase,
+            request_id=command.request_id,token=None if self.bridge.token is None else self.bridge.token.model_dump(),
+            prepared=None if self.prepared is None else self.prepared.token.model_dump(),
+            backend=self.bridge.backend.kind,fault=self.bridge.fault,last_request=self.last_request,
+            real_capable=False,inhibited=self.inhibited,permit_until_ns=self.permit_until_ns,
+            stopped=self.bridge.gate.stopped)
+        if command.phase!='status':
+            self.receipts[key]=(command,result)
+            while len(self.receipts)>128:self.receipts.popitem(last=False)
+        return result
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--commands',type=loopback_endpoint,default='tcp://127.0.0.1:25560')
+    parser.add_argument('--intents',type=loopback_endpoint,default='tcp://127.0.0.1:25557')
+    parser.add_argument('--pose',type=loopback_endpoint,default='tcp://127.0.0.1:25558')
+    parser.add_argument('--source-clock',type=loopback_endpoint,
+        help='PC clock responder for software-only cross-clock pose mapping')
+    parser.add_argument('--config',default='configs/base')
+    parser.add_argument('--duration-s',type=float)
+    parser.add_argument('--check',action='store_true')
+    args=parser.parse_args(argv)
+    if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
+    if args.check:
+        print(json.dumps(dict(real_capable=False,backend='disabled',device_access=False)));return 0
+    stop=install_signal_handlers();context=zmq.Context();sockets=[]
+    def socket(kind,endpoint,bind):
+        sock=context.socket(kind);sock.setsockopt(zmq.LINGER,0)
+        sock.setsockopt(zmq.RCVHWM,32);sock.setsockopt(zmq.SNDHWM,32)
+        if kind==zmq.SUB:sock.setsockopt(zmq.SUBSCRIBE,b'')
+        (sock.bind if bind else sock.connect)(endpoint);sockets.append(sock);return sock
+    owner=SoftwareMotionOwner();clock=None
+    try:
+        if args.source_clock:
+            from common.config import load_config_bundle,resolve_config_paths
+            from jetson.control.clock_poller import ClockPoller
+            from jetson.control.clock_watchdog import ClockWatchdogConfig
+            config=load_config_bundle(resolve_config_paths(args.config)).mutable_copy()
+            policy=config['controller']['clock']
+            if policy.get('basis')!='slew_limited_ntp':raise ValueError('qualified clock basis required')
+            clock=ClockPoller(args.source_clock,ClockWatchdogConfig(max_exchange_age_ns=150_000_000,
+                configured_max_drift_ppm=float(policy['drift_ppm']),max_interval_width_ns=15_000_000,
+                max_capture_age_ns=250_000_000,max_mapping_uncertainty_ns=20_000_000))
+            clock.start()
+        commands=socket(zmq.REP,args.commands,True);intents=socket(zmq.SUB,args.intents,False)
+        pose=socket(zmq.PUB,args.pose,True)
+        deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
+        next_tick=time.monotonic_ns()
+        while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
+            if commands.poll(1):
+                try:reply=owner.handle(OwnerCommand.model_validate_json(commands.recv()),now_ns=time.monotonic_ns())
+                except (ValueError,RuntimeError) as exc:reply=dict(ok=False,error=str(exc))
+                commands.send_json(reply)
+            for _ in range(32):
+                try:payload=intents.recv(zmq.NOBLOCK)
+                except zmq.Again:break
+                try:command=MotionIntent.model_validate_json(payload)
+                except ValueError:
+                    owner.bridge.stop(time.monotonic_ns());continue
+                owner.apply(command,now_ns=time.monotonic_ns())
+            now=time.monotonic_ns()
+            owner.poll(now)
+            if now>=next_tick:
+                state=owner.bridge.sample(now_ns=now)
+                if state is not None and clock is not None:
+                    bounds,_=clock.bounds(now_ns=now)
+                    if bounds is not None:
+                        state=state.model_copy(update={'clock_mapping':RuntimeClockMapping(
+                            offset_min_ns=bounds.offset_min_ns,offset_max_ns=bounds.offset_max_ns,
+                            observed_jetson_ns=bounds.observed_jetson_ns,max_drift_ppm=bounds.max_drift_ppm)})
+                if state is not None:pose.send_string(state.model_dump_json(),flags=zmq.NOBLOCK)
+                next_tick=now+20_000_000
+    finally:
+        owner.bridge.stop(time.monotonic_ns())
+        if clock is not None:clock.close()
+        for sock in sockets:sock.close(0)
+        context.term()
+    return 0
+
+
+if __name__=='__main__':raise SystemExit(main())

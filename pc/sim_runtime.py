@@ -1,0 +1,108 @@
+"""One resident simulator/context/encoder, controlled through local RPC.
+
+This candidate is opt-in and software-only. It does not start services, ingest
+control intents, integrate a plant or generate an armed panel publisher.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+
+import zmq
+
+from common.config import load_config_bundle,resolve_config_paths,resolve_active_video_profile
+from common.runtime_ipc import OwnerCommand,loopback_endpoint
+from common.runtime_state import MotionPose
+from common.shutdown import install_signal_handlers
+from pc.clock_sync_service import ClockSyncResponder
+from pc.resident_sim import ResidentSimRenderer
+from pc.sim_camera import SimCamera
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config',default='configs/base')
+    parser.add_argument('--extra-config',default='configs/sim/v2_scene.yaml,configs/sim/renderer.yaml')
+    parser.add_argument('--swarm-config',default='configs/sim/swarm.yaml')
+    parser.add_argument('--commands',type=loopback_endpoint,default='tcp://127.0.0.1:25562')
+    parser.add_argument('--pose',type=loopback_endpoint,default='tcp://127.0.0.1:25558')
+    parser.add_argument('--clock',type=loopback_endpoint,default='tcp://127.0.0.1:25563')
+    parser.add_argument('--headers',type=loopback_endpoint,required=True)
+    parser.add_argument('--host',choices=('127.0.0.1',),default='127.0.0.1')
+    parser.add_argument('--port',type=int,required=True)
+    parser.add_argument('--duration-s',type=float)
+    parser.add_argument('--check',action='store_true')
+    args=parser.parse_args(argv)
+    if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
+    if not 1<=args.port<=65535:parser.error('invalid destination port')
+    paths=resolve_config_paths(args.config,args.extra_config)
+    config=load_config_bundle(paths).mutable_copy()
+    swarm=load_config_bundle([*paths,*resolve_config_paths(args.swarm_config)]).mutable_copy()
+    sim=config.get('sim') or {}
+    if sim.get('use_jetson_cam_state') is not False:
+        parser.error('software resident renderer requires explicit non-HIL configuration')
+    if args.check:
+        print(json.dumps(dict(real_capable=False,local_plant=False,resident_encoder=True,
+            scenes=['single','swarm'],network='private loopback candidate')))
+        return 0
+    # Keep GI/native writer import out of pure state-machine tests.
+    from pc.video_writer import Gst,create_video_writer_with_auto_encoder
+    Gst.init(None)
+    video,_=resolve_active_video_profile(config)
+    width,height,fps=int(video['width']),int(video['height']),int(video['fps'])
+    camera=SimCamera(width,height,renderer_name=sim.get('renderer'),renderer_opts=sim.get('renderer_opts'),
+        camera=sim.get('camera'),fps_hz=fps,scene=sim.get('scene'),threat_eval=config.get('threat_eval'))
+    if sim.get('renderer')=='opengl' and getattr(camera._renderer,'_gl',None) is None:
+        raise RuntimeError('configured OpenGL renderer is unavailable; CPU fallback is not qualified')
+    owner=ResidentSimRenderer(camera,dict(single=sim.get('scene') or {},swarm=swarm['sim']['scene']))
+    stop=install_signal_handlers();context=zmq.Context();sockets=[];writer=None;clock=None
+    try:
+        def socket(kind,endpoint,bind):
+            sock=context.socket(kind);sock.setsockopt(zmq.LINGER,0)
+            sock.setsockopt(zmq.SNDHWM,4);sock.setsockopt(zmq.RCVHWM,8)
+            sock.setsockopt(zmq.MAXMSGSIZE,1_048_576)
+            sock.setsockopt(zmq.SNDTIMEO,0)
+            if kind==zmq.SUB:sock.setsockopt(zmq.SUBSCRIBE,b'')
+            (sock.bind if bind else sock.connect)(endpoint);sockets.append(sock);return sock
+        commands=socket(zmq.REP,args.commands,True)
+        pose=socket(zmq.SUB,args.pose,False)
+        headers=socket(zmq.PUSH,args.headers,False)
+        clock=ClockSyncResponder(args.clock);clock.start()
+        writer,_=create_video_writer_with_auto_encoder(w=width,h=height,fps=fps,
+            br=int(video['bitrate_kbps']),host=args.host,port=args.port,verified_rtp_headers=True,
+            continuous_clock=True)
+        deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
+        next_frame=time.monotonic_ns()
+        while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
+            if commands.poll(1):
+                try:reply=owner.handle(OwnerCommand.model_validate_json(commands.recv()),now_ns=time.monotonic_ns())
+                except (ValueError,RuntimeError,TypeError) as exc:reply=dict(ok=False,error=str(exc))
+                commands.send_json(reply)
+            for _ in range(8):
+                try:payload=pose.recv(zmq.NOBLOCK)
+                except zmq.Again:break
+                try:owner.pose(MotionPose.model_validate_json(payload),now_ns=time.monotonic_ns())
+                except (ValueError,TypeError):pass
+            now=time.monotonic_ns()
+            if now>=next_frame:
+                frame=owner.frame(now_ns=now)
+                if frame is not None:
+                    frame_id,source_ns,image=frame
+                    if not writer.write(image,frame_id=frame_id,source_time_ns=source_ns):
+                        raise RuntimeError('resident encoder stopped')
+                next_frame=now+int(1e9/fps)
+            for _ in range(8):
+                header=writer.wait_identity_header(0)
+                if header is None:break
+                try:headers.send_json(header,flags=zmq.NOBLOCK)
+                except zmq.Again:pass # Missing identity must inhibit perception, never be invented.
+    finally:
+        if writer is not None:writer.release()
+        if clock is not None:clock.close()
+        for sock in sockets:sock.close(0)
+        context.term()
+    return 0
+
+
+if __name__=='__main__':raise SystemExit(main())

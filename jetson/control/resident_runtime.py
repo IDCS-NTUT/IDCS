@@ -1,0 +1,154 @@
+"""Persistent software controller owner for camera/SIM V2; local isolated IPC.
+
+Physical activation is deliberately unavailable here. Normal panel state is
+required; no built-in armed publisher or synthetic observation generator.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter, OrderedDict
+import json
+import os
+import time
+import zmq
+from common.config import load_config_bundle, resolve_config_paths
+from common.control import ControlConfig,LaserMountConfig
+from common.runtime_ipc import OwnerCommand,loopback_endpoint
+from common.runtime_state import MotionPose,RuntimePerception
+from common.schemas import manual_control_state_from_json
+from common.shutdown import install_signal_handlers
+from jetson.control.resident import ResidentController,ResidentControlProfile
+from jetson.control.clock_poller import ClockPoller
+from jetson.control.clock_watchdog import ClockWatchdogConfig
+
+
+class SoftwareControllerOwner:
+    def __init__(self,control,laser_mount=None):
+        self.control,self.laser_mount=control,laser_mount
+        self.session=None
+        self.prepared=None
+        self.receipts=OrderedDict()
+        self.inhibited=True
+        self.counts=Counter()
+        self.last_reason=None
+
+    def handle(self,command:OwnerCommand,*,now_ns):
+        if command.phase=='permit':raise ValueError('only bridge accepts motion permits')
+        key=(command.request_id,command.phase)
+        if key in self.receipts:
+            body,result=self.receipts[key]
+            if body!=command:raise ValueError('request ID/body mismatch')
+            return result
+        if command.phase=='prepare':
+            if self.prepared is not None and self.prepared[0].request_id!=command.request_id:
+                raise ValueError('another preparation pending')
+            if command.token.backend!=command.selection.backend:raise ValueError('selection/backend mismatch')
+            profile=ResidentControlProfile(**(command.profile or {}))
+            if command.selection.source=='camera' and profile.source_clock!='jetson_monotonic':
+                raise ValueError('camera needs sensor-local timing')
+            if command.selection.source=='sim' and profile.source_clock!='pc_monotonic':
+                raise ValueError('SIM needs explicit PC clock mapping')
+            session=ResidentController(command.token,self.control,profile,
+                active=command.selection.execution=='active',laser_mount=self.laser_mount)
+            self.prepared=(command,session)
+        elif command.phase=='commit':
+            if self.prepared is None or self.prepared[0].request_id!=command.request_id or self.prepared[0].token!=command.token:
+                raise ValueError('matching preparation required')
+            self.session=self.prepared[1];self.prepared=None;self.inhibited=False
+        elif command.phase in ('stop','abort'):
+            self.inhibited=True
+            if command.phase=='abort' and self.prepared is not None and self.prepared[0].request_id==command.request_id:
+                self.prepared=None
+            if self.session:self.session.core.reset()
+        result=dict(ok=True,owner='controller',pid=os.getpid(),phase=command.phase,request_id=command.request_id,
+            token=None if self.session is None else self.session.token.model_dump(),inhibited=self.inhibited,
+            prepared=None if self.prepared is None else self.prepared[0].token.model_dump(),real_capable=False,
+            counts=dict(self.counts),last_reason=self.last_reason)
+        if command.phase!='status':
+            self.receipts[key]=(command,result)
+            while len(self.receipts)>128:self.receipts.popitem(last=False)
+        return result
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config',default='configs/base')
+    parser.add_argument('--commands',type=loopback_endpoint,default='tcp://127.0.0.1:25561')
+    parser.add_argument('--snapshots',type=loopback_endpoint,default='tcp://127.0.0.1:25564')
+    parser.add_argument('--intents',type=loopback_endpoint,default='tcp://127.0.0.1:25557')
+    parser.add_argument('--pose',type=loopback_endpoint,default='tcp://127.0.0.1:25558')
+    parser.add_argument('--panel',type=loopback_endpoint,default='tcp://127.0.0.1:25559')
+    parser.add_argument('--source-clock',type=loopback_endpoint,
+        help='PC clock responder; absent mapping holds SIM control, never assumes zero offset')
+    parser.add_argument('--duration-s',type=float)
+    parser.add_argument('--check',action='store_true')
+    args=parser.parse_args(argv)
+    if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
+    config=load_config_bundle(resolve_config_paths(args.config)).mutable_copy()
+    control=ControlConfig.from_raw_config(config,(1280,720));laser=LaserMountConfig.from_raw_config(config)
+    if args.check:print(json.dumps(dict(real_capable=False,panel_required=True,device_access=False)));return 0
+    stop=install_signal_handlers();context=zmq.Context();sockets=[]
+    def socket(kind,endpoint,bind):
+        sock=context.socket(kind);sock.setsockopt(zmq.LINGER,0)
+        sock.setsockopt(zmq.SNDHWM,4);sock.setsockopt(zmq.RCVHWM,4)
+        if kind==zmq.SUB:sock.setsockopt(zmq.SUBSCRIBE,b'')
+        (sock.bind if bind else sock.connect)(endpoint);sockets.append(sock);return sock
+    owner=SoftwareControllerOwner(control,laser)
+    clock=None
+    try:
+        if args.source_clock:
+            clock_config=(config.get('controller') or {}).get('clock') or {}
+            if clock_config.get('basis')!='slew_limited_ntp':
+                raise ValueError('SIM requires the documented slew-limited clock policy')
+            clock=ClockPoller(args.source_clock,ClockWatchdogConfig(
+                max_exchange_age_ns=150_000_000,
+                configured_max_drift_ppm=float(clock_config['drift_ppm']),
+                max_interval_width_ns=15_000_000,max_capture_age_ns=250_000_000,
+                max_mapping_uncertainty_ns=20_000_000))
+            clock.start()
+        commands=socket(zmq.REP,args.commands,True);snapshots=socket(zmq.SUB,args.snapshots,False)
+        pose=socket(zmq.SUB,args.pose,False);panel=socket(zmq.PULL,args.panel,True)
+        intents=socket(zmq.PUB,args.intents,True)
+        deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
+        next_tick=time.monotonic_ns()
+        while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
+            if commands.poll(1):
+                try:reply=owner.handle(OwnerCommand.model_validate_json(commands.recv()),now_ns=time.monotonic_ns())
+                except (ValueError,RuntimeError,TypeError) as exc:reply=dict(ok=False,error=str(exc))
+                commands.send_json(reply)
+            for sock,kind in ((snapshots,'frame'),(pose,'pose'),(panel,'panel')):
+                for _ in range(8):
+                    try:payload=sock.recv(zmq.NOBLOCK)
+                    except zmq.Again:break
+                    if owner.session is None or owner.inhibited:continue
+                    now=time.monotonic_ns()
+                    try:
+                        if kind=='frame':
+                            observation=RuntimePerception.model_validate_json(payload)
+                            accepted=(observation.token==owner.session.token and
+                                owner.session.observe(observation.snapshot,now_ns=now))
+                        elif kind=='pose':accepted=owner.session.pose(MotionPose.model_validate_json(payload),now_ns=now)
+                        else:
+                            owner.session.panel(manual_control_state_from_json(payload),now_ns=now)
+                            accepted=True
+                        owner.counts[kind if accepted else 'rejected_'+kind]+=1
+                    except (ValueError,TypeError):
+                        owner.counts['invalid_'+kind]+=1
+                        if kind=='panel':owner.inhibited=True
+            now=time.monotonic_ns()
+            if now>=next_tick:
+                if owner.session is not None and not owner.inhibited:
+                    bounds,reason=(None,'clock_unavailable') if clock is None else clock.bounds(now_ns=now)
+                    command,_=owner.session.tick(now_ns=now,clock=bounds)
+                    owner.counts['ticks']+=1
+                    owner.last_reason=command.intent.reason
+                    intents.send_string(command.model_dump_json(),flags=zmq.NOBLOCK)
+                next_tick=now+20_000_000
+    finally:
+        if clock is not None:clock.close()
+        for sock in sockets:sock.close(0)
+        context.term()
+    return 0
+
+
+if __name__=='__main__':raise SystemExit(main())

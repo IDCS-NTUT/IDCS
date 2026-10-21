@@ -1,16 +1,9 @@
-"""Minimal simulation frame generator.
-
-The previous simulation stack exposed a full world description with multiple
-render back-ends.  Those pieces are still being rebuilt, but the simulation
-camera once again exposes a tiny 3D world so renderers can reason about a
-camera pose and simple geometry.  The public :meth:`SimCamera.next_frame` API
-remains unchanged so that the rest of the streaming pipeline keeps working
-while new rendering features are prototyped.
-"""
+"""CPU/OpenGL simulation camera, scene state and visual-only scoring."""
 
 from __future__ import annotations
 
 import math
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
@@ -637,8 +630,18 @@ class _PlannerEvalScenario:
         return tuple(int(max(0, min(255, round(float(v))))) for v in values[:3])
 
 
+@dataclass(frozen=True)
+class PreparedScene:
+    buildings: tuple
+    billboards: tuple
+    cubes: tuple
+    use_scene_cubes: bool
+    meshes: tuple
+    planner: Any
+
+
 class SimCamera:
-    """Tiny frame generator used while the real renderer is rebuilt."""
+    """Renderer owner; scene changes need not replace its GPU context."""
 
     def __init__(
         self,
@@ -773,34 +776,56 @@ class SimCamera:
             },
         )
 
-        self._building_specs = default_building_specs
-        self._billboard_specs = default_billboard_specs
+        self._default_building_specs = default_building_specs
+        self._default_billboard_specs = default_billboard_specs
+        self._threat_eval = threat_eval
+        self.scene_generation = 0
         self._billboard_motion_states: Dict[Any, Dict[str, Any]] = {}
         self._billboard_path_states = self._billboard_motion_states
         self._cube_specs: Tuple[Dict[str, Any], ...] = ()
         self._use_scene_cubes = False
         self._mesh_specs: Tuple[Dict[str, Any], ...] = ()
         self._planner_eval: Optional[_PlannerEvalScenario] = None
-        if isinstance(scene, dict):
-            scene_mode = str(scene.get("mode", "") or "").strip().lower()
-            if scene_mode == "planner_eval":
-                self._planner_eval = _PlannerEvalScenario(
-                    scene,
-                    threat_eval=threat_eval,
-                    fps_hz=self._fps_hz,
-                )
-                self._billboard_specs = ()
-            if "buildings" in scene:
-                self._building_specs = self._coerce_scene_specs(scene.get("buildings"))
-            if self._planner_eval is None and "targets" in scene:
-                self._billboard_specs = self._coerce_scene_specs(scene.get("targets"))
-            elif self._planner_eval is None and "billboards" in scene:
-                self._billboard_specs = self._coerce_scene_specs(scene.get("billboards"))
-            if "cubes" in scene:
-                self._cube_specs = self._coerce_scene_specs(scene.get("cubes"))
-                self._use_scene_cubes = True
-            if "meshes" in scene:
-                self._mesh_specs = self._coerce_scene_specs(scene.get("meshes"))
+        self.apply_scene(self.prepare_scene(scene or {}))
+
+    def prepare_scene(self, scene: Mapping[str, Any]) -> PreparedScene:
+        """Validate/build world state without touching the current scene/GPU.
+
+        Call apply_scene on the renderer thread between frames. Frame identity
+        on the wire belongs to the streamer, independently of scene-local time.
+        """
+        if not isinstance(scene, Mapping):
+            raise ValueError('scene must be a mapping')
+        scene = deepcopy(dict(scene))
+        for name in ('buildings', 'targets', 'billboards', 'cubes', 'meshes'):
+            if name in scene and (not isinstance(scene[name], (list, tuple))
+                    or any(not isinstance(item, Mapping) for item in scene[name])):
+                raise ValueError(f'scene.{name} must be a list of mappings')
+        mode = str(scene.get('mode', '') or '').strip().lower()
+        if mode not in ('', 'static_targets', 'planner_eval'):
+            raise ValueError('unsupported scene mode')
+        planner = (_PlannerEvalScenario(scene, threat_eval=self._threat_eval, fps_hz=self._fps_hz)
+            if mode == 'planner_eval' else None)
+        buildings = (self._coerce_scene_specs(scene['buildings']) if 'buildings' in scene
+            else deepcopy(self._default_building_specs))
+        billboards = (() if planner is not None else
+            self._coerce_scene_specs(scene.get('targets', scene.get('billboards')))
+            if 'targets' in scene or 'billboards' in scene else deepcopy(self._default_billboard_specs))
+        return PreparedScene(buildings, billboards, self._coerce_scene_specs(scene.get('cubes')),
+            'cubes' in scene, self._coerce_scene_specs(scene.get('meshes')), planner)
+
+    def apply_scene(self, prepared: PreparedScene) -> None:
+        if not isinstance(prepared, PreparedScene):
+            raise ValueError('prepared scene required')
+        self._building_specs = prepared.buildings
+        self._billboard_specs = prepared.billboards
+        self._cube_specs = prepared.cubes
+        self._use_scene_cubes = prepared.use_scene_cubes
+        self._mesh_specs = prepared.meshes
+        self._planner_eval = prepared.planner
+        self._billboard_motion_states.clear()
+        self._frame_id = 0  # scene-local motion time, not the RTP frame counter
+        self.scene_generation += 1
 
     def next_frame(self) -> Tuple[bool, np.ndarray]:
         """Return the next simulated frame.

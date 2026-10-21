@@ -1,0 +1,154 @@
+"""Source-scoped controller composition for normal Camera and software SIM.
+
+No transport or hardware driver imports. The service wrapper owns clocks and
+I/O; this session uses the existing V2 assembler/PID/estimator, not a new PID.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import hashlib
+import json
+import math
+from common.control import ControlConfig, LaserMountConfig
+from common.perception import PerceptionSnapshotV2
+from common.runtime_state import MotionIntent, MotionPose, RuntimeToken
+from common.schemas import ManualControlState
+from jetson.control_observation import ControlObservationAssembler
+from jetson.control.pid import AxisPIDConfig, BasicPID
+from jetson.control.timing import ClockBounds
+from jetson.control.video_controller import VideoControllerCore, VideoControllerPolicy
+
+
+@dataclass(frozen=True)
+class ResidentControlProfile:
+    yaw_kp: float = 2.5
+    pitch_kp: float = 2.5
+    rate_limit: float = .8
+    acceleration_limit: float = 4.
+    feedforward_scale: float = 0.
+    predict: float = 0.
+    max_travel_rad: float = 3.
+    source_clock: str = 'jetson_monotonic'
+    max_capture_age_ms: int = 150
+    manual_rate_limit: float = .5
+    manual_acceleration_limit: float = 2.
+    coast_s: float | None = None
+    idle_return_s: float | None = None
+    idle_return_rate: float = .3
+    feedforward_accel_sigma: float = .4
+
+    def __post_init__(self):
+        for name, value in asdict(self).items():
+            if name == 'source_clock' or value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
+                raise ValueError(f'{name} must be a finite number')
+        if self.source_clock not in ('jetson_monotonic', 'pc_monotonic'):
+            raise ValueError('unsupported source clock')
+        if not (0 <= self.yaw_kp <= 20 and 0 <= self.pitch_kp <= 20):
+            raise ValueError('PID gains must be in [0,20]')
+        if not (0 < self.rate_limit <= 1 and 0 < self.acceleration_limit <= 20):
+            raise ValueError('invalid rate/acceleration envelope')
+        if not (0 <= self.feedforward_scale <= 1 and 0 <= self.predict <= 1):
+            raise ValueError('feedforward/prediction scales must be in [0,1]')
+        if not (0 < self.max_travel_rad <= math.pi and 0 < self.max_capture_age_ms <= 250):
+            raise ValueError('invalid travel/capture-age envelope')
+        if not (0 < self.manual_rate_limit <= 1 and 0 < self.manual_acceleration_limit <= 20
+                and 0 < self.idle_return_rate <= 1 and 0 < self.feedforward_accel_sigma <= 20):
+            raise ValueError('invalid manual/return/estimator limits')
+        for name in ('coast_s', 'idle_return_s'):
+            value = getattr(self, name)
+            if value is not None and not 0 < value <= (2 if name == 'coast_s' else 60):
+                raise ValueError(f'invalid {name}')
+
+    @classmethod
+    def from_config(cls, config, *, source_clock):
+        raw=config['controller']
+        return cls(yaw_kp=float(raw['yaw_kp']),pitch_kp=float(raw['pitch_kp']),
+            rate_limit=float(raw['rate_limit_rad_s']),acceleration_limit=float(raw.get('accel_limit_rad_s2',3.5)),
+            feedforward_scale=float(raw.get('feedforward_scale',0)),predict=float(raw.get('predict',0)),
+            max_travel_rad=float(raw['max_travel_rad']),source_clock=source_clock,
+            max_capture_age_ms=int(raw.get('max_capture_age_ms',150)),
+            manual_rate_limit=float(raw.get('manual_rate_limit_rad_s',.5)),
+            manual_acceleration_limit=float(raw.get('manual_accel_limit_rad_s2',2)),
+            coast_s=raw.get('coast_s'),idle_return_s=raw.get('idle_return_s'),
+            idle_return_rate=float(raw.get('idle_return_rate_rad_s',.3)),
+            feedforward_accel_sigma=float(raw.get('feedforward_accel_sigma_rad_s2',.4)))
+
+    @property
+    def digest(self):
+        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()
+
+    def core(self, *, active: bool):
+        yaw = AxisPIDConfig(self.yaw_kp, 0., 0., 0., self.rate_limit, self.acceleration_limit)
+        pitch = AxisPIDConfig(self.pitch_kp, 0., 0., 0., self.rate_limit, self.acceleration_limit)
+        if self.source_clock not in ('jetson_monotonic', 'pc_monotonic'):
+            raise ValueError('unsupported source clock')
+        return VideoControllerCore(BasicPID(yaw, pitch), VideoControllerPolicy(
+            feedforward_scale=self.feedforward_scale, predict=self.predict,
+            live_authorized=active, max_travel_rad=self.max_travel_rad,
+            max_capture_age_ns=self.max_capture_age_ms*1_000_000,
+            manual_rate_limit_rad_s=min(self.manual_rate_limit,self.rate_limit),
+            manual_accel_limit_rad_s2=self.manual_acceleration_limit,
+            coast_ns=None if self.coast_s is None else int(self.coast_s*1e9),
+            idle_return_after_ns=None if self.idle_return_s is None else int(self.idle_return_s*1e9),
+            idle_return_rate_rad_s=min(self.idle_return_rate,self.rate_limit),
+            feedforward_accel_sigma_rad_s2=self.feedforward_accel_sigma,
+            source_clock_domain=self.source_clock))
+
+
+class ResidentController:
+    def __init__(self, token: RuntimeToken, control: ControlConfig,
+                 profile: ResidentControlProfile, *, active: bool = False,
+                 laser_mount: LaserMountConfig | None = None):
+        if token.profile_digest != profile.digest: raise ValueError('control profile mismatch')
+        self.token, self.profile = token, profile
+        self.assembler = ControlObservationAssembler(control, laser_mount=laser_mount)
+        self.core = profile.core(active=active)
+        self.last_snapshot_sequence = -1
+        self.last_snapshot_time = -1
+        self.last_pose_time = -1
+        self.last_now_ns = -1
+        self.clock_mapping = None
+
+    def observe(self, snapshot: PerceptionSnapshotV2, *, now_ns: int):
+        frame = snapshot.frame
+        if (frame.tracker_session != self.token.source_session
+                or frame.source_clock_domain != self.profile.source_clock
+                or snapshot.sequence <= self.last_snapshot_sequence
+                or frame.source_time_ns <= self.last_snapshot_time):
+            return False
+        self.last_snapshot_sequence, self.last_snapshot_time = snapshot.sequence, frame.source_time_ns
+        self.assembler.update_perception_snapshot(snapshot, received_at=now_ns/1e9)
+        return True
+
+    def pose(self, pose: MotionPose, *, now_ns: int):
+        if pose.token != self.token: return False
+        samples = (pose.state.pan_sample_monotonic_ns, pose.state.tilt_sample_monotonic_ns)
+        if (pose.state.state_monotonic_ns > now_ns
+                or min(samples) <= self.last_pose_time
+                or any(not 0 <= now_ns-t <= 100_000_000 for t in samples)):
+            return False
+        if not self.core.observe_cam_state(pose.state):return False
+        self.last_pose_time = min(samples)
+        self.assembler.update_cam_state(pose.state, received_at=min(samples)/1e9)
+        if pose.clock_mapping is not None:
+            mapping=pose.clock_mapping
+            if 0<=now_ns-mapping.observed_jetson_ns<=150_000_000:
+                self.clock_mapping=ClockBounds(mapping.offset_min_ns,mapping.offset_max_ns,
+                    mapping.observed_jetson_ns,mapping.max_drift_ppm)
+        return True
+
+    def panel(self, panel: ManualControlState, *, now_ns: int):
+        if not panel.control_cmd_valid:
+            panel = panel.model_copy(update={'control_cmd_enabled':False})
+        self.assembler.update_manual_state(panel, received_at=now_ns/1e9)
+
+    def tick(self, *, now_ns: int, clock: ClockBounds | None = None):
+        if now_ns < self.last_now_ns: raise ValueError('controller clock regressed')
+        self.last_now_ns = now_ns
+        observation = self.assembler.build(now=now_ns/1e9)
+        if self.profile.source_clock == 'jetson_monotonic': clock = ClockBounds.identity(now_ns)
+        elif clock is None:clock=self.clock_mapping
+        decision = self.core.decide(observation, clock)
+        return MotionIntent(token=self.token, intent=decision.intent), decision

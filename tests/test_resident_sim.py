@@ -1,0 +1,82 @@
+from dataclasses import replace
+import uuid
+import pytest
+
+from common.runtime_ipc import OwnerCommand
+from common.runtime_state import MotionPose,RuntimeClockMapping,RuntimeSelection,RuntimeToken
+from common.schemas import CamState
+from jetson.control.resident import ResidentControlProfile
+from pc.resident_sim import ResidentSimRenderer,pose_age_bounds
+from pc.sim_camera import SimCamera
+
+
+def renderer():
+    camera=SimCamera(160,90,renderer_name='cpu',fps_hz=60)
+    scenes=dict(single=dict(mode='static_targets',targets=[dict(sprite='drone',width=.35,
+        ground=[0.,-2.],ground_y=1.)],cubes=[],buildings=[]),
+        swarm=dict(mode='planner_eval',planner_eval=dict(seed=11,max_active_targets=2),buildings=[],cubes=[]))
+    return ResidentSimRenderer(camera,scenes)
+
+
+def commit(owner,epoch,scene='single',processing='yolo',source='sim'):
+    profile=ResidentControlProfile(source_clock='pc_monotonic')
+    token=RuntimeToken(coordinator_session='test',source_session='source'+str(epoch),source_generation=epoch,
+        tracking_revision=0,backend_epoch=epoch,backend='simulated',profile_digest=profile.digest)
+    request=str(uuid.uuid4())
+    owner.handle(OwnerCommand(request_id=request,phase='prepare',token=token,
+        selection=RuntimeSelection(source=source,scene=scene,processing=processing,
+            backend='simulated',execution='active')),now_ns=1_000_000_000)
+    owner.handle(OwnerCommand(request_id=request,phase='commit',token=token),now_ns=1_000_000_001)
+    return token
+
+
+def pose(token,now,yaw=.1):
+    return MotionPose(token=token,state=CamState(frame_id=1,src_ts_ms=0,state_monotonic_ns=now,
+        pan_sample_monotonic_ns=now,tilt_sample_monotonic_ns=now,pan=yaw,tilt=.2,
+        pan_rate=.3,tilt_rate=.1,hardware_available=False),
+        clock_mapping=RuntimeClockMapping(offset_min_ns=999_000_000,offset_max_ns=1_001_000_000,
+            observed_jetson_ns=now,max_drift_ppm=1500.))
+
+
+def test_scene_and_processing_switch_preserve_renderer_context_pose_and_wire_frame_counter():
+    owner=renderer();gpu=owner.camera._renderer
+    token=commit(owner,1)
+    assert owner.frame(now_ns=2_010_000_000) is None
+    assert owner.pose(pose(token,1_000_000_000),now_ns=2_010_000_000)
+    first=owner.frame(now_ns=2_011_000_000)
+    scene_generation=owner.camera.scene_generation
+    token2=commit(owner,2,processing='roi')
+    assert owner.camera.scene_generation==scene_generation
+    assert not owner.pose(pose(token,1_020_000_000),now_ns=2_030_000_000)
+    assert owner.pose(pose(token2,1_020_000_000,.2),now_ns=2_030_000_000)
+    second=owner.frame(now_ns=2_031_000_000)
+    assert second[0]==first[0]+1
+    assert owner.camera.get_pose()['pan']==pytest.approx(.2)
+    token3=commit(owner,3,scene='swarm')
+    assert owner.camera.scene_generation==scene_generation+1
+    assert owner.camera._renderer is gpu and owner.camera.planner_eval_enabled()
+    assert owner.pose(pose(token3,1_040_000_000,.3),now_ns=2_050_000_000)
+    third=owner.frame(now_ns=2_051_000_000)
+    assert third[0]==second[0]+1 and owner.camera._frame_id==1
+    commit(owner,4,source='camera')
+    assert owner.frame(now_ns=2_060_000_000) is None
+    assert owner.camera._renderer is gpu
+
+
+def test_stale_mapping_and_pose_hold_no_local_prediction_or_fallback():
+    owner=renderer();token=commit(owner,1)
+    sample=pose(token,1_000_000_000)
+    assert owner.pose(sample,now_ns=2_010_000_000)
+    before=owner.camera.get_pose()
+    assert owner.frame(now_ns=2_200_000_000) is None
+    assert owner.camera.get_pose()==before
+    assert not owner.pose(sample.model_copy(update={'clock_mapping':None}),now_ns=2_020_000_000)
+    with pytest.raises(ValueError,match='stale/future'):
+        pose_age_bounds(sample,pc_now_ns=1_500_000_000)
+
+
+def test_invalid_scene_preparation_does_not_mutate_live_world():
+    owner=renderer();commit(owner,1)
+    specs=owner.camera._billboard_specs;generation=owner.camera.scene_generation
+    with pytest.raises(ValueError):owner.camera.prepare_scene(dict(targets='wrong'))
+    assert owner.camera._billboard_specs is specs and owner.camera.scene_generation==generation

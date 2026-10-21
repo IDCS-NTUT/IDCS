@@ -65,13 +65,15 @@ from .schemas import (
     control_cmd_from_json,
     manual_control_state_from_json,
 )
-from .gimbal import (
-    GimbalInterface,
-    GimbalSample,
-    MksServo42Axis,
-    PitchAxisGroup,
-    RS485Bus,
-)
+def __getattr__(name):
+    # Metadata, UI and fake-backend users must not import serial drivers just
+    # because they import common.schemas. Preserve the old explicit exports.
+    if name in {'GimbalInterface', 'GimbalSample', 'MksServo42Axis', 'PitchAxisGroup', 'RS485Bus'}:
+        from importlib import import_module
+        value = getattr(import_module('common.gimbal'), name)
+        globals()[name] = value
+        return value
+    raise AttributeError(name)
 
 __all__ = [
     "CameraIntrinsics",

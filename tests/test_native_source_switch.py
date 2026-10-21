@@ -1,0 +1,76 @@
+from types import SimpleNamespace
+import pytest
+from jetson.deepstream.source_switch import NativeSourceSwitch
+
+
+class Pad:
+    def __init__(self):self.probes={};self.sequence=0
+    def add_probe(self,kind,callback,*args):
+        self.sequence+=1;self.probes[self.sequence]=(kind,callback,args)
+        if kind==2:callback(self,None)
+        return self.sequence
+    def remove_probe(self,index):self.probes.pop(index)
+
+
+def setup():
+    pads={name:Pad() for name in ('sink_0','sink_1','src')}
+    selector=SimpleNamespace(get_static_pad=lambda name:pads[name],set_property=lambda key,value:None)
+    tracker=object()
+    pipeline=SimpleNamespace(get_by_name=lambda name:dict(source_selector=selector,tracker=tracker)[name])
+    Gst=SimpleNamespace(PadProbeType=SimpleNamespace(BUFFER=1,IDLE=2),PadProbeReturn=SimpleNamespace(OK=0))
+    reset=SimpleNamespace(gst_element_send_nvevent_new_stream_reset=lambda element,source:True)
+    now=[1_000_000_000]
+    switch=NativeSourceSwitch(pipeline,Gst,reset,clock=lambda:now[0])
+    for source in ('camera','sim'):switch._seen(None,None,source)
+    return switch,now,reset,pads
+
+
+def admit(switch,pts):
+    return switch._admit(None,SimpleNamespace(get_buffer=lambda:SimpleNamespace(pts=pts)))
+
+
+def test_native_admission_is_not_relabelled_after_switch_and_reused_pts_rejected():
+    switch,now,reset,pads=setup()
+    switch.switch('camera','epoch1');admit(switch,123)
+    switch.switch('sim','epoch2')
+    assert switch.consume(123) is None
+    admit(switch,124);stamp=switch.consume(124)
+    assert stamp.source=='sim' and stamp.token=='epoch2' and stamp.admitted_ns==now[0]
+    admit(switch,125);admit(switch,125)
+    assert switch.consume(125) is None
+    assert switch.reset_count==2 and switch.rejected==2
+    switch.close()
+    assert all(not pad.probes for pad in pads.values())
+
+
+def test_native_reset_refusal_or_stale_source_never_claims_destination():
+    switch,now,reset,pads=setup()
+    switch.switch('camera','epoch1')
+    switch.reset_sender=lambda element,source:False
+    with pytest.raises(RuntimeError,match='reset'):switch.switch('sim','epoch2')
+    assert switch.current==('camera','epoch1') and not switch.switching
+    assert len(pads['src'].probes)==1
+    now[0]+=300_000_000
+    with pytest.raises(ValueError,match='progressing'):switch.switch('sim','epoch3')
+    assert switch.current==('camera','epoch1')
+
+
+def test_mux_resource_rekey_is_exact_and_does_not_rewrite_source_identity():
+    switch,now,reset,pads=setup()
+    switch.drain_required=True;switch.batch_rekey=True
+    switch.switch('camera','epoch1')
+    admit(switch,123)
+    switch.pyds.gst_buffer_get_nvds_batch_meta=lambda pointer:SimpleNamespace(
+        frame_meta_list=SimpleNamespace(data=SimpleNamespace(buf_pts=123),next=None))
+    switch.pyds.NvDsFrameMeta=SimpleNamespace(cast=lambda data:data)
+    class Buffer:
+        pts=456
+    buffer=Buffer();info=SimpleNamespace(get_buffer=lambda:buffer)
+    switch._batch(None,info)
+    assert not switch.inflight and switch.encoding=={456}
+    stamp=switch.consume(123)
+    assert stamp.pts_ns==123 and stamp.token=='epoch1'
+    switch._encoded(None,info)
+    assert not switch.encoding and switch.fault is None
+    switch._encoded(None,info)
+    assert switch.fault and switch.unmatched_completion==1

@@ -1791,3 +1791,138 @@ HIL target are inactive. No trial unit remains active.
 - Local merge has identical code to the validated branch; documentation links,
   complete service mappings and diff whitespace checks passed. No GPU/hardware
   tests or service restarts were needed/performed for the fast-forward and plan.
+
+## 2026-10-21 - resident normal-camera software implementation in progress
+
+- User completed the baseline GitHub push and requested implementation of the
+  normal camera path, software validation and service consolidation, explicitly
+  skipping physical hardware validation. Working branch work/resident-normal-
+  camera, based on3aed196. Existing deployed deploy-111 services are unchanged;
+  no physical bridge, serial or HIL activation, device access or motor commands.
+- Extracted the existing LiveIntentGate into device-independent jetson.motion.gate,
+  retaining its legacy bridge imports/API. Initial regression baseline63 passed.
+  Added strict RuntimeSelection/Token, fenced MotionIntent/Pose envelopes,
+  stable first-order fake backend, resident bridge and existing assembler/PID/
+  estimator composition for sensor-local camera timing. Stable SIM has no F6
+  floor or bench-gain dependency. Non-real feedback explicitly reports physical
+  hardware unavailable; backend switches need confirmed stop and fresh epochs.
+- A subprocess import guard found eager serial loading through common package
+  exports. Made common/gimbal exports lazy while preserving explicit imports.
+  Fake controller/bridge imports now pass with serial/SMBus imports prohibited.
+  Pose samples update the actual estimator history and retain measurement age;
+  unreadable automatic permission is withheld without excluding manual control.
+- Pure coordinator supports prepare/quiesce/commit/applied receipts, sessions,
+  revision checks, idempotency, bounded deadlines and partial-commit failure.
+  Failed proposals burn their backend epoch so later requests cannot reuse a
+  generation already observed by one participant. Real activation is unavailable
+  in this software protocol, not silently emulated or claimed qualified.
+- Added private loopback-only resident controller and fake-motion entry points.
+  Actual two-process IPC test retained both PIDs across profile/FF changes,
+  produced >25 pose samples and motion, and reported no physical availability.
+  Source, panel and RPC endpoints were private fixtures; all children exited
+  within their bounded9s duration, no production services were replaced.
+- Focused controller/bridge/coordinator tests66 passed; resident owner suite7
+  passed including the real-process test. Preserved earlier fixture failures:
+  missing required missed_frames/joystick_raw and wrong wire type string were
+  corrected; the runtime rejects invalid V2 rather than accepting the fixture.
+  Native camera/YOLO effectiveness and optical timing were not tested here.
+- tools.verify_normal_camera_software replay uses exact prior-tick fake pose,
+  camera-local synthetic V2 and actual shared control components. PID and FF0.5
+  cases each600 ticks, zero injected safety violations,536 valid estimator ticks;
+  p95 raw pointing error12.234mrad versus7.007mrad for this stable substitute.
+  E-stop, auto off, unreadable contact, missing pose/frame and manual zero cases
+  covered. These are not physical-gain selection or operational tracking claims.
+  Local artifacts: idcs-dev/seamless-roi-evidence-20261021/normal-camera-*-01.json
+  and resident-*-tests-*; failures retained, no broad cleanup.
+- Added a resident recorder session owner reusing SegmentWriter/rotation/format.
+  Start/stop uses independent revisions and idempotent requests, retains stream
+  subscriptions, creates unique session directories and does not restart video/
+  control. Recorder/legacy tests7 passed. Full service/scene/source migration,
+  production real adapter/serial dispatch fencing and software rollout remain
+  in progress; this is not completion of the13-service deployed topology.
+
+## 2026-10-21 - resident software validation; native shared-ingest gate blocked
+
+- Continued normal-camera/controller and resident-owner work without physical
+  activation. Fixed profile loading of the established omitted acceleration
+  setting (3.5 rad/s2 default), validated finite/bounded profiles, and verified
+  configured coasting/idle-return/prediction/FF in the deterministic600-tick
+  camera replay: no injected-safety violation, p95 raw error9.298mrad. CLI
+  evidence includes resolved config/plant/scenario, source/content hashes,
+  commit/dirty state, host/runtime and timestamp domains.
+- Added transactional execution around pure coordinator state. Bridge commit
+  binds an epoch but stays inhibited; only a <=100ms coordinator lease, after
+  all required exact commit receipts, enables fake application. Expiry/stop
+  cannot be undone by a cached commit/permit. Prepare/partial-commit failure,
+  owner restart, missing lease, old-frame completion, outgoing SIM departure
+  and standby are covered. RuntimePerception preserves original V2 timestamps
+  and admission-time source/profile/backend tokens; old async results cannot
+  be relabelled as a new session.
+- Added resident scene preparation/application on the existing SimCamera,
+  preserving renderer/context and pose, resetting only scene-local motion/
+  score state. Extracted shared pc.video_writer and common.source_frame_ids;
+  legacy pc.streamer imports remain compatible. Broader regression caught an
+  accidental same-name extraction collision with common.frame_identity; its
+  original tracked exact RTP joiner content was restored before operational use.
+  New counter lives in its own module. Candidate trial01 is evidence only and
+  must not be deployed. Added strict cross-clock pose age/epoch rejection and
+  a private resident-renderer CLI with no local PID/plant integration.
+- PC native OpenGL/encoder canary passed on GTX1080Ti with nvh264enc: one
+  context/pipeline/RTP SSRC,60/60 encoded frame identities, no missing metadata,
+ 45 distinct images across source/scene/processing changes. Resident PTS uses
+  running clock, including idle intervals. Extended canary02 initially counted
+  initial3.13s OpenGL resource loading as a source idle interval; retained that
+  failure, isolated the intended source3->5 idle boundary, and canary03 passed.
+  This is not Jetson camera/RTP handover, detector or physical-motion acceptance.
+- Windows regression184 passed plus3 subtests before the final native-ledger/
+  departure additions; Linux PC writer/streamer/identity suites53 passed, one
+  GLib deprecation warning. Private actual two-process owner tests retain PIDs
+  and renew permission explicitly. All bounded local children exit; no armed
+  publisher, GPU or physical device is needed for those tests.
+- User explicitly approved a bounded camera-only maintenance test. New native
+  input-selector/NvDCF/reset/encoder experiment uses guaranteed synthetic object
+  metadata, avoiding YOLO recall as a confounder. Official installed pyds/C reset
+  APIs were inspected. The guard checks physical units read-only, stops only
+  previously active software units and restores those same units in finally.
+  Native source helper is experimental and NOT connected to production.
+- Native attempts and preserved failures (Jetson deployments root):
+  resident-ingest-20261021-01 timed out124;02 ended -9 with SMMU/NVENC errors and
+  Argus failure;03/04 failed closed at the drain barrier. Exact source-buffer,
+  mux-batch and encoded-buffer PTS cannot be naively treated as the same key.
+  Added an explicit exact mux rekey (not a fuzzy/FIFO source-identity fallback),
+  normalized common NVMM pool and encoder-drain barrier. Attempt05 then passed
+  camera->synthetic commit but again lost Argus and ended -11/SIGSEGV. Native
+  data-plane handover is still unqualified; do not remove old services or wire
+  this helper into the operator menu. A reset receipt is not safety proof.
+- Stopped further live retries at this blocker. All five guard status.json
+  receipts show restoration of deepstream-camera, controller-camera (shadow)
+  and operator-agent. Final camera PID250777,59.661fps pipeline/29.786fps return,
+  ROI error null. Argus daemon auto-restarted twice during failed tests. Physical
+  controller/bridge/serial/HIL stayed inactive with no motor commands. No native
+  canary remains running. Deployed source is still immutable deploy-111; only
+  the expressly approved maintenance tests changed its process lifetimes.
+- Full dirty snapshot03 SHA256 dbec9a5338fcceb09600b1d102b0d69e4a0bea140b44a450b7d9a2714f3b5cc4;
+  native delta07 d06780108bde62668615d3961ee0238182b40756ee1b4bfd699006582837e52d.
+  PC/Jetson trial directories resident-normal-20261021-* and deployments
+  resident-ingest-* / resident-renderer-native-* are retained, not service
+  sources. Local evidence remains idcs-dev/seamless-roi-evidence-20261021.
+- Implementation/limits/remaining gates: docs/resident_runtime_implementation.md.
+  Operator/PC outbound integration, real adapter/serial wire fencing, full native
+  ingest/ROI retirement and managed26->13-unit migration remain incomplete.
+  No new commit or GitHub push, no deployed unit/config/template edits or cleanup.
+- Final local software regression208 passed plus3 subtests in36.98s, including
+  exact mux completion rekey, duplicate/unmatched-buffer fault handling and
+  all control/identity/renderer/owner/deployment regression selections. Three
+  candidate --check entrypoints passed without hardware/GPU activation;
+  git diff --check passed. The native shared-ingest failure remains a failed
+  boundary regardless of these CPU/unit results.
+
+## 2026-10-22 - checkpoint commit and continue native diagnosis
+
+- User requested a commit and continued fixing/consolidation, clarifying that
+  a software defect is work to resolve rather than a reason to end the task.
+  Checkpoint includes passing software components and explicitly unqualified
+  native experiments/evidence references; no claim of completed migration.
+- Continue with minimal native isolation fixtures and bounded camera-only
+  maintenance/restoration. Physical controller/bridge/serial/HIL remain off;
+  no physical activation, GitHub push or deployment is implied by this commit.

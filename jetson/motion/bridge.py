@@ -1,0 +1,105 @@
+"""Resident backend-neutral bridge. Real backend injection is explicit, never fallback."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from common.control_activity import IntentActivityMonitor
+from common.runtime_state import MotionIntent, MotionPose, RuntimeToken
+from common.schemas import CamState
+from jetson.motion.backends import DisabledBackend, MotionBackend
+from jetson.motion.gate import LiveIntentGate
+
+
+@dataclass(frozen=True)
+class ApplyReceipt:
+    accepted: bool
+    reason: str
+
+
+class ResidentMotionBridge:
+    def __init__(self):
+        self.backend: MotionBackend = DisabledBackend()
+        self.token = None
+        self.gate = LiveIntentGate(watchdog_ns=50_000_000, future_tolerance_ns=0)
+        self.activity = IntentActivityMonitor('sim')
+        self.sequence = 0
+        self.fault = None
+        self.last_now_ns = -1
+        self.real_permit_until_ns = None
+
+    def _time(self, now_ns):
+        if type(now_ns) is not int or now_ns < 0 or now_ns < self.last_now_ns:
+            raise ValueError('bridge clock regressed or invalid')
+        self.last_now_ns = now_ns
+
+    def stop(self, now_ns):
+        self._time(now_ns)
+        self.activity.clear()
+        evidence = self.backend.stop(now_ns)
+        if not evidence.confirmed:
+            self.fault = evidence.reason
+            raise RuntimeError('unconfirmed backend stop: '+evidence.reason)
+        self.gate.mark_stopped()
+
+    def switch(self, token: RuntimeToken, backend: MotionBackend, *, now_ns: int,
+               real_permit_until_ns: int | None = None):
+        self._time(now_ns)
+        if self.fault is not None: raise RuntimeError('bridge fault requires explicit recovery')
+        if token.backend != backend.kind: raise ValueError('backend kind mismatch')
+        if (self.token is not None and token.coordinator_session==self.token.coordinator_session
+                and token.backend_epoch <= self.token.backend_epoch):
+            raise ValueError('new backend epoch required')
+        if backend.kind == 'real' and (real_permit_until_ns is None or real_permit_until_ns <= now_ns):
+            raise ValueError('real backend needs explicit unexpired permission')
+        self.stop(now_ns)
+        try:
+            backend.prepare(token, now_ns)
+        except Exception as exc:
+            self.fault = 'destination preparation failed: '+str(exc)
+            raise
+        self.backend, self.token = backend, token
+        self.real_permit_until_ns = real_permit_until_ns if backend.kind == 'real' else None
+        self.gate = LiveIntentGate(watchdog_ns=50_000_000, future_tolerance_ns=0)
+        self.activity = IntentActivityMonitor('gimbal' if backend.kind == 'real' else 'sim')
+
+    def apply(self, command: MotionIntent, *, now_ns: int) -> ApplyReceipt:
+        self._time(now_ns)
+        if self.fault is not None: return ApplyReceipt(False, self.fault)
+        reason = None
+        if command.token != self.token: reason = 'runtime token mismatch'
+        elif self.backend.kind == 'disabled': reason = 'motion disabled'
+        elif self.backend.kind == 'real' and now_ns >= self.real_permit_until_ns:
+            reason = 'real permission expired'
+        elif self.backend.kind == 'real' and command.intent.valid_until_monotonic_ns > self.real_permit_until_ns:
+            reason = 'intent exceeds real permission lease'
+        elif command.intent.valid_until_monotonic_ns <= now_ns: reason = 'intent expired'
+        if reason:
+            self.stop(now_ns)
+            return ApplyReceipt(False, reason)
+        verdict = self.gate.accept(command.intent, now_ns=now_ns)
+        if not verdict.accepted:
+            if verdict.stop_required: self.stop(now_ns)
+            return ApplyReceipt(False, verdict.reason)
+        try:
+            self.backend.apply(command, now_ns)
+        except Exception as exc:
+            self.stop(now_ns)
+            self.fault = 'backend application failed: '+str(exc)
+            return ApplyReceipt(False, self.fault)
+        self.gate.mark_command_sent(command.intent)
+        self.activity.mark_applied(command.intent)
+        return ApplyReceipt(True, 'applied')
+
+    def sample(self, *, now_ns: int) -> MotionPose | None:
+        self._time(now_ns)
+        permit_expired = self.backend.kind == 'real' and now_ns >= self.real_permit_until_ns
+        if self.gate.watchdog_stop_required(now_ns=now_ns) or permit_expired:
+            self.stop(now_ns)
+        pose = self.backend.sample(now_ns)
+        if pose is None or self.token is None: return None
+        self.sequence += 1
+        return MotionPose(token=self.token, state=CamState(
+            frame_id=self.sequence, src_ts_ms=0, state_monotonic_ns=now_ns,
+            pan_sample_monotonic_ns=pose.sampled_ns, tilt_sample_monotonic_ns=pose.sampled_ns,
+            pan=pose.yaw, tilt=pose.pitch, pan_rate=pose.yaw_rate, tilt_rate=pose.pitch_rate,
+            home_pan=0., home_tilt=0., hardware_available=pose.hardware_available,
+            control_activity=self.activity.sample(now_ns=now_ns, ready=self.fault is None)))

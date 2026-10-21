@@ -24,6 +24,7 @@ class SnapshotTransport:
         snapshot_bind: str,
         capacity: int = 8,
         verified_rtp_headers: bool = False,
+        runtime_bind: str | None = None,
     ) -> None:
         if not snapshot_bind:
             raise ValueError("snapshot_bind is required")
@@ -38,6 +39,13 @@ class SnapshotTransport:
         self._snapshot_pub.setsockopt(zmq.SNDHWM, 1)
         self._snapshot_pub.setsockopt(zmq.LINGER, 0)
         self._snapshot_pub.bind(snapshot_bind)
+        self._runtime_pub=None
+        if runtime_bind is not None:
+            from common.runtime_ipc import loopback_endpoint
+            self._runtime_pub=self._ctx.socket(zmq.PUB)
+            self._runtime_pub.setsockopt(zmq.SNDHWM,1)
+            self._runtime_pub.setsockopt(zmq.LINGER,0)
+            self._runtime_pub.bind(loopback_endpoint(runtime_bind))
         self.correlator = HeaderCorrelator(capacity=capacity)
         self.verified_rtp_headers = verified_rtp_headers
         self.identity_joiner = FrameIdentityJoiner(capacity=max(capacity, 256)) if verified_rtp_headers else None
@@ -139,8 +147,15 @@ class SnapshotTransport:
             "identity_failure_reasons": dict(self.identity_failure_reasons),
         }
 
+    def publish_runtime(self,envelope):
+        if self._runtime_pub is None:raise RuntimeError('runtime publication not configured')
+        try:self._runtime_pub.send_string(envelope.model_dump_json(),flags=zmq.NOBLOCK)
+        except zmq.Again:return False
+        return True
+
     def close(self) -> None:
         if self._pull is not None:
             self._pull.close()
         self._snapshot_pub.close()
+        if self._runtime_pub is not None:self._runtime_pub.close(0)
         self._ctx.destroy(linger=0)

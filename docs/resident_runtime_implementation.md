@@ -95,10 +95,45 @@ error null; physical controller/bridge/serial/HIL inactive. Argus restarted
 twice during the failed native tests; that operational disturbance is recorded,
 not hidden by the later healthy camera state. No canary owner remains running.
 
+### 2026-10-22 diagnosis and repaired component boundary
+
+Checkpoint `156402d` preserves the above failed attempts. Sequential isolation
+then reproduced Argus loss with **no tracker, reset or injected metadata**.
+GStreamer's input-selector sends upstream RECONFIGURE to both pads on active
+input changes ([installed-version source](https://raw.githubusercontent.com/GStreamer/gstreamer/1.24.2/subprojects/gstreamer/plugins/elements/gstinputselector.c)).
+For explicitly fixed capture sources, the handover now permits initial
+negotiation but suppresses subsequent RECONFIGURE after their first buffer;
+other events, including flush, are unchanged. This prevents selector changes
+from recreating the already-running Argus capture session.
+
+The NvDCF fixture also needed complete detector bbox metadata and bInferDone.
+The tracker can retain its last asynchronous output until reset/new input;
+an empty encoder queue is not a valid reset prerequisite. Handover instead
+waits for admitted inputs to reach the mux, uses the serialized native tracker
+reset acknowledgement, and preserves old admission tokens on downstream
+buffers. Exact completion accounting remains checked; a reset receipt alone
+is still insufficient. Native dispatch and session application do not hold
+the Python GIL/session lock while waiting for old output callbacks.
+
+All five isolated cases passed (synthetic transport, tracker-only images,
+full synthetic, Argus transport, full Argus); four selections each. A follow-up
+20-selection Argus/NvDCF/encoder run passed with 494 encoded frames, zero
+unmatched completion keys, no old class crossing a reset, and 19 suppressed
+post-start capture renegotiations. Transition acknowledgement took 0.44-8.98 ms;
+this is not end-to-end video latency or operational menu-switch latency.
+Artifacts: `resident-isolation-20261022-04/`,
+`resident-soak-20261022-01.json` and corresponding guard receipts under the
+Jetson deployments root. Argus NRestarts stayed at 3 across this soak. The
+previous software services were restored, physical units stayed inactive.
+
+This fixes the isolated native camera/synthetic failure. It does not qualify
+PC RTP source identity, production YOLO/ROI reset, or the full resident topology.
+
 ## Not yet complete / not deployed
 
-1. Qualified shared native camera/RTP ingest, tracker/ROI/selection/cache
-   retirement and warm destination preparation with exact source identities.
+1. Extend the now-tested opt-in camera/RTP graph to full textured ROI-lock and
+   pose-driven motion integration, plus long-run video/latency budgets. The
+   production launcher/menu still use deploy-111, not this candidate.
 2. Operator-agent/PC outbound coordination integration, dynamic viewer/HUD
    source/backend state and menu/recording/score commands without systemctl.
 3. Real MKS backend extraction, coordinate alignment, source permit and serial
@@ -109,3 +144,50 @@ not hidden by the later healthy camera state. No canary owner remains running.
 No old service/template is removed before its feature has a validated resident
 replacement. The deployed release remains deploy-111. The user requested this
 checkpoint be committed on 2026-10-22; this does not deploy it or push to GitHub.
+
+### Resident production-graph canaries (2026-10-22)
+
+The opt-in `--resident-sources` path now builds camera + decoded PC RTP inputs
+ahead of the existing inference/tracker/ROI/OSD/return graph. Private owner RPC
+uses prepared/committed runtime tokens; a separate private publication carries
+RuntimePerception envelopes. The original V2 payload and actual sensor/PC time
+are preserved. Public operator/service behavior is unchanged unless explicitly
+launched with the new flags.
+
+ROI source retirement now runs on the existing worker: queued images, native
+lock/cache, old commands, completed outputs and return identity maps retire;
+borrower/context and video graph remain resident. The asynchronous selector
+keeps its loaded model but clears source histories and old job epochs; operator
+source is no longer hardcoded to Camera. Profile-only changes fence publication
+without resetting target history. Permanent resident probes no longer inherit
+temporary-window generation expiry. Mux accounting runs before the ROI bypass
+probe can consume its buffer. Renderer commit precedes incoming-source checks;
+all owner commits still precede a motion permission lease.
+
+Camera canary05 passed YOLO/ROI/YOLO/ROI/YOLO in one PID: 648 sensor-identified V2
+publications, 323 encoded return frames, 41-44 received frames per short phase.
+Warm acknowledgements were 1.39-2.96 ms; first matching publication followed in
+18.8-55.3 ms. Initial model/graph startup had 533 ms to first publication and
+up to 560 ms source age; it is not warm-switch latency and the controller's
+separate observation-age gate must reject such stale startup frames.
+
+Cross-host canary07 passed Camera/YOLO -> PC RTP/YOLO -> PC RTP/ROI -> Camera/ROI
+-> Camera/YOLO with the same perception PID. Warm acknowledgements:1.37-7.21ms;
+first matching publications:32.3-56.4ms, 41-45 received frames per phase.
+Measured short post-first-frame receive rates were60.2-66.9Hz (startup catch-up
+can exceed nominal60; not a sustained performance qualification). PC encoded
+deterministic texture with its installed nvh264enc and original PC monotonic
+timestamps; no cross-host source-age calculation was made without calibration.
+This proves exact RTP identity/source handover, not OpenGL scene fidelity,
+actual ROI lock effectiveness or closed-loop motion. Return output was30fps.
+
+Artifacts are `resident-production-canary-20261022-{05,07}/` and corresponding
+guard directories on Jetson, `resident-uplink-20261022-02.json`/guard on PC.
+Earlier failures are retained: camera startup raced the first request (01),
+temporary-window probe expiry (02), mux/bypass probe ordering (03), cold startup
+included in warm sampling (04), and absent CPU x264 fixture dependency (06).
+The latter was replaced with the already-installed normal PC encoder; no
+package, driver or operational config was changed. Guards restored prior
+software units after every run. Argus restart count remained3; physical units
+were never started. Windows regression366 passed/1 skipped; Linux normal
+writer/legacy streamer checks25 passed (GLib deprecation warning).

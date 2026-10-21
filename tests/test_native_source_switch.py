@@ -17,7 +17,8 @@ def setup():
     selector=SimpleNamespace(get_static_pad=lambda name:pads[name],set_property=lambda key,value:None)
     tracker=object()
     pipeline=SimpleNamespace(get_by_name=lambda name:dict(source_selector=selector,tracker=tracker)[name])
-    Gst=SimpleNamespace(PadProbeType=SimpleNamespace(BUFFER=1,IDLE=2),PadProbeReturn=SimpleNamespace(OK=0))
+    Gst=SimpleNamespace(PadProbeType=SimpleNamespace(BUFFER=1,IDLE=2,EVENT_UPSTREAM=4),
+        PadProbeReturn=SimpleNamespace(OK=0,DROP=1),EventType=SimpleNamespace(RECONFIGURE='reconfigure'))
     reset=SimpleNamespace(gst_element_send_nvevent_new_stream_reset=lambda element,source:True)
     now=[1_000_000_000]
     switch=NativeSourceSwitch(pipeline,Gst,reset,clock=lambda:now[0])
@@ -74,3 +75,38 @@ def test_mux_resource_rekey_is_exact_and_does_not_rewrite_source_identity():
     assert not switch.encoding and switch.fault is None
     switch._encoded(None,info)
     assert switch.fault and switch.unmatched_completion==1
+
+
+def test_capture_reconfigure_is_only_blocked_after_first_frame_other_events_unchanged():
+    switch,now,reset,pads=setup()
+    switch.seen.clear();switch.reconfigure_blocked={'camera':0}
+    info=SimpleNamespace(get_event=lambda:SimpleNamespace(type='reconfigure'))
+    assert switch._upstream(None,info,'camera')==0
+    switch._seen(None,None,'camera')
+    assert switch._upstream(None,info,'camera')==1
+    assert switch.reconfigure_blocked['camera']==1
+    other=SimpleNamespace(get_event=lambda:SimpleNamespace(type='flush-start'))
+    assert switch._upstream(None,other,'camera')==0
+
+
+def test_async_encoded_tail_is_fenced_not_required_to_empty_before_tracker_reset():
+    switch,now,reset,pads=setup()
+    switch.switch('camera','epoch1');admit(switch,123)
+    switch.encoding.add(456)  # old output retained by the async tracker/encoder
+    switch.switch('sim','epoch2')
+    assert switch.consume(123) is None and switch.current==('sim','epoch2')
+    assert switch.encoding=={456}
+
+
+def test_mux_only_admission_does_not_require_every_input_in_rate_gated_encoder():
+    switch,now,reset,pads=setup()
+    switch.track_ingress=True;switch.batch_rekey=True
+    admit(switch,123)
+    switch.pyds.gst_buffer_get_nvds_batch_meta=lambda pointer:SimpleNamespace(
+        frame_meta_list=SimpleNamespace(data=SimpleNamespace(buf_pts=123),next=None))
+    switch.pyds.NvDsFrameMeta=SimpleNamespace(cast=lambda data:data)
+    class Buffer:pts=456
+    switch._batch(None,SimpleNamespace(get_buffer=lambda:Buffer()))
+    assert not switch.inflight and not switch.encoding and switch.fault is None
+    switch.switch('sim','new')
+    assert switch.current==('sim','new')

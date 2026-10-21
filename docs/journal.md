@@ -1926,3 +1926,61 @@ HIL target are inactive. No trial unit remains active.
 - Continue with minimal native isolation fixtures and bounded camera-only
   maintenance/restoration. Physical controller/bridge/serial/HIL remain off;
   no physical activation, GitHub push or deployment is implied by this commit.
+- Checkpoint committed as156402d. Found and fixed incomplete synthetic NvDCF
+  metadata (detector bbox/bInferDone), and a fixture callback shadowing the
+  injection-enable flag. Sequential isolation reproduced Argus failure even
+  without tracker/reset/injected objects. input-selector upstream RECONFIGURE
+  on active-pad changes recreated the fixed capture session. Allow initial
+  negotiation, suppress only subsequent RECONFIGURE for explicitly fixed
+  capture sources; preserve other events. NvDCF retains a final async output,
+  so require mux admission completion before serialized native reset rather
+  than an impossible empty encoder queue. Keep old-buffer token fencing and
+  exact completion accounting. Release GIL/session lock across native reset
+  to let old output callbacks retire without deadlock.
+- Five isolation cases passed four selections each: synthetic transport,
+  synthetic tracker images, synthetic full, camera transport and camera full.
+  Twenty-selection follow-up passed:494 encoded frames, no old class across
+  reset, zero unmatched completions,19 suppressed capture renegotiations.
+  Native acknowledgement0.44-8.98ms (not end-to-end or menu latency). Argus
+  NRestarts remained3 before/after soak. Prior services restored by scoped
+  guard; physical services off, no motor commands or deployed source changes.
+  Evidence: Jetson deployments/resident-isolation-20261022-04 and
+  resident-soak-20261022-01.json, corresponding guard status receipts.
+  Snapshot01 SHA25662416331a045f80bcc9c9e244ea3fc8f3242b0946f40dd4c4fd261e9a8e799f6;
+  delta03 SHA2569d7039de6d992603d966d2953dc25d235770d94e8cd1f0e66e9bf00f40f822f0;
+  delta04 SHA2563ef8561f4c7ff660fbe538f54342fea4e713887b1f174b928503d61956613598.
+  Native camera/synthetic component failure repaired; production camera/RTP
+  identity, ROI/selector retirement and full13-role migration still pending.
+- Continued beyond the isolated fix: opt-in production camera+RTP graph,
+  private owner RPC and RuntimePerception publication, preserving exact V2
+  identity/timestamps. Added native-owner ROI rebind/queue/cache/return-map
+  retirement and persistent selector/model source-history reset. Fixed the
+  hardcoded camera operator source. Profile-only changes retain target state.
+  Renderer commits before incoming-source progression checks; controller last,
+  bridge permission only after all exact receipts.
+- Native production integration exposed and fixed generation-zero expiry on
+  permanent resident callbacks and mux-ledger registration behind ROI bypass.
+  Startup readiness/sampling is explicit rather than assumed from RPC socket
+  availability. Failed canaries01-04 retained. Camera canary05 passed5 mode
+  selections in one PID:648 sensor-identified publications/323 return frames;
+  warm ack1.39-2.96ms, first matching frame18.8-55.3ms. Startup had533ms to first
+  publication and560ms source age, not warm latency; controller freshness gate
+  remains necessary. ROI mode tested idle here, not actual native box lock.
+- Cross-host canary07 passed Camera/YOLO -> PC RTP/YOLO -> PC RTP/ROI ->
+  Camera/ROI -> Camera/YOLO, same PID, exact real PC-time RTP headers,41-45
+  received frames per phase. Warm ack1.37-7.21ms; first new-token frames
+ 32.3-56.4ms. No cross-host latency inferred without calibration. PC fixture
+  first failed because x264enc is absent; replaced with installed nvh264enc,
+  no OS/package/config changes. PC fixture has deterministic moving texture,
+  no controller, GPIO, plant or truth publication. Native input/media test only.
+- Evidence Jetson deployments/resident-production-canary-20261022-{01..07},
+  corresponding guards; PC resident-uplink-20261022-02.json/guard. Snapshot
+  delta09 SHA25602a854e4c53d116ba7f4e07dc64f65c3cba39cff19a6d74665aa165e9c6bb732;
+  delta11 SHA25638333b81ab22d5381830d934bf1a27f64a2c2b1d1a1cdf2e3a5b8b4ee0dceda4.
+  Windows366 passed/1 skipped, Linux writer/streamer25 passed (GLib warning).
+  Earlier Windows GI-dependent collection and Linux external tests-package
+  shadowing were harness/platform issues, not qualified passing coverage;
+  platform-specific suites were rerun separately. Prior software restored;
+  Argus NRestarts3 unchanged, no physical activation or production deployment.
+  Continue full textured-lock/pose loop, console/coordinator integration and
+  managed service migration; do not claim completed13-role consolidation.

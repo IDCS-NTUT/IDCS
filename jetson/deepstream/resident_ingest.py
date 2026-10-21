@@ -1,0 +1,144 @@
+"""Opt-in resident native owner; no physical/control command interfaces.
+
+RPC owns its REP socket. The existing single metadata thread owns publication.
+Native handover is serialized separately from admission/async-result fencing.
+"""
+from collections import OrderedDict
+import threading
+import time
+
+from common.runtime_ipc import OwnerCommand,loopback_endpoint
+from jetson.deepstream.runtime_session import ResidentPerceptionSession
+from jetson.deepstream.metadata_adapter import MissedFrameCounter
+
+
+def resident_source_description(camera_source,*,width,height,port):
+    if (width,height)!=(1280,720):
+        raise ValueError('resident source contract requires 1280x720')
+    if not 1<=port<=65535:raise ValueError('invalid RTP port')
+    if '! mux.sink_0' not in camera_source:raise ValueError('camera source link missing')
+    camera=camera_source.replace('name=source_queue','name=camera_queue').replace(
+        '! mux.sink_0','! source_selector.sink_0')
+    return (
+        'input-selector name=source_selector sync-streams=true sync-mode=clock '
+        'cache-buffers=false drop-backwards=true ! '
+        'nvvideoconvert name=source_normalize disable-passthrough=true ! '
+        'video/x-raw(memory:NVMM),format=NV12,width=1280,height=720 ! mux.sink_0 '
+        +camera+
+        f'udpsrc name=rtp_input port={port} '
+        'caps=application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000 ! '
+        'rtpjitterbuffer name=rtp_jitter latency=50 drop-on-latency=true ! '
+        'rtph264depay ! h264parse ! nvv4l2decoder name=decoder enable-max-performance=1 ! '
+        'queue name=sim_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 '
+        'leaky=downstream ! source_selector.sink_1 ')
+
+
+class ResidentIngestOwner:
+    def __init__(self,native,stats,*,selector=None,clock=time.monotonic_ns):
+        self.native,self.stats,self.selector,self.clock=native,stats,selector,clock
+        self.metadata_lock=threading.RLock()
+        self.tickets=OrderedDict()
+        self.session=ResidentPerceptionSession(self.prepare,self.apply)
+        self.stop_event=threading.Event()
+        self.thread=None
+        self.error=None
+        self.bound=threading.Event()
+
+    def prepare(self,selection,token):
+        if selection.source not in ('none','camera','sim'):raise ValueError('source unavailable')
+        roi=self.stats.roi_pipeline
+        if selection.processing=='roi' and (roi is None or not roi.roi.capable):
+            raise ValueError('resident ROI unavailable')
+        # Preparation never requires an already-active renderer. Its commit
+        # precedes ours; actual destination progression is checked at handover.
+        return selection
+
+    def apply(self,selection,token):
+        previous=self.session.token
+        old_selection=self.session.selection
+        retire=(previous is None or previous.source_session!=token.source_session
+            or old_selection.processing!=selection.processing)
+        def reset(_token):
+            # Native reset has retired old tracker callbacks before taking this
+            # lock. Do not hold it across a native reset/GPU-worker wait.
+            with self.metadata_lock:
+                if retire:
+                    if self.stats.roi_pipeline is not None:
+                        source=selection.source if selection.source!='none' else 'camera'
+                        self.stats.roi_pipeline.rebind_source(source,token.source_session,
+                            selection.processing)
+                    if self.selector is not None:
+                        source=selection.source if selection.source!='none' else 'camera'
+                        self.selector.reset_source(source,processing_mode=selection.processing)
+                    self.stats.missed_frames=MissedFrameCounter()
+                    if self.stats.stitcher is not None:
+                        self.stats.stitcher.reset_source_history()
+                    self.stats.raw_detections.clear()
+                    self.stats.detector_output_at_s.clear()
+                self.stats.tracker_session=token.source_session
+                self.stats.latest_source_frame=None
+                self.tickets.clear()
+        if selection.source=='none':
+            reset(token)
+            with self.native.lock:self.native.current=None
+            return
+        deadline=time.monotonic()+.5
+        while not self.native.ready(selection.source):
+            if time.monotonic()>=deadline:raise TimeoutError('incoming resident source not progressing')
+            if self.stop_event.wait(.005):raise RuntimeError('resident ingest stopping')
+        self.native.switch(selection.source,token,on_reset=reset,reset_tracker=retire)
+
+    def stamp(self,pts_ns):
+        if pts_ns is None:return None
+        stamp=self.native.consume(pts_ns)
+        if (stamp is None or self.session.applying or self.session.fault
+                or stamp.token!=self.session.token):return None
+        return stamp
+
+    def admit(self,stamp,frame):
+        if stamp.token!=self.session.token:return False
+        ticket=self.session.admit(stamp.source,frame_id=frame.frame_id,
+            source_time_ns=frame.source_time_ns,source_clock_domain=frame.source_clock_domain,
+            identity_verified=frame.source_identity_verified)
+        if ticket is None:return False
+        self.tickets[(frame.tracker_session,frame.frame_id)]=ticket
+        while len(self.tickets)>512:self.tickets.popitem(last=False)
+        return True
+
+    def complete(self,snapshot):
+        ticket=self.tickets.pop((snapshot.frame.tracker_session,snapshot.frame.frame_id),None)
+        return self.session.complete(ticket,snapshot)
+
+    def start(self,endpoint):
+        endpoint=loopback_endpoint(endpoint)
+        def run():
+            import zmq
+            context=zmq.Context()
+            socket=context.socket(zmq.REP)
+            socket.setsockopt(zmq.LINGER,0)
+            try:
+                socket.bind(endpoint);self.bound.set()
+                while not self.stop_event.is_set():
+                    if not socket.poll(20):continue
+                    try:
+                        command=OwnerCommand.model_validate_json(socket.recv())
+                        if self.native.fault:self.session.fault=self.native.fault
+                        reply=self.session.handle(command,now_ns=self.clock())
+                        reply=dict(reply,source_ready={source:self.native.ready(source)
+                            for source in ('camera','sim')},native_resets=self.native.reset_count)
+                    except Exception as exc:reply=dict(ok=False,owner='perception',error=str(exc))
+                    socket.send_json(reply)
+            except Exception as exc:
+                self.error=str(exc);self.bound.set()
+            finally:
+                socket.close(0);context.term()
+        self.thread=threading.Thread(target=run,name='resident-ingest-rpc',daemon=True)
+        self.thread.start()
+        if not self.bound.wait(1) or self.error:raise RuntimeError(self.error or 'ingest RPC startup timeout')
+
+    def close(self):
+        self.stop_event.set()
+        if self.thread is not None:
+            self.thread.join(2)
+            if self.thread.is_alive():raise RuntimeError('resident ingest RPC did not retire')
+        self.native.close()

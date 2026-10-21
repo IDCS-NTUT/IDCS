@@ -477,6 +477,46 @@ class RoiRuntime:
         self._reset = False
 
     @on_native_owner
+    def rebind_source(self, source, tracker_session, processing_mode):
+        """Retire source-scoped resources on the existing native owner only.
+
+        The resident worker serializes this with image work. It preserves the
+        borrower/context, but never carries a selection or cached pixels into
+        a different logical source session.
+        """
+        if source not in ('camera','sim') or processing_mode not in ('yolo','roi'):
+            raise ValueError('invalid ROI source or processing mode')
+        if not isinstance(tracker_session,str) or not tracker_session:
+            raise ValueError('ROI source session required')
+        if self.owner_ident is not None and self.owner_ident!=threading.get_ident():
+            raise RuntimeError('ROI source retirement moved off its frame owner')
+        if processing_mode=='roi' and not self.capable:
+            raise RuntimeError(self.error or 'ROI unavailable')
+        cleanup_faults=self.counts['cleanup_faults']
+        self._cancel('source session changed')
+        self._close_lock()
+        self._retire_seeds('source session changed; select a new exact frame')
+        if self.counts['cleanup_faults']!=cleanup_faults:
+            raise RuntimeError(self.error)
+        # Every queued command belongs to the outgoing logical session. Seeds
+        # were explicitly refused above; old mode/lease controls cannot rearm.
+        with self.commands.mutex:
+            self.commands.queue.clear()
+            self.commands.not_full.notify_all()
+        self.generation+=1
+        self.mode_revision+=1
+        self.source,self.tracker_session=source,tracker_session
+        self.processing_mode=processing_mode
+        self.mode_result={}
+        self._reset=self._overflow=self.retirement_requested=False
+        self.abort_reason=None
+        self.barrier_requested.clear()
+        self.draining.clear()
+        self.current_frame_id=self.last_verified_s=None
+        self.yolo_skipped=processing_mode=='roi'
+        self.counts['source_retirements']+=1
+
+    @on_native_owner
     def retire(self, *, generation=None):
         """Release resources on their worker before removing the drained graph."""
         if not self.matches_generation(generation):

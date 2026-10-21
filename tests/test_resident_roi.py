@@ -223,3 +223,99 @@ def test_worker_fault_cannot_skip_pipeline_resource_cleanup():
     pipeline.context.term.assert_called_once()
     pipeline.detach.assert_called_once_with('queue','sink')
     assert pipeline.stopping and not pipeline.active and not pipeline.identity_live
+
+
+def test_source_handover_retires_pixels_on_same_worker_and_rejects_old_frames(adapter):
+    roi,*_=adapter
+    roi.explicit_modes=True
+    worker=RoiWorker(roi)
+    image=Pixels()
+    try:
+        worker.call(lambda:roi.enqueue(command(roi,'roi').as_message()))
+        wait_for(lambda:roi.processing_mode=='roi')
+        lease=VisualRoiSelect(str(uuid.uuid4()),roi.tracker_session,True)
+        roi.enqueue(lease.as_message());worker.wake()
+        wait_for(lambda:roi.cache_enabled)
+        worker.submit(image_frame(),image,123)
+        wait_for(lambda:bool(roi.cache._frames))
+        owner=roi.owner_ident
+        closed_by=[]
+        original=image.close
+        image.close=lambda:(closed_by.append(threading.get_ident()),original())
+        generation=roi.generation
+        worker.rebind('camera','new-camera','roi')
+        assert worker.thread.ident==owner and roi.owner_ident==owner
+        assert image.closed and closed_by==[owner]
+        assert roi.borrower is adapter[1] and roi.capable
+        assert roi.generation==generation+1 and roi.mode_revision==2
+        assert roi.tracker_session=='new-camera' and roi.source=='camera'
+        assert not roi.owns_selection and not roi.cache._frames and not roi.cache_enabled
+        assert worker.latest() is None
+        old=Pixels()
+        worker.submit(image_frame(1),old,456)
+        wait_for(lambda:old.closed)
+        assert worker.dropped==1 and worker.latest() is None
+    finally:worker.close()
+
+
+def test_timed_out_queued_roi_control_never_applies_later(adapter):
+    roi,*_=adapter
+    worker=RoiWorker(roi)
+    entered,release=threading.Event(),threading.Event()
+    blocked=threading.Thread(target=lambda:worker.call(
+        lambda:(entered.set(),release.wait(2)),timeout_s=3))
+    applied=[]
+    try:
+        blocked.start();assert entered.wait(1)
+        with pytest.raises(TimeoutError):worker.call(lambda:applied.append(True),timeout_s=.01)
+        release.set();blocked.join(1)
+        worker.call(lambda:None)
+        assert not applied
+    finally:
+        release.set();blocked.join(1);worker.close()
+
+
+def test_failed_roi_cleanup_cannot_acknowledge_new_source(adapter):
+    roi,*_=adapter
+    worker=RoiWorker(roi)
+    try:
+        roi.session=NS(close=Mock(side_effect=RuntimeError('broken destructor')))
+        with pytest.raises(RuntimeError,match='broken destructor'):
+            worker.rebind('camera','new-camera','yolo')
+        assert roi.tracker_session=='pixels-A' and roi.source=='sim'
+        assert not roi.capable and roi.counts['cleanup_faults']==1
+        assert worker.thread.is_alive()
+    finally:worker.close()
+
+
+def test_old_revision_overlay_and_publication_are_not_reused(adapter):
+    from jetson.deepstream.resident_roi import ResidentRoiPipeline
+    roi,*_=adapter
+    pipeline=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
+    pipeline.roi=roi;pipeline.stopping=False;pipeline.pool=None
+    pipeline.worker=NS(latest=lambda:None)
+    old=(roi.mode_revision-1,object(),object(),time.monotonic_ns())
+    pipeline.last_draw=pipeline.completed=old
+    assert pipeline.publication() is None
+    assert pipeline.process_frame(image_frame(),object(),123) is None
+    assert pipeline.last_draw is None
+
+
+def test_permanent_probes_survive_source_generation_and_stop_on_shutdown(adapter):
+    from jetson.deepstream.resident_roi import ResidentRoiPipeline
+    from tests.test_native_source_switch import Pad
+    roi,*_=adapter
+    pipeline=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
+    pad=Pad();callback=Mock(return_value=42)
+    callback.__name__='metadata'
+    pipeline.pipeline=NS(get_by_name=lambda name:NS(get_static_pad=lambda name:pad))
+    pipeline.roi=roi;pipeline.stopping=False;pipeline.probes={}
+    pipeline.gst=NS(PadProbeType=NS(BUFFER=1),PadProbeReturn=NS(OK=0))
+    pipeline.attach('osd','sink',callback)
+    installed=list(pad.probes.values())[0][1]
+    roi.generation+=1
+    assert installed(None,None,None)==42
+    callback.assert_called_once()
+    pipeline.stopping=True
+    assert installed(None,None,None)==0
+    callback.assert_called_once()

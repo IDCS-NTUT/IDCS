@@ -128,6 +128,8 @@ def test_leaving_sim_and_entering_standby_commits_outgoing_owners_too():
         RuntimeSelection(source='sim',backend='simulated',execution='active'),profile,
         expected_session=transaction.coordinator.session)
     assert not result['inhibited'] and owners['renderer'].selection.source=='sim'
+    commits=[name for name,phase in calls if phase=='commit']
+    assert commits==['bridge','renderer','perception','controller']
     now[0]+=20_000_000
     result=start(transaction)
     assert result['revision']==2 and owners['renderer'].selection.source=='camera'
@@ -138,3 +140,37 @@ def test_leaving_sim_and_entering_standby_commits_outgoing_owners_too():
     assert owners['perception'].selection.source=='none'
     assert owners['bridge'].bridge.backend.kind=='disabled'
     assert owners['bridge'].inhibited and not owners['bridge'].permit_allowed
+
+
+def test_native_commit_never_holds_the_streaming_admission_lock():
+    import threading
+    transaction,owners,now,calls=fixture()
+    session=owners['perception'];finished=threading.Event();results=[]
+    def native_apply(prepared,token):
+        def old_output():
+            results.append(session.admit('camera',frame_id=1,source_time_ns=now[0]-1,
+                source_clock_domain='jetson_monotonic',identity_verified=True))
+            finished.set()
+        worker=threading.Thread(target=old_output,daemon=True);worker.start()
+        assert finished.wait(.5),'native output blocked by session commit lock'
+        worker.join(timeout=.5)
+    session._apply_source=native_apply
+    assert not start(transaction)['inhibited']
+    assert results==[None] and session.fault is None
+
+
+def test_failed_native_application_withholds_old_source_until_explicit_recovery():
+    transaction,owners,now,calls=fixture();start(transaction)
+    session=owners['perception']
+    def fail(prepared,token):raise RuntimeError('native source application failed')
+    session._apply_source=fail
+    now[0]+=20_000_000
+    result=start(transaction,processing='roi')
+    assert result['inhibited'] and result['revision']==1
+    assert session.fault and not session.applying and owners['bridge'].inhibited
+    assert session.admit('camera',frame_id=2,source_time_ns=now[0]-1,
+        source_clock_domain='jetson_monotonic',identity_verified=True) is None
+    session._apply_source=lambda prepared,token:None
+    now[0]+=20_000_000
+    assert not start(transaction,processing='roi')['inhibited']
+    assert session.fault is None

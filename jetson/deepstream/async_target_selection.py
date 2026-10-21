@@ -13,6 +13,7 @@ import math
 import multiprocessing as mp
 import queue
 import time
+import threading
 from contextlib import nullcontext
 
 import zmq
@@ -111,6 +112,7 @@ def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: An
                                               "config_digest": config_digest})
                         continue
                 operator = snapshot.get("operator") or {}
+                selector.bind_source_session(source.frame.tracker_session)
                 selector.set_operator(target_classes=operator.get("target_classes"),
                                       lock_track_id=operator.get("lock_track_id"))
                 selected = selector.select_snapshot(source, now_s=time.monotonic())
@@ -222,6 +224,8 @@ class AsyncDeepStreamTargetSelector:
         self._operator: OperatorSelection | None = None
         self._operator_s: float | None = None
         self._selection_receiver = SelectionReceiver()
+        self._session_lock=threading.RLock()
+        self._source='camera'
         self.operator_locked_frames = 0
         if operator_endpoint:
             self._operator_ctx = zmq.Context()
@@ -281,6 +285,26 @@ class AsyncDeepStreamTargetSelector:
         gate = getattr(self, "_roi_gate", None)
         return 0 if gate is None else gate[2].value
 
+    def reset_source(self,source,*,processing_mode='yolo'):
+        """Called behind the native input barrier, never from the GPU worker.
+
+        Pending jobs retain their old gate epoch. The child's first new-session
+        frame clears policy history without unloading its inference engine.
+        Operator sockets remain exclusively owned by the metadata thread.
+        """
+        if source not in ('camera','sim') or processing_mode not in ('yolo','roi'):
+            raise ValueError('invalid selection source/mode')
+        if self._roi_gate is None:raise RuntimeError('resident source reset needs worker fencing')
+        with self._session_lock:
+            self.pause_for_roi()
+            # Even if already paused for ROI, retire the former source epoch.
+            self._roi_gate[2].value+=1
+            self._source=source
+            self._latest=self._latest_received_ns=None
+            self._operator=self._operator_s=None
+            self._range_guard=KnownSizeRangeGuard(self._config,self._labels)
+            if processing_mode=='yolo':self.resume_from_roi()
+
     def reconfigure(self, config: Mapping[str, Any], config_digest: str) -> None:
         """Probe safe point; each queued frame carries the desired revision.
 
@@ -306,6 +330,10 @@ class AsyncDeepStreamTargetSelector:
         self,
         snapshot: PerceptionSnapshotV2,
     ) -> PerceptionSnapshotV2:
+        with getattr(self,'_session_lock',nullcontext()):
+            return self._submit_snapshot(snapshot)
+
+    def _submit_snapshot(self,snapshot):
         # Semantic labels are immediate and deterministic; expensive policy
         # work remains in the latest-only service process.
         current = normalize_snapshot_class_labels(snapshot, self._labels)
@@ -351,7 +379,8 @@ class AsyncDeepStreamTargetSelector:
             return self._range_guard.apply(
                 current.model_copy(update={"selection": None}), now_s=now_s)
         operator_mode = self._operator is not None and self._operator.selection_mode == "operator"
-        foreign_source = self._operator is not None and self._operator.source == "sim"
+        source=getattr(self,'_source','camera')
+        foreign_source = self._operator is not None and self._operator.source != source
         if result is None and lock is None and not operator_mode and not foreign_source:
             return self._range_guard.apply(current, now_s=now_s)
         applied, selected = _apply_completed_snapshot(current, completed, lock_track_id=lock,
@@ -361,7 +390,7 @@ class AsyncDeepStreamTargetSelector:
             applied = applied.model_copy(update={"selection": None})
             selected = False
         if operator_mode:
-            applied = self._selection_receiver.apply(applied, "camera",
+            applied = self._selection_receiver.apply(applied, source,
                 current.frame.tracker_session or "", time.monotonic())
             selected = applied.selection is not None
         if selected:

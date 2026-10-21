@@ -1,0 +1,144 @@
+"""Bounded real-camera resident integration; run under the scoped trial guard.
+
+Exercises the production YOLO/NvDCF/ROI/OSD/return graph and runtime envelopes,
+without a controller, motion bridge, panel publisher or hardware activation.
+RTP destination remains loopback. No detector-effectiveness claim is made.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import platform
+import threading
+import time
+
+from common.runtime_ipc import OwnerCommand
+from common.runtime_state import RuntimeSelection,RuntimeToken,RuntimePerception
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--assets-root',type=Path,required=True)
+    parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--with-pc-rtp',action='store_true',
+        help='requires the separately guarded PC fixture; metadata input only on LAN')
+    args=parser.parse_args(argv)
+    args.output.mkdir(parents=True,exist_ok=False)
+    root=Path(__file__).resolve().parents[1]
+    from common.config import resolve_config_paths
+    from jetson.deepstream.runtime import materialize_nvinfer_config
+    from jetson.deepstream.pipeline import run
+    profile=materialize_nvinfer_config(
+        root/'configs/deepstream/nvinfer_yolo26s_736_drone_person_smoke.txt',
+        base_dir=args.assets_root,output_dir=args.output)
+    owner='tcp://127.0.0.1:15994'
+    runtime='tcp://127.0.0.1:15993'
+    report=dict(passed=False,errors=[],transitions=[],frames={},timing={},python=platform.python_version(),
+        profile_sha256=hashlib.sha256(profile.read_bytes()).hexdigest(),
+        scope=('camera/PC RTP resident identity and mode handover' if args.with_pc_rtp else
+            'camera resident modes/envelopes only; no PC RTP qualification')+'; no motion or detector-effectiveness qualification')
+    done=threading.Event()
+    def exercise():
+        import zmq
+        context=zmq.Context()
+        sub=context.socket(zmq.SUB);sub.setsockopt(zmq.LINGER,0)
+        sub.setsockopt(zmq.SUBSCRIBE,b'');sub.setsockopt(zmq.CONFLATE,1);sub.connect(runtime)
+        def rpc(command):
+            sock=context.socket(zmq.REQ);sock.setsockopt(zmq.LINGER,0)
+            sock.connect(owner)
+            try:
+                sock.send_string(command.model_dump_json())
+                if not sock.poll(1500):raise TimeoutError('resident RPC deadline')
+                reply=sock.recv_json()
+                if not reply.get('ok'):raise RuntimeError(str(reply))
+                return reply
+            finally:sock.close(0)
+        try:
+            # Context/model startup belongs to startup, not warm-switch timing.
+            deadline=time.monotonic()+6
+            while True:
+                try:
+                    status=rpc(OwnerCommand(request_id='ready',phase='status'))
+                    if status.get('source_ready',{}).get('camera'):break
+                    if time.monotonic()>=deadline:raise TimeoutError('camera startup deadline')
+                    time.sleep(.05)
+                except TimeoutError:
+                    if time.monotonic()>=deadline:raise
+            phases=(('camera','yolo'),('sim','yolo'),('sim','roi'),('camera','roi'),('camera','yolo')) if args.with_pc_rtp else tuple(
+                ('camera',mode) for mode in ('yolo','roi','yolo','roi','yolo'))
+            generation=0;previous=None
+            for revision,(source,mode) in enumerate(phases,1):
+                if source!=previous:generation+=1;previous=source
+                token=RuntimeToken(coordinator_session='native-canary',source_session=f'source-{generation}',
+                    source_generation=generation,tracking_revision=revision,backend_epoch=1,
+                    backend='disabled',profile_digest='a'*64)
+                request=f'phase-{revision}'
+                rpc(OwnerCommand(request_id=request,phase='prepare',token=token,
+                    selection=RuntimeSelection(source=source,processing=mode)))
+                started=time.monotonic_ns()
+                reply=rpc(OwnerCommand(request_id=request,phase='commit',token=token))
+                committed=time.monotonic_ns()
+                if reply.get('token')!=token.model_dump():raise AssertionError('wrong applied token')
+                report['transitions'].append(dict(source=source,mode=mode,token=token.model_dump(),
+                    started_ns=started,committed_ns=committed,pid=reply['pid']))
+                count=0;last_id=-1;received=[];source_ages=[]
+                first=None
+                until=time.monotonic()+2
+                while time.monotonic()<until:
+                    if not sub.poll(50):continue
+                    envelope=RuntimePerception.model_validate_json(sub.recv())
+                    if envelope.token!=token:continue  # previously queued publication
+                    frame=envelope.snapshot.frame
+                    if (frame.source_identity_verified is not True
+                            or frame.source_clock_domain!=('jetson_monotonic' if source=='camera' else 'pc_monotonic')
+                            or frame.frame_id<=last_id):raise AssertionError('camera identity invalid')
+                    last_id=frame.frame_id;count+=1
+                    now=time.monotonic_ns()
+                    if first is None:first=now;until=time.monotonic()+.65
+                    received.append(now)
+                    if source=='camera':source_ages.append((now-frame.source_time_ns)/1e6)
+                report['frames'][str(revision)]=count
+                if first is not None:
+                    report['timing'][str(revision)]=dict(
+                        commit_to_first_qualified_ms=(first-committed)/1e6,
+                        received_fps=(count-1)*1e9/(received[-1]-first) if count>1 else 0,
+                        source_age_max_ms=max(source_ages) if source_ages else None)
+                if count<10:raise AssertionError(f'insufficient qualified frames: {mode} {count}')
+            if len({item['pid'] for item in report['transitions']})!=1:
+                raise AssertionError('perception restarted')
+            report['passed']=True
+        except Exception as exc:report['errors'].append(str(exc))
+        finally:
+            sub.close(0);context.term();done.set()
+    thread=threading.Thread(target=exercise,name='resident-canary-control',daemon=True)
+    thread.start()
+    command=['--live-argus','--rtp-input-port','15990','--duration-s','12',
+        '--nvinfer-config',str(profile),'--tracker','nvdcf','--gpu-osd','--return-h264',
+        '--return-udp-host','127.0.0.1','--return-udp-port','15997','--return-fps','30',
+        '--return-feedback-port','15998','--return-sender-report-port','15999',
+        '--snapshot-result-bind','tcp://127.0.0.1:15992','--header-bind','tcp://127.0.0.1:15991',
+        '--verified-rtp-headers','--resident-sources','--resident-owner-bind',owner,
+        '--runtime-snapshot-bind',runtime,'--seamless-roi',
+        '--roi-build',str(args.assets_root/'build/visual-lock'),
+        '--roi-evidence-root',str(args.output/'roi'),'--roi-bind','tcp://127.0.0.1:15995',
+        '--return-identity-bind','tcp://127.0.0.1:15996',
+        '--report',str(args.output/'pipeline.json'),'--target-selection']
+    for path in resolve_config_paths(root/'configs/base',[root/'configs/controller/local_camera.yaml']):
+        command+=['--idcs-config',str(path)]
+    report['command']=command
+    if args.with_pc_rtp:
+        command[command.index('--header-bind')+1]='tcp://0.0.0.0:15991'
+    try:
+        if run(command)!=0:raise RuntimeError('pipeline returned failure')
+    except Exception as exc:
+        report['errors'].append(str(exc));report['passed']=False
+    finally:
+        thread.join(2)
+        if thread.is_alive():
+            report['passed']=False;report['errors'].append('control fixture did not retire')
+        (args.output/'result.json').write_text(json.dumps(report,indent=2)+'\n')
+    print(json.dumps(dict(passed=report['passed'],errors=report['errors'],frames=report['frames'])),flush=True)
+    return 0 if report['passed'] else 1
+
+
+if __name__=='__main__':raise SystemExit(main())

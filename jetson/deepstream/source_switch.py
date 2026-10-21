@@ -4,9 +4,10 @@ Gst/pyds are injected; importing this module opens no device. Call switch from
 the owner-control thread, never from a streaming callback. The caller must
 quiesce motion and retire source-scoped ROI/selector state before activation.
 
-EXPERIMENTAL / NOT QUALIFIED: native canaries reproduced an Argus/GPU fault.
-Do not connect this helper to operational mode switching; see
-docs/resident_runtime_implementation.md and retained native trial evidence.
+Camera/synthetic native handover is component-tested, not operationally
+qualified: PC RTP identity, ROI retirement and production integration remain
+separate gates. See docs/resident_runtime_implementation.md for retained
+failures, their fixes and the bounded camera-only qualification evidence.
 """
 from __future__ import annotations
 
@@ -50,7 +51,7 @@ class NativeResetSender:
 
 class NativeSourceSwitch:
     def __init__(self,pipeline,Gst,pyds,*,sources=('camera','sim'),clock=time.monotonic_ns,
-                 reset_sender=None,completion_pad=None,batch_pad=None):
+                 reset_sender=None,completion_pad=None,batch_pad=None,fixed_sources=()):
         self.pipeline,self.gst,self.pyds,self.clock=pipeline,Gst,pyds,clock
         self.selector=pipeline.get_by_name('source_selector')
         self.tracker=pipeline.get_by_name('tracker')
@@ -63,6 +64,8 @@ class NativeSourceSwitch:
         if any(pad is None for pad in self.pads.values()):raise ValueError('source selector pads missing')
         self.output=self.selector.get_static_pad('src')
         self.seen={}
+        self.reconfigure_blocked={source:0 for source in fixed_sources}
+        if not set(fixed_sources)<=set(sources):raise ValueError('unknown fixed capture source')
         self.current=None
         self.pending=OrderedDict()
         self.lock=threading.Lock()
@@ -73,6 +76,7 @@ class NativeSourceSwitch:
         self.batch_keys=[]
         self.encoded_keys=[]
         self.drain_required=completion_pad is not None
+        self.track_ingress=self.drain_required or batch_pad is not None
         self.fault=None
         self.encoded=0
         self.unmatched_completion=0
@@ -83,6 +87,8 @@ class NativeSourceSwitch:
         for source,pad in self.pads.items():
             probe=pad.add_probe(Gst.PadProbeType.BUFFER,self._seen,source)
             self.probes.append((pad,probe))
+            if source in fixed_sources:
+                self.probes.append((pad,pad.add_probe(Gst.PadProbeType.EVENT_UPSTREAM,self._upstream,source)))
         self.probes.append((self.output,self.output.add_probe(Gst.PadProbeType.BUFFER,self._admit)))
         if completion_pad is not None:
             self.probes.append((completion_pad,completion_pad.add_probe(Gst.PadProbeType.BUFFER,self._encoded)))
@@ -93,11 +99,24 @@ class NativeSourceSwitch:
         with self.lock:self.seen[source]=self.clock()
         return self.gst.PadProbeReturn.OK
 
+    def _upstream(self,pad,info,source):
+        event=info.get_event()
+        # input-selector sends RECONFIGURE to both old and new inputs during
+        # active-pad changes. Once a fixed Argus capture is producing frames,
+        # that renegotiation can recreate its CaptureSession while buffers are
+        # still live. Initial negotiation and all other events remain intact.
+        if event is not None and event.type==self.gst.EventType.RECONFIGURE:
+            with self.lock:
+                if source in self.seen:
+                    self.reconfigure_blocked[source]+=1
+                    return self.gst.PadProbeReturn.DROP
+        return self.gst.PadProbeReturn.OK
+
     def _admit(self,pad,info):
         buffer=info.get_buffer()
         if buffer is not None:
             with self.lock:
-                if self.drain_required:
+                if self.track_ingress or self.drain_required:
                     if int(buffer.pts) in self.inflight:self.fault='duplicate admitted GPU-buffer PTS'
                     self.inflight.add(int(buffer.pts))
                     if len(self.inflight)>256:self.fault='encoded completion ledger overflow'
@@ -138,8 +157,9 @@ class NativeSourceSwitch:
                 with self.drained:
                     if source_pts not in self.inflight:self.fault='mux frame has no exact admitted source PTS'
                     self.inflight.discard(source_pts)
-                    if batch_pts in self.encoding:self.fault='duplicate outstanding mux-buffer PTS'
-                    self.encoding.add(batch_pts)
+                    if self.drain_required:
+                        if batch_pts in self.encoding:self.fault='duplicate outstanding mux-buffer PTS'
+                        self.encoding.add(batch_pts)
                     if len(self.batch_keys)<12:self.batch_keys.append((source_pts,batch_pts))
                     self.drained.notify_all()
             except Exception as exc:
@@ -151,7 +171,7 @@ class NativeSourceSwitch:
             seen=self.seen.get(source)
             return seen is not None and 0<=self.clock()-seen<=max_age_ns
 
-    def switch(self,source,token,*,on_reset=lambda token:None,timeout_s=.25):
+    def switch(self,source,token,*,on_reset=lambda token:None,timeout_s=.25,reset_tracker=True):
         if source not in self.pads or not self.ready(source):raise ValueError('incoming source not progressing')
         with self.lock:
             if self.switching:raise RuntimeError('source switch already pending')
@@ -167,18 +187,26 @@ class NativeSourceSwitch:
             if not self.ready(source):raise ValueError('incoming source went stale at barrier')
             with self.drained:
                 if self.fault:raise RuntimeError(self.fault)
-                if not self.drained.wait_for(lambda:not self.inflight and not self.encoding,timeout_s):
-                    raise TimeoutError('outgoing GPU images did not finish encoding')
+                # All admitted source buffers must reach the mux before its
+                # serialized tracker reset. NvDCF can retain a final async
+                # output until reset/new input, so an empty encoder queue is
+                # not a valid prerequisite. Reset waits for the native removal
+                # request; old downstream buffers keep their Gst refs and old
+                # admission tokens, and their completion cannot be relabelled.
+                if not self.drained.wait_for(lambda:not self.inflight,timeout_s):
+                    raise TimeoutError('outgoing source images did not reach the mux: '
+                        +str(sorted(self.inflight)[:8])+'; mux keys='+str(self.batch_keys))
                 if self.fault:raise RuntimeError(self.fault)
-            # Official installed pyds binding, not a guessed custom event or
-            # ctypes/GI ownership conversion. It serializes a source-0 reset.
-            if not self.reset_sender(hash(self.tracker),0):
+            # Official native reset event, dispatched by the injected sender.
+            # NativeResetSender releases the GIL without wrapping a C pointer
+            # as a fabricated GI event. The reset serializes source-0 removal.
+            if reset_tracker and not self.reset_sender(hash(self.tracker),0):
                 raise RuntimeError('NvDCF did not accept stream-reset event')
             on_reset(token)
             self.selector.set_property('active-pad',self.pads[source])
             with self.lock:
                 self.current=(source,token)
-                self.reset_count+=1
+                self.reset_count+=int(reset_tracker)
         finally:
             if probe is not None:self.output.remove_probe(probe)
             with self.lock:self.switching=False

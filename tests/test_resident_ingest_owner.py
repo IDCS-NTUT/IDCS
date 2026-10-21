@@ -1,0 +1,81 @@
+from types import SimpleNamespace as NS
+from unittest.mock import Mock
+import threading
+
+import pytest
+
+from common.runtime_ipc import OwnerCommand
+from common.runtime_state import RuntimeToken,RuntimeSelection
+from jetson.deepstream.pipeline import VerificationStats
+from jetson.deepstream.resident_ingest import ResidentIngestOwner,resident_source_description
+from tests.test_seamless_roi import image_frame
+from common.perception import PerceptionSnapshotV2
+
+
+def token(epoch=1,session='camera-A',digest='a'*64):
+    return RuntimeToken(coordinator_session='coordinator',source_session=session,
+        source_generation=epoch,tracking_revision=epoch,backend_epoch=1,
+        backend='disabled',profile_digest=digest)
+
+
+def setup():
+    native=NS(lock=threading.Lock(),ready=lambda source:True,consume=Mock(),current=None,fault=None)
+    native.switch=Mock(side_effect=lambda source,token,on_reset,**kw:on_reset(token))
+    stats=VerificationStats()
+    selector=Mock()
+    return ResidentIngestOwner(native,stats,selector=selector),native,stats,selector
+
+
+def commit(owner,selection,tok,request='1'):
+    owner.session.handle(OwnerCommand(request_id=request,phase='prepare',token=tok,selection=selection),now_ns=10)
+    return owner.session.handle(OwnerCommand(request_id=request,phase='commit',token=tok),now_ns=11)
+
+
+def test_shared_source_description_keeps_one_fixed_camera_and_decoder():
+    desc=resident_source_description('nvarguscamerasrc name=camera ! queue name=source_queue ! mux.sink_0 ',
+        width=1280,height=720,port=5000)
+    assert desc.count('nvarguscamerasrc')==1 and desc.count('nvv4l2decoder')==1
+    assert 'source_selector.sink_0' in desc and 'source_selector.sink_1' in desc
+    assert 'disable-passthrough=true' in desc
+    assert 'name=camera_queue' in desc and 'name=rtp_jitter' in desc
+    with pytest.raises(ValueError):resident_source_description(desc,width=640,height=480,port=5000)
+
+
+def test_ingest_preserves_actual_frame_times_and_fences_late_roi_results():
+    owner,native,stats,selector=setup()
+    selection=RuntimeSelection(source='camera')
+    tok=token()
+    commit(owner,selection,tok)
+    frame=image_frame().model_copy(update=dict(tracker_session=tok.source_session,
+        source_clock_domain='jetson_monotonic'))
+    native.consume.return_value=NS(token=tok,source='camera')
+    assert owner.stamp(1).token==tok and owner.stamp(None) is None
+    assert owner.admit(owner.stamp(1),frame)
+    snapshot=PerceptionSnapshotV2(sequence=1,frame=frame)
+    message=owner.complete(snapshot)
+    assert message.token==tok and message.snapshot.frame==frame
+    assert owner.complete(snapshot) is None
+    next_frame=frame.model_copy(update={'frame_id':frame.frame_id+1,'source_time_ns':frame.source_time_ns+1})
+    assert owner.admit(owner.stamp(1),next_frame)
+    commit(owner,selection,token(2,'camera-B'),'2')
+    assert owner.complete(snapshot.model_copy(update={'frame':next_frame})) is None
+    assert owner.stamp(1) is None
+    assert selector.reset_source.call_count==2
+
+
+def test_profile_only_change_keeps_native_tracking_and_source_history():
+    owner,native,stats,selector=setup()
+    selection=RuntimeSelection(source='camera')
+    commit(owner,selection,token())
+    selector.reset_source.reset_mock()
+    commit(owner,selection,token(digest='b'*64),'2')
+    assert native.switch.call_args.kwargs['reset_tracker'] is False
+    selector.reset_source.assert_not_called()
+
+
+def test_roi_unavailable_is_prepare_failure_without_disrupting_current_source():
+    owner,native,stats,selector=setup()
+    with pytest.raises(ValueError,match='ROI unavailable'):
+        commit(owner,RuntimeSelection(source='camera',processing='roi'),token())
+    native.switch.assert_not_called()
+    assert owner.session.token is None

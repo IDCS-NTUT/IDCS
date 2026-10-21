@@ -170,6 +170,11 @@ class TrackIdStitcher:
         """The published id of a tracker id (itself unless it was stitched)."""
         return self._stable_of.get(tracker_id, tracker_id)
 
+    def reset_source_history(self) -> None:
+        self._tracks.clear()
+        self._stable_of.clear()
+        self._frame=0
+
     def apply(self, observations: list[ObjectObservationV2], *, img_w: int, img_h: int
               ) -> list[ObjectObservationV2]:
         self._frame += 1

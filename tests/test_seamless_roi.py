@@ -2168,6 +2168,8 @@ def test_selector_worker_skips_paused_and_old_jobs_before_any_policy_work(monkey
     class Selector:
         def __init__(self, config):
             pass
+        def bind_source_session(self,session):
+            pass
         def reconfigure(self, *_):
             calls.append("reconfigure")
         def set_operator(self, **_):

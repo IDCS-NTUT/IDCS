@@ -62,6 +62,56 @@ def test_person_only_frame_is_unselected_without_loading_learned_runtime():
     assert selector._planner is None
 
 
+def test_source_session_reset_preserves_loaded_planner_but_retires_history():
+    from unittest.mock import Mock
+    config=load_config_bundle(BASE).data
+    selector=DeepStreamTargetSelector(config)
+    selector.bind_source_session('camera-A')
+    planner=Mock()
+    selector._planner=planner
+    selector._previous_target_id=selector._lock_track_id=41
+    guard=selector._range_guard
+    selector.bind_source_session('sim-B')
+    planner.reset_source_history.assert_called_once()
+    assert selector._planner is planner and selector._range_guard is not guard
+    assert selector._previous_target_id is None and selector._lock_track_id is None
+    selector.bind_source_session('sim-B')
+    planner.reset_source_history.assert_called_once()
+
+
+def test_source_reset_invalidates_async_jobs_without_restarting_selector():
+    import threading
+    selector=_selector_stub(_synthetic_snapshot(),1)
+    selector._session_lock=threading.RLock()
+    selector._roi_gate=(threading.Event(),threading.Lock(),SimpleNamespace(value=4))
+    selector._config=load_config_bundle(BASE).data
+    selector._labels={}
+    selector._operator=object()
+    worker=object();selector._process=worker
+    selector.reset_source('sim',processing_mode='roi')
+    assert selector._source=='sim' and selector._operator is None
+    assert selector._latest is None and selector._roi_gate[0].is_set()
+    assert selector._roi_epoch()>4 and selector._process is worker
+    selector.reset_source('camera')
+    assert not selector._roi_gate[0].is_set() and selector._source=='camera'
+
+
+def test_planner_source_reset_keeps_engine_and_rejects_old_async_completions():
+    from unittest.mock import Mock
+    planner=SwarmPlannerRuntime.__new__(SwarmPlannerRuntime)
+    planner._track_history={41:object()};planner._last_choice=object()
+    planner._latest_model_class_predictions={41:object()}
+    planner._async_request_counter=9
+    planner._async_latest_result=planner._sync_latest_result=object()
+    engine=Mock();planner._learned_tensorrt=engine
+    planner._async_result_queue=queue.Queue()
+    planner.reset_source_history()
+    planner._async_result_queue.put(dict(type='result',request_id=9))
+    assert planner._get_async_result((41,),None) is None
+    assert planner._learned_tensorrt is engine and not planner._track_history
+    assert planner._last_choice is None and planner._sync_latest_result is None
+
+
 def test_sim_scene_intrinsics_and_known_size_calibration() -> None:
     config = load_config_bundle([*BASE, Path("configs/sim/v2_scene.yaml")]).mutable_copy()
     intrinsics = CameraIntrinsics.from_raw_config(config, (1280, 720))

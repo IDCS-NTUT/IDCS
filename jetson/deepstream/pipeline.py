@@ -209,6 +209,7 @@ class VerificationStats:
     roi_pipeline: Any = None
     roi_idle_state: Any = None
     latest_source_frame: Any = None
+    resident_ingest: Any = None
 
     def current_pipeline_fps(self) -> float:
         return self.frames / max(time.monotonic() - self.started_at_s, 1e-9)
@@ -406,6 +407,7 @@ def _pipeline_description(
     return_feedback_port: int = 5003,
     return_sender_report_port: int = 5004,
     seamless_roi: bool = False,
+    resident_sources: bool = False,
 ) -> str:
     if input_file is not None and "'" in str(input_file):
         raise ValueError("input path cannot contain a single quote")
@@ -448,6 +450,11 @@ def _pipeline_description(
             "queue name=source_queue max-size-buffers=2 ! mux.sink_0 "
         )
         mux = "nvstreammux name=mux batch-size=1 width=1280 height=720 live-source=false batched-push-timeout=16666 ! "
+    if resident_sources:
+        if not live_argus or rtp_input_port is None or input_file is not None:
+            raise ValueError('resident sources require camera plus RTP')
+        from jetson.deepstream.resident_ingest import resident_source_description
+        source=resident_source_description(source,width=argus_width,height=argus_height,port=rtp_input_port)
     tracker_element = ""
     if tracker != "none":
         tracker_element = (
@@ -455,6 +462,7 @@ def _pipeline_description(
             f"ll-lib-file={DS_ROOT}/lib/libnvds_nvmultiobjecttracker.so "
             f"ll-config-file={tracker_config or TRACKER_CONFIGS[tracker]} "
             f"tracker-width={TRACKER_RESOLUTION[tracker][0]} tracker-height={TRACKER_RESOLUTION[tracker][1]} "
+            + ('tracking-id-reset-mode=1 ' if resident_sources else '')
         )
     # GPU-mode nvdsosd renders correctly on RGBA NVMM surfaces.  Feeding the
     # tracker's NV12 surface directly can leave partial glyph/rectangle writes
@@ -658,6 +666,18 @@ def _metadata_probe(
         Mapping[int, str],
     ],
 ):
+    stats=user_data[1]
+    owner=getattr(stats,'resident_ingest',None)
+    if owner is None:return _metadata_probe_impl(pad,info,user_data)
+    # Old tracker callbacks must remain able to retire during a native reset.
+    # Never wait on the metadata mutex while source application is pending.
+    if owner.session.applying or owner.session.fault:return user_data[0].PadProbeReturn.OK
+    with owner.metadata_lock:
+        if owner.session.applying or owner.session.fault:return user_data[0].PadProbeReturn.OK
+        return _metadata_probe_impl(pad,info,user_data)
+
+
+def _metadata_probe_impl(pad,info,user_data):
     _gst, stats, stage_clock, snapshot_transport, gpu_osd_enabled, target_selector, class_labels = user_data
     pyds = sys.modules["pyds"]
     buffer = info.get_buffer()
@@ -671,6 +691,9 @@ def _metadata_probe(
             stats.live_settings.tick(engaged=False)
         infer_output_at_s = time.monotonic()
         pts_ns = _valid_pts_ns(frame_meta.buf_pts)
+        resident=getattr(stats,'resident_ingest',None)
+        stamp=None if resident is None else resident.stamp(pts_ns)
+        if resident is not None and stamp is None:continue
         decode_to_infer_input_ms, infer_stage_ms, rx_ts_ms = stage_clock.consume(
             infer_output_at_s, pts_ns=_valid_pts_ns(buffer.pts))
         detector_at_s = stats.detector_output_at_s.pop(int(frame_meta.frame_num), None)
@@ -702,11 +725,13 @@ def _metadata_probe(
             image_height = int(frame_meta.source_frame_height)
             if image_width <= 0 or image_height <= 0:
                 raise RuntimeError("DeepStream frame metadata has invalid source dimensions")
+            requires_headers=(snapshot_transport is not None and snapshot_transport.requires_headers
+                and (stamp is None or stamp.source=='sim'))
             header = (
                 snapshot_transport.next_header(decoded_pts_ns=pts_ns)
-                if snapshot_transport is not None and snapshot_transport.requires_headers else None
+                if requires_headers else None
             )
-            if snapshot_transport is not None and snapshot_transport.requires_headers and header is None:
+            if requires_headers and header is None:
                 if (stats.roi_pipeline is not None and stats.roi_pipeline.active
                         and not hasattr(stats.roi_pipeline,'process_frame')):
                     stats.roi.process(None, buffer)
@@ -714,7 +739,7 @@ def _metadata_probe(
                     _decorate_osd_metadata(pyds, batch_meta, frame_meta, object_metas, class_labels=class_labels, pipeline_fps=stats.current_pipeline_fps(), accepted_tracks=())
                 continue
             sensor = (stats.sensor_frames.pop(pts_ns)
-                      if header is None and stats.sensor_frames is not None else None)
+                      if not requires_headers and stats.sensor_frames is not None else None)
             if sensor is not None:
                 # Local camera: the sensor's own frame number and start-of-frame
                 # time, read from this buffer, on this host's monotonic clock.
@@ -768,6 +793,7 @@ def _metadata_probe(
             )
             snapshot = snapshot.model_copy(update={"frame": snapshot.frame.model_copy(
                 update={"tracker_session": stats.tracker_session}), "roi_state": stats.roi_idle_state})
+            if resident is not None and not resident.admit(stamp,snapshot.frame):continue
             # Ordinary metadata owns source freshness in both graph variants.
             # The ROI control timer samples this without an idle frame callback.
             stats.latest_source_frame = (snapshot.frame, infer_output_at_s)
@@ -836,6 +862,11 @@ def _metadata_probe(
                         "config_digest": stats.live_settings.bundle.digest,
                         "selection_config_digest": (None if target_selector is None else
                             target_selector.report().get("selection_config_digest"))})
+                if resident is not None:
+                    envelope=resident.complete(snapshot)
+                    if envelope is None:continue
+                    snapshot_transport.publish_runtime(envelope)
+                    snapshot=envelope.snapshot
                 snapshot_transport.publish(snapshot)
         elif gpu_osd_enabled:
             _decorate_osd_metadata(pyds, batch_meta, frame_meta, object_metas, class_labels=class_labels, pipeline_fps=stats.current_pipeline_fps())
@@ -1203,6 +1234,10 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
     parser.add_argument("--ready-file", type=Path, help="create after the first DeepStream metadata frame")
     parser.add_argument("--health-file", type=Path, help="refresh at most once per second while frames arrive")
     parser.add_argument("--seamless-roi", action="store_true")
+    parser.add_argument('--resident-sources',action='store_true',
+        help='opt-in shared camera/RTP ingest; no service or physical lifecycle')
+    parser.add_argument('--resident-owner-bind')
+    parser.add_argument('--runtime-snapshot-bind')
     parser.add_argument("--roi-build", type=Path, default=REPO_ROOT / "build/visual-lock")
     parser.add_argument("--roi-evidence-root", type=Path, default=Path("/var/lib/idcs/visual-lock/seamless"))
     parser.add_argument("--roi-bind", default="tcp://0.0.0.0:5596")
@@ -1235,7 +1270,16 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
         if args.tracker not in ("none", "nvsort"):
             parser.error("--nvsort conflicts with --tracker")
         args.tracker = "nvsort"
-    if sum(value is not None for value in (args.input, args.rtp_input_port)) + int(args.live_argus) != 1:
+    if args.resident_sources:
+        if (not args.live_argus or args.rtp_input_port is None or args.input is not None
+                or not args.verified_rtp_headers or not args.resident_owner_bind
+                or not args.runtime_snapshot_bind or not args.seamless_roi or args.tracker!='nvdcf'):
+            parser.error('resident sources require camera+RTP, verified headers, seamless ROI, NvDCF and private owner/runtime endpoints')
+        from common.runtime_ipc import loopback_endpoint
+        loopback_endpoint(args.resident_owner_bind);loopback_endpoint(args.runtime_snapshot_bind)
+    elif args.resident_owner_bind or args.runtime_snapshot_bind:
+        parser.error('resident endpoints require --resident-sources')
+    elif sum(value is not None for value in (args.input, args.rtp_input_port)) + int(args.live_argus) != 1:
         parser.error("select exactly one input: file, --live-argus, or --rtp-input-port")
     if args.input is not None and not args.input.is_file():
         parser.error(f"input does not exist: {args.input}")
@@ -1349,6 +1393,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
                 return_feedback_port=args.return_feedback_port,
                 return_sender_report_port=args.return_sender_report_port,
                 seamless_roi=args.seamless_roi,
+                resident_sources=args.resident_sources,
             )
         )
     except Exception as exc:
@@ -1367,6 +1412,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
             header_bind=args.header_bind,
             snapshot_bind=args.snapshot_result_bind,
             verified_rtp_headers=args.verified_rtp_headers,
+            runtime_bind=args.runtime_snapshot_bind,
         )
     if args.verified_rtp_headers:
         jitter = pipeline.get_by_name("rtp_jitter")
@@ -1409,6 +1455,14 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
             raise RuntimeError("detector output pad is unavailable")
         primary_element.get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, _detector_probe, (Gst, stats))
     metadata_data = (Gst, stats, stage_clock, snapshot_transport, args.gpu_osd, target_selector, class_labels)
+    if args.resident_sources:
+        from jetson.deepstream.source_switch import NativeSourceSwitch,NativeResetSender
+        from jetson.deepstream.resident_ingest import ResidentIngestOwner
+        # Register admission completion before the ROI route, which may chain
+        # the buffer down the bypass and return DROP to subsequent mux probes.
+        native=NativeSourceSwitch(pipeline,Gst,pyds,reset_sender=NativeResetSender(),
+            batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=('camera',))
+        stats.resident_ingest=ResidentIngestOwner(native,stats,selector=target_selector)
     if args.seamless_roi:
         metadata_id = src_pad.add_probe(Gst.PadProbeType.BUFFER, _metadata_probe, metadata_data)
         def roi_fail(reason):
@@ -1433,6 +1487,12 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
             stats.roi_idle_state = RoiStateV2(capable=False, owns_selection=False)
     else:
         src_pad.add_probe(Gst.PadProbeType.BUFFER, _metadata_probe, metadata_data)
+    if args.resident_sources:
+        if stats.roi_pipeline is None:raise RuntimeError('resident ROI attachment required')
+        # Production return-rate gating intentionally drops frames; its encoder
+        # cannot be an all-input completion ledger. The serialized tracker
+        # reset and admission tokens fence async work independently of return fps.
+        stats.resident_ingest.start(args.resident_owner_bind)
     if args.return_h264:
         return_rate = pipeline.get_by_name("return_rate")
         if return_rate is None:
@@ -1472,7 +1532,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
     primary_sink_pad = primary.get_static_pad("sink")
     if source_src_pad is None or primary_sink_pad is None:
         raise RuntimeError("unable to attach DeepStream stage timing probes")
-    source_src_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "decode"))
+    decode_pad=(pipeline.get_by_name('source_selector').get_static_pad('src')
+                if args.resident_sources else source_src_pad)
+    decode_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "decode"))
     if args.live_argus:
         stats.sensor_frames = SensorFrameIndex()
         source_src_pad.add_probe(Gst.PadProbeType.BUFFER, _argus_sensor_probe,
@@ -1505,10 +1567,13 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
         loop.run()
     finally:
         try:
+            if stats.resident_ingest is not None:
+                stats.resident_ingest.close()
             if stats.roi_pipeline is not None:
                 stats.roi_pipeline.close()
         except Exception as exc:
-            stats.roi.fault(f"ROI teardown fault: {exc}")
+            outcome['error']=f'resident/ROI teardown fault: {exc}'
+            if stats.roi is not None:stats.roi.fault(outcome['error'])
         finally:
             pipeline.set_state(Gst.State.NULL)
         bus.remove_signal_watch()

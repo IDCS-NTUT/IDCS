@@ -73,7 +73,11 @@ class RuntimeTransaction:
             if not state.stopped(operation.request_id,confirmed=True,now_ns=self.clock()):
                 raise RuntimeError('transition expired before stop confirmation')
             # The bridge binds its epoch but stays inhibited until the permit.
-            for owner in sorted(owners):
+            # Bind fake feedback first, then start the incoming renderer before
+            # perception waits for fresh decoded input. Motion remains stopped;
+            # the controller commits last and the permit follows every receipt.
+            for owner in ('bridge','renderer','perception','controller'):
+                if owner not in owners:continue
                 reply=self._call(owner,OwnerCommand(request_id=operation.request_id,phase='commit',token=operation.token))
                 if reply.get('token')!=operation.token.model_dump():
                     raise RuntimeError(f'{owner} did not commit the requested token')

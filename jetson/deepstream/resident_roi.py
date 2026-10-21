@@ -8,6 +8,7 @@ import threading
 import time
 import os
 from collections import deque
+from concurrent.futures import Future
 
 from common.perception import RoiStateV2
 from common.visual_roi_seed import VisualRoiMode, VisualRoiSeed
@@ -19,6 +20,7 @@ class RoiWorker:
     def __init__(self, roi, capacity=16):
         self.roi = roi
         self.pending = deque()
+        self.controls = deque()
         self.results = deque(maxlen=4)
         self.condition = threading.Condition()
         self.capacity = capacity
@@ -39,15 +41,46 @@ class RoiWorker:
                 image.close()
                 return
             if len(self.pending) >= self.capacity:
-                _, old, _ = self.pending.popleft()
+                _, old, _, _ = self.pending.popleft()
                 old.close()
                 self.dropped += 1
-            self.pending.append((frame,image,pts))
+            self.pending.append((frame,image,pts,self.roi.generation))
             self.submitted += 1
             self.condition.notify()
 
     def wake(self):
         with self.condition: self.condition.notify()
+
+    def call(self, action, *, timeout_s=.5):
+        """Bounded control handover on the same native owner, not a new context.
+
+        A timed-out queued action is cancelled. An already-running native call
+        cannot be preempted; the caller must inhibit its runtime transaction.
+        """
+        if threading.current_thread() is self.thread:
+            raise RuntimeError('ROI owner cannot wait on itself')
+        future=Future()
+        with self.condition:
+            if self.stopping or self.error or not self.thread.is_alive():
+                raise RuntimeError(self.error or 'ROI worker unavailable')
+            if len(self.controls)>=8:raise RuntimeError('ROI control queue full')
+            self.controls.append((action,future))
+            self.condition.notify()
+        try:return future.result(timeout=timeout_s)
+        except TimeoutError:
+            future.cancel()
+            raise
+
+    def rebind(self, source, tracker_session, processing_mode, *, timeout_s=.5):
+        def apply():
+            with self.condition:
+                pending=list(self.pending)
+                self.pending.clear()
+                self.results.clear()
+            # Images are released by their owner, never the RPC thread.
+            for _,image,_,_ in pending:image.close()
+            self.roi.rebind_source(source,tracker_session,processing_mode)
+        return self.call(apply,timeout_s=timeout_s)
 
     def latest(self):
         with self.condition:
@@ -60,18 +93,30 @@ class RoiWorker:
         try:
             while True:
                 with self.condition:
-                    if not self.pending and not self.stopping:
+                    if not self.pending and not self.controls and not self.stopping:
                         self.condition.wait(.01)
                     if self.stopping: break
                     self.busy = True
-                    item = self.pending.popleft() if self.pending else None
+                    control=self.controls.popleft() if self.controls else None
+                    item = self.pending.popleft() if self.pending and control is None else None
+                if control is not None:
+                    action,future=control
+                    if future.set_running_or_notify_cancel():
+                        try:future.set_result(action())
+                        except Exception as exc:future.set_exception(exc)
+                    with self.condition:self.busy=False
+                    continue
                 # Commands/expiry still progress with no source frames. Their
                 # mutations and all VPI/cache lifetime stay on this thread.
                 roi.begin_frame(allow_seed=True, count_frame=False)
                 roi.service()
                 if item is not None:
-                    frame,image,pts = item
+                    frame,image,pts,generation = item
                     try:
+                        if (generation!=roi.generation
+                                or frame.tracker_session!=roi.tracker_session):
+                            self.dropped+=1
+                            continue
                         if self.verify_count > 0:
                             if self.verifier is None:
                                 from jetson.visual_lock.live_surface import CudaInputVerifier
@@ -107,8 +152,11 @@ class RoiWorker:
             except Exception as exc: self.error = 'ROI worker cleanup: '+str(exc)
             with self.condition:
                 while self.pending:
-                    _,image,_ = self.pending.popleft()
+                    _,image,_,_ = self.pending.popleft()
                     image.close()
+                while self.controls:
+                    _,future=self.controls.popleft()
+                    if not future.done():future.set_exception(RuntimeError(self.error or 'ROI worker stopped'))
                 self.busy = False
 
     def close(self):
@@ -121,6 +169,20 @@ class RoiWorker:
 
 
 class ResidentRoiPipeline(RoiPipeline):
+    def attach(self,name,pad_name,callback,flags=None,data=None):
+        # Unlike RoiPipeline's temporary selecting-window probes, these probes
+        # live for the whole graph. Source generations fence pixels/results,
+        # not callback installation; capturing generation zero here would
+        # silently disable every metadata/route callback after the first reset.
+        element=self.pipeline.get_by_name(name)
+        if element is None:raise RuntimeError(f'ROI pipeline element missing: {name}')
+        pad=element.get_static_pad(pad_name)
+        def resident(*args):
+            if self.stopping:return self.gst.PadProbeReturn.OK
+            return callback(*args)
+        probe=pad.add_probe(flags or self.gst.PadProbeType.BUFFER,resident,data)
+        self.probes[name,pad_name,callback.__name__]=(pad,probe)
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.roi.managed_window = False
@@ -234,7 +296,9 @@ class ResidentRoiPipeline(RoiPipeline):
 
     def process_frame(self, frame, buffer, pts):
         if self.stopping:return None
-        if self.pool is not None and self.roi.processing_mode=='roi' and (self.roi.cache_enabled or self.roi.owns_selection):
+        if (frame is not None and frame.tracker_session==self.roi.tracker_session
+                and self.pool is not None and self.roi.processing_mode=='roi'
+                and (self.roi.cache_enabled or self.roi.owns_selection)):
             # Independent NVMM copy, before nvdsosd modifies the video surface.
             # A descriptor/ref alone would alias reused/OSD-mutated pixels.
             image=self.pool.acquire(buffer)
@@ -243,12 +307,27 @@ class ResidentRoiPipeline(RoiPipeline):
         value=self.worker.latest()
         self.completed = value if value is not None and value[0]==self.roi.mode_revision else None
         if self.completed is not None: self.last_draw=self.completed
-        if self.last_draw is not None and time.monotonic_ns()-self.last_draw[3] > 150_000_000:
+        if self.last_draw is not None and (self.last_draw[0]!=self.roi.mode_revision
+                or time.monotonic_ns()-self.last_draw[3] > 150_000_000):
             self.last_draw=None
         return None if self.last_draw is None else self.last_draw[2]
 
     def publication(self):
-        return None if self.completed is None else self.completed[1]
+        return (None if self.completed is None or self.completed[0]!=self.roi.mode_revision
+                else self.completed[1])
+
+    def rebind_source(self,source,tracker_session,processing_mode,*,timeout_s=.5):
+        """Caller holds the native source barrier; video remains resident."""
+        self.worker.rebind(source,tracker_session,processing_mode,timeout_s=timeout_s)
+        from jetson.visual_lock.return_identity import ReturnRtpMapper
+        with self.frames_lock:
+            self.frames.clear()
+            self.identity_frames.clear()
+            self.identity_generation+=1
+            self.mapper=ReturnRtpMapper()
+        self.completed=self.last_draw=self.pending_mode=None
+        self.last_revision=self.roi.mode_revision
+        self.desired_mode=processing_mode
 
     def probe_state(self):
         value=super().probe_state()

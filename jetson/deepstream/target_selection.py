@@ -87,6 +87,7 @@ class DeepStreamTargetSelector:
         self._planner: SwarmPlannerRuntime | None = None
         self._frame_size: tuple[int, int] | None = None
         self._previous_target_id: int | None = None
+        self._source_session = None
         self.frames = 0
         self.selected = 0
 
@@ -117,6 +118,15 @@ class DeepStreamTargetSelector:
         self._planner = self._planner_factory(control_config)
         if hasattr(self._planner, "set_excluded_target_classes"):
             self._planner.set_excluded_target_classes(self._excluded_classes)
+
+    def bind_source_session(self, session):
+        if session==self._source_session:return
+        if self._source_session is not None:
+            if self._planner is not None:self._planner.reset_source_history()
+            self._range_guard=KnownSizeRangeGuard(self._config,self._labels)
+            self._ranging=self._range_guard.ranging
+            self._previous_target_id=self._lock_track_id=None
+        self._source_session=session
 
     def set_operator(self, *, target_classes: Sequence[str] | None, lock_track_id: int | None) -> None:
         """The operator's choices: selectable classes (None keeps config) and a locked track.
@@ -154,6 +164,7 @@ class DeepStreamTargetSelector:
         """Select from guaranteed V2 tracks without invoking detector/tracker code."""
 
         selected_at_s = time.monotonic() if now_s is None else float(now_s)
+        self.bind_source_session(snapshot.frame.tracker_session)
         normalized = normalize_snapshot_class_labels(snapshot, self._labels)
         if not self._config.get("swarm_eval", {}).get("enabled", False):
             self._previous_target_id = None

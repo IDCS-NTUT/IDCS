@@ -882,6 +882,18 @@ class SwarmPlannerRuntime:
         self._swarm_config = control_config.swarm_eval
         self._settings = settings
 
+    def reset_source_history(self) -> None:
+        """Retire scene evidence while preserving loaded model/worker handles."""
+        self._track_history.clear()
+        self._last_choice=None
+        self._latest_model_class_predictions.clear()
+        self._async_latest_result=self._sync_latest_result=None
+        self._last_learned_request_started_s=-math.inf
+        # Async requests already executing are not cancellable. Their IDs stay
+        # monotonic, so no completion from before this boundary can be reused
+        # even if NvDCF assigns the same numeric target IDs in the new source.
+        self._minimum_source_request_id=self._async_request_counter+1
+
     def set_excluded_target_classes(self, classes) -> None:
         """Replace the classes never selected (the operator's target-type choice)."""
         self._swarm_config = replace(
@@ -1674,6 +1686,8 @@ class SwarmPlannerRuntime:
                 if not isinstance(payload, dict):
                     continue
                 if payload.get("type") == "result":
+                    if int(payload['request_id'])<getattr(self,'_minimum_source_request_id',0):
+                        continue
                     self._async_latest_result = _AsyncInferenceResult(
                         request_id=int(payload["request_id"]),
                         completed_at_s=float(payload["completed_at_s"]),

@@ -250,5 +250,3 @@ class GstVideoWriter:
         if self._pipeline is not None:
             self._pipeline.set_state(Gst.State.NULL)
         self._opened = False
-
-

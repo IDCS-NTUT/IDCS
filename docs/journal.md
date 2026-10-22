@@ -2833,3 +2833,30 @@ HIL target are inactive. No trial unit remains active.
 - Checkpoint then continue readiness/manifest/host-cohort dispatch and staging.
   Requested separate software-only installed cutover authority; isolated test
   permissions do not imply approval. Installed/endurance/physical gates pending.
+
+### 2026-10-22 - Durable manifests and actual Standby readiness
+
+- Added exact-CAS current-manifest publication with archived original bytes,
+  interruption recovery and fresh owner/cohort/source/commit checks. Restoring
+  previous services publishes restored-unverified metadata, not stale accepted
+  PIDs. Standby, config and stable-owner proofs are mandatory separate gates.
+- Missing initial file-transaction cursor is recoverable only while the actual
+  destination exactly matches its sealed before snapshot. Mixed candidate
+  commits refuse the whole-cohort baseline before service changes; read-only
+  baseline failure no longer interrupts the working old deployment on rollback.
+- Coordinator status now reports cached PID/birth/boot/source identity. Added
+  status-only private Standby checks with current OS proof before and after,
+  matching applied tokens, disabled/stopped bridge, absent real permission and
+  no serial owner. Protocol status alone cannot claim config/stability/video.
+  New-owner exclusivity also scans old modules, not merely candidate modules.
+- Windows focused103 passed/28 platform skips3.51s. Source85 suite184 passed on
+  PC33.06s,Jetson48.32s,Pi78.22s; startup13 passed on PC/Jetson. Source86 revised
+  suite162 passed PC31.17s,Jetson44.29s,Pi71.64s; actual six-process startup14
+  includes the Standby probe and passed on PC/Jetson with all exits0.
+- Evidence deployments/resident-readiness-tests-20261022-86-{pc,jetson,pi},
+  resident-startup14-20261022-{pc,jetson}. Source86 SHA256
+  32f95d46a90a193e2e7de99b54616de813e9cba096d3125c65b8ec46f098261f.
+- User explicitly approved software-only cutover AFTER remaining gates, including
+  fake-only controller/bridge under existing names, serial/real permission off
+  and scoped rollback to deploy-111. No installed cutover or GitHub push yet.
+  Continue config/readiness/cohort composition; panel receipt gap identified.

@@ -195,9 +195,19 @@ class FileTransaction:
         return cls(artifact)
 
     def state(self):
+        with self.lock():return self._load_state()
+
+    def _load_state(self):
         path=self.artifact/'state.json'
         if path.is_symlink():raise ValueError('linked transaction state')
-        value=json.loads(path.read_text())
+        try:value=json.loads(path.read_text())
+        except FileNotFoundError:
+            # Crash during preparation, after the sealed descriptor but before
+            # the initial state receipt. Recover only while the target is still
+            # EXACTLY its baseline; a missing cursor after mutation is unknown.
+            if self.capture()!=self.descriptor['before']:
+                raise RuntimeError('missing transaction state after possible target mutation')
+            value=dict(phase='prepared',inflight=None,completed=[]);self.save(value)
         if (not isinstance(value,dict) or set(value)!={'phase','inflight','completed'}
                 or value['phase'] not in ('prepared','applying','placed','restoring','restored')
                 or not isinstance(value['completed'],list)
@@ -270,7 +280,7 @@ class FileTransaction:
         with self.lock():return self._apply(fault=fault)
 
     def _apply(self,*,fault):
-        state=self.state()
+        state=self._load_state()
         if state['phase'] not in ('prepared','applying','placed'):raise ValueError('transaction cannot apply in this phase')
         self._check_union()
         state.update(phase='applying');self.save(state)
@@ -289,7 +299,7 @@ class FileTransaction:
         with self.lock():return self._rollback(fault=fault)
 
     def _rollback(self,*,fault):
-        state=self.state()
+        state=self._load_state()
         if state['phase'] not in ('prepared','applying','placed','restoring','restored'):
             raise ValueError('transaction cannot restore in this phase')
         self._check_union()

@@ -1024,3 +1024,29 @@ host/cohort dispatch, reviewed immutable staging and installed/endurance gates.
 Software-only installed cutover approval was requested separately; none inferred
 from isolated transfer/test permission. No deployment, physical activation,
 GPIO access, deletion or push occurred.
+
+### Durable manifest and current Standby gates
+
+`tools.resident_manifest` archives the original manifest and uses sealed exact
+file transactions for publication/recovery. Software-verified requires the full
+current owner cohort, same source/commit/package, fresh local proof and explicit
+Standby/config/stability gates. Restore publishes fresh restored-unverified
+owners, never reuses accepted old PID claims or overwrites an external edit.
+`tools.resident_readiness` checks coordinator PID/birth/boot/source, applied
+tokens, fake-only stopped bridge and before/after current OS permission/serial
+proof through status-only private RPC. It deliberately does not infer config,
+stability or video qualification. The actual six-process startup14 test passes
+this check on PC and Jetson, all children exit0. Source86 focused162 tests pass
+on PC31.17s,Jetson44.29s,Pi71.64s; artifacts deployments/resident-readiness-tests-
+20261022-86-{pc,jetson,pi} and resident-startup14-20261022-{pc,jetson}.
+
+Whole-cohort baseline now refuses mixed full commits before mutations; a failed
+read-only baseline does not authorize stopping the previous deployment. Candidate
+owner verification also excludes surviving legacy module owners. Initial file-
+transaction cursor recovery requires an unchanged before snapshot.
+
+User has now explicitly approved the software-only installed cutover AFTER the
+remaining gates, including fake-only controller/bridge activation with serial
+and real permission inactive, and rollback to deploy-111 on failure. Installed
+cutover has not happened. Config proof, concrete host/cohort composition, reviewed
+immutable staging and installed/endurance gates remain; physical P7 is deferred.

@@ -85,3 +85,17 @@ def test_resident_console_rejects_old_tracking_envelope_even_if_source_session_i
         assert runtime.status()['token']['source_session']==token.source_session
         assert not agent.on_runtime_snapshot(message.model_dump(mode='json'))
     finally:runtime.close()
+
+
+def test_resident_status_reports_cached_process_identity_without_mutable_alias(config,monkeypatch):
+    import common.config_presence as presence
+    identity=dict(pid=123,start_ticks=1,boot_id='fixture',module='jetson.resident_operator',source_root='/fixture')
+    monkeypatch.setattr(presence,'receipt_owner',lambda module,root:dict(identity))
+    runtime,transaction,owners,calls=runtime_fixture()
+    peer=NS(online=lambda:True,pending=None)
+    agent=ResidentOperatorAgent(config,runtime,peer,clock=lambda:10.)
+    try:
+        state=agent.state();assert state['runtime_process_owner']==identity
+        state['runtime_process_owner']['pid']=0
+        assert agent.state()['runtime_process_owner']['pid']==123
+    finally:runtime.close()

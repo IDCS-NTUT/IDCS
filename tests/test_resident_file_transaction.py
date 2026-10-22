@@ -219,3 +219,14 @@ def test_actual_killed_cpu_writer_recovers_after_rename_without_record(tmp_path)
     finally:
         if process.is_alive():process.terminate();process.join(10)
         parent.close()
+
+
+@posix
+def test_sealed_preparation_without_initial_cursor_recovers_only_an_unchanged_baseline(tmp_path):
+    root,before,after,transaction=fixture(tmp_path)
+    (transaction.artifact/'state.json').unlink()
+    reopened=FileTransaction(transaction.artifact)
+    assert reopened.apply()['phase']=='placed' and snapshot(root)==after
+    (transaction.artifact/'state.json').unlink()
+    with pytest.raises(RuntimeError,match='possible target mutation'):reopened.rollback()
+    assert snapshot(root)==after

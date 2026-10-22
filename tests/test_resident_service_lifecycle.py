@@ -206,3 +206,20 @@ def test_target_has_no_process_but_missing_service_pid_is_not_absence_proof(tmp_
     original=owner.run
     owner.run=lambda args:'ActiveState=inactive\n' if 'show' in args and args[args.index('show')+1].endswith('.service') else original(args)
     with pytest.raises(RuntimeError,match='MainPID missing'):owner.state('idcs-bridge.service')
+
+
+def test_readiness_os_proof_uses_current_birth_source_and_real_permission_absence(tmp_path):
+    owner,files,system,active=fixture(tmp_path);owner.quiesce_old();files.candidate=True;owner.start_new()
+    expected={role:deepcopy(system.procs[int(system.rows[name]['MainPID'])]) for role,name in
+        dict(operator='idcs-operator-agent.service',controller='idcs-controller.service',bridge='idcs-bridge.service').items()}
+    assert owner.current_readiness_proof(expected)==dict(owners_match=True,real_permission_absent=True,serial_inactive=True)
+    expected['controller']['start_ticks']+=1
+    with pytest.raises(RuntimeError,match='differs'):owner.current_readiness_proof(expected)
+
+
+def test_unreadable_real_permission_path_is_not_evidence_of_absence(tmp_path):
+    from unittest.mock import Mock
+    owner,files,system,active=fixture(tmp_path)
+    owner.permission=NS(lstat=Mock(side_effect=PermissionError('unreadable')))
+    with pytest.raises(PermissionError):owner.quiesce_old()
+    assert not any('stop' in args or 'start' in args for args in system.calls)

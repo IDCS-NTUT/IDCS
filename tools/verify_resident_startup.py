@@ -212,6 +212,30 @@ def exercise_camera(context,wire,command,children,bindings,report,stop):
     finally:snapshots.close(0);intents.close(0);modes.close(0)
 
 
+def exercise_standby(wire,children):
+    """Actual status-only proof for this isolated three-owner CPU fixture.
+
+    Installed readiness additionally checks full unit/source/config cohorts.
+    This does not manufacture those claims from an isolated trial directory.
+    """
+    from tools.resident_readiness import StandbyProbe
+    from tools.resident_service_lifecycle import process
+    from tools.runtime_process_guard import find_module_owners
+    expected={role:process(children[role].pid) for role in ('operator','controller','bridge')}
+    if any(value is None for value in expected.values()):raise RuntimeError('fixture owner identity unavailable')
+    def current_os(identities):
+        if any(process(row['pid'])!=row for row in identities.values()):
+            raise RuntimeError('fixture owner changed during readiness collection')
+        try:Path('/run/idcs/real-bus-authorized').lstat()
+        except FileNotFoundError:pass
+        else:raise RuntimeError('real permission present; isolated readiness refused')
+        if find_module_owners(['tools.serial_io_service','jetson.gimbal_bridge']):
+            raise RuntimeError('physical serial/bridge owner present; isolated readiness refused')
+        return dict(owners_match=True,real_permission_absent=True,serial_inactive=True)
+    probe=StandbyProbe(wire['commands'],{role:wire[role] for role in ('controller','bridge')})
+    return probe.collect(expected,check_current_os=current_os)
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output',type=Path,required=True)
@@ -299,6 +323,12 @@ def main(argv=None):
                     and status['state'].get('clock_peer_online')):break
             time.sleep(.03)
         else:raise TimeoutError('outbound peer/config handshake did not become ready')
+        from common.config_presence import valid_owner
+        identity=status['state'].get('runtime_process_owner')
+        if (not isinstance(identity,dict) or identity.get('pid')!=children['operator'].pid
+                or not valid_owner(identity,module='jetson.resident_operator',root=root)):
+            raise AssertionError('actual coordinator process/source identity proof missing')
+        report['operator_process_owner']=identity
         from jetson.control.clock_poller import exchange_clock
         deadline=time.monotonic()+1;mapping=None
         while mapping is None and time.monotonic()<deadline:mapping=exchange_clock(context,wire['clock'])
@@ -316,6 +346,7 @@ def main(argv=None):
         state=status['state']['runtime']
         if state['error'] or not state['inhibited'] or state['selection']['backend']!='disabled':
             raise AssertionError('standby was not inhibited')
+        report['standby_readiness']=exercise_standby(wire,children)
         report['config_presence']={}
         exercise_config_presence(context,scratch,children,stop,report['config_presence'])
         if bindings is not None:state=exercise_camera(context,wire,command,children,bindings,report,stop)

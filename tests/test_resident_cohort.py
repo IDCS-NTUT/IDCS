@@ -16,6 +16,7 @@ def fixture(*,fault=None,previous=None):
         calls.append(deepcopy(request))
         reply={key:value for key,value in request.items() if key!='kind'}
         reply.update(ok=True,proof=COMMON|expected[request['phase']])
+        if request['phase'] in ('baseline','verify_new'):reply['proof']['commit']='a'*40
         if fault is not None:fault(request,reply)
         return reply
     hosts={host:NS(call=call) for host in HOSTS}
@@ -46,7 +47,8 @@ def test_every_partial_forward_failure_requires_whole_cohort_restore(failed_phas
     restored,restore_calls,_=fixture(previous=cohort.state)
     result=restored.rollback()
     assert result['status']=='restored'
-    assert [(row['phase'],row['host']) for row in restore_calls]==[(phase,host) for phase,_ in RESTORE for host in HOSTS]
+    assert [(row['phase'],row['host']) for row in restore_calls]==(
+        [] if failed_phase=='baseline' else [(phase,host) for phase,_ in RESTORE for host in HOSTS])
 
 
 @pytest.mark.parametrize('phase',[phase for phase,_ in RESTORE])
@@ -100,3 +102,21 @@ def test_missing_host_or_unscoped_grant_refused_before_journal_or_host_calls():
     with pytest.raises(ValueError):Cohort(cohort.hosts,bad,journal.append)
     assert not calls and len(journal)==saved
     with pytest.raises(ValueError,match='no cutover'):cohort.rollback()
+
+
+def test_mixed_candidate_commits_refuse_before_service_changes_and_rollback_leaves_old_running():
+    def fault(request,reply):
+        if request['phase']=='baseline' and request['host']=='pc':reply['proof']['commit']='b'*40
+    cohort,calls,_=fixture(fault=fault)
+    with pytest.raises(RuntimeError,match='commits differ'):cohort.activate()
+    assert all(row['phase']=='baseline' for row in calls)
+    assert cohort.rollback()['status']=='restored'
+    assert all(row['phase']=='baseline' for row in calls)
+
+
+def test_changed_commit_after_startup_cannot_publish_manifests():
+    def fault(request,reply):
+        if request['phase']=='verify_new':reply['proof']['commit']='b'*40
+    cohort,calls,_=fixture(fault=fault)
+    with pytest.raises(RuntimeError,match='commit changed'):cohort.activate()
+    assert not any(row['phase']=='publish' for row in calls)

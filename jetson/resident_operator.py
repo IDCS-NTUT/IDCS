@@ -21,6 +21,9 @@ class PeerView:
 
 class ResidentOperatorAgent(OperatorAgent):
     def __init__(self,config,runtime,peer,*,auxiliary=None,clock_peer=None,return_routes=None,**kwargs):
+        from common.config_presence import receipt_owner
+        from pathlib import Path
+        self._process_owner=receipt_owner('jetson.resident_operator',Path(__file__).resolve().parents[1])
         self.runtime=runtime
         self.auxiliary=auxiliary;self._aux_sequence=0
         self.clock_peer=clock_peer
@@ -138,6 +141,7 @@ class ResidentOperatorAgent(OperatorAgent):
         self.refresh_units()
         state=super().state();runtime=self.runtime.status()
         state.update(runtime=runtime,recording=False,pc_action_pending=self.pc.pending(),
+            runtime_process_owner=None if self._process_owner is None else dict(self._process_owner),
             modes=[dict(name='camera',label='Camera'),dict(name='sim',label='Simulator'),
                 dict(name='standby',label='Standby')])
         if self.auxiliary is not None:

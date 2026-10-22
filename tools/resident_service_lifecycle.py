@@ -164,7 +164,9 @@ class ServiceLifecycle:
 
     def safety(self,*,allow_fake):
         self._source()
-        if self.permission.exists() or self.permission.is_symlink():raise RuntimeError('real permission exists; software maintenance refused')
+        try:self.permission.lstat()
+        except FileNotFoundError:pass
+        else:raise RuntimeError('real permission exists; software maintenance refused')
         guards=PHYSICAL-{'idcs-hil-streamer.service'} if self.host=='jetson' else {'idcs-hil-streamer.service'} if self.host=='pc' else set()
         for name in guards:
             row=self.state(name)
@@ -251,7 +253,7 @@ class ServiceLifecycle:
                     or proc['cwd']!=str(self.source) or module_of(proc['argv'])!=self.modules[name]):
                 raise RuntimeError('candidate owner/source/restart differs: '+name)
             owners[name]=proc
-        scanned=self.owner_scan(sorted(set(self.modules.values())-{'tools.serial_io_service'}))
+        scanned=self.owner_scan(sorted((self.old_modules|set(self.modules.values()))-{'tools.serial_io_service'}))
         expected_pids={proc['pid'] for proc in owners.values()}
         if {row['pid'] for row in scanned}!=expected_pids:raise RuntimeError('duplicate/unmanaged candidate owner')
         if {row['pid'] for row in self.video_scan()}-expected_pids:raise RuntimeError('unmanaged video fixture overlaps candidate')
@@ -298,3 +300,16 @@ class ServiceLifecycle:
         if {row['pid'] for row in self.video_scan()}-{proc['pid'] for proc in owners.values()}:
             raise RuntimeError('unmanaged video fixture overlaps rollback')
         return owners
+
+    def current_readiness_proof(self,expected):
+        if self.host!='jetson':raise ValueError('private controller/bridge readiness is Jetson-local')
+        current=self.verify_new()
+        names=dict(operator='idcs-operator-agent.service',controller='idcs-controller.service',
+            bridge='idcs-bridge.service',perception='idcs-perception.service')
+        if not {'operator','controller','bridge'}<=set(expected) or set(expected)-set(names):
+            raise ValueError('exact expected private owner identities required')
+        for role,identity in expected.items():
+            if any(current[names[role]].get(key)!=identity.get(key) for key in ('pid','start_ticks','boot_id','cwd')):
+                raise RuntimeError('current local readiness owner differs: '+role)
+        # verify_new rechecks real-permission absence and serial/physical owners.
+        return dict(owners_match=True,real_permission_absent=True,serial_inactive=True)

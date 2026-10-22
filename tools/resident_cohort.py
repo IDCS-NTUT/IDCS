@@ -64,7 +64,7 @@ class Cohort:
         if set(hosts)!=set(HOSTS):raise ValueError('all three explicit host adapters required')
         self.hosts=dict(hosts);self.grant=checked_grant(grant);self.save=save;self._lock=threading.Lock()
         self.state=dict(version=1,grant=deepcopy(self.grant),status='prepared',phase=None,
-            inflight=None,receipts=[],error=None,hardware_qualified=False)
+            inflight=None,receipts=[],error=None,hardware_qualified=False,commit=None,mutations_started=False)
         if previous is not None:
             if (not isinstance(previous,dict) or previous.get('grant')!=self.grant
                     or previous.get('version')!=1 or not isinstance(previous.get('receipts'),list)
@@ -83,6 +83,8 @@ class Cohort:
 
     def _step(self,phase,expected):
         self.state.update(phase=phase)
+        if phase!='baseline':self.state['mutations_started']=True
+        commits=[]
         for host in HOSTS:
             request=self.request(phase,host)
             self.state.update(inflight=host);self._save()  # write-ahead, before host mutation
@@ -96,8 +98,18 @@ class Cohort:
             if not isinstance(proof,dict):raise RuntimeError(f'{phase}/{host}: proof missing')
             for key,value in (COMMON|expected).items():
                 if proof.get(key) is not value:raise RuntimeError(f'{phase}/{host}: proof refused {key}')
+            if phase in ('baseline','verify_new'):
+                commit=proof.get('commit')
+                if not isinstance(commit,str) or not re.fullmatch('[0-9a-f]{40}',commit):
+                    raise RuntimeError(f'{phase}/{host}: full actual source commit required')
+                if phase=='verify_new' and commit!=self.state.get('commit'):
+                    raise RuntimeError(f'{phase}/{host}: source commit changed')
+                commits.append(commit)
             self.state['receipts'].append(deepcopy(reply))
             self.state.update(inflight=None);self._save()
+        if phase=='baseline':
+            if len(set(commits))!=1:raise RuntimeError('candidate source commits differ across hosts')
+            self.state['commit']=commits[0];self._save()
 
     def _run(self,steps,status,success,failure):
         if not self._lock.acquire(blocking=False):raise RuntimeError('cohort operation already running')
@@ -120,4 +132,7 @@ class Cohort:
     def rollback(self):
         # Read-only repeated rollback is not assumed: all host adapters recheck
         # current state, so an old successful journal cannot overwrite new work.
-        return self._run(RESTORE,'restoring','restored','restore_failed')
+        # A refused read-only baseline never grants a reason to interrupt the
+        # working old deployment. Unknown older journals take the fenced path.
+        steps=RESTORE if self.state.get('mutations_started',True) else ()
+        return self._run(steps,'restoring','restored','restore_failed')

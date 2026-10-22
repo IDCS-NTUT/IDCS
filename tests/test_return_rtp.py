@@ -20,6 +20,7 @@ def test_native_sender_mirrors_one_encode_and_exposes_final_wire_identity():
     assert '192.168.0.1:5002,192.168.0.3:5002' in text
     assert '192.168.0.1:5004,192.168.0.3:5004' in text
     assert text.index('send_rtp_src_0') < text.index('name=return_wire') < text.index('name=return_udp')
+    assert 'queue name=return_wire' in text and 'identity name=return_wire' not in text
     assert 'recv_rtcp_sink_0' in text and 'port=5003' in text
 
 

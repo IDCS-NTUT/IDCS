@@ -6,11 +6,11 @@ different states. Repository synchronization is separate from deployment.
 
 ## Current software checkpoint (2026-10-23, restored deploy-111)
 
-Candidate24/`5cd3284` passed sealed cutover but its first SIM switch failed
-decoded-input readiness:50 parsed AUs and0 decoded frames before the deadline.
-The Camera-only70s delivery passed on both receivers at30fps, max58ms PC/65ms Pi.
-Earlier candidate23 warm retry passed all eight source/processing phases,
-but FAILED mixed-source decoded-video gates. Scoped rollback24 completed on all
+Candidate26/`d8fddad` passed cold SIM switching and all eight source/processing
+phases, but FAILED mixed-source70s delivery: PC29.83fps/max236ms,
+Pi29.21fps/max195ms. PTS were strict on both. Earlier candidate24 Camera-only
+delivery passed both receivers at30fps, max58ms PC/65ms Pi.
+Scoped rollback26 completed on all
 hosts. The PC decoder change reduced measured median decode delay from33ms to
 4ms; it did not fix upstream delivery gaps.
 Manifests deliberately say `restored-unverified`; serial/real permission remain
@@ -19,8 +19,12 @@ isolation and native PTS selection are retained, but residual latency drops
 remain. The three-frame packet-task burst bound fixes the controlled168-drop
 replay, not every installed drop. Cold actual-OpenGL component tracing finds
 initial fragmented-IDR loss and a~1s wait for a later IDR with codec headers;
-small CPU fixtures do not reproduce it. A queued SIM ingress candidate is under
-test; its readiness deadline and jitter policy are unchanged. Query
+small CPU fixtures do not reproduce it. Sender fragment-tail inspection fixes
+the measured cold case (two fresh component starts and installed cold switch),
+but return keyframe transmission remains stretched. Native CPU reproduction
+finds the final identity element splitting9 batch callbacks into1439 individual
+callbacks; a bounded batch-preserving return queue is under qualification.
+Readiness deadlines and jitter policies are unchanged. Query
 manifests/actual owners during maintenance. Evidence and limitations are in the
 2026-10-23 journal entries; all rejected candidates remain preserved.
 

@@ -3764,3 +3764,35 @@ HIL target are inactive. No trial unit remains active.
   and an independent all-packet marker oracle, checking exact metadata and
   packet counts. Windows7pass/3native skips; native and cold tests pending.
   This is a specific sender-overhead candidate, not full video acceptance.
+
+### 2026-10-23 - Cold switch passes; find return packet-list flattening
+
+- Candidate26/d8fddad tests78pass on each host, including native fragmented
+  sender identity oracle. Cold06/07 first parsed-to-decoded25.635/36.414ms;
+  sender initial packet-to-marker span30.215/4.203ms (cold03 was83.258ms).
+  No jitter discard logs, all guards restore/native exits0. Sealed cutover
+  accepts; installed study11 cold Camera->SIM commit281.025ms, all eight
+  Camera/SIM, single/swarm, YOLO/ROI phases pass without owner replacement.
+- Full70s delivery still FAILS: PC2088frames/29.829fps/max235.852ms,
+  Pi2045/29.214fps/max195.347ms; strict PTS and error deltas0 on both. Median
+  decode4.023ms PC/8.269ms Pi. Counter deltas PC7 latency discards/9 requests,
+  Pi7/4; network lost/late/duplicates0. Same caveat on aggregated drop messages.
+  All-host scoped rollback26 completes, restored-unverified deploy-111.
+- Passive wire05 uses only a larger observer socket (no global socket/sysctl
+  change), reports455446 packets/0 capture drops and800ns measured local
+  realtime-minus-monotonic spread. Project return SSRC has0 sequence gaps and
+  all1483 sampled frame markers to each receiver; worst keyframe send109.37ms,
+  max marker gap197.285ms. Native encoded max197.315ms. Input SIM wire also has
+  one179.537ms gap; do not attribute every pause to receiver/network loss.
+- Concrete native CPU reproduction on Jetson: rtph264pay and rtpbin each emit
+  six single buffers plus three lists (1439 total packets for three images).
+  `identity name=return_wire` flattens these to1439 Python callbacks, even when
+  identity work is disabled. A native queue preserves all9 callback batches.
+  Candidate27 replaces only that final identity element with a non-leaky
+ 512KiB/100ms-media-time queue. It observes the same final post-rtpbin bytes/
+  SSRC/timestamps, changes no route, payload, bitrate, jitter or readiness gate.
+- Add native batch-boundary test that compares every packet byte, PTS, DTS,
+  duration and flag before/after the queue. Windows44pass/3native skips; native
+  canary and installed qualification pending. Evidence study11 summaries on
+  all hosts, wire05/stage-summary.json, cold06/07 and guards, managed26 rollback.
+  No hardware activation or GitHub push.

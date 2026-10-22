@@ -24,6 +24,14 @@ RTP_CAPS = ('application/x-rtp,media=video,encoding-name=H264,payload=97,'
 RETURN_PACKET_QUEUE = ('queue name=return_packets max-size-buffers=0 '
                        'max-size-bytes=524288 max-size-time=100000000 ! ')
 
+# GstIdentity (a BaseTransform) flattens RTP buffer lists. A Python source-pad
+# callback then reacquires the GIL for EVERY fragment, even when metadata is
+# idle, stretching a keyframe's UDP send over100ms on the Jetson. Queue preserves
+# the native lists, adds a task boundary and remains bounded/non-leaky. The
+# observed packets are still the actual post-rtpbin SSRC/timestamp bytes.
+RETURN_WIRE_QUEUE = ('queue name=return_wire max-size-buffers=0 '
+                     'max-size-bytes=524288 max-size-time=100000000 ! ')
+
 
 def validate_ports(rtp_port: int, feedback_port: int, sender_report_port: int) -> None:
     if any(type(p) is not int or not 1 <= p <= 65535
@@ -52,7 +60,7 @@ def sender_tail(hosts, rtp_port: int, *, pay_name: str, feedback_port: int = 500
         f'rtph264pay name={pay_name} pt=97 config-interval=1 ! '
         f'{RTP_CAPS} ! return_session.send_rtp_sink_0 '
         'rtpbin name=return_session rtp-profile=avpf '
-        'return_session.send_rtp_src_0 ! identity name=return_wire ! '
+        'return_session.send_rtp_src_0 ! ' + RETURN_WIRE_QUEUE +
         f'multiudpsink name=return_udp clients="{clients(rtp_port)}" sync=false async=false '
         f'udpsrc name=return_feedback port={feedback_port} caps="application/x-rtcp" ! '
         'return_session.recv_rtcp_sink_0 '

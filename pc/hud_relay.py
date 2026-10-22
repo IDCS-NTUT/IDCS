@@ -14,6 +14,7 @@ from common.hud_telemetry import validate_message, validate_data
 from common.perception import PerceptionSnapshotV2
 from common.schemas import CamState, ControlDiagnostics
 from common.sim_mode import require_simulation_loopback_endpoint
+from common.runtime_telemetry import RuntimeSceneTelemetry
 
 
 class HudSampler:
@@ -106,13 +107,15 @@ def main():
     parser.add_argument('--config-extra')
     parser.add_argument('--duration-s', type=float)
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--resident-scene', help='forward only strict PC-local resident scene counters')
     args = parser.parse_args()
     bundle = runtime_bundle(resolve_config_paths(args.config, args.config_extra))
     cfg = bundle.data
     wire = (cfg.get('operator') or {}).get('hud') or {}
     dest = str(wire['push_endpoint'])
-    inputs = {name: require_simulation_loopback_endpoint(str(wire[name + '_sub']), name + '_sub')
-        for name in ('pose', 'diagnostics', 'perception')}
+    inputs = ({'scene':require_simulation_loopback_endpoint(args.resident_scene,'--resident-scene')}
+        if args.resident_scene else {name:require_simulation_loopback_endpoint(str(wire[name+'_sub']),name+'_sub')
+            for name in ('pose','diagnostics','perception')})
     if not dest.startswith('tcp://') or dest.endswith(':5557'):
         raise ValueError('HUD destination must be a dedicated read-only endpoint')
     if args.check:
@@ -138,17 +141,28 @@ def main():
     push.setsockopt(zmq.IMMEDIATE, 1)
     push.setsockopt(zmq.LINGER, 0)
     push.connect(dest)
-    sampler = HudSampler()
+    sampler = HudSampler();scene_message=None;last_scene_ns=-1
     deadline = None if args.duration_s is None else time.monotonic() + args.duration_s
     sent = 0
     try:
         while not stop.is_set() and (deadline is None or time.monotonic() < deadline):
             for name, sub in sockets.items():
                 try:
-                    sampler.receive(name, sub.recv(zmq.NOBLOCK), time.monotonic_ns())
+                    raw=sub.recv(zmq.NOBLOCK)
+                    if name=='scene':
+                        candidate=RuntimeSceneTelemetry.model_validate_json(raw)
+                        # This relay is on the originating PC, so this age is
+                        # same-host. Pi must not subtract its own clock from it.
+                        if candidate.source_time_ns>last_scene_ns and candidate.relay_age_ns==0:
+                            scene_message=candidate;last_scene_ns=candidate.source_time_ns
+                    else:sampler.receive(name,raw,time.monotonic_ns())
                 except (zmq.Again, ValueError):
                     pass
-            message = sampler.message(time.monotonic_ns())
+            if args.resident_scene:
+                age=None if scene_message is None else time.monotonic_ns()-scene_message.source_time_ns
+                message=(None if age is None or not 0<=age<=250_000_000 else
+                    scene_message.model_copy(update={'relay_age_ns':age}).model_dump(mode='json'))
+            else:message = sampler.message(time.monotonic_ns())
             if message is not None:
                 try:
                     push.send_string(json.dumps(message, separators=(',', ':')), flags=zmq.NOBLOCK)

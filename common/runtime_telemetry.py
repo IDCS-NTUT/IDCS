@@ -9,6 +9,7 @@ from pydantic import Field,model_validator
 
 from common.runtime_state import RuntimeModel,RuntimeToken
 from common.schemas import ControlObservation,ControlIntent,ControlDiagnostics
+from common.sim_score import SwarmScore
 
 
 class RuntimeEngagement(RuntimeModel):
@@ -19,6 +20,25 @@ class RuntimeEngagement(RuntimeModel):
     bearing_error_rad:tuple[float,float] | None
     controller_reason:str=Field(min_length=1,max_length=100)
     why:str | None=None
+
+
+class RuntimeSceneTelemetry(RuntimeModel):
+    """PC-owned counters only; no target truth, pose, observation or authority."""
+    type:Literal['RuntimeSceneTelemetry']='RuntimeSceneTelemetry'
+    version:Literal[1]=1
+    clock_domain:Literal['pc_monotonic']='pc_monotonic'
+    token:RuntimeToken
+    frame_id:int=Field(ge=0)
+    source_time_ns:int=Field(ge=0)
+    scene:Literal['single','swarm']
+    score:SwarmScore | None=None
+    relay_age_ns:int=Field(default=0,ge=0)
+
+    @model_validator(mode='after')
+    def score_scope(self):
+        if self.score is not None and self.scene!='swarm':
+            raise ValueError('score requires Swarm scene')
+        return self
 
 
 class RuntimeControlTelemetry(RuntimeModel):

@@ -128,6 +128,7 @@ class HudView:
     perception_age_s: float | None = None
     # SIM wire age excludes unmeasured transit, not exact capture-to-display.
     age_basis: str = 'rx age'
+    processing_mode: str | None = None  # Applied resident mode, never inferred from stale boxes.
 
 
 class HudCache:

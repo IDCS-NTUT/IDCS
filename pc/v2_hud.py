@@ -136,12 +136,13 @@ class V2HudRenderer:
                cam_state: Optional[CamState], control_cmd: Optional[ControlCmd],
                control_diagnostics: Optional[ControlDiagnostics]=None,
                cam_state_age_s=None, control_age_s=None, diagnostics_age_s=None,
-               perception_age_s=None):
+               perception_age_s=None, processing_mode=None):
         height,width = frame.shape[:2]
         layout = HudLayout(width,height)
         fresh = snapshot is not None and (perception_age_s is None or 0<=perception_age_s<=.25)
         style = tracking_reticle_style(None if snapshot is None else snapshot.model_dump(mode='json'),
-            fresh=fresh,mode_hint='sim' if self.authority_label=='SIM-ONLY' else None)
+            fresh=fresh,mode_hint=('roi' if processing_mode=='roi' else 'detector' if processing_mode=='yolo'
+                else 'sim' if self.authority_label=='SIM-ONLY' else None))
         elements = ['center_reticle','tracking_mode','feedforward_indicator']
         diag = None if control_diagnostics is None else control_diagnostics.model_dump(mode='json')
         ff,fy,fp = _draw_feedforward_indicator(frame,diag,diagnostics_age_s)

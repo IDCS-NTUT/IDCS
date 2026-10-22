@@ -65,6 +65,7 @@ class ResidentSimRenderer:
         self.last_pose_ns=-1
         self.last_pose_received_ns=None
         self.last_source_ns=-1
+        self.last_rendered_frame=None
         self.pose_reason='pose unavailable'
         self.score_handler=None
         self.score_frames=OrderedDict()
@@ -101,6 +102,7 @@ class ResidentSimRenderer:
             self.token=command.token
             self.prepared=None
             self.last_pose=None
+            self.last_rendered_frame=None
             self.last_pose_ns=-1
             self.last_pose_received_ns=None
             self.pose_reason='waiting for current-epoch pose'
@@ -132,6 +134,20 @@ class ResidentSimRenderer:
             self.last_score_epoch=reply['epoch']
             self.score_frames.clear();self.last_feedback_frame=-1;self.last_feedback_ns=None
         return reply
+
+    def scene_telemetry(self,frame_id,source_time_ns):
+        """Called for an actual rendered frame, not on a status/relay timer."""
+        from common.runtime_telemetry import RuntimeSceneTelemetry
+        from common.sim_score import SwarmScore
+        if (self.token is None or self.selection.source!='sim'
+                or (frame_id,source_time_ns)!=self.last_rendered_frame):return None
+        score=None
+        if self.selection.scene=='swarm':
+            stats=self.camera.get_planner_eval_stats()
+            if stats is not None:
+                score=SwarmScore.model_validate({key:value for key,value in stats.items() if key!='breach_radius_m'})
+        return RuntimeSceneTelemetry(token=self.token,frame_id=frame_id,source_time_ns=source_time_ns,
+            scene=self.selection.scene,score=score)
 
     def feedback(self,envelope,*,now_ns):
         """Read-only visual results enter scoring only, never mount control."""
@@ -176,6 +192,7 @@ class ResidentSimRenderer:
         if not ok:raise RuntimeError('renderer failed')
         self.last_source_ns=now_ns
         frame_id=self.frame_ids.next()
+        self.last_rendered_frame=(frame_id,now_ns)
         if self.selection.scene=='swarm':
             activity=None if self.last_pose is None else self.last_pose.state.control_activity
             applied=(activity is not None and activity.applied and activity.mode=='live'

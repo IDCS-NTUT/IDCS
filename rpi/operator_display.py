@@ -44,7 +44,6 @@ from rpi.display.roi_editor import RoiEditor, ROI_SETTINGS  # noqa: E402
 from rpi.display.roi_panel import RoiPanelWorkflow  # noqa: E402
 from rpi.display.render import StatusBar, TargetBox, render  # noqa: E402
 from rpi.display.status import SystemStatus  # noqa: E402
-from rpi.display.video import ReturnVideo, missing_elements  # noqa: E402
 from rpi.display.return_identity import ReturnIdentityReceiver  # noqa: E402
 from common.hud_geometry import resolve_hud_fov  # noqa: E402
 from common.hud_telemetry import MAX_BYTES  # noqa: E402
@@ -72,6 +71,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument('--report', type=Path, help='periodic read-only display metrics outside source tree')
     parser.add_argument('--visual-roi-trial', action='store_true',
                         help='isolated SIM/camera display-only ROI trial; no automatic camera follow')
+    parser.add_argument('--resident', action='store_true', help='strict epoch-scoped resident telemetry, no legacy fallback')
+    from common.runtime_ipc import tcp_endpoint
+    for name in ('pose', 'diagnostics', 'perception'):
+        parser.add_argument('--resident-'+name+'-sub', type=tcp_endpoint)
     return parser
 
 
@@ -338,7 +341,10 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
 
 class OperatorDisplay:
     def __init__(self, config: DisplayConfig, settings_path: Path, report_path: Path | None = None,
-                 visual_roi_trial: bool = False) -> None:
+                 visual_roi_trial: bool = False, *, resident=False) -> None:
+        # Menu/status contract tests do not initialize or require a decoder.
+        # Runtime still checks all video dependencies before constructing it.
+        from rpi.display.video import ReturnVideo
         self.config = config
         self.visual_roi_trial = visual_roi_trial
         if visual_roi_trial and (not config.visual_roi_seed or not config.return_frame_identity
@@ -373,7 +379,7 @@ class OperatorDisplay:
                                if visual_roi_trial else None)
         self.diagnostics = _subscriber(self.ctx, config.diagnostics)
         self.pose = _subscriber(self.ctx, config.pose)
-        self.hud_state = PanelHudState()
+        self.hud_state = PanelHudState(resident=resident)
         self.hud_renderer = PiHudRenderer(hfov_deg=config.hud_fov[0], vfov_deg=config.hud_fov[1])
         self.hud_sim = None
         if config.hud_sim_bind:
@@ -668,25 +674,27 @@ class OperatorDisplay:
         if self.visual_roi_trial and self._sim_roi_source_available(now):
             raw = roi_raw
         if raw is not None:
-            message = _decode(raw, "PerceptionSnapshot")
+            message = self._resident_message('perception', raw, now) if self.hud_state.resident else _decode(raw, "PerceptionSnapshot")
             if message is not None:
                 self.status.on_snapshot(message, now)
-                self.hud_state.on_snapshot(message, now)
+                if self.hud_state.resident is None:self.hud_state.on_snapshot(message, now)
         raw = _latest(self.diagnostics)
         if raw is not None:
-            message = _decode(raw, "ControlDiagnostics")
+            message = self._resident_message('diagnostics', raw, now) if self.hud_state.resident else _decode(raw, "ControlDiagnostics")
             if message is not None:
                 self.status.on_diagnostics(message, now)
-                self.hud_state.on_camera('diagnostics', message, now)
+                if self.hud_state.resident is None:self.hud_state.on_camera('diagnostics', message, now)
         raw = _latest(self.pose)
         if raw is not None:
-            message = _decode(raw, 'CamState')
-            if message is not None:
+            message = self._resident_message('pose', raw, now) if self.hud_state.resident else _decode(raw, 'CamState')
+            if message is not None and self.hud_state.resident is None:
                 self.hud_state.on_camera('pose', message, now)
         raw = _latest(self.hud_sim)
         if raw is not None:
             try:
-                if self.hud_state.sim.accept(raw, now):
+                accepted=(self.hud_state.resident.receive('scene',raw,now) if self.hud_state.resident
+                    else self.hud_state.sim.accept(raw,now))
+                if accepted:
                     self.hud_messages += 1
             except (ValueError, TypeError, KeyError) as exc:
                 log.debug('bad read-only SIM HUD: %s', exc)
@@ -704,6 +712,16 @@ class OperatorDisplay:
                     self.menu._close()
                 for event in self.panel_nav.update(panel, now, roi_editing=self.roi_editor.active):
                     self._handle_navigation(event)
+
+    def _resident_message(self, name, raw, now):
+        scope = self.hud_state.resident
+        try:
+            if scope.receive(name, raw, now):
+                value, _age = scope.current(name, now)
+                return None if value is None else value.model_dump(mode='json')
+        except (ValueError, TypeError):
+            pass
+        return None
 
     def _start_roi_preview(self) -> None:
         now = time.monotonic()
@@ -874,6 +892,23 @@ class OperatorDisplay:
         if getattr(reply, "config", None) is not None:
             self.config_menu.on_reply(reply.config)
             return
+        scope = self.hud_state.resident
+        if scope is not None:
+            previous = scope.token
+            try:accepted = scope.on_agent(reply.state, now)
+            except ValueError as exc:
+                log.warning('resident display status refused: %s', exc)
+                return
+            if not accepted:return
+            if scope.token != previous:
+                # Do not keep old target/error/engagement facts while the next
+                # applied source has not supplied its own measurements yet.
+                from rpi.display.status import Link
+                self.status.perception, self.status.controller = Link(), Link()
+                self.status.tracks = ()
+                self.status.selected_id = self.status.perception_session = None
+                self.status.controller_reason = self.status.selection_policy = None
+                self.status.engaged_track_id = self.status._engaged_ns = None
         self.status.on_agent(reply.state, now)
         message = (reply.state or {}).get("message")
         if not reply.ok and reply.command != "status":
@@ -1000,12 +1035,19 @@ def main() -> int:
     try:
         bundle = runtime_bundle(resolve_config_paths(args.config, args.config_extra))
         config = DisplayConfig(bundle.data, args.sink)
+        if args.visual_roi_trial and args.resident:
+            raise ConfigError('resident and standalone ROI trial are mutually exclusive')
+        for name in ('pose', 'diagnostics', 'perception'):
+            override = getattr(args, 'resident_'+name+'_sub')
+            if override and not args.resident:raise ConfigError('resident subscriptions require --resident')
+            if override:setattr(config, name, override)
     except ConfigError as exc:
         raise SystemExit(f"config error: {exc}") from exc
     log.info("configuration %s pending_config_keys=[]", bundle.digest)
     for key, value in config.session_env.items():
         os.environ.setdefault(key, value)
     Gst.init(None)
+    from rpi.display.video import missing_elements
     missing = missing_elements(config.sink, recording=config.recording is not None)
     if missing:
         raise SystemExit(f"missing GStreamer elements: {', '.join(missing)}")
@@ -1017,7 +1059,7 @@ def main() -> int:
         print(f"operator display config ok: port {config.port}, sink {config.sink!r}")
         return 0
 
-    display = OperatorDisplay(config, args.settings, args.report, args.visual_roi_trial)
+    display = OperatorDisplay(config, args.settings, args.report, args.visual_roi_trial, resident=args.resident)
     loop = GLib.MainLoop()
     bus = display.video.pipeline.get_bus()
     bus.add_signal_watch()

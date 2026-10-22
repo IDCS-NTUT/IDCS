@@ -449,3 +449,46 @@ perception and no panel publisher/video/GPU/device/service changes; not
 native video or hardware recovery qualification. Linux evidence:
 `deployments/resident-recovery-20261022-02`; source34 SHA256
 `d7e0bb62db3ff46d6ffdb7740dc836b7897b536246498a8a9660ac1ca8ffaece`.
+
+### Resident display adapters and scene counters
+
+PC UI and Pi display now have explicit `--resident` candidates. The common
+read-only adapter adopts only coordinator **applied** selection/token/revision,
+not arbitrary telemetry or requested state. Every pose, atomic diagnostic and
+perception input must match the complete token. Epoch changes clear all cached
+values; Pi target/error/engagement rows retire without resetting physical panel
+state. Older status and retired coordinator sessions cannot restore old data.
+Duplicates or frozen producer times cannot renew freshness. Ages include
+producer-local sample lag plus receiver residence, never subtraction between
+PC/Jetson/Pi clocks; transit remains unknown and this is not an exact frame join.
+
+PC uses a bounded nonblocking **status-only** reader (`--resident-agent`);
+Pi reuses its existing command/status client. Resident subscriptions accept only
+the strict envelopes, with no legacy fallback. PC `--camstate-sub`,
+`--diagnostics-sub`, `--perception-sub`; Pi `--resident-{pose,diagnostics,perception}-sub`
+select candidate read-only endpoints without changing installed configuration.
+Both renderers use the applied YOLO/ROI indication even before a new box exists.
+Simulated pose may draw tapes without claiming physical availability. Jetson
+continues to own boxes, ranks and target facts; receivers add no second box.
+
+`RuntimeSceneTelemetry` contains only actual rendered-frame identity, token,
+scene and optional Swarm counters, not truth targets/pose/control. Renderer
+`--scene-bind`, PC UI `--resident-scene-sub` and HUD relay `--resident-scene`
+provide a read-only score path; relay remains outbound to the Pi. It accumulates
+actual same-PC age without comparing Pi clocks. Frozen relay messages cannot
+refresh a score, and epoch changes reject old counters. Single error still
+comes from actual controller diagnostics, not scene truth.
+
+Windows expanded576 passed/4 skipped in47.42s. Linux display/menu/telemetry
+checks112 passed/5 skipped in5.04s; skips cover unavailable optional hardware/
+video dependencies, not passing hardware tests. Initial PC run failed on the
+missing GstVideo typelib while merely importing Pi menus; video import is now
+deferred to real display startup, which still requires its native dependencies.
+Headless PC OpenCV and Pi Cairo HUD inventories match, and saved images were
+visually inspected. PC component p95 costs over120 one-target samples:
+adapter+view1.059ms, OpenCV4.004ms, Cairo1.442ms (not Pi-device, decoded/video,
+dense-scene or transport acceptance). Evidence deployments/
+`resident-display-cost-20261022-02`, source35/36/38 overlays; failed cost01
+retained (fixture selection/frame IDs corrected before successful02).
+Installed deploy-111 remains unchanged; no real panel/video canary or physical
+activation is implied. Managed topology/config and remaining parity work continue.

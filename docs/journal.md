@@ -2368,3 +2368,40 @@ HIL target are inactive. No trial unit remains active.
   copied to a fresh isolated PC trial under existing transfer approval.
   No installed deployment/config change, physical activation or GitHub push.
   Continue display adapters and remaining resident migration after checkpoint.
+
+### 2026-10-22 - Resident PC/Pi display cohort and score path
+
+- Added a shared read-only applied-token display adapter and explicit opt-in
+  PC/Pi `--resident` paths. Only coordinator status chooses the cohort; all
+  telemetry must match source/session/tracking/backend/profile. Changed epochs
+  clear pose, perception, diagnostics and Pi target/error/engagement rows while
+  retaining the actual physical panel sample. Old revisions/coordinators and
+  duplicate/frozen samples cannot restore or renew old values. PC status polling
+  is bounded/nonblocking/status-only; Pi reuses its existing console client.
+- Added actual-frame-only scene/counter publication and outbound PC HUD relay
+  support, with no truth targets, pose or authority in that contract. Matching
+  fresh Swarm counters attach to real selected-backend display pose; Single
+  error remains controller-owned. Applied ROI/YOLO indication survives the
+  empty-box interval. Simulated pose draws tapes but never hardware-availability
+  lamps. No receiver-owned second target boxes, ranks or target labels added.
+- All ages preserve same-producer sample lag and receiver residence. Network
+  transit remains unknown; no unrelated-clock subtraction, exact video join
+  claim or control consumer. No fixed inbound PC address added.
+- Windows expanded576 passed/4 skipped in47.42s. Linux initial suite had24
+  import failures from absent PC GstVideo typelib, not an identified display
+  logic fault. Deferred video import to actual Pi display startup, retaining
+  its runtime dependency check; rerun112 passed/5 skipped in5.04s. Optional
+  GPIO/video dependencies remain unqualified on this host.
+- Headless actual OpenCV and Cairo HUDs over120 controlled one-target samples
+  passed matching inventory; images were copied locally and visually inspected.
+  PC p95 adapter/view1.059ms, OpenCV4.004ms, Cairo1.442ms. This is component CPU
+  cost on PC, not Pi-device, dense-scene or decoded-video cadence/latency proof.
+  Evidence PC deployments/resident-display-cost-20261022-02 and local
+  resident-{pc,pi}-hud-20261022-02.png. Failed cost01 retained: verifier advanced
+  frame IDs without its selection ID; fixed test fixture and repeated as02.
+- Approved scoped overlays35 d1c1b4ffca6b57b4f39d202701a5ca50e3f9a23e58338df40f55b994fc9ba286,
+ 36 6ec57f54c89c2cfb9e96743fc7c0caf285afd05ac905395ba42f0317928eb184,
+ 38 e1e3263cca528fb0af64d09db05aacc3b54a803a913a4c6b9751fb0189a62c08.
+  Sources/tests copied only to fresh isolated PC trials; installed deploy-111,
+  service/config state and physical owners unchanged. No deployment or push.
+  Continue managed topology/config and remaining feature parity after checkpoint.

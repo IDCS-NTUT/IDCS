@@ -10,6 +10,7 @@ from rpi.display.render import OverlayImage, _rounded
 from common import ui_style as theme
 from common.ui_style import HudLayout
 from common.sim_score import simulation_metric
+from common.runtime_display import RuntimeDisplayState
 
 GREEN = theme.unit_rgb(theme.GREEN)
 AMBER = theme.unit_rgb(theme.AMBER)
@@ -18,7 +19,8 @@ CYAN = theme.unit_rgb(theme.CYAN)
 
 
 class PanelHudState:
-    def __init__(self):
+    def __init__(self, *, resident=False):
+        self.resident = RuntimeDisplayState() if resident else None
         self.sim = HudCache()
         self.camera = {}
         self.video_source = None
@@ -79,6 +81,8 @@ class PanelHudState:
             self.camera[name] = value, now_s
 
     def view(self, now_s, *, mode, source_session='', agent_fresh=True, video_live=True):
+        if self.resident is not None:
+            return self.resident.view(now_s, video_live=video_live and agent_fresh)
         source = None if self.video_source is None else self.video_source[0]
         fresh_video = (video_live and self.video_received_s is not None
             and 0 <= now_s - self.video_received_s <= STALE_S)
@@ -171,7 +175,8 @@ class PiHudRenderer:
         images,elements = [],['center_reticle','tracking_mode','feedforward_indicator']
         cx,cy = width/2,height/2
         style = tracking_reticle_style(view.perception,fresh=view.perception is not None,
-            mode_hint='sim' if view.source=='SIM-ONLY' else None)
+            mode_hint=('roi' if view.processing_mode=='roi' else 'detector' if view.processing_mode=='yolo'
+                else 'sim' if view.source=='SIM-ONLY' else None))
         self.reticle_mode,self.reticle_state = style.mode,style.state
         colour = theme.unit_rgb(style.rgb)
         def reticle():

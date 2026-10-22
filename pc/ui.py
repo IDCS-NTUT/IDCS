@@ -57,6 +57,10 @@ from pc.v2_hud import V2HudRenderer, resolve_hud_fov
 from pc.ui_text import text as ui_text
 from common import ui_style as ui_theme
 from common.video_health import ReturnVideoHealth
+from common.runtime_display import RuntimeDisplayState
+from common.runtime_status_reader import RuntimeStatusReader
+from common.runtime_ipc import tcp_endpoint
+from common.sim_score import SwarmScore
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
@@ -312,6 +316,9 @@ def main():
     ap.add_argument("--authority-label", default="passive", help="short HUD authority/source label")
     ap.add_argument("--check", action="store_true", help="validate config without opening sockets or video")
     ap.add_argument("--report", type=Path, help="write UI video/metadata counters on shutdown")
+    ap.add_argument('--resident', action='store_true', help='strict epoch-scoped telemetry; no legacy fallback')
+    ap.add_argument('--resident-agent', type=tcp_endpoint, help='read-only coordinator status endpoint')
+    ap.add_argument('--resident-scene-sub', type=tcp_endpoint, help='read-only resident scene/score publication')
     args = ap.parse_args()
 
     if args.duration_s is not None and args.duration_s <= 0:
@@ -360,20 +367,29 @@ def main():
     diagnostics_endpoint = (
         str(diagnostics_endpoint_raw).strip() if diagnostics_endpoint_raw else None
     )
+    if args.resident_agent and not args.resident:ap.error('--resident-agent requires --resident')
+    if args.resident_scene_sub and not args.resident:ap.error('--resident-scene-sub requires --resident')
+    if args.resident and args.control_sub:ap.error('resident HUD does not accept unscoped legacy commands')
+    perception_endpoint = ((tcp_endpoint(args.perception_sub) if args.resident else
+        require_simulation_loopback_endpoint(args.perception_sub, '--perception-sub'))
+        if args.perception_sub else net_cfg['zmq_perception_v2'])
+    camstate_endpoint = args.camstate_sub or (net_cfg.get('zmq_gimbal_state') if args.resident else None)
+    resident_agent = args.resident_agent or (net_cfg.get('zmq_operator_command') if args.resident else None)
+    if args.resident and not resident_agent:ap.error('resident HUD needs an operator status endpoint')
 
     if args.check:
         print(json.dumps({
             "mode": "v2_local_config",
-            "perception_endpoint": (require_simulation_loopback_endpoint(args.perception_sub, "--perception-sub")
-                                    if args.perception_sub else net_cfg.get("zmq_perception_v2")),
+            "perception_endpoint": perception_endpoint,
             "return_port": return_port,
             "return_profile": active_return_profile,
             "return_fps": return_video_cfg.get("fps"),
             "return_pull_timeout_ms": round(pull_timeout_ns / 1_000_000, 3),
             "control_endpoint": args.control_sub,
-            "camstate_endpoint": args.camstate_sub,
+            "camstate_endpoint": camstate_endpoint,
             "diagnostics_endpoint": diagnostics_endpoint,
             "operational_hud": not args.no_hud,
+            "resident_agent": resident_agent,
 
             **bundle.provenance(),
         }, sort_keys=True))
@@ -407,13 +423,18 @@ def main():
 
     # ZMQ
     ctx = zmq.Context()
+    resident = RuntimeDisplayState() if args.resident else None
+    status_reader = RuntimeStatusReader(ctx, resident_agent) if args.resident else None
+    scene_sub=None
+    if args.resident_scene_sub:
+        scene_sub=ctx.socket(zmq.SUB)
+        scene_sub.setsockopt(zmq.CONFLATE,1);scene_sub.setsockopt(zmq.LINGER,0)
+        scene_sub.setsockopt_string(zmq.SUBSCRIBE,'');scene_sub.connect(args.resident_scene_sub)
     sub = ctx.socket(zmq.SUB)
     sub.setsockopt(zmq.CONFLATE, 1)
     sub.setsockopt(zmq.RCVHWM, 1)
     sub.setsockopt(zmq.LINGER, 0)
     _bind_zmq_to_device_if_configured(sub, pc_iface, cfg['net']['zmq_perception_v2'])
-    perception_endpoint = (require_simulation_loopback_endpoint(args.perception_sub, "--perception-sub")
-                           if args.perception_sub else cfg['net']['zmq_perception_v2'])
     sub.connect(perception_endpoint)
     sub.setsockopt_string(zmq.SUBSCRIBE, "")
 
@@ -431,14 +452,14 @@ def main():
         ctrl_sub.connect(ctrl_endpoint)
 
     camstate_sub: Optional[zmq.Socket] = None
-    if args.camstate_sub:
+    if camstate_endpoint:
         camstate_sub = ctx.socket(zmq.SUB)
         camstate_sub.setsockopt(zmq.CONFLATE, 1)
         camstate_sub.setsockopt(zmq.RCVHWM, 1)
         camstate_sub.setsockopt(zmq.LINGER, 0)
         camstate_sub.setsockopt_string(zmq.SUBSCRIBE, "")
-        _bind_zmq_to_device_if_configured(camstate_sub, pc_iface, str(args.camstate_sub))
-        camstate_sub.connect(str(args.camstate_sub))
+        _bind_zmq_to_device_if_configured(camstate_sub, pc_iface, str(camstate_endpoint))
+        camstate_sub.connect(str(camstate_endpoint))
 
     diagnostics_sub: Optional[zmq.Socket] = None
     if diagnostics_endpoint and not args.no_hud:
@@ -492,6 +513,12 @@ def main():
             if deadline is not None and time.monotonic() >= deadline:
                 break
             now = time.time()
+            if status_reader is not None:
+                agent_state = status_reader.poll(time.monotonic())
+                if agent_state is not None:resident.on_agent(agent_state, time.monotonic())
+            if scene_sub is not None:
+                try:resident.receive('scene',scene_sub.recv(zmq.NOBLOCK),time.monotonic())
+                except (zmq.Again,ValueError,TypeError):pass
             # A return-stream error/EOS is a source gap (mode switch, runtime
             # restart), not the end of the UI: drop the capture and reopen it
             # below. Exiting here left Camera mode unready (agent "mixed").
@@ -534,11 +561,15 @@ def main():
                 except zmq.Again:
                     break
                 try:
-                    snapshot = perception_snapshot_from_json(payload)
+                    if resident is not None:
+                        if not resident.receive('perception', payload, time.monotonic()):continue
+                        snapshot, _age = resident.current('perception', time.monotonic())
+                        if snapshot is None:continue
+                    else:snapshot = perception_snapshot_from_json(payload)
                 except (TypeError, ValueError) as exc:
                     print(f"[ui] failed to decode PerceptionSnapshot V2: {exc}")
                     continue
-                if not perception_progresses(last_snapshot, snapshot):
+                if resident is None and not perception_progresses(last_snapshot, snapshot):
                     continue
                 last_snapshot_mono = time.monotonic()
                 last_frame_id = snapshot.frame.frame_id
@@ -573,7 +604,10 @@ def main():
                     except zmq.Again:
                         break
                     try:
-                        state = CamState.model_validate_json(payload)
+                        if resident is not None:
+                            if not resident.receive('pose', payload, time.monotonic()):continue
+                            state, _age = resident.current('pose', time.monotonic())
+                        else:state = CamState.model_validate_json(payload)
                     except Exception as exc:
                         print(f"[ui] failed to decode CamState: {exc}")
                     else:
@@ -586,7 +620,10 @@ def main():
                     except zmq.Again:
                         break
                     try:
-                        diagnostics = ControlDiagnostics.model_validate_json(payload)
+                        if resident is not None:
+                            if not resident.receive('diagnostics', payload, time.monotonic()):continue
+                            diagnostics, _age = resident.current('diagnostics', time.monotonic())
+                        else:diagnostics = ControlDiagnostics.model_validate_json(payload)
                     except Exception as exc:
                         print(f"[ui] failed to decode ControlDiagnostics: {exc}")
                     else:
@@ -611,6 +648,19 @@ def main():
                     if last_diagnostics_mono is None
                     else max(0.0, now_mono - last_diagnostics_mono)
                 )
+                perception_age = None if last_snapshot_mono is None else now_mono-last_snapshot_mono
+                if resident is not None:
+                    last_snapshot, perception_age = resident.current('perception', now_mono)
+                    last_cam_state, cam_age = resident.current('pose', now_mono)
+                    last_control_diagnostics, diagnostics_age = resident.current('diagnostics', now_mono)
+                    resident_view=resident.view(now_mono,
+                        video_live=video_health.warning(now_mono) not in ('NO VIDEO', 'VIDEO LOST'))
+                    hud_renderer.authority_label = resident_view.source
+                    if last_cam_state is not None and resident_view.pose is not None:
+                        last_cam_state=last_cam_state.model_copy(update={
+                            'sim_scene':resident_view.pose.get('sim_scene'),
+                            'swarm_score':None if resident_view.pose.get('swarm_score') is None else
+                                SwarmScore.model_validate(resident_view.pose['swarm_score'])})
                 report = hud_renderer.render(
                     frame,
                     snapshot=last_snapshot,
@@ -620,7 +670,8 @@ def main():
                     cam_state_age_s=cam_age,
                     control_age_s=control_age,
                     diagnostics_age_s=diagnostics_age,
-                    perception_age_s=None if last_snapshot_mono is None else now_mono - last_snapshot_mono,
+                    perception_age_s=perception_age,
+                    processing_mode=None if resident is None or resident.selection is None else resident.selection.processing,
                 )
                 last_hud_elements = report.elements
                 last_feedforward_state = report.feedforward_state
@@ -659,6 +710,8 @@ def main():
         print("[ui] shutting down...")
         report = {
             "schema": "PerceptionSnapshotV2",
+            "resident": args.resident,
+            "telemetry_scope": 'latest; transit unknown; not frame-joined' if args.resident else 'legacy',
             "decoded_video_frames": video_frames,
             "metadata_messages": metadata_messages,
             "last_frame_id": last_frame_id,
@@ -702,6 +755,8 @@ def main():
                 diagnostics_sub.close(0)
             except Exception:
                 pass
+        if status_reader is not None:status_reader.close()
+        if scene_sub is not None:scene_sub.close(0)
         try:
             ctx.destroy(linger=0)
         except Exception:

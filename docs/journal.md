@@ -2045,3 +2045,21 @@ HIL target are inactive. No trial unit remains active.
   rollback. Poll sequence replay, peer replacement, duplicate bodies and config
   readiness are fenced. Pure/fake-owner tests plus coordinator/transaction
   regression21 passed in2.95s; actual LAN transport integration remains next.
+- Added embedded outbound transport/server plus a private clock proxy, keeping
+  all sockets on their owner threads. Clock replies use actual PC service
+  timestamps, with no assumed offset/drift or elapsed-time retimestamping.
+  Tiny clock requests bypass native-owner executor wakeup and flush their
+  receipt immediately. Cold TCP handshakes may miss the existing50ms budget;
+  clients retry/fail closed rather than loosening it. Private owner RPC uses
+  one end-to-end deadline, not a fresh timeout after sending.
+- Actual PC->Jetson LAN canary passed five shadow/software-owner transitions
+  (Single, Swarm, ROI, Camera and Standby), preserving both process IDs, with
+ 26.0-30.6ms transaction times. All20 actual four-timestamp exchanges completed;
+  median offset interval width4.81ms, below the existing15ms policy. This is
+  transport evidence, not oscillator-drift qualification or video/motion
+  acceptance. PC address was never configured on Jetson; PC initiated polls.
+  No native video, panel publisher, installed service changes or motor access.
+  Evidence: Jetson deployments/resident-pc-transport-server-20261022-01.json,
+  PC resident-pc-transport-pc-20261022-01.json. Delta15 source SHA256
+  bfdfa058da8341cbf77fcb65a3b5ac350416e156d5b5bdef178411897bf2788b;
+  later deadline/shutdown hardening has local coverage, not this LAN snapshot.

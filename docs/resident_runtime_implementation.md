@@ -12,6 +12,13 @@ tests (peer/process fences, cancellation, retries and actual clock timestamps).
 It is not yet wired into the operational agents or an active LAN listener;
 this is a control-plane implementation checkpoint, not deployed consolidation.
 
+The embedded transport subsequently passed real PC->Jetson LAN tests: five
+software/shadow owner transactions in26-31ms with stable PIDs,20 actual clock
+exchanges with4.81ms median interval width. No PC address/inbound PC listener
+was needed. The private clock proxy preserves all actual timestamps and the
+existing50ms exchange policy. This does not qualify clock drift, installed
+console integration or the complete13-role topology.
+
 - `common.runtime_state`: explicit desired selection and coordinator/source/
   processing/backend/profile fencing; unchanged V2 perception and CamState
   payloads inside strict envelopes. Simulated feedback cannot claim physical

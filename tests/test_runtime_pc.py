@@ -101,7 +101,6 @@ def test_clock_timestamps_are_actual_pc_service_times_not_assumed_offsets():
         session='pc-A',clock=lambda:next(now))
     try:
         worker.accept(PcRuntimeTask(task_id='clock',peer_session='pc-A',role='clock',ttl_ms=50,jetson_send_ns=500))
-        wait_for(lambda:worker.future.done())
         assert worker.poll().receipt.reply==dict(version=1,jetson_send_ns=500,pc_receive_ns=1000,pc_send_ns=1010)
     finally:worker.close()
 

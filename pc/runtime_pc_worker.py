@@ -77,6 +77,11 @@ class RuntimePcWorker:
                 self._remember(task,dict(ok=False,error='cancelled before owner dispatch'));return
             if not self.ready:
                 self._remember(task,dict(ok=False,error='PC config/renderer unready'));return
+            if task.role=='clock':
+                # Two timestamp reads are not native owner work. Respond on
+                # the receiving poll thread instead of paying executor wakeup
+                # latency in a tightly bounded four-timestamp exchange.
+                self._remember(task,self._run(task));return
             self.active=task;self.cancelled=False
             self.future=self.executor.submit(self._run,task)
 

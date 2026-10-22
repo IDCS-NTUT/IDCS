@@ -2739,3 +2739,39 @@ HIL target are inactive. No trial unit remains active.
 - No deployment, GPIO/device access, restart, source/evidence deletion or push.
   Commit evidence checkpoint, then continue managed cutover implementation;
   fake physical-named unit activation still requires separate approval.
+
+### 2026-10-22 - Durable file recovery and cross-host cutover barriers
+
+- Added sealed file before/after snapshots with POSIX UID/GID/modes/bytes/links,
+  fsynced write-ahead receipts, same-filesystem atomic placement, exact read-back
+  CAS and repeatable recovery/restore. Interrupted staging evidence stays in
+  its artifact tree; no unit/source/recording tree is recursively removed.
+  Unsupported extended attributes/special files, linked parents, changed files
+  and malformed/foreign state refuse. Explicit IDCS namespace leaves unrelated
+  systemd objects alone. Host maintenance locking remains a caller requirement.
+- Tests interrupt every intent/stage/rename/receipt in both directions and
+  actually kill only an owned CPU writer between rename and receipt, reopen,
+  complete and restore. This is process-crash proof, not power-failure proof.
+  Initial harness Event lock stranded cleanup until180s timeout; removed shared
+  synchronization from the intentionally killed child. Failures preserved.
+- Final Windows21 passed/19 POSIX skips2.72s. PC40 passed20.58s,Jetson40
+ 29.74s,Pi40 47.51s. All three actual captured migration packages placed and
+  restored exactly in fresh sandbox trees; no installed destination changed.
+- Added injected-host cohort protocol: whole-cohort quiesce/file/reload/verify
+  barriers precede any new startup. Restore confirms every host fenced and all
+  baseline files/config/boot links restored before previous software starts.
+  Exact package/host/cohort/operation receipts, absent real authority and scoped
+  software-only maintenance/fake-unit grant required. Interrupted forward replay
+  refuses guessing; explicit restore repeats all barriers. No SSH/systemctl API.
+- Cohort46 tests passed Windows and PC0.57s/Jetson1.13s/Pi2.93s; each forward
+  phase/host failure, each restore barrier failure, foreign proof and coordinator
+  interruption covered. Concrete installed host adapters remain pending.
+- Source78 SHA256
+  d7cfaff09623004462e41ce48fa283f8d4d993b228ef02d9a454cc7f4908b233;
+  source79 d7cb8a4c6c683f3bbe2a61ef4a8a1bb1d93a7f838a0865531023a451f4f02ec5.
+  Evidence deployments/resident-files-tests-20261022-76..78-{pc,jetson,pi},
+  resident-durable-rehearsal-20261022-77..78-{pc,jetson,pi},
+  resident-cohort-tests-20261022-79-{pc,jetson,pi}.
+- No installed service/config/boot mutation, GPIO access, physical activation,
+  deletion or push. Commit checkpoint then continue actual managed host adapter
+  work; old installer still cannot implicitly migrate26 ->13.

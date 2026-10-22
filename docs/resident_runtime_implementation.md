@@ -899,3 +899,51 @@ managed/resident-capture-20261022-75/pi/inventory.json.
 Changed-source72 SHA256
 `723f8de34b68dcc27e9fbfabb07b47c4f3036784d63622c430106ed8ee97db94`.
 No installed resident cutover, boot or physical acceptance is inferred.
+
+### Crash-resumable file placement and cohort barriers
+
+`tools.resident_file_transaction` adds the filesystem component of managed
+cutover: sealed before/after bytes, modes, UID/GID and link targets, fsynced
+write-ahead state, same-filesystem staged rename, read-back CAS, serialized
+writers and recovery from actual file state rather than an assumed completed
+cursor. Forward and rollback interruption boundaries are exhaustively replayed;
+an actual owned CPU writer is SIGKILLed after rename/before its receipt and a
+new process restores it. Temporary evidence stays outside the unit directory.
+Unexpected changes/special files/linked parents/foreign state and unreviewed
+extended attributes refuse rather than overwrite or lose data. The explicit
+IDCS namespace excludes unrelated systemd units and refuses new unreviewed IDCS
+objects. This is not a hostile multi-writer protocol; the host maintenance lock
+is still required. A killed-process proof is not power-loss/filesystem proof.
+
+Its CLI only operates on fresh sandbox copies. PC/Jetson/Pi captured migration
+packages all passed durable placement plus exact rollback; no installed units
+were written. Final file/topology tests: Windows21 passed/19 POSIX skips2.72s;
+PC40 passed20.58s,Jetson40 passed29.74s,Pi40 passed47.51s. The initial killed-
+writer harness used a process-shared Event; killing its waiter stranded harness
+cleanup until the180s outer bound. Replaced that shared lock with an owned
+child-only wait; all final kill/recovery/cleanup gates passed. Failures retained.
+
+`tools.resident_cohort` defines the next whole-cohort protocol with injected
+host adapters: baseline review -> quiesce all old owners -> verify all absent ->
+place all -> reload/verify all -> start fake-only new owners -> verify all ->
+publish manifests. Restore fences every host, restores/verifies all files/config/
+boot links, then starts only previous software. Foreign/partial/unconfirmed
+receipts cannot advance a barrier. Coordinator interruption forbids blind forward
+replay and requires explicit whole-cohort restore. Every call is scoped to the
+exact three-host package hashes and explicit software-only maintenance/fake-unit
+approval reference; this is not permission to execute it. Real authority must
+remain absent in every receipt. These are adapter contracts, not live OS proof.
+
+Cohort46 pure failure/order tests passed on Windows and each Linux host
+(PC0.57s,Jetson1.13s,Pi2.93s). Source78 SHA256
+`d7cfaff09623004462e41ce48fa283f8d4d993b228ef02d9a454cc7f4908b233`;
+source79 `d7cb8a4c6c683f3bbe2a61ef4a8a1bb1d93a7f838a0865531023a451f4f02ec5`.
+Artifacts: deployments/resident-files-tests-20261022-76..78-{pc,jetson,pi},
+resident-durable-rehearsal-20261022-77..78-{pc,jetson,pi},
+resident-cohort-tests-20261022-79-{pc,jetson,pi}.
+
+Concrete host service/config/boot adapters, reviewed immutable stage, installed
+cohort activation and acceptance remain pending. The old `scripts/deploy.sh`
+cannot be used as if it supports this migration. No SSH/systemctl adapter is
+hidden in the new modules; no physical-named unit activation, deployment, push,
+source/evidence deletion or production config change occurred.

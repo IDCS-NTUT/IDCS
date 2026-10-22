@@ -11,6 +11,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 
 from common.rtp_identity import RtpFrameKey
+from common.runtime_state import RuntimeToken
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,7 @@ class SourceFrameHeader:
     frame_id: int
     source_time_ns: int
     source_clock_domain: str
+    runtime_token: RuntimeToken | None = None
 
     def __post_init__(self) -> None:
         if self.frame_id < 0 or self.source_time_ns < 0 or not self.source_clock_domain:

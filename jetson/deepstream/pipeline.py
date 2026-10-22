@@ -728,7 +728,7 @@ def _metadata_probe_impl(pad,info,user_data):
             requires_headers=(snapshot_transport is not None and snapshot_transport.requires_headers
                 and (stamp is None or stamp.source=='sim'))
             header = (
-                snapshot_transport.next_header(decoded_pts_ns=pts_ns)
+                (stamp.header if stamp is not None else snapshot_transport.next_header(decoded_pts_ns=pts_ns))
                 if requires_headers else None
             )
             if requires_headers and header is None:
@@ -1468,7 +1468,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
         # Register admission completion before the ROI route, which may chain
         # the buffer down the bypass and return DROP to subsequent mux probes.
         native=NativeSourceSwitch(pipeline,Gst,pyds,reset_sender=NativeResetSender(),
-            batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=('camera',))
+            batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=('camera',),
+            header_source=snapshot_transport.next_header)
         stats.resident_ingest=ResidentIngestOwner(native,stats,selector=target_selector)
     if args.seamless_roi:
         metadata_id = src_pad.add_probe(Gst.PadProbeType.BUFFER, _metadata_probe, metadata_data)

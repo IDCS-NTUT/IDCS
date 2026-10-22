@@ -161,6 +161,7 @@ def main(argv=None):
     def exercise():
         import zmq
         context=zmq.Context()
+        pc_channel=pc_server=None
         sub=context.socket(zmq.SUB);sub.setsockopt(zmq.LINGER,0)
         sub.setsockopt(zmq.SUBSCRIBE,b'');sub.setsockopt(zmq.CONFLATE,1);sub.connect(runtime)
         def rpc(command):
@@ -174,6 +175,15 @@ def main(argv=None):
                 return reply
             finally:sock.close(0)
         try:
+            if args.with_pc_rtp:
+                from jetson.runtime_pc_channel import RuntimePcChannel
+                from jetson.runtime_pc_server import RuntimePcServer
+                pc_channel=RuntimePcChannel();pc_server=RuntimePcServer(pc_channel,'tcp://0.0.0.0:15988')
+                pc_server.start()
+                deadline=time.monotonic()+5
+                while not pc_channel.online():
+                    if time.monotonic()>=deadline:raise TimeoutError('tagged PC fixture peer unavailable')
+                    time.sleep(.005)
             # Context/model startup belongs to startup, not warm-switch timing.
             deadline=time.monotonic()+6
             while True:
@@ -201,6 +211,12 @@ def main(argv=None):
                 request=f'phase-{revision}'
                 rpc(OwnerCommand(request_id=request,phase='prepare',token=token,
                     selection=RuntimeSelection(source=source,processing=mode)))
+                if pc_channel is not None:
+                    proposal=OwnerCommand(request_id=request,phase='prepare',token=token,
+                        selection=RuntimeSelection(source=source,processing=mode))
+                    for command in (proposal,OwnerCommand(request_id=request,phase='commit',token=token)):
+                        result=pc_channel.call('renderer',command)
+                        if result.get('ok') is not True:raise RuntimeError('PC fixture refused epoch: '+str(result))
                 started=time.monotonic_ns()
                 reply=rpc(OwnerCommand(request_id=request,phase='commit',token=token))
                 committed=time.monotonic_ns()
@@ -224,6 +240,9 @@ def main(argv=None):
                     received.append(now)
                     if source=='camera':source_ages.append((now-frame.source_time_ns)/1e6)
                 report['frames'][str(revision)]=count
+                if pc_channel is not None:
+                    status=rpc(OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
+                    report['transitions'][-1]['input_epoch_rejected']=status.get('input_epoch_rejected')
                 if first is not None:
                     report['timing'][str(revision)]=dict(
                         commit_to_first_qualified_ms=(first-committed)/1e6,
@@ -237,6 +256,7 @@ def main(argv=None):
             report['passed']=True
         except Exception as exc:report['errors'].append(str(exc))
         finally:
+            if pc_server is not None:pc_server.close()
             sub.close(0);context.term();done.set()
     thread=threading.Thread(target=exercise,name='resident-canary-control',daemon=True)
     thread.start()

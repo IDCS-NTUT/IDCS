@@ -2188,3 +2188,31 @@ HIL target are inactive. No trial unit remains active.
   toggle. Deterministic console/workflow regression201 passed/1 skipped in
  10.66s; focused tri-state/menu checks7 passed in1.95s. No GPIO, native video,
   recorder hardware or deployed Pi process was touched.
+- Found/fixed a source-origin gap before combining the video/pose loop: RTP
+  frame identity previously preserved time/ID but not the PC renderer's runtime
+  epoch. A decoded old scene frame could therefore be relabelled by a newer
+  input admission token. PC now retains each captured frame's immutable token
+  through asynchronous encoder completion. The token participates in exact
+  RTP-key/decoded-PTS correlation; mismatched/untagged PC images are dropped
+  at selector output, before mux/inference/NvDCF/ROI or control admission.
+- Resident header ingress has a dedicated bounded socket-owner thread so the
+  decoded-admission guard never waits for metadata publication or shares a
+  receiver across threads. Metadata uses the already-admitted exact header,
+  not a second FIFO match. Legacy nonresident streamers/consumers are unchanged.
+  Core transport now uses common.frame_identity, not its old controller copy.
+  The native PC fixture obtains tokens over the tested outbound peer protocol;
+  it cannot bypass the guard with fabricated/nearest-frame tags.
+- Windows expanded checks516 passed/1 skipped in47.19s; focused tag/native/
+  transport checks21 passed in2.37s. Guarded cross-host native canary01 passed
+  all five Camera/PC RTP/YOLO/ROI phases,41-43 qualified frames per phase, plus
+ 37 actual textured ROI observations (max x-error0.491px on this controlled
+  fixture). Steady native rate59.722fps. First matching publication followed
+  commit in17.1-58.3ms. This is input-token/native ROI integration, not full
+  closed-loop pose, detector effectiveness, optical latency or endurance proof.
+- Evidence Jetson deployments/resident-tagged-native-20261022-01/ and guard,
+  PC resident-tagged-uplink-20261022-01.json/guard (1920 encoded frames,656
+  tagged headers while the fixture peer was active). Delta24 SHA256
+ 1b8dc35695abf1eac45978651fa5d7946866f16064a2c0a34402d669d5c4da96.
+  Both guards restored previous software; Argus NRestarts3 unchanged. No
+  physical services, installed configuration changes, production deployment
+  or push. Later per-phase rejection-report detail is local-only at checkpoint.

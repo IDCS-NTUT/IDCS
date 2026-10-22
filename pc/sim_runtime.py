@@ -14,6 +14,7 @@ import zmq
 from common.config import load_config_bundle,resolve_config_paths,resolve_active_video_profile
 from common.runtime_ipc import OwnerCommand,loopback_endpoint,tcp_endpoint,network_host
 from common.runtime_state import MotionPose,RuntimePerception
+from common.runtime_frame_tags import CapturedFrameTags
 from common.shutdown import install_signal_handlers
 from pc.clock_sync_service import ClockSyncResponder
 from pc.resident_sim import ResidentSimRenderer
@@ -57,6 +58,7 @@ def main(argv=None):
     if sim.get('renderer')=='opengl' and getattr(camera._renderer,'_gl',None) is None:
         raise RuntimeError('configured OpenGL renderer is unavailable; CPU fallback is not qualified')
     owner=ResidentSimRenderer(camera,dict(single=sim.get('scene') or {},swarm=swarm['sim']['scene']))
+    frame_tags=CapturedFrameTags()
     stop=install_signal_handlers();context=zmq.Context();sockets=[];writer=None;clock=None
     try:
         def socket(kind,endpoint,bind):
@@ -102,12 +104,15 @@ def main(argv=None):
                 frame=owner.frame(now_ns=now)
                 if frame is not None:
                     frame_id,source_ns,image=frame
+                    frame_tags.remember(frame_id,source_ns,owner.token)
                     if not writer.write(image,frame_id=frame_id,source_time_ns=source_ns):
                         raise RuntimeError('resident encoder stopped')
                 next_frame=now+int(1e9/fps)
             for _ in range(8):
                 header=writer.wait_identity_header(0)
                 if header is None:break
+                header=frame_tags.tag(header)
+                if header is None:continue
                 try:headers.send_json(header,flags=zmq.NOBLOCK)
                 except zmq.Again:pass # Missing identity must inhibit perception, never be invented.
     finally:

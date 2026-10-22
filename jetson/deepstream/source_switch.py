@@ -23,6 +23,7 @@ class NativeFrameStamp:
     token:object
     pts_ns:int
     admitted_ns:int
+    header:object | None=None
 
 
 class NativeResetSender:
@@ -51,7 +52,7 @@ class NativeResetSender:
 
 class NativeSourceSwitch:
     def __init__(self,pipeline,Gst,pyds,*,sources=('camera','sim'),clock=time.monotonic_ns,
-                 reset_sender=None,completion_pad=None,batch_pad=None,fixed_sources=()):
+                 reset_sender=None,completion_pad=None,batch_pad=None,fixed_sources=(),header_source=None):
         self.pipeline,self.gst,self.pyds,self.clock=pipeline,Gst,pyds,clock
         self.selector=pipeline.get_by_name('source_selector')
         self.tracker=pipeline.get_by_name('tracker')
@@ -67,6 +68,8 @@ class NativeSourceSwitch:
         self.reconfigure_blocked={source:0 for source in fixed_sources}
         if not set(fixed_sources)<=set(sources):raise ValueError('unknown fixed capture source')
         self.current=None
+        self.header_source=header_source
+        self.epoch_rejected=0
         self.pending=OrderedDict()
         self.lock=threading.Lock()
         self.drained=threading.Condition(self.lock)
@@ -115,14 +118,28 @@ class NativeSourceSwitch:
     def _admit(self,pad,info):
         buffer=info.get_buffer()
         if buffer is not None:
+            with self.lock:current=self.current
+            header=None
+            if current is not None and current[0]=='sim' and self.header_source is not None:
+                try:header=self.header_source(decoded_pts_ns=int(buffer.pts))
+                except Exception as exc:
+                    with self.lock:self.fault='resident input header: '+str(exc)
+                    return self.gst.PadProbeReturn.DROP
+                if (header is None or header.runtime_token!=current[1]
+                        or header.source_clock_domain!='pc_monotonic'):
+                    with self.lock:self.epoch_rejected+=1
+                    return self.gst.PadProbeReturn.DROP
             with self.lock:
+                if current!=self.current:
+                    self.epoch_rejected+=1
+                    return self.gst.PadProbeReturn.DROP
                 if self.track_ingress or self.drain_required:
                     if int(buffer.pts) in self.inflight:self.fault='duplicate admitted GPU-buffer PTS'
                     self.inflight.add(int(buffer.pts))
                     if len(self.inflight)>256:self.fault='encoded completion ledger overflow'
                 if self.current is not None:
                     source,token=self.current
-                    stamp=NativeFrameStamp(source,token,int(buffer.pts),self.clock())
+                    stamp=NativeFrameStamp(source,token,int(buffer.pts),self.clock(),header)
                     # A reused PTS is ambiguous, never overwritten as verified.
                     self.pending[stamp.pts_ns]=None if stamp.pts_ns in self.pending else stamp
                     self.admitted+=1

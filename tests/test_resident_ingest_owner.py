@@ -19,7 +19,8 @@ def token(epoch=1,session='camera-A',digest='a'*64):
 
 
 def setup():
-    native=NS(lock=threading.Lock(),ready=lambda source:True,consume=Mock(),current=None,fault=None)
+    native=NS(lock=threading.Lock(),ready=lambda source:True,consume=Mock(),current=None,fault=None,
+        epoch_rejected=0)
     native.switch=Mock(side_effect=lambda source,token,on_reset,**kw:on_reset(token))
     stats=VerificationStats()
     selector=Mock()

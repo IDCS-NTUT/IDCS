@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from typing import Deque, Mapping
+from common.runtime_state import RuntimeToken
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,8 @@ class FrameHeader:
     src_ts_ms: int
     source_time_ns: int | None = None
     source_identity_verified: bool = False
+    runtime_token: RuntimeToken | None = None
+    source_clock_domain: str | None = None
 
 
 @dataclass(frozen=True)

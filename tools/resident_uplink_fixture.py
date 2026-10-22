@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import time
 import math
+import threading
 
 
 def target_left(frame_id):
@@ -29,6 +30,10 @@ def main(argv=None):
     import numpy as np
     import zmq
     from pc.video_writer import Gst,create_video_writer_with_auto_encoder,ENCODER_CANDIDATES
+    from pc.runtime_pc_agent import RuntimePcAgent
+    from pc.resident_sim import ResidentSimRenderer
+    from pc.sim_camera import SimCamera
+    from common.runtime_frame_tags import CapturedFrameTags
     Gst.init(None)
     available=[item['name'] for item in ENCODER_CANDIDATES if Gst.ElementFactory.find(item['name']) is not None]
     if not available:raise RuntimeError('no fixture encoder installed')
@@ -37,7 +42,13 @@ def main(argv=None):
     headers.setsockopt(zmq.LINGER,0);headers.setsockopt(zmq.SNDHWM,8)
     headers.connect(f'tcp://{args.host}:15991')
     writer=None;encoder=None;frames=sent=0;records=[]
+    owner=ResidentSimRenderer(SimCamera(160,90,renderer_name='cpu'),dict(single={},swarm={}))
+    lock=threading.Lock();tags=CapturedFrameTags()
+    def call(role,command,**kwargs):
+        with lock:return owner.handle(command,now_ns=time.monotonic_ns())
+    agent=RuntimePcAgent(f'tcp://{args.host}:15988','tcp://127.0.0.1:15987',call=call)
     try:
+        agent.start()
         writer,encoder=create_video_writer_with_auto_encoder(w=1280,h=720,fps=60,br=4000,
             host=args.host,port=15990,verified_rtp_headers=True,continuous_clock=True)
         yy,xx=np.indices((720,1280))
@@ -51,17 +62,22 @@ def main(argv=None):
                 image=base.copy();x=target_left(frames+1)
                 image[280:400,x:x+100]=texture
                 stamp=time.monotonic_ns();frames+=1
+                with lock:token=owner.token
+                tags.remember(frames,stamp,token)
                 if not writer.write(image,frame_id=frames,source_time_ns=stamp):
                     raise RuntimeError('fixture writer failed')
                 next_frame=max(next_frame+1/60,time.monotonic())
             for _ in range(8):
                 header=writer.wait_identity_header(0)
                 if header is None:break
+                header=tags.tag(header)
+                if header is None:continue
                 try:headers.send_json(header,flags=zmq.NOBLOCK);sent+=1
                 except zmq.Again:continue
                 if len(records)<8:records.append(header)
             time.sleep(.001)
     finally:
+        agent.close()
         if writer is not None:writer.release()
         headers.close(0);context.term()
         args.output.parent.mkdir(parents=True,exist_ok=True)

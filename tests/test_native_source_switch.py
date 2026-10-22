@@ -110,3 +110,27 @@ def test_mux_only_admission_does_not_require_every_input_in_rate_gated_encoder()
     assert not switch.inflight and not switch.encoding and switch.fault is None
     switch.switch('sim','new')
     assert switch.current==('sim','new')
+
+
+def test_old_or_untagged_pc_scene_is_dropped_before_gpu_ledger_admission():
+    switch,now,reset,pads=setup()
+    switch.track_ingress=True
+    switch.switch('sim','new-scene')
+    old=SimpleNamespace(runtime_token='old-scene',source_clock_domain='pc_monotonic')
+    switch.header_source=lambda **kw:old
+    assert admit(switch,123)==1
+    assert not switch.inflight and not switch.pending and switch.epoch_rejected==1
+    switch.header_source=lambda **kw:None
+    assert admit(switch,124)==1 and not switch.inflight
+    good=SimpleNamespace(runtime_token='new-scene',source_clock_domain='pc_monotonic')
+    switch.header_source=lambda **kw:good
+    assert admit(switch,125)==0
+    assert switch.inflight=={125} and switch.consume(125).header is good
+
+
+def test_native_header_failure_drops_input_instead_of_escaping_gst_probe():
+    switch,now,reset,pads=setup();switch.switch('sim','epoch')
+    def broken(**kw):raise RuntimeError('header index unavailable')
+    switch.header_source=broken
+    assert admit(switch,123)==1 and 'header index unavailable' in switch.fault
+    assert not switch.pending and not switch.inflight

@@ -307,3 +307,18 @@ reset retires old scoring samples. Truth stays inside scoring, never control.
 Windows expanded checks512 passed/1 skipped; Linux scoring/camera/transport
 checks57 passed plus3 subtests. Live Swarm effectiveness and the full distributed
 video/pose loop still need acceptance; these tests do not qualify either.
+
+### Originating PC frame epoch
+
+Capture-time runtime tags now survive asynchronous encoding and join the exact
+RTP key/decoded PTS. A resident SIM image with an old/missing token is dropped
+before mux/inference/tracker/ROI, not merely withheld from final publication.
+The resident header socket runs on a dedicated bounded I/O owner; metadata
+reuses the already-admitted header. Legacy nonresident paths are unchanged.
+
+Guarded cross-host tagged canary01 passed all five source/processing phases in
+one perception PID,41-43 qualified frames/phase and37 textured ROI observations
+(max x-error0.491px on the controlled patch), steady native59.722fps. First
+matching publication followed commit in17.1-58.3ms. Windows checks516 passed/
+1 skipped. This closes a content-epoch admission gap that earlier timestamp-only
+canaries did not exercise; it is not distributed pose-loop or endurance proof.

@@ -11,7 +11,8 @@ import zmq
 from common.perception import PerceptionSnapshotV2, perception_snapshot_to_json
 from jetson.deepstream.header_correlation import FrameHeader, HeaderCorrelator
 from common.rtp_identity import RtpFrameKey
-from jetson.control.frame_identity import FrameIdentityJoiner, SourceFrameHeader
+from common.frame_identity import FrameIdentityJoiner, SourceFrameHeader
+from common.runtime_state import RuntimeToken
 
 
 class SnapshotTransport:
@@ -38,7 +39,11 @@ class SnapshotTransport:
             tcp_endpoint(runtime_export,bind=True)
         self._ctx = zmq.Context()
         self._pull = None
-        if header_bind is not None:
+        self._header_bind=header_bind
+        self._header_thread=None
+        self._header_stop=threading.Event()
+        self.header_error=None
+        if header_bind is not None and runtime_bind is None:
             self._pull = self._ctx.socket(zmq.PULL)
             self._pull.setsockopt(zmq.RCVHWM, capacity)
             self._pull.setsockopt(zmq.LINGER, 0)
@@ -68,6 +73,43 @@ class SnapshotTransport:
         self.invalid_headers = 0
         self.published = 0
         self.withheld_no_header = 0
+        if header_bind is not None and runtime_bind is not None:
+            self._start_header_reader(capacity)
+
+    def _start_header_reader(self,capacity):
+        ready=threading.Event()
+        def run():
+            sock=self._ctx.socket(zmq.PULL)
+            sock.setsockopt(zmq.RCVHWM,capacity);sock.setsockopt(zmq.LINGER,0)
+            sock.setsockopt(zmq.MAXMSGSIZE,65536)
+            try:
+                sock.bind(self._header_bind);ready.set()
+                while not self._header_stop.is_set():
+                    if not sock.poll(20):continue
+                    try:self.accept_header(sock.recv_json())
+                    except ValueError:self.invalid_headers+=1
+            except Exception as exc:self.header_error=str(exc);ready.set()
+            finally:sock.close(0)
+        self._header_thread=threading.Thread(target=run,name='resident-frame-headers',daemon=True)
+        self._header_thread.start()
+        if not ready.wait(1) or self.header_error:
+            self.close()
+            raise RuntimeError(self.header_error or 'resident header reader startup timeout')
+
+    def accept_header(self,payload):
+        if not isinstance(payload,dict):
+            self.invalid_headers+=1;return
+        if self.identity_joiner is not None:
+            try:
+                tag=payload.get('runtime_token')
+                header=SourceFrameHeader(key=RtpFrameKey(int(payload['rtp_ssrc']),int(payload['rtp_timestamp'])),
+                    frame_id=int(payload['frame_id']),source_time_ns=int(payload['source_time_ns']),
+                    source_clock_domain=str(payload['source_clock_domain']),
+                    runtime_token=None if tag is None else RuntimeToken.model_validate(tag))
+                with self._identity_lock:
+                    self.identity_joiner.push_header(header);self.identity_headers_accepted+=1
+            except (KeyError,TypeError,ValueError):self.invalid_headers+=1
+        elif not self.correlator.push_mapping(payload):self.invalid_headers+=1
 
     def drain_headers(self) -> None:
         if self._pull is None:
@@ -77,24 +119,7 @@ class SnapshotTransport:
                 payload: Any = self._pull.recv_json(flags=zmq.NOBLOCK)
             except zmq.Again:
                 return
-            if not isinstance(payload, dict):
-                self.invalid_headers += 1
-                continue
-            if self.identity_joiner is not None:
-                try:
-                    header = SourceFrameHeader(
-                        key=RtpFrameKey(int(payload["rtp_ssrc"]), int(payload["rtp_timestamp"])),
-                        frame_id=int(payload["frame_id"]),
-                        source_time_ns=int(payload["source_time_ns"]),
-                        source_clock_domain=str(payload["source_clock_domain"]),
-                    )
-                    with self._identity_lock:
-                        self.identity_joiner.push_header(header)
-                        self.identity_headers_accepted += 1
-                except (KeyError, TypeError, ValueError):
-                    self.invalid_headers += 1
-            elif not self.correlator.push_mapping(payload):
-                self.invalid_headers += 1
+            self.accept_header(payload)
 
     def push_rtp_marker(self, *, decoded_pts_ns: int, key: RtpFrameKey) -> None:
         if self.identity_joiner is not None:
@@ -120,6 +145,8 @@ class SnapshotTransport:
                 src_ts_ms=source.source_time_ns // 1_000_000,
                 source_time_ns=source.source_time_ns,
                 source_identity_verified=True,
+                runtime_token=source.runtime_token,
+                source_clock_domain=source.source_clock_domain,
             )
         else:
             header = self.correlator.match_next().header
@@ -129,7 +156,7 @@ class SnapshotTransport:
 
     @property
     def requires_headers(self) -> bool:
-        return self._pull is not None
+        return self._header_bind is not None
 
     def publish(self, snapshot: PerceptionSnapshotV2) -> bool:
         try:
@@ -165,6 +192,10 @@ class SnapshotTransport:
         return True
 
     def close(self) -> None:
+        self._header_stop.set()
+        if self._header_thread is not None:
+            self._header_thread.join(1)
+            if self._header_thread.is_alive():raise RuntimeError('frame header reader did not retire')
         if self._pull is not None:
             self._pull.close()
         self._snapshot_pub.close()

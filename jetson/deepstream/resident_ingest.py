@@ -132,7 +132,7 @@ class ResidentIngestOwner:
                             tracker_session=self.stats.roi.tracker_session,
                             processing_mode=self.stats.roi.processing_mode,
                             processing_revision=self.stats.roi.mode_revision,
-                            return_frames=self.stats.return_frames)
+                            return_frames=self.stats.return_frames,input_epoch_rejected=self.native.epoch_rejected)
                     except Exception as exc:reply=dict(ok=False,owner='perception',error=str(exc))
                     socket.send_json(reply)
             except Exception as exc:

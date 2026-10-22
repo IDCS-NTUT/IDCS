@@ -49,7 +49,9 @@ def test_pipeline_injection_rejected(host):
 
 
 def test_latency_discard_counts_are_not_confused_with_network_loss():
+    from collections import deque
     recovery=ReceiverRecovery.__new__(ReceiverRecovery)
+    recovery.drop_events=deque(maxlen=128)
     recovery.drops={'num-drop-on-latency':0,'num-too-late-drops':0}
     def message(name,**values):
         return NS(get_structure=lambda:NS(get_name=lambda:name,has_field=lambda k:k in values,get_value=lambda k:values[k]))
@@ -58,6 +60,8 @@ def test_latency_discard_counts_are_not_confused_with_network_loss():
     recovery.on_message(None,message('drop-msg',**{'num-drop-on-latency':2,'num-too-late':1}))
     recovery.on_message(None,message('drop-msg',**{'num-drop-on-latency':3}))
     assert recovery.drops=={'num-drop-on-latency':5,'num-too-late-drops':1}
+    assert len(recovery.drop_events)==2
+    assert recovery.drop_events[-1]['details']=={'num-drop-on-latency':3}
 
 
 def test_receiver_monitor_disconnects_bus_once_when_branch_is_retired():

@@ -321,6 +321,8 @@ def test_return_receiver_counts_latency_discards_separately_from_network_loss():
     from types import SimpleNamespace as NS
     from common.return_rtp import ReceiverRecovery
     video=ReceiverRecovery.__new__(ReceiverRecovery)
+    from collections import deque
+    video.drop_events=deque(maxlen=128)
     video.drops={'num-drop-on-latency':0,'num-too-late-drops':0}
     def message(name,**values):
         structure=NS(get_name=lambda:name,has_field=lambda key:key in values,get_value=lambda key:values[key])

@@ -88,6 +88,19 @@ def _bind_zmq_to_device_if_configured(
         print(f"[ui][WARN] net.pc_iface={iface!r} bind failed: {exc}")
 
 
+def return_decoder_description(gst):
+    # This is a reference-display decode, not detection. The installed NVDEC
+    # path retains a frame even for our no-B-frame return stream; a delayed
+    # next input delays the already-received previous image. Single-threaded
+    # libav avoids both that hold and frame-threading latency (measured with
+    # identical original PTS). Keep hardware as the explicit logged fallback.
+    if gst.ElementFactory.find('avdec_h264') is not None:
+        return 'avdec_h264','avdec_h264 name=return_decoder max-threads=1'
+    if gst.ElementFactory.find('nvh264dec') is not None:
+        return 'nvh264dec','nvh264dec name=return_decoder'
+    raise RuntimeError('no supported return-video decoder installed')
+
+
 class GstReturnVideo:
     def __init__(
         self,
@@ -103,14 +116,14 @@ class GstReturnVideo:
         if Gst is None:
             raise RuntimeError("PyGObject/GStreamer bindings are required for return video")
         from common.return_rtp import receiver_head, ReceiverRecovery
-        decoder = "nvh264dec" if Gst.ElementFactory.find("nvh264dec") is not None else "avdec_h264"
+        decoder,decoder_text = return_decoder_description(Gst)
         self.decoder_name = decoder
         pipeline = (
             # 4 MB receive buffer: a 20 Mbps keyframe arrives as a burst larger than
             # the 212 KB kernel default and would lose packets.
             receiver_head(port,jitter_ms,bind_ip=bind_ip,feedback_host=feedback_host,
                           feedback_port=feedback_port,sender_report_port=sender_report_port) +
-            f"h264parse name=return_parse ! {decoder} name=return_decoder ! "
+            f"h264parse name=return_parse ! {decoder_text} ! "
             "videoconvert ! video/x-raw,format=BGR ! "
             f"queue leaky=downstream max-size-buffers={queue_buffers} ! "
             "appsink name=sink drop=true sync=false max-buffers=1"
@@ -710,6 +723,7 @@ def main():
                     hud_elements=list(last_hud_elements),return_decoder=return_decoder,
                     decoded_cadence=None if cap is None else cap.decoded_cadence.snapshot(),
                     receiver_trace=None if cap is None else cap.receiver_trace.snapshot(),
+                    return_drop_events=[] if cap is None else list(cap.recovery.drop_events),
                     return_receiver=None if cap is None else cap.recovery.stats()))
             if okv and video_frames % 120 == 0:
                 print(

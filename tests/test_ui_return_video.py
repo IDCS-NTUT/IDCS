@@ -2,6 +2,21 @@ from types import SimpleNamespace
 from pathlib import Path
 
 import pc.ui as ui
+import pytest
+
+
+@pytest.mark.parametrize('available,expected',[
+    ({'avdec_h264','nvh264dec'},('avdec_h264','avdec_h264 name=return_decoder max-threads=1')),
+    ({'avdec_h264'},('avdec_h264','avdec_h264 name=return_decoder max-threads=1')),
+    ({'nvh264dec'},('nvh264dec','nvh264dec name=return_decoder'))])
+def test_return_decoder_prefers_measured_no_frame_threading_latency(available,expected):
+    gst=SimpleNamespace(ElementFactory=SimpleNamespace(find=lambda name:object() if name in available else None))
+    assert ui.return_decoder_description(gst)==expected
+
+
+def test_return_decoder_refuses_missing_plugin():
+    gst=SimpleNamespace(ElementFactory=SimpleNamespace(find=lambda name:None))
+    with pytest.raises(RuntimeError):ui.return_decoder_description(gst)
 
 
 class _Pipeline:

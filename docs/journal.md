@@ -3590,3 +3590,43 @@ HIL target are inactive. No trial unit remains active.
 - Evidence: native13/guard13; managed/resident-20261023-20; all hosts'
   resident-return-samples-20261023-05 and Jetson video-trace-summary; CPU result
   resident-return-burst-20261023-01.json. No physical activation or GitHub push.
+
+### 2026-10-23 - Separate PC decoder hold from Pi pre-decoder stalls
+
+- Candidate21/a000259 isolated suite: PC92pass/6skip, Jetson97pass/1skip,
+  Pi98pass. Installed cutover and eight-phase study06 source transitions pass.
+  Native source/encoder code is unchanged from canary13-qualified20. Full70s
+  decoded delivery still FAILS: PC29.90fps/max249.642ms; Pi29.014fps/max198.400ms.
+  Strict PTS and clock/decoder-generation error deltas remain0. Scoped all-host
+  rollback21 completes; previous manifests are restored-unverified.
+- Unique local-PTS pairing: PC compressed-input to decoder-output median33.38ms,
+  p9557.24ms/max251.23ms; decoder-to-delivery median3.92ms/max8.49ms. Pi decode
+  median8.43ms/max21.24ms; decoder-to-delivery median0.29ms/max24.71ms. Pi's
+  worst gaps already exist before decode;50 decoded images are not in the
+  downstream latest-frame delivery sample. Original delivery gates unchanged.
+  PC receiver delta3 latency drops/6 keyframe requests; Pi71/13; network lost/
+  late/too-late0 on both. Slow decode alone cannot explain upstream AU gaps.
+- Controlled exclusive PC fixtures compare150 exact original PTS/images each.
+  max-display-delay auto versus0 gives the same~33.9ms median hold. Decoder
+  compliance auto versus flexible also does not improve it; neither change is
+  applied. Installed GStreamer1.28.2 already chooses preferred output delay0
+  for live input ([upstream implementation](https://raw.githubusercontent.com/GStreamer/gstreamer/1.28.2/subprojects/gst-plugins-bad/sys/nvcodec/gstnvh264dec.cpp)).
+- Identical synthetic no-B-frame comparison: NVDEC median33.313ms/max153.188ms;
+  avdec_h264 max-threads=1 median0.845ms/p951.280ms/max3.706ms; openh264dec
+  median1.162ms/max4.375ms. All150 inputs/outputs/PTS match, errors0. Every
+  exclusive guard exits/restores successfully. Prefer single-threaded libav
+  for PC reference display, logging the selected decoder and retaining NVDEC
+  only as an availability fallback. This is NOT a change to detector/render/
+  encoder GPU usage, nor a claim that upstream gaps are fixed.
+- Add128-entry bounded receiver drop-event details (sequence, original event
+  timestamp/reason/counters, actual local observation time) alongside counters.
+  Event observation is not packet-arrival time. No bitrate/jitter/threshold/
+  timestamp/permission changes. Local regression75pass/10native skips.
+- A five-second passive Jetson header-only RTP capture validates1473 captured
+  packets/capture drops0, userCPU0.086s/system0.020s. It retains only project
+  UDP5000/5002 header numbers/kernel timestamps, no video payloads, and sends
+  nothing. This optional observer does not alter pipeline ownership or timing.
+- Evidence: resident-return-samples-20261023-06 and receiver-summary.json on
+  PC/Pi; source result on Jetson; resident-nvdec-delay-20261023-01/02/03.json
+  and matching restore guards; resident-wire-20261023-01. Hardware remains
+  inactive. Candidate22 installed qualification pending; no GitHub push.

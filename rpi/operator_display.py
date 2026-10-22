@@ -623,6 +623,7 @@ class OperatorDisplay:
                         frame_id=frame.frame_id,source_time_ns=frame.source_time_ns,
                         source_clock_domain=frame.source_clock_domain))
                 report['return_receiver'] = self.video.receiver_stats()
+                report['return_drop_events'] = list(self.video.recovery.drop_events)
                 report['decoded_cadence'] = self.video.decoded_cadence.snapshot()
                 report['receiver_trace'] = self.video.receiver_trace.snapshot()
                 report['receiver_recovery'] = self.video.recovery_status()

@@ -1,9 +1,9 @@
 # Resident runtime implementation status
 
-Current checkpoint (2026-10-23): candidate20/42a0f01 has been rolled back to
+Current checkpoint (2026-10-23): candidate21/a000259 has been rolled back to
 deploy-111 on all3 hosts with fresh, explicitly restored-unverified manifests.
 Its eight source/processing transitions pass without restarts, but the full
-mixed-source return window FAILS (PC29.84fps/max187ms; Pi29.24fps/max222ms).
+mixed-source return window FAILS (PC29.90fps/max250ms; Pi29.01fps/max198ms).
 Candidate19 had a cold Camera-to-SIM failure and a later software lease refusal;
 neither recurs in this run, which is not endurance acceptance. Serial/real
 permission remain inactive. Candidate20 moves native receiver task separation
@@ -11,8 +11,10 @@ ahead of packet callbacks, uses native PTS rate selection anchored at the first
 image, and reconciles a renderer after partially applied failed transitions.
 CPU experiments reproduce both packet-task backpressure and incorrect rate
 selection on nonzero initial PTS. Native return selection now measures~30fps
-in each phase, but residual receiver latency drops remain. Candidate21 adds
-passive compressed-input/decoder-output traces; qualification is still pending.
+in each phase, but residual receiver latency drops remain. Candidate21's
+passive traces separate compressed input, decoder output and UI delivery.
+Candidate22 now tests a measured lower-delay PC reference-display decoder
+and records RTP drop-event details; installed qualification is still pending.
 Candidates15/16 had previously been restored to deploy-111 with
 fresh, explicitly restored-unverified owner receipts. Candidate15 had
 all13 resident roles on one source,12 software processes, and passed bounded

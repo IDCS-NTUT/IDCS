@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections import deque
 
 RTP_CAPS = ('application/x-rtp,media=video,encoding-name=H264,payload=97,'
             'clock-rate=90000,rtcp-fb-nack-pli=(boolean)true')
@@ -134,6 +135,7 @@ class ReceiverRecovery:
         self._on_rtp_packet = on_rtp_packet
         self._closed = False
         self.drops = {'num-drop-on-latency': 0, 'num-too-late-drops': 0}
+        self.drop_events = deque(maxlen=128)
         self.keyframe_requests = 0
         # Keep Python packet callbacks off the jitterbuffer's timed source
         # task. This pad receives the same ordered, unmodified packets after
@@ -180,6 +182,10 @@ class ReceiverRecovery:
         stats = message.get_structure()
         if stats is None or stats.get_name() != 'drop-msg':
             return
+        details={key:int(stats.get_value(key)) for key in
+            ('seqnum','timestamp','num-too-late','num-drop-on-latency') if stats.has_field(key)}
+        if stats.has_field('reason'):details['reason']=str(stats.get_value('reason'))
+        self.drop_events.append(dict(observed_local_ns=time.monotonic_ns(),details=details))
         for field, counter in (('num-drop-on-latency', 'num-drop-on-latency'),
                                ('num-too-late', 'num-too-late-drops')):
             if stats.has_field(field):

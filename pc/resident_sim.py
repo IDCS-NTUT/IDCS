@@ -11,6 +11,7 @@ import math
 import os
 
 from common.source_frame_ids import SourceFrameIds
+from common.sim_score import ScoreResetHandler
 
 
 def pose_age_bounds(pose, *, pc_now_ns):
@@ -48,6 +49,7 @@ class ResidentSimRenderer:
         self.last_pose_ns=-1
         self.last_source_ns=-1
         self.pose_reason='pose unavailable'
+        self.score_handler=None
 
     def handle(self,command,*,now_ns):
         key=(command.request_id,command.phase)
@@ -72,6 +74,8 @@ class ResidentSimRenderer:
             proposal,scene=self.prepared
             if scene is not None:self.camera.apply_scene(scene)
             self.selection=proposal.selection
+            if self.token is None or self.token.source_session!=command.token.source_session:
+                self.score_handler=None
             self.token=command.token
             self.prepared=None
             self.last_pose=None
@@ -92,6 +96,14 @@ class ResidentSimRenderer:
             self.receipts[key]=(command,reply)
             while len(self.receipts)>128:self.receipts.popitem(last=False)
         return reply
+
+    def clear_score(self,raw):
+        if (self.token is None or self.selection.source!='sim' or self.selection.scene!='swarm'
+                or self.selection.backend!='simulated' or not self.camera.planner_eval_enabled()):
+            return dict(type='SimScoreResetReply',ok=False,message='score reset requires software Swarm scene')
+        if self.score_handler is None:
+            self.score_handler=ScoreResetHandler(self.token.source_session,self.camera)
+        return self.score_handler.handle(raw)
 
     def pose(self,pose,*,now_ns):
         if pose.token!=self.token:return False

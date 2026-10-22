@@ -11,11 +11,11 @@ from pc.runtime_pc_worker import RuntimePcWorker
 
 
 class RuntimePcAgent:
-    def __init__(self,endpoint,renderer,*,call=None,interval_s=.005):
+    def __init__(self,endpoint,renderer,*,call=None,interval_s=.005,allowed_roles=frozenset(('renderer','clock'))):
         self.endpoint=endpoint
         if not .001<=interval_s<=.02:raise ValueError('PC polling interval must be [1,20]ms')
         self.interval_s=interval_s
-        self.worker=RuntimePcWorker(call or LocalOwnerRpc(dict(renderer=renderer)))
+        self.worker=RuntimePcWorker(call or LocalOwnerRpc(dict(renderer=renderer)),allowed_roles=allowed_roles)
         self.stop=threading.Event()
         self.thread=threading.Thread(target=self.run,name='resident-pc-outbound',daemon=True)
         self.config_ready=True
@@ -71,12 +71,17 @@ def run_configured(args,bundle,endpoint):
     from pathlib import Path
     import zmq
     from common.config import resolve_config_paths
-    from common.runtime_ipc import loopback_endpoint
+    from common.runtime_ipc import loopback_endpoint,tcp_endpoint
+    from urllib.parse import urlsplit
     from common.shutdown import install_signal_handlers
     renderer=loopback_endpoint(args.renderer_owner)
+    recorder=loopback_endpoint(args.recorder_owner)
+    hostname=urlsplit(endpoint).hostname
+    host='['+hostname+']' if ':' in hostname else hostname
+    aux_endpoint=tcp_endpoint(args.aux_endpoint or f'tcp://{host}:25569')
     if args.check:
         print(json.dumps(dict(endpoint=endpoint,resident=True,actions=[],renderer_owner=renderer,
-            inbound_pc_control=False,**bundle.provenance())))
+            inbound_pc_control=False,auxiliary_endpoint=aux_endpoint,**bundle.provenance())))
         return 0
     from common.live_config import ConfigAgent,AgentChannel,LiveSettings,service_unit
     from common.shared_config import SharedConfigAgent,ConfigLink
@@ -97,10 +102,15 @@ def run_configured(args,bundle,endpoint):
         agent=RuntimePcAgent(endpoint,renderer)
         agent.config_ready=False
         stack.callback(agent.close);agent.start()
+        auxiliary=RuntimePcAgent(aux_endpoint,renderer,
+            call=LocalOwnerRpc(dict(recording=recorder,score=renderer)),allowed_roles={'recording','score'})
+        auxiliary.config_ready=False
+        stack.callback(auxiliary.close);auxiliary.start()
         stop=install_signal_handlers()
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
             channel.poll();settings.tick(engaged=False)
             agent.config_ready=bool(config.state.get('ready',False))
+            auxiliary.config_ready=agent.config_ready
             stop.wait(.02)
     return 0

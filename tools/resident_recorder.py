@@ -11,20 +11,11 @@ import json
 import socket
 import time
 import uuid
-from typing import Literal
 import zmq
 from common.runtime_ipc import loopback_endpoint
-from common.runtime_state import RuntimeModel
+from common.recording import RecordingCommand  # Re-export for existing callers.
 from common.shutdown import install_signal_handlers
 from tools.flight_recorder import RecorderConfig,SegmentWriter,decode,prune
-
-
-class RecordingCommand(RuntimeModel):
-    type: Literal['RecordingCommand']='RecordingCommand'
-    version: Literal[1]=1
-    request_id: str
-    on: bool | None=None  # None queries status without modifying the session.
-    expected_revision: int | None=None
 
 
 class RecordingSessions:

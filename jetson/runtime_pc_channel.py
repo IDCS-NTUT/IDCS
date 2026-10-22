@@ -21,8 +21,13 @@ class Pending:
 
 
 class RuntimePcChannel:
-    def __init__(self,*,clock=time.monotonic):
+    def __init__(self,*,clock=time.monotonic,allowed_roles=frozenset(('renderer','clock'))):
         self.clock=clock
+        self.allowed_roles=frozenset(allowed_roles)
+        if not self.allowed_roles or not self.allowed_roles<= {'renderer','clock','recording','score'}:
+            raise ValueError('invalid PC channel roles')
+        if self.allowed_roles & {'renderer','clock'} and self.allowed_roles & {'recording','score'}:
+            raise ValueError('auxiliary work needs a separate channel from renderer/clock')
         self.condition=threading.Condition()
         self.peer_session=None
         self.last_seen=None
@@ -64,13 +69,14 @@ class RuntimePcChannel:
             return self.pending.task.model_copy(update=dict(cancel=remaining<=0,
                 ttl_ms=max(1,min(1500,math.ceil(remaining*1000)))))
 
-    def call(self,role,command=None,*,jetson_send_ns=None,timeout_s=.5):
+    def call(self,role,command=None,*,jetson_send_ns=None,timeout_s=.5,auxiliary=None):
         if not 0<timeout_s<=1.5:raise ValueError('PC RPC timeout must be (0,1.5s]')
+        if role not in self.allowed_roles:raise ValueError('role is not allowed on this PC channel')
         with self.condition:
             if not self.online():raise RuntimeError('resident PC is offline/unready')
             if self.pending is not None:raise RuntimeError('prior PC acknowledgement still pending')
             task=PcRuntimeTask(task_id=uuid.uuid4().hex,peer_session=self.peer_session,
-                role=role,command=command,jetson_send_ns=jetson_send_ns,
+                role=role,command=command,auxiliary=auxiliary,jetson_send_ns=jetson_send_ns,
                 ttl_ms=math.ceil(timeout_s*1000))
             self.pending=Pending(task,self.clock()+timeout_s)
             if not self.condition.wait_for(lambda:task.task_id in self.results,timeout_s):

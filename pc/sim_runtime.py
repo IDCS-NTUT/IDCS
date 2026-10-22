@@ -76,7 +76,10 @@ def main(argv=None):
         next_frame=time.monotonic_ns()
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
             if commands.poll(1):
-                try:reply=owner.handle(OwnerCommand.model_validate_json(commands.recv()),now_ns=time.monotonic_ns())
+                try:
+                    payload=commands.recv()
+                    if json.loads(payload).get('type')=='SimScoreReset':reply=owner.clear_score(payload)
+                    else:reply=owner.handle(OwnerCommand.model_validate_json(payload),now_ns=time.monotonic_ns())
                 except (ValueError,RuntimeError,TypeError) as exc:reply=dict(ok=False,error=str(exc))
                 commands.send_json(reply)
             for _ in range(8):

@@ -13,8 +13,12 @@ from common.runtime_pc import PcRuntimeTask,PcRuntimePoll,PcRuntimeReceipt
 
 
 class RuntimePcWorker:
-    def __init__(self,call,*,session=None,clock=time.monotonic_ns):
+    def __init__(self,call,*,session=None,clock=time.monotonic_ns,allowed_roles=frozenset(('renderer','clock'))):
         self.call,self.clock=call,clock
+        self.allowed_roles=frozenset(allowed_roles)
+        if (not self.allowed_roles or not self.allowed_roles<= {'renderer','clock','recording','score'}
+                or self.allowed_roles & {'renderer','clock'} and self.allowed_roles & {'recording','score'}):
+            raise ValueError('PC worker requires a separate auxiliary lane')
         self.session=session or uuid.uuid4().hex
         self.sequence=0
         self.executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='resident-pc-owner')
@@ -35,7 +39,8 @@ class RuntimePcWorker:
         if task.role=='clock':
             return dict(version=1,jetson_send_ns=task.jetson_send_ns,
                 pc_receive_ns=received,pc_send_ns=self.clock())
-        return self.call('renderer',task.command,timeout_s=task.ttl_ms/1000)
+        return self.call(task.role,task.command if task.role=='renderer' else task.auxiliary,
+            timeout_s=task.ttl_ms/1000)
 
     def _remember(self,task,reply):
         self.receipt=PcRuntimeReceipt(task_id=task.task_id,peer_session=self.session,reply=reply)
@@ -62,6 +67,7 @@ class RuntimePcWorker:
         if value is None:return
         task=value if isinstance(value,PcRuntimeTask) else PcRuntimeTask.model_validate(value)
         if task.peer_session!=self.session:raise ValueError('task belongs to another PC process')
+        if task.role not in self.allowed_roles:raise ValueError('task role not allowed on this worker lane')
         with self.lock:
             self._collect()
             if task.task_id in self.receipts:

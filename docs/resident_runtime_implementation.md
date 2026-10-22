@@ -150,8 +150,9 @@ PC RTP source identity, production YOLO/ROI reset, or the full resident topology
 1. Extend the now-tested opt-in camera/RTP graph to full textured ROI-lock and
    pose-driven motion integration, plus long-run video/latency budgets. The
    production launcher/menu still use deploy-111, not this candidate.
-2. Operator-agent/PC outbound coordination integration, dynamic viewer/HUD
-   source/backend state and menu/recording/score commands without systemctl.
+2. Complete installed console/config and dynamic viewer/HUD integration. Agent
+   startup, coordinator mode requests and recording/score commands now have
+   opt-in replacements; full display/recording feature parity is not qualified.
 3. Real MKS backend extraction, coordinate alignment, source permit and serial
    admission/wire-dispatch fencing. Physical validation remains excluded.
 4. Versioned managed migration from 26 units to the planned 13 roles, including
@@ -235,8 +236,8 @@ logic and Jetson V2 catalogs. A dedicated transition actor exposes requested
 versus applied state without systemctl, keeps simulator gains independent of
 camera tuning, and maintains the coordinator lease between transitions.
 Windows regression488 passed/1 skipped; Linux CPU-only adapter/ROI/transport
-regression71 passed at that checkpoint. Recording/score adapters and managed
-migration remain incomplete; coordinated processing/startup are described below.
+regression71 passed at that checkpoint. Full display/config parity and managed
+migration remain incomplete; processing/startup/ancillary integration is below.
 Deployed behavior is unchanged; these modules are not a qualified13-role stack.
 
 Resident console processing requests now use an embedded private relay and
@@ -275,3 +276,20 @@ four-process canary passed actual config/outbound handshake, disabled/shadow
 Standby commit and clean retirement of all children, using fresh private ports
 and isolated config state. This does not qualify video, motion, display feature
 parity or an installed13-role service topology.
+
+### Recording and score integration
+
+Resident console recording queries/toggles both persistent recorder owners;
+partial or missing receipts stay explicit rather than claiming atomic success.
+Swarm reset requires the current software scene/session and uses the renderer's
+idempotent frame-thread score API. Exact target catalogs remain available while
+these commands are pending. An independent outbound connection/executor inside
+the same PC/operator-agent roles prevents ancillary disk/owner work from blocking
+renderer, clock probes or the coordinator's100ms permission lease. Mixed lanes
+are rejected by both server and worker contracts.
+
+Expanded Windows checks508 passed/1 skipped; Linux targeted checks20 passed.
+Six-process isolated startup canary03 confirmed real console recording on/off
+through both recorder processes without changing the Standby epoch, then cleanly
+retired every child. This does not qualify video recording/retention throughput,
+physical control, HUD treatment of partial recording, or managed deployment.

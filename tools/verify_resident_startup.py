@@ -1,4 +1,4 @@
-"""Bounded isolated four-process startup/config/console test (POSIX).
+"""Bounded isolated startup/config/console/recording test (POSIX).
 
 No native video, serial, GPIO, service commands or armed publisher. Uses fresh
 loopback ports and separate temporary config state for both logical hosts.
@@ -27,7 +27,7 @@ def main(argv=None):
     scratch=Path(tempfile.mkdtemp(prefix='idcs-startup-'))
     children={};logs={};ports=set()
     report=dict(passed=False,errors=[],python=platform.python_version(),scratch=str(scratch),
-        scope='isolated entry-point/config/standby only; no video, hardware or motion qualification')
+        scope='isolated entry-point/config/standby/recording; no video, hardware or motion qualification')
     from tools.runtime_process_guard import find_module_owners
     report['preexisting_owners']=[dict(pid=owner['pid'],modules=owner['modules']) for owner in
         find_module_owners(['jetson.resident_operator','jetson.control.resident_runtime',
@@ -38,7 +38,8 @@ def main(argv=None):
                 probe.bind(('127.0.0.1',0));port=probe.getsockname()[1]
             if port not in ports:ports.add(port);return f'tcp://127.0.0.1:{port}'
     wire={name:endpoint() for name in ('commands','selection','pc','config','activity','perception',
-        'roi','controller','bridge','native','mode','clock','pose','intents','panel','snapshots','renderer')}
+        'roi','controller','bridge','native','mode','clock','pose','intents','panel','snapshots','renderer','aux',
+        'record_jetson','record_pc')}
     import yaml
     overlay=scratch/'ports.yaml'
     overlay.write_text(yaml.safe_dump(dict(net={
@@ -64,6 +65,12 @@ def main(argv=None):
         except zmq.Again:return None
         finally:sock.close(0)
     try:
+        for host in ('jetson','pc'):
+            config_path=scratch/(host+'-recorder.yaml')
+            config_path.write_text(yaml.safe_dump(dict(recorder=dict(root=str(args.output/(host+'-recordings')),
+                segment_s=60,max_total_gb=1,streams=[dict(name='intent',endpoint=wire['intents'])]))))
+            start('recorder_'+host,'tools.resident_recorder',['--config',str(config_path),
+                '--commands',wire['record_'+host]],host)
         start('bridge','jetson.motion.runtime',['--commands',wire['bridge'],'--pose',wire['pose'],
             '--intents',wire['intents']], 'jetson')
         start('controller','jetson.control.resident_runtime',['--config',str(root/'configs/base'),
@@ -71,13 +78,16 @@ def main(argv=None):
             '--snapshots',wire['snapshots'],'--panel',wire['panel'],'--source-clock',wire['clock']], 'jetson')
         start('operator','jetson.resident_operator',[*configs,'--controller-owner',wire['controller'],
             '--bridge-owner',wire['bridge'],'--perception-owner',wire['native'],'--pose',wire['pose'],
-            '--mode-bind',wire['mode'],'--source-clock-bind',wire['clock']], 'jetson')
-        start('pc','pc.mode_agent',[*configs,'--resident','--renderer-owner',wire['renderer']], 'pc')
+            '--mode-bind',wire['mode'],'--source-clock-bind',wire['clock'],'--pc-aux-bind',wire['aux'],
+            '--recorder-owner',wire['record_jetson']], 'jetson')
+        start('pc','pc.mode_agent',[*configs,'--resident','--renderer-owner',wire['renderer'],
+            '--aux-endpoint',wire['aux'],'--recorder-owner',wire['record_pc']], 'pc')
         deadline=time.monotonic()+12;status=None
         while time.monotonic()<deadline:
             if any(child.poll() is not None for child in children.values()):raise RuntimeError('owner exited at startup')
             status=command(dict(command='status'))
-            if status and status['state'].get('pc_online'):break
+            if (status and status['state'].get('pc_online')
+                    and status['state'].get('auxiliary',{}).get('pc_online')):break
             time.sleep(.03)
         else:raise TimeoutError('outbound peer/config handshake did not become ready')
         if status['state']['runtime']['selection']['source']!='none':raise AssertionError('startup left standby')
@@ -92,13 +102,28 @@ def main(argv=None):
         state=status['state']['runtime']
         if state['error'] or not state['inhibited'] or state['selection']['backend']!='disabled':
             raise AssertionError('standby was not inhibited')
+        recording=[]
+        for enabled in (True,False):
+            reply=command(dict(command='recording',on=enabled))
+            if not reply or not reply.get('ok'):raise AssertionError('recording console request refused')
+            deadline=time.monotonic()+3
+            while time.monotonic()<deadline:
+                status=command(dict(command='status'))
+                if status and status['state']['auxiliary']['busy'] is None:break
+                time.sleep(.01)
+            else:raise TimeoutError('recording console operation did not settle')
+            aux=status['state']['auxiliary']
+            if aux['recording'] is not enabled:raise AssertionError('recording state unconfirmed: '+str(aux))
+            if status['state']['runtime']['revision']!=1:raise AssertionError('recording changed runtime epoch')
+            recording.append(aux)
         report.update(state=state,pids={name:child.pid for name,child in children.items()},wire=wire,
+            recording=recording,
             shared_state={host:json.loads((scratch/host/'config-shared.json').read_text())
                 for host in ('jetson','pc')},passed=True)
     except Exception as exc:report['errors'].append(str(exc))
     finally:
         # Coordinator first: its stop receipts complete while consumers exist.
-        for name in ('operator','pc','controller','bridge'):
+        for name in ('operator','pc','controller','bridge','recorder_jetson','recorder_pc'):
             child=children.get(name)
             if child is None:continue
             if child.poll() is None:child.terminate()

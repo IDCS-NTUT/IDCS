@@ -2134,3 +2134,27 @@ HIL target are inactive. No trial unit remains active.
   a bridge permit. Owner loss inhibits/stops; repeated preset selection is a
   no-op instead of resetting a healthy controller/target history. Focused
   transaction/menu/relay/startup regression25 passed in3.71s, no hardware.
+- Added resident console recording and Swarm score commands without service
+  actions. RecordingCommand is now a shared contract (old recorder import
+  remains compatible). A separate bounded outbound PC lane/executor handles
+  recording/score only; both ends reject mixing it with renderer/clock work.
+  No new service role. Slow ancillary work cannot occupy the motion-lease or
+  source-clock queue. The console actor does not set runtime busy or suppress
+  target catalogs. Recording uses actual owner revisions/receipts on both
+  logical hosts; partial/unconfirmed results remain explicit, without guessed
+  rollback. Score reset is current software-Swarm/session scoped and executes
+  on the renderer thread through existing idempotent score logic.
+- Windows expanded regression508 passed/1 skipped in45.36s. Tests held PC
+  recording I/O while coordinator permission stayed fresh, and exchanged clock
+  probes while a separate recording lane was busy. Linux targeted checks20
+  passed in3.12s (earlier trial20 checks20 passed in3.44s). No physical I/O.
+- Isolated Linux entry-point canary03 passed six actual child processes:
+  operator/PC agents, software controller/bridge, and two resident recorders.
+  The real console wire confirmed recording on/off on both recorders without
+  changing the Standby runtime epoch; all children retired cleanly. Evidence
+  PC deployments/resident-startup-canary-20261022-03, including recorder session
+  metadata/logs; scratch /tmp/idcs-startup-wzforxok retained. Prior canary02
+  passed four-process startup with independent auxiliary connections.
+  Delta20 SHA256ba54d2a1061dba25b556e758e68065d57630d40cb5e6b34471124b1e5ef2d018;
+  delta21 SHA2561d20a5488f7ff8af3dd1d2dc0fd39c27e39165cc30062951335f058d44e30dca.
+  No live native video/physical trial or installed service/config change.

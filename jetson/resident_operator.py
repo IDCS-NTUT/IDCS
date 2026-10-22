@@ -19,8 +19,9 @@ class PeerView:
 
 
 class ResidentOperatorAgent(OperatorAgent):
-    def __init__(self,config,runtime,peer,**kwargs):
+    def __init__(self,config,runtime,peer,*,auxiliary=None,**kwargs):
         self.runtime=runtime
+        self.auxiliary=auxiliary;self._aux_sequence=0
         self._runtime_token=None
         super().__init__(config,pc=PeerView(peer),run=self._no_service_action,**kwargs)
 
@@ -44,6 +45,10 @@ class ResidentOperatorAgent(OperatorAgent):
                 self._roi_capable=self._roi_owns_selection=False
                 self._perception_s=None;self.sequence+=1
         self.last_message=state.get('error') or self.last_message
+        if self.auxiliary is not None:
+            aux=self.auxiliary.status()
+            if aux['completed_sequence']>self._aux_sequence:
+                self._aux_sequence=aux['completed_sequence'];self.last_message=aux['message']
         return True
 
     def current_mode(self):
@@ -99,7 +104,10 @@ class ResidentOperatorAgent(OperatorAgent):
         if command.command=='set_mode':
             return self.runtime.request(command.mode,command.scene)
         if command.command in ('recording','clear_swarm_score'):
-            return self._refuse('resident recording/score adapters not configured')
+            if self.auxiliary is None:return self._refuse('resident recording/score adapters not configured')
+            ok,message=self.auxiliary.request('recording' if command.command=='recording' else 'score',
+                on=command.on,source_session=command.source_session)
+            return self._accept(message) if ok else self._refuse(message)
         return super().handle(command)
 
     def state(self):
@@ -108,6 +116,8 @@ class ResidentOperatorAgent(OperatorAgent):
         state.update(runtime=runtime,recording=False,pc_action_pending=self.pc.pending(),
             modes=[dict(name='camera',label='Camera'),dict(name='sim',label='Simulator'),
                 dict(name='standby',label='Standby')])
+        if self.auxiliary is not None:
+            aux=self.auxiliary.status();state.update(auxiliary=aux,recording=aux['recording'])
         catalog=self.active_catalog()
         if catalog is not None and catalog.catalog.source=='sim':state['sim_hud_session']=catalog.catalog.session
         return state
@@ -120,7 +130,7 @@ def main(argv=None):
     from contextlib import ExitStack
     from common.config import resolve_config_paths
     from common.live_config import runtime_bundle
-    from common.runtime_ipc import loopback_endpoint
+    from common.runtime_ipc import loopback_endpoint,tcp_endpoint
     from common.runtime_rpc import LocalOwnerRpc
     from jetson.operator_agent import AgentConfig,serve_agent
     from jetson.control.resident import ResidentControlProfile
@@ -129,6 +139,7 @@ def main(argv=None):
     from jetson.runtime_pc_channel import RuntimePcChannel
     from jetson.runtime_pc_server import RuntimePcServer
     from jetson.runtime_transaction import RuntimeTransaction
+    from jetson.runtime_auxiliary import RuntimeAuxiliary
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',default='configs/base')
     parser.add_argument('--config-extra',default=None)
@@ -137,6 +148,8 @@ def main(argv=None):
     parser.add_argument('--mode-bind',type=loopback_endpoint,default='tcp://127.0.0.1:25566')
     parser.add_argument('--source-clock-bind',type=loopback_endpoint,default='tcp://127.0.0.1:25563')
     parser.add_argument('--pose',type=loopback_endpoint,default='tcp://127.0.0.1:25558')
+    parser.add_argument('--pc-aux-bind',type=lambda value:tcp_endpoint(value,bind=True),default='tcp://0.0.0.0:25569')
+    parser.add_argument('--recorder-owner',type=loopback_endpoint,default='tcp://127.0.0.1:25570')
     parser.add_argument('--duration-s',type=float)
     parser.add_argument('--check',action='store_true')
     args=parser.parse_args(argv)
@@ -155,11 +168,21 @@ def main(argv=None):
         bundle.data,source_clock='jetson_monotonic'))
     server=RuntimePcServer(peer,config.pc_bind,clock_endpoint=args.source_clock_bind)
     modes=RuntimeModeServer(runtime,args.mode_bind)
+    auxiliary_peer=RuntimePcChannel(allowed_roles={'recording','score'})
+    auxiliary_server=RuntimePcServer(auxiliary_peer,args.pc_aux_bind)
+    recording_rpc=LocalOwnerRpc(dict(recording=args.recorder_owner))
+    def remote_aux(command):
+        role='recording' if command.type=='RecordingCommand' else 'score'
+        return auxiliary_peer.call(role,auxiliary=command,timeout_s=.5)
+    auxiliary=RuntimeAuxiliary(runtime,lambda command:recording_rpc('recording',command),remote_aux,
+        remote_ready=auxiliary_peer.online)
     with ExitStack() as stack:
         stack.callback(server.close);server.start()
         stack.callback(runtime.close);runtime.start()
         stack.callback(modes.close);modes.start()
-        agent=ResidentOperatorAgent(config,runtime,peer)
+        stack.callback(auxiliary_server.close);auxiliary_server.start()
+        stack.callback(auxiliary.close);auxiliary.start()
+        agent=ResidentOperatorAgent(config,runtime,peer,auxiliary=auxiliary)
         return serve_agent(agent,bundle,args,resident_pose=args.pose)
 
 

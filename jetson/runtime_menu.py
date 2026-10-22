@@ -129,6 +129,7 @@ class RuntimeMenuActions:
         finally:
             transaction.coordinator.inhibited=True
             transaction._stop(str(uuid.uuid4()))
+            transaction.close()
             with self.lock:self._status=dict(**transaction.status(),busy=None,requested=None)
 
     def close(self):

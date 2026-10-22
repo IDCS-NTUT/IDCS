@@ -8,6 +8,8 @@ the controller keeps producing otherwise valid 50ms intents.
 from __future__ import annotations
 
 from dataclasses import asdict
+from concurrent.futures import ThreadPoolExecutor
+import threading
 import time
 import uuid
 
@@ -32,8 +34,24 @@ class RuntimeTransaction:
         self._shadow_health_ns=None
         self.recovery=None
         self.unconfirmed_departures={}
+        self._health_pool=None
+        self._timing_lock=threading.Lock()
+        self.rpc_timing={}
 
     def _call(self, owner, command,*,check_identity=True):
+        started=self.clock();error=None
+        try:return self._checked_call(owner,command,check_identity=check_identity)
+        except Exception as exc:error=str(exc);raise
+        finally:
+            elapsed=self.clock()-started
+            with self._timing_lock:
+                key=owner+'/'+command.phase
+                previous=self.rpc_timing.get(key,dict(count=0,max_ns=0,failures=0))
+                self.rpc_timing[key]=dict(count=previous['count']+1,last_ns=elapsed,
+                    max_ns=max(previous['max_ns'],elapsed),failures=previous['failures']+(error is not None),
+                    last_error=None if error is None else error[:500])
+
+    def _checked_call(self, owner, command,*,check_identity=True):
         reply=self.call(owner,command)
         if not isinstance(reply,dict) or reply.get('ok') is not True or reply.get('owner')!=owner:
             raise RuntimeError(f'{owner} refused {command.phase}: {reply}')
@@ -191,12 +209,27 @@ class RuntimeTransaction:
         if shadow and self._shadow_health_ns is not None and self.clock()-self._shadow_health_ns<100_000_000:
             return
         try:
-            for owner in sorted(self.owners):
+            if self._health_pool is None:
+                self._health_pool=ThreadPoolExecutor(max_workers=4,thread_name_prefix='resident-health')
+            required=[owner for owner in sorted(self.owners)
+                if owner!='renderer' or state.selection.source=='sim']
+            # Status-only calls are independent and thread-confined by their
+            # transports. Do not serialize renderer/network/native latency into
+            # the 100ms permit renewal path. ALL matching replies are still
+            # required before renewal; no cached health and no longer lease.
+            futures={owner:self._health_pool.submit(self._call,owner,
+                OwnerCommand(request_id=str(uuid.uuid4()),phase='status')) for owner in required}
+            replies={};error=None
+            for owner,future in futures.items():
+                try:replies[owner]=future.result()
+                except Exception as exc:
+                    if error is None:error=exc
+            if error is not None:raise error
+            for owner,reply in replies.items():
                 # A confirmed departing renderer is no longer a required
                 # Camera participant. Optional PC loss must not stop same-host
                 # preview/control while all actual active owners remain healthy.
                 if owner=='renderer' and state.selection.source!='sim':continue
-                reply=self._call(owner,OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
                 if reply.get('token')!=state.token.model_dump() or reply.get('fault'):
                     raise RuntimeError(f'{owner} lost the applied runtime epoch')
                 if owner=='controller' and reply.get('inhibited'):
@@ -215,6 +248,12 @@ class RuntimeTransaction:
             self._stop(str(uuid.uuid4()))
 
     def status(self):
+        with self._timing_lock:timing={key:dict(row) for key,row in self.rpc_timing.items()}
         return dict(**self.coordinator.snapshot(),error=self.error,owners=dict(self.owners),
             owner_sessions=dict(self.owner_sessions),recovery=self.recovery,
-            unconfirmed_departures=dict(self.unconfirmed_departures))
+            unconfirmed_departures=dict(self.unconfirmed_departures),rpc_timing=timing)
+
+    def close(self):
+        if self._health_pool is not None:
+            self._health_pool.shutdown(wait=True,cancel_futures=True)
+            self._health_pool=None

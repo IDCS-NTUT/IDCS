@@ -50,6 +50,44 @@ def test_all_commits_precede_permit_and_expiry_requires_new_transition():
     assert result['revision']==2
 
 
+def test_health_status_queries_run_concurrently_before_unchanged_short_permit():
+    import threading
+    transaction,owners,now,calls=fixture();start(transaction)
+    original=transaction.call;barrier=threading.Barrier(3);entered=[]
+    def overlapping(name,command):
+        if command.phase=='status':
+            entered.append(name);barrier.wait(timeout=1)
+        return original(name,command)
+    transaction.call=overlapping
+    try:
+        now[0]+=20_000_000;transaction.maintain()
+        assert transaction.error is None and sorted(entered)==sorted(owners)
+        assert owners['bridge'].permit_until_ns==now[0]+100_000_000
+        assert transaction.status()['rpc_timing']['bridge/permit']['count']==2
+        now[0]+=100_000_000;owners['bridge'].poll(now[0])
+        assert owners['bridge'].inhibited and not owners['bridge'].permit_allowed
+    finally:transaction.close()
+
+
+def test_parallel_status_failure_is_drained_and_inhibits_without_renewal():
+    import threading
+    transaction,owners,now,calls=fixture();start(transaction)
+    original=transaction.call;barrier=threading.Barrier(3);finished=[];calls.clear()
+    def failing(name,command):
+        if command.phase=='status':
+            barrier.wait(timeout=1);finished.append(name)
+            if name=='perception':raise TimeoutError('native status unavailable')
+        if command.phase=='stop':assert sorted(finished)==sorted(owners)
+        return original(name,command)
+    transaction.call=failing
+    try:
+        now[0]+=20_000_000;transaction.maintain()
+        assert transaction.coordinator.inhibited and owners['bridge'].inhibited
+        assert ('bridge','permit') not in calls
+        assert transaction.status()['rpc_timing']['perception/status']['failures']==1
+    finally:transaction.close()
+
+
 def test_partial_commit_failure_cannot_enable_motion_and_abort_clears_preparation():
     transaction,owners,now,calls=fixture()
     original=transaction.call

@@ -90,7 +90,7 @@ class ResidentIngestOwner:
             reset(token)
             with self.native.lock:self.native.current=None
             return
-        deadline=time.monotonic()+.5
+        deadline=time.monotonic()+1.
         if not self.native.ready(selection.source):
             prime=getattr(self.native,'prime_unbound',None)
             if prime is not None:prime(selection.source)

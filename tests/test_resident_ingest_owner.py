@@ -43,6 +43,27 @@ def test_shared_source_description_keeps_one_fixed_camera_and_decoder():
     with pytest.raises(ValueError):resident_source_description(desc,width=640,height=480,port=5000)
 
 
+@pytest.mark.parametrize('progresses',[True,False])
+def test_cold_input_acquisition_is_bounded_before_any_source_publication(monkeypatch,progresses):
+    owner,native,stats,selector=setup();now=[0.]
+    monkeypatch.setattr('jetson.deepstream.resident_ingest.time.monotonic',lambda:now[0])
+    native.ready=lambda source:progresses and now[0]>=.75
+    native.prime_unbound=Mock()
+    def wait(delay):now[0]+=delay;return False
+    owner.stop_event=NS(wait=wait)
+    selection=RuntimeSelection(source='sim');tok=token(session='sim-new')
+    if progresses:
+        commit(owner,selection,tok)
+        assert .75<=now[0]<1.
+        assert owner.session.token==tok
+    else:
+        with pytest.raises(TimeoutError,match='not progressing'):commit(owner,selection,tok)
+        assert 1.<=now[0]<=1.01
+        assert owner.session.token is None and owner.session.fault
+        native.switch.assert_not_called()
+    native.prime_unbound.assert_called_once_with('sim')
+
+
 def test_ingest_preserves_actual_frame_times_and_fences_late_roi_results():
     owner,native,stats,selector=setup()
     selection=RuntimeSelection(source='camera')

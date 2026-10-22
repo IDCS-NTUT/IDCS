@@ -3160,3 +3160,40 @@ HIL target are inactive. No trial unit remains active.
   control/video latency measurements. Preserve actual failed cutover receipts
   under deployments/managed/resident-20261022-08/activation-failure-*.json.
   Proceed to fresh candidate and installed gates; no push/deletion.
+
+### 2026-10-22 - Installed resident Camera parity and SIM timing failures
+
+- Candidate09/4e1028d passes122 regression tests PC5.08s, Jetson6.47s,
+  Pi12.57s. Whole-cohort cutover ACCEPTS actual immutable13-role topology:
+  12 software processes, serial inactive, source/Standby/config/owning-loop
+  readiness and fresh manifests across all3. Final health sample spans PC
+  631.64-688.85ms, Jetson1945.73-1985.81ms, Pi1058.35-1074.09ms.
+  This was Standby acceptance, not full migration or physical qualification.
+- Installed Camera YOLO/ROI/YOLO gives482/484/483 unique observations over8s
+  phases,60.11/60.33/60.17Hz; warm processing changes72.58/61.55ms. Same
+  native process443818 and PC/Pi owners remain. PC/Pi return is about30fps,
+  Pi decoder recovery0. No detector-quality or optical-latency claim.
+- Exact-frame headers are intentionally idle outside selection, not a broken
+  route. Bounded installed ROI selection lease publishes388 headers; Pi's
+  periodic sample has259 received/matched, invalid0, recovery0. No seed/lock,
+  GPIO event injection, fake armed publisher or physical movement.
+- FIRST actual Camera-to-SIM attempt fails perception RPC deadline. Warm second
+  attempt admits SIM by225ms then refuses renewal of the unchanged100ms fake
+  coordinator lease. PC renderer stays alive and progresses roughly60frames/s,
+  while coordinator safely inhibits. Do not claim successful SIM operation.
+  Retained failed source traces and Camera recovery; explicit whole-cohort
+  parity rollback then restores deploy-111 on all3. Serial/real remain inactive.
+- Fix candidate: independent status-only owner RPCs run concurrently; every
+  matching receipt remains mandatory before renewal, failures drain all status
+  calls then stop, no cached health or extended lease. Pool has explicit teardown.
+  Added bounded per-owner/phase RTT counters/failures for next device diagnosis.
+  The non-actuating native commit now has1.5s transport budget for its cold
+  first-input wait (bounded1s) plus native barriers; status/permit deadlines and
+  actuation watchdogs unchanged. Cold acquisition remains unpublished/fenced.
+- Windows96 tests pass5.88s, including deterministic concurrent-status barrier,
+  failure/no-renewal, unchanged100ms expiry, cold750ms acquisition and1s refusal.
+  Actual installed correction remains pending. Evidence deployments/managed/
+  resident-20261022-09/{cohort-state.json,parity-rollback-launch.log}, Jetson
+  resident-installed-camera-20261022-01, resident-installed-selection-20261022-01,
+  resident-installed-source-20261022-01; PC resident-installed-source-20261022-02.
+  Useful old files/sources/recordings retained. No GitHub push or real authority.

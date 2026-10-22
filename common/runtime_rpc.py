@@ -3,13 +3,21 @@ from common.runtime_ipc import loopback_endpoint
 import time
 
 
+def owner_rpc_timeout(role,phase):
+    # Source commit may wait up to 1s for first decoded input plus two bounded
+    # 250ms native barriers. It grants no motion permission. Status/permit and
+    # all other roles retain their existing short transport deadline.
+    return 1.5 if role=='perception' and phase=='commit' else .5
+
+
 class LocalOwnerRpc:
     def __init__(self,endpoints):
         self.endpoints={role:loopback_endpoint(endpoint) for role,endpoint in endpoints.items()}
 
-    def __call__(self,role,command,*,timeout_s=.5):
+    def __call__(self,role,command,*,timeout_s=None):
         import zmq
         if role not in self.endpoints:raise ValueError('owner role not configured')
+        if timeout_s is None:timeout_s=owner_rpc_timeout(role,command.phase)
         if not 0<timeout_s<=1.5:raise ValueError('invalid owner RPC deadline')
         context=zmq.Context();socket=context.socket(zmq.REQ)
         socket.setsockopt(zmq.LINGER,0)

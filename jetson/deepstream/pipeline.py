@@ -1272,6 +1272,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
         help="SUB endpoint for the operator agent's lock and target classes (with --target-selection)",
     )
     args = parser.parse_args(argv)
+    if not 0<=args.argus_sensor_id<=255:parser.error('--argus-sensor-id must be in 0..255')
     if args.resident_return_register and (not args.resident_sources or not args.return_h264
             or args.return_udp_port is None):parser.error('return registration requires resident RTP return')
     if args.nvsort:
@@ -1485,6 +1486,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
                 rtp_port=args.return_udp_port,report_port=args.return_sender_report_port)
             return_routes=ReturnRouteOwner(routes.apply)
         stats.resident_ingest=ResidentIngestOwner(native,stats,selector=target_selector,return_routes=return_routes)
+        from jetson.deepstream.source_branches import NativeSourceBranches
+        stats.resident_ingest.branches=NativeSourceBranches(pipeline,Gst,on_fault=native.input_failed)
     if args.seamless_roi:
         metadata_id = src_pad.add_probe(Gst.PadProbeType.BUFFER, _metadata_probe, metadata_data)
         def roi_fail(reason):
@@ -1569,6 +1572,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
     stop_event = install_signal_handlers()
 
     def on_bus_message(_bus: Any, message: Any, _unused: Any) -> bool:
+        if (stats.resident_ingest is not None
+                and stats.resident_ingest.branches.handle_message(message)):
+            return True
         if message.type == Gst.MessageType.ERROR:
             error, debug = message.parse_error()
             outcome["error"] = f"{error}: {debug}"
@@ -1587,6 +1593,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
     GLib.timeout_add(100, lambda: (loop.quit(), False)[1] if stop_event.is_set() else True)
     pipeline.set_state(Gst.State.PLAYING)
     try:
+        if stats.resident_ingest is not None:stats.resident_ingest.branches.start()
         loop.run()
     finally:
         try:
@@ -1599,6 +1606,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
             if stats.roi is not None:stats.roi.fault(outcome['error'])
         finally:
             pipeline.set_state(Gst.State.NULL)
+            if stats.resident_ingest is not None:stats.resident_ingest.branches.close()
         bus.remove_signal_watch()
         if snapshot_transport is not None:
             snapshot_transport.close()
@@ -1652,6 +1660,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
     report["snapshot_transport"] = None if snapshot_transport is None else snapshot_transport.report()
     report['return_recovery'] = None if return_recovery is None else return_recovery.stats()
     report["target_selection"] = None if target_selector is None else target_selector.report()
+    report['resident_input_branches']=(None if stats.resident_ingest is None else stats.resident_ingest.branches.status())
     if stats.roi is not None:
         report["roi"] = dict(stats.roi.status(), roi_timing_samples=list(stats.roi.timings),
             timing_samples=list(stats.roi.pipeline_timings),

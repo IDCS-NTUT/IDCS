@@ -207,8 +207,8 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
             raise ValueError(f"deepstream.{name} must be positive")
         return value
     sensor_id = int(ds.get("argus_sensor_id", 0))
-    if sensor_id < 0:
-        raise ValueError("deepstream.argus_sensor_id must be non-negative")
+    if not 0<=sensor_id<=255:
+        raise ValueError("deepstream.argus_sensor_id must be in 0..255")
     resident = ds.get('resident') or {}
     endpoints = (None,None,None)
     runtime_export=None

@@ -19,20 +19,19 @@ def resident_source_description(camera_source,*,width,height,port):
         raise ValueError('resident source contract requires 1280x720')
     if not 1<=port<=65535:raise ValueError('invalid RTP port')
     if '! mux.sink_0' not in camera_source:raise ValueError('camera source link missing')
-    camera=camera_source.replace('name=source_queue','name=camera_queue').replace(
-        '! mux.sink_0','! source_selector.sink_0')
+    camera=camera_source.replace('name=source_queue','name=camera_queue').replace('! mux.sink_0','').strip()
     return (
         'input-selector name=source_selector sync-streams=true sync-mode=clock '
         'cache-buffers=false drop-backwards=true ! '
         'nvvideoconvert name=source_normalize disable-passthrough=true ! '
         'video/x-raw(memory:NVMM),format=NV12,width=1280,height=720 ! mux.sink_0 '
-        +camera+
-        f'udpsrc name=rtp_input port={port} '
+        +f'bin.( name=camera_ingest {camera} ) ! source_selector.sink_0 '
+        f'bin.( name=sim_ingest udpsrc name=rtp_input port={port} '
         'caps=application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000 ! '
         'rtpjitterbuffer name=rtp_jitter latency=50 drop-on-latency=true ! '
         'rtph264depay ! h264parse ! nvv4l2decoder name=decoder enable-max-performance=1 ! '
         'queue name=sim_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 '
-        'leaky=downstream ! source_selector.sink_1 ')
+        'leaky=downstream ) ! source_selector.sink_1 ')
 
 
 class ResidentIngestOwner:
@@ -46,9 +45,12 @@ class ResidentIngestOwner:
         self.error=None
         self.bound=threading.Event()
         self.return_routes=return_routes
+        self.branches=None
 
     def prepare(self,selection,token):
         if selection.source not in ('none','camera','sim'):raise ValueError('source unavailable')
+        if selection.source!='none' and getattr(self.native,'input_faults',{}).get(selection.source):
+            raise ValueError('input branch quarantined: '+selection.source)
         roi=self.stats.roi_pipeline
         if selection.processing=='roi' and (roi is None or not roi.roi.capable):
             raise ValueError('resident ROI unavailable')
@@ -89,6 +91,9 @@ class ResidentIngestOwner:
             with self.native.lock:self.native.current=None
             return
         deadline=time.monotonic()+.5
+        if not self.native.ready(selection.source):
+            prime=getattr(self.native,'prime_unbound',None)
+            if prime is not None:prime(selection.source)
         while not self.native.ready(selection.source):
             if time.monotonic()>=deadline:raise TimeoutError('incoming resident source not progressing')
             if self.stop_event.wait(.005):raise RuntimeError('resident ingest stopping')
@@ -102,7 +107,7 @@ class ResidentIngestOwner:
         return stamp
 
     def admit(self,stamp,frame):
-        if stamp.token!=self.session.token:return False
+        if stamp.token!=self.session.token or stamp.source in getattr(self.native,'input_faults',{}):return False
         ticket=self.session.admit(stamp.source,frame_id=frame.frame_id,
             source_time_ns=frame.source_time_ns,source_clock_domain=frame.source_clock_domain,
             identity_verified=frame.source_identity_verified)
@@ -113,6 +118,7 @@ class ResidentIngestOwner:
 
     def complete(self,snapshot):
         ticket=self.tickets.pop((snapshot.frame.tracker_session,snapshot.frame.frame_id),None)
+        if ticket is not None and ticket.source in getattr(self.native,'input_faults',{}):return None
         return self.session.complete(ticket,snapshot)
 
     def start(self,endpoint):
@@ -145,7 +151,12 @@ class ResidentIngestOwner:
                             processing_mode=self.stats.roi.processing_mode,
                             processing_revision=self.stats.roi.mode_revision,
                             return_frames=self.stats.return_frames,input_epoch_rejected=self.native.epoch_rejected,
-                            return_route=None if self.return_routes is None else self.return_routes.status())
+                            return_route=None if self.return_routes is None else self.return_routes.status(),
+                            input_branches=None if self.branches is None else self.branches.status())
+                        selected=self.session.selection
+                        if selected is not None and selected.source!='none':
+                            failure=getattr(self.native,'input_faults',{}).get(selected.source)
+                            if failure:reply['fault']='selected input quarantined: '+str(failure)
                     except Exception as exc:reply=dict(ok=False,owner='perception',error=str(exc))
                     socket.send_json(reply)
             except Exception as exc:

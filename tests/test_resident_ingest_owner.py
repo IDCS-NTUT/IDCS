@@ -39,6 +39,7 @@ def test_shared_source_description_keeps_one_fixed_camera_and_decoder():
     assert 'source_selector.sink_0' in desc and 'source_selector.sink_1' in desc
     assert 'disable-passthrough=true' in desc
     assert 'name=camera_queue' in desc and 'name=rtp_jitter' in desc
+    assert 'bin.( name=camera_ingest' in desc and 'bin.( name=sim_ingest' in desc
     with pytest.raises(ValueError):resident_source_description(desc,width=640,height=480,port=5000)
 
 
@@ -80,3 +81,19 @@ def test_roi_unavailable_is_prepare_failure_without_disrupting_current_source():
         commit(owner,RuntimeSelection(source='camera',processing='roi'),token())
     native.switch.assert_not_called()
     assert owner.session.token is None
+
+
+def test_input_fault_rejects_late_publication_but_allows_other_source_transition():
+    owner,native,stats,selector=setup();tok=token()
+    commit(owner,RuntimeSelection(source='camera'),tok)
+    frame=image_frame().model_copy(update=dict(tracker_session=tok.source_session,
+        source_clock_domain='jetson_monotonic'))
+    stamp=NS(token=tok,source='camera')
+    assert owner.admit(stamp,frame)
+    native.input_faults={'camera':'disconnected'}
+    assert owner.complete(PerceptionSnapshotV2(sequence=1,frame=frame)) is None
+    assert not owner.admit(stamp,frame)
+    with pytest.raises(ValueError,match='quarantined'):
+        commit(owner,RuntimeSelection(source='camera'),token(2),'2')
+    commit(owner,RuntimeSelection(source='sim'),token(2,'sim-B'),'3')
+    assert owner.session.selection.source=='sim' and owner.session.fault is None

@@ -56,6 +56,27 @@ def test_native_reset_refusal_or_stale_source_never_claims_destination():
     assert switch.current==('camera','epoch1')
 
 
+def test_failed_input_is_latched_and_late_buffers_cannot_restore_readiness():
+    switch,now,reset,pads=setup()
+    switch.switch('camera','epoch1');admit(switch,123)
+    switch.input_failed('camera','camera disconnected')
+    switch._seen(None,None,'camera')
+    assert not switch.ready('camera') and switch.ready('sim')
+    assert switch.consume(123) is None and admit(switch,124)==1
+    with pytest.raises(ValueError,match='progressing'):switch.switch('camera','epoch2')
+    switch.switch('sim','epoch2');admit(switch,125)
+    assert switch.consume(125).token=='epoch2' and switch.fault is None
+
+
+def test_cold_input_priming_never_grants_token_or_bypasses_committed_handover():
+    switch,now,reset,pads=setup()
+    assert switch.prime_unbound('sim') and switch.current is None
+    admit(switch,123)
+    assert switch.consume(123) is None
+    switch.switch('camera','epoch1')
+    assert not switch.prime_unbound('sim') and switch.current==('camera','epoch1')
+
+
 def test_mux_resource_rekey_is_exact_and_does_not_rewrite_source_identity():
     switch,now,reset,pads=setup()
     switch.drain_required=True;switch.batch_rekey=True

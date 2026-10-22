@@ -81,6 +81,7 @@ class NativeSourceSwitch:
         self.drain_required=completion_pad is not None
         self.track_ingress=self.drain_required or batch_pad is not None
         self.fault=None
+        self.input_faults={}
         self.encoded=0
         self.unmatched_completion=0
         self.last_encoded_pts=None
@@ -99,8 +100,17 @@ class NativeSourceSwitch:
             self.probes.append((batch_pad,batch_pad.add_probe(Gst.PadProbeType.BUFFER,self._batch)))
 
     def _seen(self,pad,info,source):
-        with self.lock:self.seen[source]=self.clock()
+        with self.lock:
+            if source not in self.input_faults:self.seen[source]=self.clock()
         return self.gst.PadProbeReturn.OK
+
+    def input_failed(self,source,reason):
+        if source not in self.pads:raise ValueError('unknown failed input')
+        with self.lock:
+            self.input_faults[source]=str(reason)
+            self.seen.pop(source,None)
+            self.pending=OrderedDict((key,value) for key,value in self.pending.items()
+                if value is not None and value.source!=source)
 
     def _upstream(self,pad,info,source):
         event=info.get_event()
@@ -118,7 +128,10 @@ class NativeSourceSwitch:
     def _admit(self,pad,info):
         buffer=info.get_buffer()
         if buffer is not None:
-            with self.lock:current=self.current
+            with self.lock:
+                current=self.current
+                if current is not None and current[0] in self.input_faults:
+                    return self.gst.PadProbeReturn.DROP
             header=None
             if current is not None and current[0]=='sim' and self.header_source is not None:
                 try:header=self.header_source(decoded_pts_ns=int(buffer.pts))
@@ -130,7 +143,7 @@ class NativeSourceSwitch:
                     with self.lock:self.epoch_rejected+=1
                     return self.gst.PadProbeReturn.DROP
             with self.lock:
-                if current!=self.current:
+                if current!=self.current or (current is not None and current[0] in self.input_faults):
                     self.epoch_rejected+=1
                     return self.gst.PadProbeReturn.DROP
                 if self.track_ingress or self.drain_required:
@@ -186,7 +199,27 @@ class NativeSourceSwitch:
     def ready(self,source,*,max_age_ns=250_000_000):
         with self.lock:
             seen=self.seen.get(source)
-            return seen is not None and 0<=self.clock()-seen<=max_age_ns
+            return source not in self.input_faults and seen is not None and 0<=self.clock()-seen<=max_age_ns
+
+    def prime_unbound(self,source):
+        """Cold-start an input before any logical source has been committed.
+
+        An unselected NV decoder may need downstream allocation/negotiation to
+        produce its first frame. With a missing default camera, waiting for
+        that frame before selecting its pad is a bootstrap cycle. No token is
+        assigned here; publication remains unbound/inhibited until switch().
+        Never use this shortcut to hand over an already-committed source.
+        """
+        if source not in self.pads:raise ValueError('unknown input')
+        with self.lock:
+            if self.current is not None or self.switching:return False
+            if source in self.input_faults:raise ValueError('input quarantined')
+            self.switching=True
+        try:
+            self.selector.set_property('active-pad',self.pads[source])
+            return True
+        finally:
+            with self.lock:self.switching=False
 
     def switch(self,source,token,*,on_reset=lambda token:None,timeout_s=.25,reset_tracker=True):
         if source not in self.pads or not self.ready(source):raise ValueError('incoming source not progressing')
@@ -231,7 +264,7 @@ class NativeSourceSwitch:
     def consume(self,pts_ns):
         with self.lock:
             stamp=self.pending.pop(int(pts_ns),None)
-            if stamp is None or self.current!=(stamp.source,stamp.token):
+            if stamp is None or self.current!=(stamp.source,stamp.token) or stamp.source in self.input_faults:
                 self.rejected+=1
                 return None
             return stamp

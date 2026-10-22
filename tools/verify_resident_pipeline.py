@@ -17,6 +17,14 @@ from common.runtime_ipc import OwnerCommand
 from common.runtime_state import RuntimeSelection,RuntimeToken,RuntimePerception
 
 
+def canary_phases(with_pc_rtp,camera_unavailable=False):
+    if camera_unavailable:
+        if not with_pc_rtp:raise ValueError('absent camera requires PC RTP fixture')
+        return tuple(('sim',mode) for mode in ('yolo','roi','yolo','roi','yolo'))
+    return (('camera','yolo'),('sim','yolo'),('sim','roi'),('camera','roi'),('camera','yolo')) if with_pc_rtp else tuple(
+        ('camera',mode) for mode in ('yolo','roi','yolo','roi','yolo'))
+
+
 def exercise_console(context,sub,rpc,config,report):
     """Actual legacy menu wire -> coordinator -> native owner, no devices."""
     import zmq
@@ -142,11 +150,15 @@ def main(argv=None):
         help='camera-only mode requests through the real console wire and embedded coordinator')
     parser.add_argument('--pose-loop',action='store_true',
         help='isolated fake-only controller/bridge with the separate pose-driven PC fixture')
+    parser.add_argument('--camera-unavailable',action='store_true',
+        help='controlled invalid camera index; shared SIM graph must still work (requires PC fixture)')
     args=parser.parse_args(argv)
     if args.lock_texture and not args.with_pc_rtp:parser.error('texture lock requires PC fixture')
     if args.coordinated_menu and args.with_pc_rtp:parser.error('console canary is camera-only')
     if args.pose_loop and (not args.with_pc_rtp or args.lock_texture or args.coordinated_menu):
         parser.error('pose loop requires PC RTP and its own textured fixture')
+    if args.camera_unavailable and (not args.with_pc_rtp or args.pose_loop or args.coordinated_menu):
+        parser.error('absent camera requires PC RTP without pose loop/console variant')
     args.output.mkdir(parents=True,exist_ok=False)
     root=Path(__file__).resolve().parents[1]
     from common.config import resolve_config_paths
@@ -166,6 +178,8 @@ def main(argv=None):
         faulthandler.dump_traceback_later(8,repeat=True)
         report['scope']='native texture/controller/fake bridge/cross-host pose loop; no physical or detector-quality qualification'
         report['physical']=False
+    if args.camera_unavailable:
+        report['scope']='SIM/native identity/modes with deliberately invalid Argus camera index; no physical control or real disconnect recovery qualification'
     pose_owners=None
     if args.pose_loop:
         from common.config import load_config_bundle
@@ -203,7 +217,11 @@ def main(argv=None):
             while True:
                 try:
                     status=rpc(OwnerCommand(request_id='ready',phase='status'))
-                    if (status.get('source_ready',{}).get('camera')
+                    if args.camera_unavailable:
+                        branches=status.get('input_branches') or {}
+                        if branches.get('started') and branches.get('faults',{}).get('camera'):
+                            report['startup_input_branches']=branches;break
+                    elif (status.get('source_ready',{}).get('camera')
                             and status.get('return_frames',0)>0):break
                     if time.monotonic()>=deadline:raise TimeoutError('camera startup deadline')
                     time.sleep(.05)
@@ -218,8 +236,7 @@ def main(argv=None):
                 from tools.resident_pose_loop import exercise_pose_loop
                 exercise_pose_loop(context,sub,rpc,report,args.output,pose_owners)
                 return
-            phases=(('camera','yolo'),('sim','yolo'),('sim','roi'),('camera','roi'),('camera','yolo')) if args.with_pc_rtp else tuple(
-                ('camera',mode) for mode in ('yolo','roi','yolo','roi','yolo'))
+            phases=canary_phases(args.with_pc_rtp,args.camera_unavailable)
             generation=0;previous=None
             for revision,(source,mode) in enumerate(phases,1):
                 if source!=previous:generation+=1;previous=source
@@ -261,6 +278,10 @@ def main(argv=None):
                 if pc_channel is not None:
                     status=rpc(OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
                     report['transitions'][-1]['input_epoch_rejected']=status.get('input_epoch_rejected')
+                    report['transitions'][-1]['input_branches']=status.get('input_branches')
+                    if args.camera_unavailable and (status.get('source_ready',{}).get('camera')
+                            or not status.get('source_ready',{}).get('sim') or status.get('fault')):
+                        raise AssertionError('camera quarantine damaged active SIM readiness')
                 if first is not None:
                     report['timing'][str(revision)]=dict(
                         commit_to_first_qualified_ms=(first-committed)/1e6,
@@ -297,6 +318,7 @@ def main(argv=None):
     report['command']=command
     if args.with_pc_rtp:
         command[command.index('--header-bind')+1]='tcp://0.0.0.0:15991'
+    if args.camera_unavailable:command+=['--argus-sensor-id','255']
     if args.pose_loop:command[command.index('--duration-s')+1]='28'
     if args.coordinated_menu:command+=['--resident-mode-connect','tcp://127.0.0.1:15989']
     try:

@@ -157,6 +157,8 @@ def test_runtime_builds_headerless_argus_v2_metadata_contract(tmp_path):
     assert "--live-argus" in argv
     assert "--snapshot-result-bind" in argv
     assert "--header-bind" not in argv
+    cfg['deepstream']['argus_sensor_id']=9999
+    with pytest.raises(ValueError,match='0..255'):load_settings(cfg,base_dir=tmp_path)
 
 
 def test_runtime_check_reports_immutable_config_provenance(tmp_path, capsys, monkeypatch):

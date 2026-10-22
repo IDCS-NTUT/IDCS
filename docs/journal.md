@@ -2538,3 +2538,36 @@ HIL target are inactive. No trial unit remains active.
   No installed service/config changes, GPU/camera/physical activation or push.
   Native loaded source switching/Pi/endurance gates remain pending; continue
   source fault isolation and remaining migration work after this checkpoint.
+
+### 2026-10-22 - Isolated input faults and native SIM without camera
+
+- Added independently started resident input bins and scoped fault quarantine.
+  Shared inference/encoder errors remain fatal. Failed inputs cannot regain
+  readiness from late buffers or publish late results. Normal switches keep
+  warm bins; there is no automatic driver recovery or new physical authority.
+- Controlled tests found/fixed a live-selector teardown deadlock: do not set an
+  individual linked input NULL from its bus handler. Fence it, retain native
+  resources and close locked bins only after the parent/selector stops. Failed
+  traces in resident-source-fault-20261022-01/debug01 are retained.
+- Native absence testing found three additional gaps. Sensor9999 caused a Gst
+  warning and fallback to camera0 (now explicit0..255 validation). Unavailable
+  sensor255 emits EOS, not Gst ERROR (now intercepted per selector input before
+  mux). Its inactive NV decoder required negotiation before first-frame ready
+  (cold commit may prime only an unbound source, never grant a token or bypass
+  an existing-source handover). Failed native runs01/02/03 retained.
+- Windows explicit resident suite217 passed/3 skipped in25.51s. A broader
+  whole-directory collection failed on existing missing GI/Pillow and import
+  dependencies; not counted as a pass. Final focused PC52 passed in3.60s,
+  Jetson52 in5.23s. CPU missing-input/ERROR/EOS canary04 passed on both hosts,
+  continuing SIM91 frames per case,~30fps,max gap<=36.51ms.
+- Native camera-only console canary01 passed five YOLO/ROI transitions with one
+  PID and normal teardown. Native camera-absent canary04 passed five SIM modes
+  with one PID and40-45 qualified frames per phase; warm first-result delays
+  16.17-42.70ms,cold564.72ms. This proves native identity/mode operation, not
+  decoded-return continuity, physical tracking, real driver unplug recovery or
+  endurance. Source56 SHA256
+  3db28540c0397405efe40ee1a97f65825355fb4f50ff77c6c7513eb2b88d5dd8.
+- All bounded guards restored only the previously active software units; all
+  physical controller/bridge/serial/HIL units remained inactive. deploy-111,
+  installed config and units unchanged. No push/deletion. Continue decoded
+  loaded-native return measurements and remaining13-role migration after commit.

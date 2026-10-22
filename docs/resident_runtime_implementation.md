@@ -629,3 +629,56 @@ result.json, source48 SHA256 recorded in the corresponding archive. No services,
 GPU, camera, GPIO or physical commands were exercised. These loopback CPU results
 do not qualify native NV/DeepStream load, source switches, real Pi decoders,
 optical latency, production network loss or endurance.
+
+### Input fault isolation and camera-absent native startup
+
+Resident capture/RTP branches are named locked-state bins, started independently
+after the shared parent. A missing input cannot synchronously fail its parent's
+startup. Errors from known input descendants quarantine only that input; shared
+inference/encoder errors remain fatal. Per-input EOS is intercepted at explicit
+selector sink pads before it can retire the shared mux. This matters on the
+installed Argus plugin: an unavailable sensor emits EOS without a Gst ERROR.
+Readiness, admission and late publication remain latched off for failed inputs.
+RPC/final reports expose the quarantined branch; no automatic recovery or
+physical authority is introduced. Native camera recovery after a driver stall
+or unplug remains a separate, unqualified maintenance boundary.
+
+The first fault canary deadlocked when individually setting an errored bin NULL
+while linked to the live selector. Retained stacks identify the state call.
+Quarantine now changes no live bin state; failed resources remain owned until
+whole-parent teardown stops the selector, then locked bins are closed. No
+force-exit hides teardown. Normal source/processing switches retain warm bins.
+
+With an absent default camera, an inactive NV decoder also needed downstream
+negotiation before first-frame readiness. Cold commit may prime the selected
+pad only while no logical source is bound; publication/token permission remains
+absent until ordinary ready/barrier/reset/commit. It cannot bypass handover for
+an established token. Sensor index validation now rejects values outside0..255
+instead of letting GStreamer warn and silently fall back to camera0.
+
+Windows resident/native regressions217 passed/3 skipped in25.51s. PC/Jetson
+focused52 passed in3.60/5.23s. An attempted whole-directory Windows collection
+also encountered existing absent GI/Pillow and test import-path dependencies;
+it was not a passing full-suite run. The corrected explicit resident file set
+is the217-test result. CPU fault run04 on both Linux hosts passed missing-file,
+mid-stream ERROR and per-input EOS cases: each continuing SIM stream produced91
+frames at about30fps, max gap<=36.51ms. No actual capture/GPU in that CPU proof.
+
+Native camera-only run01 passed five console YOLO/ROI phases with one PID,
+627 qualified frames and normal Argus teardown. Native camera-absent runs01/02/03
+failed respectively due out-of-range fallback, unhandled input EOS, and cold
+decoder bootstrap. All failures and restoration receipts are retained. Run04
+with valid but unavailable sensor255 passed five SIM YOLO/ROI phases with one
+PID,40-45 qualified frames each; warm commit-to-first-result16.17-42.70ms,
+cold564.72ms. This is metadata/mode proof, not decoded-return gap/latency proof.
+No real disconnect, detector effectiveness, hardware control, Pi or endurance
+acceptance follows from it.
+
+Evidence: both hosts deployments/resident-source-fault-20261022-04/result.json;
+Jetson resident-source-native-20261022-01 and resident-absent-native-20261022-01..04,
+matching native guard folders; PC resident-absent-pc-20261022-01..04.json and
+matching guards. Fresh trial56 composes source50,51,52,54,56 over the retained
+trial48 baseline. Source56 SHA256
+`3db28540c0397405efe40ee1a97f65825355fb4f50ff77c6c7513eb2b88d5dd8`.
+Both guards restored only previously active software units. Physical controller,
+bridge, serial and HIL remained inactive; deploy-111 is unchanged.

@@ -80,6 +80,25 @@ def test_role_restart_or_wrong_token_revokes_coordinator_lease():
     assert 'restarted' in transaction.error
 
 
+def test_shadow_camera_owner_health_is_monitored_without_granting_motion():
+    transaction,owners,now,calls=fixture()
+    result=transaction.transition(str(uuid.uuid4()),0,RuntimeSelection(source='camera'),
+        ResidentControlProfile(),expected_session=transaction.coordinator.session)
+    assert result['inhibited'] and transaction.error is None
+    assert ('perception','status') in calls and ('bridge','permit') not in calls
+    original=transaction.call
+    def restarted(role,command):
+        reply=original(role,command)
+        if role=='perception':reply=dict(reply,pid=reply['pid']+1)
+        return reply
+    transaction.call=restarted
+    now[0]+=100_000_000
+    transaction.maintain()
+    assert 'restarted' in transaction.error
+    assert owners['controller'].inhibited and owners['bridge'].inhibited
+    assert ('bridge','permit') not in calls
+
+
 def test_config_profile_matches_established_defaults_and_rejects_nonfinite():
     config=load_config_bundle(resolve_config_paths('configs/base')).mutable_copy()
     profile=ResidentControlProfile.from_config(config,source_clock='jetson_monotonic')

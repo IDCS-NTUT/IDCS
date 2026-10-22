@@ -23,6 +23,7 @@ class RuntimeTransaction:
         self.clock=clock
         self.owners={}
         self.error=None
+        self._shadow_health_ns=None
 
     def _call(self, owner, command):
         reply=self.call(owner,command)
@@ -98,7 +99,11 @@ class RuntimeTransaction:
     def maintain(self):
         """Call at <100ms cadence; verify every participant before renewal."""
         state=self.coordinator
-        if state.inhibited or state.pending is not None:return
+        if state.pending is not None or state.selection.source=='none' or self.error is not None:return
+        shadow=state.selection.execution!='active'
+        if state.inhibited and not shadow:return
+        if shadow and self._shadow_health_ns is not None and self.clock()-self._shadow_health_ns<100_000_000:
+            return
         try:
             for owner in sorted(self.owners):
                 reply=self._call(owner,OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
@@ -107,6 +112,9 @@ class RuntimeTransaction:
                 if owner=='controller' and reply.get('inhibited'):
                     raise RuntimeError('controller is inhibited')
             now=self.clock()
+            if shadow:
+                self._shadow_health_ns=now
+                return  # Health monitoring is not a motion permit.
             reply=self._call('bridge',OwnerCommand(request_id=str(uuid.uuid4()),phase='permit',
                 token=state.token,issued_ns=now,expires_ns=now+100_000_000))
             if reply.get('inhibited') is not False:

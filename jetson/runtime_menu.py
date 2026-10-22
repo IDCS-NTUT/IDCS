@@ -48,6 +48,8 @@ class RuntimeMenuActions:
                 scene=scene or (old.scene if mode=='sim' else 'single'),processing=processing,
                 backend='simulated' if mode=='sim' else 'disabled',
                 execution='active' if mode=='sim' else 'shadow')
+            if selection==old and self._status['revision']>0 and self._status['error'] is None:
+                return True,'runtime preset already applied'
             # Simulator gains are explicit and independent of bench settings.
             profile=(ResidentControlProfile(source_clock='pc_monotonic',coast_s=.5,idle_return_s=1.)
                 if mode=='sim' else self.camera_profile)

@@ -2128,3 +2128,9 @@ HIL target are inactive. No trial unit remains active.
   per-child logs; isolated state retained at /tmp/idcs-startup-nq6s9f_b.
   Snapshot delta19 SHA2569472e2163e9f7d8ad6ad520ba4bf4871d77df281331c3c7eab0ef10e3b6735ce.
   No production units/configs modified, source removal, push or deployment.
+- Follow-up health check found shadow Camera was exempt from coordinator
+  participant monitoring because inhibition also describes shadow execution.
+  It now checks owner PID/token/fault at100ms intervals without ever granting
+  a bridge permit. Owner loss inhibits/stops; repeated preset selection is a
+  no-op instead of resetting a healthy controller/target history. Focused
+  transaction/menu/relay/startup regression25 passed in3.71s, no hardware.

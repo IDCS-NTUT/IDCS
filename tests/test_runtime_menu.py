@@ -42,6 +42,8 @@ def test_console_actor_reuses_owners_and_separates_sim_profile_from_camera_gains
         wait_for(lambda:runtime.status()['revision']==3)
         assert owners['controller'].session.profile.yaw_kp==9.
         assert owners['bridge'].bridge.backend.kind=='disabled'
+        assert runtime.request('camera')[0]
+        assert runtime.status()['revision']==3 and runtime.status()['busy'] is None
         assert runtime.request('standby')[0]
         wait_for(lambda:runtime.status()['revision']==4)
         assert runtime.status()['inhibited'] and runtime.status()['selection']['source']=='none'

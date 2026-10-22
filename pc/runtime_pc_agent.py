@@ -48,7 +48,13 @@ class RuntimePcAgent:
                     task=reply.get('task')
                     self.worker.accept(task)
                     self.error=None;self.last_reply_ns=time.monotonic_ns()
-                    if task is not None and task.get('role')=='clock':continue
+                    if (task is not None and task.get('role')=='clock'
+                            or self.worker.allowed_roles==frozenset({'clock'})
+                            and self.config_ready and self.renderer_capable):
+                        # The dedicated server bounds empty long-polls to20ms.
+                        # Reissue immediately: no blind5ms gap between polls.
+                        # Unready/error paths retain their existing backoff.
+                        continue
                 except (ValueError,RuntimeError,TimeoutError,zmq.ZMQError) as exc:
                     self.error=str(exc)
                     if socket is not None:socket.close(0);socket=None

@@ -79,6 +79,12 @@ def test_stale_mapping_and_pose_hold_no_local_prediction_or_fallback():
     before=owner.camera.get_pose()
     assert owner.frame(now_ns=2_200_000_000) is None
     assert owner.camera.get_pose()==before
+    assert owner.video_holds=={'pose clock mapping stale/future':1}
+    assert owner.frame_ids.frames_sent==0  # No counter/PTS inflation from a held image.
+    status=owner.handle(OwnerCommand(request_id='held-status',phase='status'),now_ns=2_200_000_001)
+    assert status['video_holds']==dict(owner.video_holds)
+    status['video_holds'].clear()
+    assert owner.video_holds['pose clock mapping stale/future']==1
     assert not owner.pose(sample.model_copy(update={'clock_mapping':None}),now_ns=2_020_000_000)
     with pytest.raises(ValueError,match='stale/future'):
         pose_age_bounds(sample,pc_now_ns=1_500_000_000)

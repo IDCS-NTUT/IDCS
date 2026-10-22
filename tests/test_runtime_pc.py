@@ -118,3 +118,46 @@ def test_replayed_poll_cannot_keep_connection_fresh_or_rearm_unready_owner():
         worker.accept(PcRuntimeTask(task_id='1',peer_session='pc-A',role='renderer',command=command(),ttl_ms=100))
         assert worker.poll().receipt.reply['ok'] is False
     finally:worker.close()
+
+
+def test_parked_clock_poll_observes_new_pending_request_without_fabricating_receipt():
+    from jetson.runtime_pc_channel import Pending
+    channel=RuntimePcChannel(allowed_roles={'clock'},clock=lambda:10.)
+    task=PcRuntimeTask(task_id='clock-1',peer_session='pc-A',role='clock',ttl_ms=40,jetson_send_ns=1)
+    class Condition:
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def notify_all(self):pass
+        def wait_for(self,predicate,timeout):
+            assert timeout==.02 and not predicate()
+            channel.pending=Pending(task,10.04)
+            assert predicate();return True
+    channel.condition=Condition()
+    value=channel.poll(PcRuntimePoll(peer_session='pc-A',sequence=1),wait_s=.02)
+    assert value.task_id==task.task_id and not value.cancel
+    assert channel.results=={} and channel.pending.task==task
+
+
+def test_request_notifies_waiting_clock_poll_but_still_requires_actual_peer_receipt():
+    channel=RuntimePcChannel(allowed_roles={'clock'},clock=lambda:10.)
+    channel.poll(PcRuntimePoll(peer_session='pc-A',sequence=1))
+    class Condition:
+        notifications=0
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def notify_all(self):self.notifications+=1
+        def wait_for(self,predicate,timeout):
+            assert channel.pending is not None and self.notifications==1
+            assert not predicate();return False
+    channel.condition=Condition()
+    with pytest.raises(TimeoutError):channel.call('clock',jetson_send_ns=1,timeout_s=.04)
+    assert channel.pending is not None and not channel.results
+
+
+@pytest.mark.parametrize('roles,wait_s', [({'clock'},.021),({'clock'},-1),({'clock'},True),
+    ({'clock'},float('nan')),({'renderer'},.02),({'renderer','clock'},.02)])
+def test_parked_poll_is_bounded_and_cannot_delay_other_owner_lanes(roles,wait_s):
+    channel=RuntimePcChannel(allowed_roles=roles)
+    with pytest.raises(ValueError,match='clock-lane only'):
+        channel.poll(PcRuntimePoll(peer_session='pc-A',sequence=1),wait_s=wait_s)
+    assert channel.peer_session is None and channel.last_seen is None

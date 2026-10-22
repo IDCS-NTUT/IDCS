@@ -4,7 +4,17 @@ This document replaces source-path claims in historical handovers. A release
 being present, a Git tag being fetched, and a process actually using it are
 different states. Repository synchronization is separate from deployment.
 
-## Current software checkpoint (2026-10-22, restored deploy-111)
+## Current software checkpoint (2026-10-23, diagnostic resident-20261022-17)
+
+`0ffd408` is installed on all three hosts as diagnostic release17. Its sealed
+Standby/config cutover passed; serial/real permission remain inactive. The
+installed trace study FAILED both source-receipt and return-video gates, then
+confirmed Camera restoration. This is not full video/consolidation acceptance.
+Source17's added pad receipts are diagnostic only. A generic clock-channel
+scheduling candidate is being tested, not yet deployed. Query manifests/actual
+owners during maintenance; scoped deploy-111 rollback remains available.
+
+### Earlier restoration after candidate16 (2026-10-22)
 
 Resident candidates15/16 failed installed return-video qualification. Candidate16
 was rolled back through its sealed three-host plan; all-host previous-source

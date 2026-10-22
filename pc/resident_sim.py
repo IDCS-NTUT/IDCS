@@ -6,7 +6,7 @@ camera's explicit scoring/test APIs, never an operational controller input.
 """
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import OrderedDict,Counter
 import math
 import os
 
@@ -67,6 +67,7 @@ class ResidentSimRenderer:
         self.last_source_ns=-1
         self.last_rendered_frame=None
         self.pose_reason='pose unavailable'
+        self.video_holds=Counter()
         self.startup_warmup=None
         self.header_sender_status=None
         self.loop_timing=dict(render_count=0,last_render_ns=0,max_render_ns=0,last_write_ns=0,max_write_ns=0)
@@ -121,7 +122,7 @@ class ResidentSimRenderer:
             selection=None if self.selection is None else self.selection.model_dump(),
             prepared=None if self.prepared is None else self.prepared[0].token.model_dump(),
             frames=self.frame_ids.frames_sent,scene_generation=self.camera.scene_generation,
-            pose_reason=self.pose_reason,local_plant=False,
+            pose_reason=self.pose_reason,local_plant=False,video_holds=dict(self.video_holds),
             startup_warmup=self.startup_warmup,loop_timing=dict(self.loop_timing),
             uplink_headers=None if self.header_sender_status is None else dict(self.header_sender_status))
         if command.phase!='status':
@@ -188,10 +189,13 @@ class ResidentSimRenderer:
     def frame(self,*,now_ns):
         if self.selection is None or self.selection.source!='sim':return None
         if self.selection.backend!='disabled':
-            if self.last_pose is None:return None
+            if self.last_pose is None:
+                self.video_holds['pose unavailable']+=1
+                return None
             try:pose_age_bounds(self.last_pose,pc_now_ns=now_ns,received_pc_ns=self.last_pose_received_ns)
             except ValueError as exc:
                 self.pose_reason=str(exc)
+                self.video_holds[self.pose_reason]+=1
                 return None
         if now_ns<=self.last_source_ns:raise ValueError('render source clock did not advance')
         ok,image=self.camera.next_frame()

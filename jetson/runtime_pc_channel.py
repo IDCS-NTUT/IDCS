@@ -47,7 +47,10 @@ class RuntimePcChannel:
         self.results[task_id]=reply
         while len(self.results)>128:self.results.popitem(last=False)
 
-    def poll(self,value,*,peer_host=None):
+    def poll(self,value,*,peer_host=None,wait_s=0.):
+        if (type(wait_s) not in (int,float) or not 0<=wait_s<=.02
+                or wait_s and self.allowed_roles!=frozenset({'clock'})):
+            raise ValueError('bounded empty-poll waiting is clock-lane only')
         poll=(value if isinstance(value,PcRuntimePoll) else PcRuntimePoll.model_validate_json(value))
         with self.condition:
             if poll.peer_session in self.retired_peers:raise ValueError('retired resident PC process')
@@ -76,6 +79,14 @@ class RuntimePcChannel:
                 self._result(poll.receipt.task_id,poll.receipt.reply)
                 self.pending=None
             self.condition.notify_all()
+            if self.pending is None and self.ready and wait_s:
+                # A dedicated clock client can leave its outbound poll parked
+                # briefly. A new request wakes it immediately, rather than
+                # waiting for an independently phased next polling tick.
+                # Existing receipts have already notified their real waiter.
+                self.condition.wait_for(lambda:self.pending is not None,wait_s)
+                if self.peer_session!=poll.peer_session:
+                    raise ValueError('PC process changed during parked clock poll')
             if self.pending is None:return None
             remaining=self.pending.deadline-self.clock()
             return self.pending.task.model_copy(update=dict(cancel=remaining<=0,
@@ -95,6 +106,7 @@ class RuntimePcChannel:
                 role=role,command=command,auxiliary=auxiliary,jetson_send_ns=jetson_send_ns,
                 ttl_ms=math.ceil(timeout_s*1000))
             self.pending=Pending(task,self.clock()+timeout_s)
+            self.condition.notify_all()
             if not self.condition.wait_for(lambda:task.task_id in self.results,timeout_s):
                 # Retain the outstanding slot until cancel/completion/restart.
                 # Never retry its mutation in a different peer session.

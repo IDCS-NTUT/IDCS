@@ -1,9 +1,11 @@
 # Resident runtime implementation status
 
-Current checkpoint (2026-10-22): candidates15/16 have been rolled back to
-deploy-111 after failed installed return-video qualification. All-host previous
-source verification completed; current manifests are `restored-unverified`, not
-fresh video acceptance. Serial/real permission remain inactive. Candidate15 had
+Current checkpoint (2026-10-23): diagnostic source17/0ffd408 is installed on
+all3 hosts after successful sealed Standby/config cutover. Its installed trace
+study FAILS source-receipt and decoded-return gates; Camera restoration is
+confirmed. Serial/real permission remain inactive. This is NOT full software
+acceptance. Candidates15/16 had previously been restored to deploy-111 with
+fresh, explicitly restored-unverified owner receipts. Candidate15 had
 all13 resident roles on one source,12 software processes, and passed bounded
 Camera/SIM, Single/Swarm and YOLO/ROI transitions. Its complete post-trial owner
 audit confirmed all12 identities unchanged with NRestarts0 and no drop-ins.
@@ -13,6 +15,10 @@ Pi27.84fps/max462ms over70s, without decoder rebuild or PTS regression in that
 window. Candidate16's single-policy experiment also failed PC28.34fps/max267ms,
 Pi27.14fps/max705ms; the policy change is reverted, not promoted as a fix.
 Return pacing, sustained performance and endurance remain unqualified.
+Source17's local pad traces locate upstream SIM gaps before inference; retained
+renderer records also show missing/stale clock mappings withholding images.
+A clock-only transport scheduling candidate is under test, not a demonstrated
+fix. No timing/permission limit is relaxed. See the latest dated journal entry.
 This is NOT physical/hardware acceptance or full migration completion.
 Always query current manifests during subsequent maintenance/rollback; this
 dated checkpoint is not a live status service. Checkpoint evidence is in the

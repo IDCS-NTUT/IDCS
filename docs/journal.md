@@ -3410,3 +3410,52 @@ HIL target are inactive. No trial unit remains active.
   the initial diagnostic's unsupported-path failure is retained, then corrected.
   Evidence PC deployments/resident-process-audit-20261022-{01,02}; no service or
   process was changed by the audit, and no failed-unit history was cleared.
+
+### 2026-10-23 - Trace locates upstream SIM holds; clock-lane scheduling candidate
+
+- Candidate17/0ffd408 passes81 focused tests on each device. Exclusive guarded
+  native entrypoint09 passes60frames/29.079fps/max77.764ms, native exit0 and
+  prior software restoration confirmed. Sealed all-host cutover17 accepts.
+- Trace study01 REFUSES at SIM Swarm YOLO observation49.736Hz; Camera restored.
+  Seventy-second return gate also fails: PC28.686fps/max261.127ms;
+  Pi27.886fps/max797.082ms. PTS and decoder-generation deltas stay0. Pi receiver
+  study deltas:71 drop-on-latency,50 keyframe requests,0 lost/late/too-late.
+  That separate341 tally needs its original field/window to classify; keep
+  native counter names distinct rather than calling every drop a late packet.
+- Independent native stage receipts show first long gaps BEFORE inference:
+  selected-input max201.706ms in Swarm, encoded max211.926ms. Single phases
+  selected-input68-104ms, return-input74-117ms; rate selection magnifies sparse
+  inputs to88-147ms. Encoder delay median11-13ms, occasional70ms. Internal PTS
+  matches are absent across mux and are NOT repaired with FIFO/clock guesses.
+  Trace snapshot median1.270ms/max2.407ms; observer overhead is not assumed zero.
+- Retained source15 PC diagnostic already captured actual holds:170 qualified
+  renderer samples,13 mapping-unavailable,6 mapping-stale/future; two~102ms
+  intervals render0/1frames while reporting stale mapping. Renderer deliberately
+  withholds images when pose timing is unqualified. This explains an upstream
+  stall mechanism, NOT every downstream Pi freeze or a demonstrated full fix.
+- User-reported75s startup interval is independently confirmed: Jetson service
+  start00:02:58.687, first admitted metadata00:04:13.572. Saved initial state is
+  Standby/source=none/backend disabled/shadow. Camera command completes95.49ms
+  and its first phase delivers~60Hz. The frames counter is admitted metadata,
+  not all sensor buffers; lifetime wall_fps includes deliberate Standby. Clarify
+  log scopes rather than labelling this sensor downtime or inflating counters.
+- Generic clock-only outbound channel candidate parks an empty PC poll for at
+  most20ms and wakes it on a real queued request. The ready clock client reissues
+  immediately instead of leaving a blind5ms polling gap; unready/error backoff
+  remains. Renderer/recording/score lanes cannot request this wait. Actual peer
+  receipt is still mandatory; timeouts, timestamps, session/cancellation fences,
+  150ms mapping freshness,15ms exchange width, drift and permissions unchanged.
+  Add read-only cumulative renderer hold counters; no image/ID/PTS on a hold.
+  This remains an unqualified transport candidate, not a repaired-video claim.
+- Windows generic transport/renderer regression62passed5.34s. Device/isolated
+  LAN, native and installed comparisons remain pending. Current installed source
+  is17/Camera; all trials are bounded software-only with no real/serial authority.
+  Evidence: managed/resident-20261022-17; native09/guard09; all devices'
+  resident-return-samples-20261023-01; Jetson source result/video-trace-summary.
+  Helpful study/trace-analysis scripts retained on PC deployments. No deletion,
+  hardware activation or GitHub push.
+
+- Final local transport/renderer/metadata regression95passed5.51s, including
+  parked-poll wakeup, no fabricated acknowledgement, unsupported lane/wait
+  refusal and unchanged stale-pose/no-frame behavior. Device verification is
+  still required before promoting the transport candidate.

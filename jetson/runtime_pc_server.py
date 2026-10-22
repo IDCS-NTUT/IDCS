@@ -45,7 +45,8 @@ class RuntimePcServer:
 
     def start(self):
         def poll(payload,*,peer_host=None):
-            task=self.channel.poll(payload,peer_host=peer_host)
+            wait_s=.02 if self.channel.allowed_roles==frozenset({'clock'}) else 0.
+            task=self.channel.poll(payload,peer_host=peer_host,wait_s=wait_s)
             return dict(ok=True,task=None if task is None else task.model_dump(mode='json'))
         self._start(self.endpoint,poll)
         if self.clock_endpoint:

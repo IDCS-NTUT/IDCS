@@ -271,7 +271,9 @@ class VerificationStats:
             print(
                 f"[deepstream.verify] frames={self.frames} "
                 f"wall_fps={self.frames / elapsed_s:.2f} "
-                f"return_fps={self.return_frames / elapsed_s:.2f}",
+                f"return_fps={self.return_frames / elapsed_s:.2f} "
+                f"count_scope={'admitted_runtime_metadata' if self.resident_ingest is not None else 'metadata_frames'} "
+                "rate_scope=process_lifetime_including_idle",
                 flush=True,
             )
 

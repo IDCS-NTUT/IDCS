@@ -3361,3 +3361,52 @@ HIL target are inactive. No trial unit remains active.
 - Evidence: all3 managed/resident-20261022-15; Jetson resident-installed-video-
   20261022-06; PC/Pi resident-return-samples-20261022-01-{pc,pi}; PC resident-
   video-diagnostic-20261022-01. No deletion, real activation or GitHub push.
+
+### 2026-10-22 - Rate experiment refused; instrument the actual video boundary
+
+- Candidate16/54f2969 passes76 focused tests on EACH PC/Jetson/Pi, including the
+  CPU Gst fractional/irregular-cadence image/PTS fixture. Exclusive guarded native
+  Camera entrypoint08 PASSES:62 decoded frames,29.996fps,max56.150ms, native exit0;
+  prior software services restored. All-host sealed cutover16 then accepts.
+- Installed70s study still FAILS: PC1984frames/28.343fps/max266.981ms;
+  Pi1900frames/27.143fps/max705.031ms. Invalid/nonmonotonic PTS, local clock
+  regressions and receiver generation deltas all0. Eight source/processing phases
+  pass, but those command receipts do NOT qualify decoded return continuity.
+  Newly exposed actual native metadata rates match55-57Hz SIM/60Hz Camera;
+  pre-encode return rates only26.5-28.5Hz SIM/30Hz Camera. Removing the second
+  limiter is not enough and did not demonstrate a performance improvement.
+- Retain the failed experiment in immutable tag16 and its evidence; revert its
+  pacing-policy change in the next candidate. Do not increase queue/jitter limits,
+  duplicate/retimestamp frames or relax acceptance to turn these failures green.
+- Approved scoped rollback16 completes all3 hosts through fresh previous-source
+  verification/publication, restoring deploy-111. Manifests remain explicitly
+  restored-unverified; stored prior video acceptance is not replayed as fresh.
+  Source15's preserved final audit confirms all12 owners/births/argv stable,
+  NRestarts0/no drop-ins, serial inactive, real permission absent.
+- Add resident-only bounded raw pad receipts at selected input, inference input,
+  return input/output and encoded AU output. An explicit private read-only
+  ReturnVideoDiagnostics request exposes these independently sampled local-clock
+  records. It cannot mutate source, acquire a region, renew readiness/permission,
+  repair timestamps or feed control. This is diagnostic, not a cross-host/frame
+  identity join or screen/optical latency claim. Pure trace/admission tests pass;
+  native/device timing qualification remains pending the next checkpoint.
+- Evidence: all3 managed/resident-20261022-16; Jetson resident-entrypoint-native-
+  20261022-08 and guard08; PC/Pi resident-return-samples-20261022-02-{pc,pi}; Jetson
+  resident-return-samples-20261022-02-source. No deletion, hardware activation or
+  GitHub push. Device/source histories and all failed receipts are preserved.
+
+- Diagnostic candidate Windows regression78pass3optionalGI skips2.11s. Explicit
+  tests cover bounded immutable snapshots, real probe admission/PTS unchanged,
+  exact read-only request shape and no source/session/permission side effects.
+- User-requested process audit after rollback: no IDCS unit with stranded live
+  PID/control PID/cgroup, no activating/deactivating units or pending jobs on
+  any host. Historical failed transient-unit counts PC2/Jetson66/Pi14 are dead,
+  not live test workloads. Expected legacy Camera services/child workers remain;
+  no resident/test GPU owner persists. Unrelated PC speech/Jetson RustDesk zombie
+  records each have0CPU/0RSS. Idle SSH/grep and other users' desktop/agent sessions
+  were not terminated. PC available memory20.3GiB, Jetson4.1GiB, Pi6.7GiB;
+  Jetson GPU43-45% during this Camera sample. This does NOT qualify resource
+  pressure during the earlier SIM stalls. PSI unavailable on Jetson/Pi kernels;
+  the initial diagnostic's unsupported-path failure is retained, then corrected.
+  Evidence PC deployments/resident-process-audit-20261022-{01,02}; no service or
+  process was changed by the audit, and no failed-unit history was cleared.

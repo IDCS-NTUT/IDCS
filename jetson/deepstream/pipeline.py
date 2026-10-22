@@ -210,6 +210,7 @@ class VerificationStats:
     roi_idle_state: Any = None
     latest_source_frame: Any = None
     resident_ingest: Any = None
+    video_trace: Any = None  # Optional resident-only, bounded read-only pad receipts.
 
     def current_pipeline_fps(self) -> float:
         return self.frames / max(time.monotonic() - self.started_at_s, 1e-9)
@@ -367,11 +368,9 @@ def _require_bindings() -> tuple[Any, Any, Any]:
     return Gst, GLib, pyds
 
 
-def _return_rate_description(fps: int, *, file_replay: bool, resident_sources: bool = False) -> str:
-    if file_replay or resident_sources:
+def _return_rate_description(fps: int, *, file_replay: bool) -> str:
+    if file_replay:
         # A drop-only videorate cannot negotiate 60/1 from 60000/1001.
-        # Resident sources also use the single wall-arrival rate gate below:
-        # adding a separately phased PTS limiter drops extra real images.
         # The existing arrival-time gate still bounds the return rate. Set
         # nominal encoder caps without duplicating pictures or rewriting PTS.
         return ('identity name=return_rate ! '
@@ -488,9 +487,7 @@ def _pipeline_description(
             encoded_sink = sender_tail(hosts,return_udp_port,allow_empty=resident_return_register,
                 pay_name='rtp_pay',feedback_port=return_feedback_port,
                 sender_report_port=return_sender_report_port)
-        rate = _return_rate_description(return_fps,
-            file_replay=not live_argus and rtp_input_port is None,
-            resident_sources=resident_sources)
+        rate = _return_rate_description(return_fps,file_replay=not live_argus and rtp_input_port is None)
         tail = (
             f"{osd}! nvvideoconvert ! "
             f"video/x-raw(memory:NVMM),format=NV12,width={return_width},height={return_height} ! "
@@ -550,11 +547,13 @@ def _iterate_meta(pyds: Any, list_meta: Any, cast: Any):
 
 
 def _stage_probe(pad: Any, info: Any, user_data: tuple[Any, StageClock, str]):
-    gst, stage_clock, stage = user_data
+    gst, stage_clock, stage, *traces = user_data
     buffer = info.get_buffer()
     if buffer is None:
         return gst.PadProbeReturn.OK
     now_s = time.monotonic()
+    if traces and traces[0] is not None:
+        traces[0].mark(stage,time.monotonic_ns(),int(buffer.pts))
     if stage == "decode":
         stage_clock.record_decode(now_s)
     elif stage == "infer_input":
@@ -1117,8 +1116,11 @@ def _target_osd_suffix(assessment: TrackAssessmentV2 | None) -> str:
 
 def _encoded_output_probe(pad: Any, info: Any, user_data: tuple[Any, VerificationStats]):
     gst, stats = user_data
-    if info.get_buffer() is not None:
+    buffer=info.get_buffer()
+    if buffer is not None:
         stats.encoded_buffers += 1
+        if stats.video_trace is not None:
+            stats.video_trace.mark('encoded_output',time.monotonic_ns(),int(buffer.pts))
     return gst.PadProbeReturn.OK
 
 
@@ -1147,8 +1149,11 @@ class ReturnRateGate:
 
 
 def _return_gate_probe(pad: Any, info: Any, user_data: tuple[Any, ReturnRateGate]):
-    gst, gate = user_data
-    if info.get_buffer() is None or gate.admit(time.monotonic()):
+    gst, gate, *traces = user_data
+    buffer=info.get_buffer()
+    if buffer is not None and traces and traces[0] is not None:
+        traces[0].mark('return_input',time.monotonic_ns(),int(buffer.pts))
+    if buffer is None or gate.admit(time.monotonic()):
         return gst.PadProbeReturn.OK
     return gst.PadProbeReturn.DROP
 
@@ -1163,25 +1168,24 @@ def _return_rate_probe(
     user_data: tuple[Any, VerificationStats],
 ):
     gst, stats = user_data
-    if info.get_buffer() is not None:
+    buffer=info.get_buffer()
+    if buffer is not None:
         stats.return_frames += 1
+        trace=getattr(stats,'video_trace',None)
+        if trace is not None:trace.mark('return_output',time.monotonic_ns(),int(buffer.pts))
     return gst.PadProbeReturn.OK
 
 
 def _attach_return_rate_probes(gst, pipeline, stats, *, fps):
-    """Enforce the wall-arrival rate without changing a source image or PTS.
-
-    The resident graph uses identity/capssetter, not a second timestamp limiter.
-    The single gate resynchronizes after stalls instead of catching up missed
-    output slots. Legacy graph selection remains unchanged.
-    """
+    """Attach historical rate policy plus optional read-only resident tracing."""
     rate = pipeline.get_by_name('return_rate')
     if rate is None:
         raise RuntimeError('return video rate element is unavailable')
     sink = rate.get_static_pad('sink')
     if sink is None:
         raise RuntimeError('unable to attach the return-rate gate')
-    sink.add_probe(gst.PadProbeType.BUFFER, _return_gate_probe, (gst, ReturnRateGate(fps)))
+    sink.add_probe(gst.PadProbeType.BUFFER, _return_gate_probe,
+                   (gst, ReturnRateGate(fps),getattr(stats,'video_trace',None)))
     src = rate.get_static_pad('src')
     if src is None:
         raise RuntimeError('unable to attach return-rate enforcement probe')
@@ -1575,12 +1579,12 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         raise RuntimeError("unable to attach DeepStream stage timing probes")
     decode_pad=(pipeline.get_by_name('source_selector').get_static_pad('src')
                 if args.resident_sources else source_src_pad)
-    decode_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "decode"))
+    decode_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "decode",stats.video_trace))
     if args.live_argus:
         stats.sensor_frames = SensorFrameIndex()
         source_src_pad.add_probe(Gst.PadProbeType.BUFFER, _argus_sensor_probe,
                                  (Gst, ArgusSensorMetaReader(), stats.sensor_frames))
-    primary_sink_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "infer_input"))
+    primary_sink_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "infer_input",stats.video_trace))
 
     loop = GLib.MainLoop()
     outcome = {"error": None}

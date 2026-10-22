@@ -37,6 +37,8 @@ def resident_source_description(camera_source,*,width,height,port):
 class ResidentIngestOwner:
     def __init__(self,native,stats,*,selector=None,clock=time.monotonic_ns,return_routes=None):
         self.native,self.stats,self.selector,self.clock=native,stats,selector,clock
+        from common.video_health import VideoBufferTrace
+        if stats.video_trace is None:stats.video_trace=VideoBufferTrace()
         self.metadata_lock=threading.RLock()
         self.tickets=OrderedDict()
         self.session=ResidentPerceptionSession(self.prepare,self.apply)
@@ -121,6 +123,17 @@ class ResidentIngestOwner:
         if ticket is not None and ticket.source in getattr(self.native,'input_faults',{}):return None
         return self.session.complete(ticket,snapshot)
 
+    def video_diagnostics(self,request):
+        """Explicit read-only request; never participates in readiness/leases."""
+        if request!={'type':'ReturnVideoDiagnostics'}:
+            raise ValueError('exact read-only video diagnostic request required')
+        import os
+        before=self.clock();stages=self.stats.video_trace.snapshot();after=self.clock()
+        return dict(ok=True,type='ReturnVideoDiagnostics',pid=os.getpid(),
+            clock='jetson-local monotonic_ns',snapshot_started_ns=before,
+            snapshot_finished_ns=after,stages=stages,
+            scope='diagnostic only; no source identity, readiness, display or motion proof')
+
     def start(self,endpoint):
         endpoint=loopback_endpoint(endpoint)
         def run():
@@ -138,7 +151,10 @@ class ResidentIngestOwner:
                     if not socket.poll(20):continue
                     try:
                         payload=socket.recv()
-                        if json.loads(payload).get('type')=='ReturnRouteUpdate':
+                        message=json.loads(payload)
+                        if message.get('type')=='ReturnVideoDiagnostics':
+                            socket.send_json(self.video_diagnostics(message));continue
+                        if message.get('type')=='ReturnRouteUpdate':
                             if self.return_routes is None:raise ValueError('return registration is not configured')
                             reply=self.return_routes.update(ReturnRouteUpdate.model_validate_json(payload),now_ns=self.clock())
                             socket.send_json(reply);continue

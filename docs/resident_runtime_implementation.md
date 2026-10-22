@@ -1,14 +1,18 @@
 # Resident runtime implementation status
 
-Current checkpoint (2026-10-22): `resident-20261022-15` / `11eedc6` is installed
-on PC, Jetson and Pi. All13 service roles share that immutable release;12
-software processes run, serial is inactive, real permission absent. Bounded
-installed Camera/SIM, Single/Swarm and YOLO/ROI transitions pass. Source14's
-post-trial owner audit found no restarts; source15's full audit remains pending.
+Current checkpoint (2026-10-22): candidates15/16 have been rolled back to
+deploy-111 after failed installed return-video qualification. All-host previous
+source verification completed; current manifests are `restored-unverified`, not
+fresh video acceptance. Serial/real permission remain inactive. Candidate15 had
+all13 resident roles on one source,12 software processes, and passed bounded
+Camera/SIM, Single/Swarm and YOLO/ROI transitions. Its complete post-trial owner
+audit confirmed all12 identities unchanged with NRestarts0 and no drop-ins.
 SIM observation-subscriber receipt54-57Hz versus Camera60Hz is not an inference
 throughput measurement. Raw return acceptance FAILS: PC28.77fps/max256ms and
 Pi27.84fps/max462ms over70s, without decoder rebuild or PTS regression in that
-window. Return pacing, sustained performance and endurance remain unqualified.
+window. Candidate16's single-policy experiment also failed PC28.34fps/max267ms,
+Pi27.14fps/max705ms; the policy change is reverted, not promoted as a fix.
+Return pacing, sustained performance and endurance remain unqualified.
 This is NOT physical/hardware acceptance or full migration completion.
 Always query current manifests during subsequent maintenance/rollback; this
 dated checkpoint is not a live status service. Checkpoint evidence is in the
@@ -170,7 +174,7 @@ PC RTP source identity, production YOLO/ROI reset, or the full resident topology
    deferred and unauthorized. Installed fake-only owners do not qualify them.
 
 Legacy sources/templates and deploy-111 rollback evidence are preserved. Current
-resident software is installed, but video acceptance is incomplete. Read-only
+resident software has been installed and restored, but video acceptance is incomplete. Read-only
 manifest/actual-owner checks decide current state during maintenance. No GitHub
 push or physical acceptance is implied by any checkpoint below.
 

@@ -24,7 +24,7 @@ def test_return_rate_probe_wiring_keeps_one_arrival_gate_and_output_counter():
     assert src.probes[0][2]==(gst,stats)
 
 
-def test_resident_single_rate_preserves_frames_at_irregular_input_cadence():
+def test_file_single_rate_preserves_frames_at_irregular_input_cadence():
     """CPU Gst only: source images/PTS are never synthesized or retimestamped."""
     gi=pytest.importorskip('gi')
     try: gi.require_version('Gst','1.0')
@@ -33,7 +33,7 @@ def test_resident_single_rate_preserves_frames_at_irregular_input_cadence():
     Gst.init(None)
     if not Gst.ElementFactory.find('capssetter'): pytest.skip('capssetter unavailable')
     pipeline=Gst.parse_launch('appsrc name=source format=time ! '
-        +_return_rate_description(30,file_replay=False,resident_sources=True)
+        +_return_rate_description(30,file_replay=True)
         +'video/x-raw,format=GRAY8,width=1,height=1,framerate=30/1 ! appsink name=sink sync=false')
     source=pipeline.get_by_name('source')
     source.set_property('caps',Gst.Caps.from_string('video/x-raw,format=GRAY8,width=1,height=1,framerate=60/1'))
@@ -77,7 +77,7 @@ def test_fractional_file_return_sets_nominal_caps_without_rate_negotiation(sourc
         argus_sensor_id=0,argus_sensor_mode=4,argus_width=1280,argus_height=720,argus_fps=60,
         nvinfer_config=Path('fixture.txt'),paced=True,tracker='none',gpu_osd=True,
         return_h264=True,return_udp_host=None,return_udp_port=None,return_h264_file=None,return_fps=fps)
-    if source in ('file','resident'):
+    if source == 'file':
         assert 'identity name=return_rate' in text
         assert 'capssetter name=return_caps' in text
         assert 'videorate' not in text

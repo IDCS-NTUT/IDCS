@@ -31,6 +31,27 @@ class DecodedCadence:
                 samples=[dict(received_ns=t,pts_ns=p,generation=g) for t,p,g in self.samples])
 
 
+class VideoBufferTrace:
+    """Bounded local pad receipts; not frame identity or atomic pipeline state."""
+    STAGES=('decode','infer_input','return_input','return_output','encoded_output')
+
+    def __init__(self,capacity=256):
+        if type(capacity) is not int or not 2<=capacity<=512:
+            raise ValueError('video trace capacity must be in 2..512')
+        self.stages={name:DecodedCadence(capacity) for name in self.STAGES}
+
+    def mark(self,stage,received_ns,pts_ns):
+        self.stages[stage].mark(received_ns,pts_ns)
+
+    def snapshot(self):
+        result={}
+        for name,cadence in self.stages.items():
+            value=cadence.snapshot()
+            value['scope']='local Gst pad receipts; not source identity, display time or atomic cross-stage state'
+            result[name]=value
+        return result
+
+
 @dataclass
 class ReturnVideoHealth:
     threshold_fps: float = 20.0

@@ -1,4 +1,6 @@
 from common.video_health import DecodedCadence
+from common.video_health import VideoBufferTrace
+import pytest
 
 
 def test_raw_decode_receipts_are_bounded_and_do_not_claim_source_or_display_time():
@@ -21,3 +23,42 @@ def test_decode_repair_and_invalid_stamps_are_visible_not_hidden_in_fps():
     assert value['count']==5 and value['invalid_pts']==1
     assert value['nonmonotonic_pts']==1 and value['clock_regressions']==1
     assert value['generation_changes']==1
+
+
+def test_video_trace_records_only_explicit_stages_and_owns_bounded_snapshots():
+    trace=VideoBufferTrace(capacity=3)
+    for index in range(5):trace.mark('return_input',100+index*33,200+index*33)
+    trace.mark('return_output',101,201)
+    result=trace.snapshot()
+    assert set(result)==set(VideoBufferTrace.STAGES)
+    assert result['return_input']['count']==5 and len(result['return_input']['samples'])==3
+    assert result['return_output']['count']==1 and result['decode']['count']==0
+    assert 'not source identity' in result['return_input']['scope']
+    result['return_input']['samples'].clear()
+    assert len(trace.snapshot()['return_input']['samples'])==3
+    with pytest.raises(KeyError):trace.mark('invented_stage',100,200)
+    for capacity in (1,513,True):
+        with pytest.raises(ValueError):VideoBufferTrace(capacity)
+
+
+def test_native_return_probes_observe_actual_buffers_without_repair_or_admission_change(monkeypatch):
+    from types import SimpleNamespace as NS
+    from jetson.deepstream import pipeline
+    trace=VideoBufferTrace();stats=pipeline.VerificationStats(video_trace=trace)
+    gst=NS(PadProbeReturn=NS(OK='ok',DROP='drop'))
+    gate=pipeline.ReturnRateGate(30);times=iter([1.,1.001,1.04])
+    monotonic_ns=iter([100,101,102,103,104,105])
+    monkeypatch.setattr(pipeline.time,'monotonic',lambda:next(times))
+    monkeypatch.setattr(pipeline.time,'monotonic_ns',lambda:next(monotonic_ns))
+    returned=[]
+    for pts in [200,201,240]:
+        buffer=NS(pts=pts);info=NS(get_buffer=lambda:buffer)
+        result=pipeline._return_gate_probe(None,info,(gst,gate,trace))
+        if result=='ok':
+            returned.append(pts);pipeline._return_rate_probe(None,info,(gst,stats))
+    pipeline._encoded_output_probe(None,info,(gst,stats))
+    value=trace.snapshot()
+    assert returned==[200,240] and stats.return_frames==2 and stats.encoded_buffers==1
+    assert [v['pts_ns'] for v in value['return_input']['samples']]==[200,201,240]
+    assert [v['pts_ns'] for v in value['return_output']['samples']]==returned
+    assert value['encoded_output']['samples'][0]['pts_ns']==240

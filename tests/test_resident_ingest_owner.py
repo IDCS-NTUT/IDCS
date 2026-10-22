@@ -118,3 +118,18 @@ def test_input_fault_rejects_late_publication_but_allows_other_source_transition
         commit(owner,RuntimeSelection(source='camera'),token(2),'2')
     commit(owner,RuntimeSelection(source='sim'),token(2,'sim-B'),'3')
     assert owner.session.selection.source=='sim' and owner.session.fault is None
+
+
+def test_video_diagnostics_cannot_apply_or_refresh_source_or_permission():
+    owner,native,stats,selector=setup()
+    owner.clock=lambda:123
+    stats.video_trace.mark('return_input',100,200)
+    state=(owner.session.token,owner.session.selection,owner.session.prepared,owner.session.fault)
+    value=owner.video_diagnostics({'type':'ReturnVideoDiagnostics'})
+    assert value['snapshot_started_ns']==value['snapshot_finished_ns']==123
+    assert value['stages']['return_input']['samples'][0]['pts_ns']==200
+    assert 'no source identity' in value['scope']
+    assert state==(owner.session.token,owner.session.selection,owner.session.prepared,owner.session.fault)
+    native.switch.assert_not_called();selector.reset_source.assert_not_called()
+    for request in ({'type':'ReturnVideoDiagnostics','phase':'commit'}, {'type':'OwnerCommand'}):
+        with pytest.raises(ValueError,match='exact read-only'):owner.video_diagnostics(request)

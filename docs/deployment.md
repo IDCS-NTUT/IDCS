@@ -4,14 +4,24 @@ This document replaces source-path claims in historical handovers. A release
 being present, a Git tag being fetched, and a process actually using it are
 different states. Repository synchronization is separate from deployment.
 
-## Current software checkpoint (2026-10-22, resident-20261022-15)
+## Current software checkpoint (2026-10-22, restored deploy-111)
 
-Commit `11eedc6` is installed from
+Resident candidates15/16 failed installed return-video qualification. Candidate16
+was rolled back through its sealed three-host plan; all-host previous-source
+verification/publication completed. The restored manifests are deliberately
+`restored-unverified`, with fresh owner identities: this is not a renewed claim
+of video, panel or physical acceptance. Query actual owners during further
+maintenance. No physical role was started. Current evidence:
+`managed/resident-20261022-16/post-video-refusal-rollback.log` and host receipts.
+
+### Candidate15 installed checkpoint (superseded by rollback)
+
+Commit `11eedc6` was installed from
 `~/Desktop/project/IDCS-releases/resident-20261022-15` on all3 hosts.
 Manifests `deployments/managed/{pc,jetson,pi}-current.json` qualify immutable
 source, actual owners, Standby/config and bounded health. Subsequent installed
-eight-phase Camera/SIM, Single/Swarm, YOLO/ROI smoke passes. Owner/restart
-continuity was audited on source14; source15's full post-trial audit is pending.
+eight-phase Camera/SIM, Single/Swarm, YOLO/ROI smoke passed. The subsequent full
+source15 audit confirmed all12 identities unchanged, NRestarts0/no drop-ins.
 Jetson6/PC5/Pi2 service fragments are installed with one software runtime target
 per host. Serial is inactive and real permission absent.
 
@@ -21,7 +31,9 @@ Camera60Hz; these are subscriber receipt rates, not native inference counters.
 The 70s raw decoded-return gate FAILS: PC28.77fps/max256ms, Pi27.84fps/max462ms.
 PTS are ordered and neither decoder rebuilt during that window; SIM has gaps
 throughout steady operation, not just source changes. Sustained performance and
-endurance are unqualified. A return-rate policy fix is under test, not deployed.
+endurance are unqualified. Candidate16/54f2969's single-rate-policy experiment
+also failed: PC28.34fps/max267ms, Pi27.14fps/max705ms. It is NOT a demonstrated
+fix and its policy change is reverted in the next diagnostic candidate.
 Do not call this full software or physical acceptance. Current maintenance may
 temporarily restore deploy-111: query manifests/actual PIDs rather than treating
 this dated checkpoint as live state. Evidence `managed/resident-20261022-15/`,

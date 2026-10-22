@@ -6,6 +6,10 @@ A source checkout, old `IDCS-runtime` alias, active target or stored manifest is
 not independently proof of a healthy live owner. Compare source, PID/birth,
 configuration receipt and current runtime state.
 
+This guide describes the resident cohort. When manifests/actual units show a
+restored legacy source, use the [archived deploy-111 guide](archive/launch_procedure_deploy111_20261021.md)
+instead; do not assume the13-role resident topology is still installed.
+
 The installed checkpoint is software-only and return-video acceptance is still
 incomplete. Serial and real-bus permission must remain inactive. No physical
 activation, HIL, homing or motor test is part of this procedure.

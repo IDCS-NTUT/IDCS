@@ -60,6 +60,14 @@ class RoiWorker:
         """
         if threading.current_thread() is self.thread:
             raise RuntimeError('ROI owner cannot wait on itself')
+        future=self.post(action)
+        try:return future.result(timeout=timeout_s)
+        except TimeoutError:
+            future.cancel()
+            raise
+
+    def post(self,action):
+        """Nonblocking state update, still executed by the native owner."""
         future=Future()
         with self.condition:
             if self.stopping or self.error or not self.thread.is_alive():
@@ -67,10 +75,7 @@ class RoiWorker:
             if len(self.controls)>=8:raise RuntimeError('ROI control queue full')
             self.controls.append((action,future))
             self.condition.notify()
-        try:return future.result(timeout=timeout_s)
-        except TimeoutError:
-            future.cancel()
-            raise
+        return future
 
     def rebind(self, source, tracker_session, processing_mode, *, timeout_s=.5):
         def apply():
@@ -237,6 +242,8 @@ class ResidentRoiPipeline(RoiPipeline):
         self.completed = None
         self.last_draw = None
         self.last_revision = 0
+        self.coordinated=False
+        self.mode_forwarder=None
         self.attach('osd','sink',self.metadata_probe,data=self.metadata_data)
         self.attach('mux','src',self.route)
         self.attach('primary','sink',self.gpu_entry)
@@ -275,6 +282,12 @@ class ResidentRoiPipeline(RoiPipeline):
     def receive(self, message):
         if message.get('type') == 'visual_roi_mode_v1':
             command = VisualRoiMode.from_mapping(message)
+            if getattr(self,'coordinated',False):
+                forwarder=self.mode_forwarder
+                if forwarder is None or not forwarder.submit(command):
+                    self.mode_failed(command,dict(ok=False,message='processing coordinator unavailable or busy'))
+                # Preparing must not route video or change native processing.
+                return
             # Route away from inference immediately on entry, but do not reopen
             # YOLO until the worker acknowledges leaving ROI after native work.
             if (command.tracker_session == self.roi.tracker_session
@@ -295,6 +308,25 @@ class ResidentRoiPipeline(RoiPipeline):
                     return
             self.roi.enqueue(message)
         self.worker.wake()
+
+    def configure_coordinator(self,endpoint=None):
+        if getattr(self,'mode_forwarder',None) is not None:
+            raise RuntimeError('mode coordinator already configured')
+        self.coordinated=True
+        self.mode_forwarder=None
+        if endpoint is not None:
+            from jetson.runtime_mode_channel import RuntimeModeForwarder
+            self.mode_forwarder=RuntimeModeForwarder(endpoint,self.mode_failed)
+            self.mode_forwarder.start()
+
+    def mode_failed(self,command,reply):
+        if reply.get('ok') is True:return  # Actual commit owns the success receipt.
+        def record():
+            if (self.roi.tracker_session==command.tracker_session
+                    and self.roi.mode_result.get('mode_command_id')!=command.command_id):
+                self.roi.mode_result=dict(mode_command_id=command.command_id,mode_accepted=False,
+                    mode_reason=reply.get('message','processing transition failed'))
+        self.worker.post(record)
 
     @roi_probe
     def route(self, _pad, info, _data):
@@ -351,9 +383,11 @@ class ResidentRoiPipeline(RoiPipeline):
         return (None if self.completed is None or self.completed[0]!=self.roi.mode_revision
                 else self.completed[1])
 
-    def rebind_source(self,source,tracker_session,processing_mode,*,timeout_s=.5):
+    def rebind_source(self,source,tracker_session,processing_mode,*,timeout_s=.5,command_id=None):
         """Caller holds the native source barrier; video remains resident."""
         self.worker.rebind(source,tracker_session,processing_mode,timeout_s=timeout_s)
+        if command_id is not None:
+            self.mode_applied(command_id,timeout_s=timeout_s)
         from jetson.visual_lock.return_identity import ReturnRtpMapper
         with self.frames_lock:
             self.frames.clear()
@@ -363,6 +397,12 @@ class ResidentRoiPipeline(RoiPipeline):
         self.completed=self.last_draw=self.pending_mode=None
         self.last_revision=self.roi.mode_revision
         self.desired_mode=processing_mode
+
+    def mode_applied(self,command_id,*,timeout_s=.5):
+        def record():
+            self.roi.mode_result=dict(mode_command_id=command_id,mode_accepted=True,
+                mode_reason='processing mode applied')
+        self.worker.call(record,timeout_s=timeout_s)
 
     def probe_state(self):
         value=super().probe_state()
@@ -387,6 +427,7 @@ class ResidentRoiPipeline(RoiPipeline):
         def cleanup(action):
             try:action()
             except Exception as exc:errors.append(str(exc))
+        if getattr(self,'mode_forwarder',None) is not None:cleanup(self.mode_forwarder.close)
         # close() joins the native owner before reporting its error. A failed
         # tracker must not skip pool/socket/probe teardown during shutdown.
         if hasattr(self,'worker'):cleanup(self.worker.close)

@@ -7,8 +7,11 @@ import queue
 import threading
 import time
 import uuid
+from collections import OrderedDict
 
 from common.runtime_state import RuntimeSelection
+from common.runtime_ipc import OwnerCommand
+from common.visual_roi_seed import VisualRoiMode
 from jetson.control.resident import ResidentControlProfile
 
 
@@ -22,6 +25,7 @@ class RuntimeMenuActions:
         self.stop=threading.Event()
         self.thread=threading.Thread(target=self.run,name='resident-transitions',daemon=True)
         self._status=dict(**transaction.status(),busy=None,requested=None)
+        self.mode_requests=OrderedDict()
 
     def start(self):self.thread.start()
 
@@ -36,7 +40,7 @@ class RuntimeMenuActions:
         with self.lock:
             if self.stop.is_set():return False,'runtime actor stopped'
             if self._status['busy'] is not None:return False,'runtime transition in progress'
-            old=self.transaction.coordinator.selection
+            old=RuntimeSelection.model_validate(self._status['selection'])
             processing=old.processing if processing is None else processing
             if processing not in ('yolo','roi'):return False,'unknown processing mode'
             if mode=='standby':processing='yolo'
@@ -52,8 +56,36 @@ class RuntimeMenuActions:
             except ValueError:return False,'transition request ID must be UUID'
             self._status['busy']='switching runtime'
             self._status['requested']=selection.model_dump()
-            self.commands.put_nowait((request_id,selection,profile))
+            self.commands.put_nowait((request_id,selection,profile,None))
         return True,'runtime transition requested'
+
+    def request_processing(self,command):
+        """Queue the existing console CAS, not a second native mode owner."""
+        command=VisualRoiMode.from_mapping(command)
+        with self.lock:
+            old=self.mode_requests.get(command.command_id)
+            if old is not None:
+                return (old[0]==command,'request already registered' if old[0]==command
+                    else 'processing request ID/body mismatch')
+            if self.stop.is_set():return False,'runtime actor stopped'
+            if self._status['busy'] is not None:return False,'runtime transition in progress'
+            if (self._status['selection']['source']=='none'
+                    or command.tracker_session!=self._status['token']['source_session']):
+                return False,'processing source session mismatch'
+            selection=RuntimeSelection.model_validate(dict(self._status['selection'],processing=command.mode))
+            profile=(ResidentControlProfile(source_clock='pc_monotonic',coast_s=.5,idle_return_s=1.)
+                if selection.source=='sim' else self.camera_profile)
+            self._status['busy']='switching processing'
+            self._status['requested']=selection.model_dump()
+            self.mode_requests[command.command_id]=(command,None)
+            while len(self.mode_requests)>128:self.mode_requests.popitem(last=False)
+            self.commands.put_nowait((command.command_id,selection,profile,command))
+        return True,'processing transition requested'
+
+    def processing_result(self,command_id):
+        with self.lock:
+            entry=self.mode_requests.get(command_id)
+            return None if entry is None or entry[1] is None else dict(entry[1])
 
     def run(self):
         transaction=self.transaction
@@ -61,17 +93,33 @@ class RuntimeMenuActions:
             while not self.stop.is_set():
                 try:item=self.commands.get(timeout=.01)
                 except queue.Empty:item=None
+                mode_error=None
                 try:
                     if item is None:transaction.maintain()
                     else:
-                        request_id,selection,profile=item
-                        transaction.transition(request_id,transaction.coordinator.revision,
-                            selection,profile,expected_session=transaction.coordinator.session)
+                        request_id,selection,profile,mode=item
+                        if mode is not None:
+                            # Native revision includes source retirements and
+                            # is deliberately not RuntimeToken.tracking_revision.
+                            reply=transaction._call('perception',OwnerCommand(
+                                request_id=str(uuid.uuid4()),phase='status'))
+                            if (mode.tracker_session!=transaction.coordinator.token.source_session
+                                    or reply.get('tracker_session')!=mode.tracker_session
+                                    or reply.get('processing_revision')!=mode.expected_revision):
+                                mode_error='stale processing session/revision'
+                        if mode_error is None:
+                            transaction.transition(request_id,transaction.coordinator.revision,
+                                selection,profile,expected_session=transaction.coordinator.session)
                 except Exception as exc:
                     transaction.error=str(exc)
                     transaction.coordinator.inhibited=True
                     transaction._stop(str(uuid.uuid4()))
                 with self.lock:
+                    if item is not None and item[3] is not None:
+                        mode=item[3]
+                        error=mode_error or transaction.error
+                        self.mode_requests[mode.command_id]=(mode,dict(ok=error is None,
+                            message=error or 'processing mode applied'))
                     pending=not self.commands.empty()
                     requested=self._status['requested'] if pending else None
                     self._status=dict(**transaction.status(),busy='switching runtime' if pending else None,

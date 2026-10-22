@@ -1237,6 +1237,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
     parser.add_argument('--resident-sources',action='store_true',
         help='opt-in shared camera/RTP ingest; no service or physical lifecycle')
     parser.add_argument('--resident-owner-bind')
+    parser.add_argument('--resident-mode-connect',help='private coordinator console-mode relay')
     parser.add_argument('--runtime-snapshot-bind')
     parser.add_argument("--roi-build", type=Path, default=REPO_ROOT / "build/visual-lock")
     parser.add_argument("--roi-evidence-root", type=Path, default=Path("/var/lib/idcs/visual-lock/seamless"))
@@ -1277,7 +1278,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
             parser.error('resident sources require camera+RTP, verified headers, seamless ROI, NvDCF and private owner/runtime endpoints')
         from common.runtime_ipc import loopback_endpoint
         loopback_endpoint(args.resident_owner_bind);loopback_endpoint(args.runtime_snapshot_bind)
-    elif args.resident_owner_bind or args.runtime_snapshot_bind:
+        if args.resident_mode_connect:loopback_endpoint(args.resident_mode_connect)
+    elif args.resident_owner_bind or args.runtime_snapshot_bind or args.resident_mode_connect:
         parser.error('resident endpoints require --resident-sources')
     elif sum(value is not None for value in (args.input, args.rtp_input_port)) + int(args.live_argus) != 1:
         parser.error("select exactly one input: file, --live-argus, or --rtp-input-port")
@@ -1489,6 +1491,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
         src_pad.add_probe(Gst.PadProbeType.BUFFER, _metadata_probe, metadata_data)
     if args.resident_sources:
         if stats.roi_pipeline is None:raise RuntimeError('resident ROI attachment required')
+        stats.roi_pipeline.configure_coordinator(args.resident_mode_connect)
         # Production return-rate gating intentionally drops frames; its encoder
         # cannot be an all-input completion ledger. The serialized tracker
         # reset and admission tokens fence async work independently of return fps.

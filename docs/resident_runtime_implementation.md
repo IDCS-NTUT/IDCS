@@ -234,3 +234,13 @@ Windows regression488 passed/1 skipped; Linux CPU-only adapter/ROI/transport
 regression71 passed. Recording/score adapters, coordinated console YOLO/ROI
 requests, executable startup wiring and managed migration remain incomplete.
 Deployed behavior is unchanged; these modules are not a qualified13-role stack.
+
+Resident console processing requests now use an embedded private relay and
+the same coordinator transaction as source changes. Native mode revision CAS
+is separate from runtime tracking revision. The resident graph refuses direct
+local mode switching when no coordinator is connected; no second authority is
+created. Actual native camera console canary02 passed five YOLO/ROI phases in
+one PID, with12.1-22.9ms warm console completion and23-25 qualified frames per
+phase. This qualifies idle processing handover, not ROI lock/motion or full
+console parity. Startup requires actual return-video progression; canary01's
+earlier input-only readiness/idle-barrier failure is retained in the journal.

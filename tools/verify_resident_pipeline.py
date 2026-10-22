@@ -17,6 +17,69 @@ from common.runtime_ipc import OwnerCommand
 from common.runtime_state import RuntimeSelection,RuntimeToken,RuntimePerception
 
 
+def exercise_console(context,sub,rpc,config,report):
+    """Actual legacy menu wire -> coordinator -> native owner, no devices."""
+    import zmq
+    from common.control import ControlConfig
+    from common.visual_roi_seed import VisualRoiMode
+    from jetson.control.resident_runtime import SoftwareControllerOwner
+    from jetson.motion.runtime import SoftwareMotionOwner
+    from jetson.runtime_transaction import RuntimeTransaction
+    from jetson.runtime_menu import RuntimeMenuActions
+    from jetson.runtime_mode_channel import RuntimeModeServer
+    owners=dict(controller=SoftwareControllerOwner(ControlConfig.from_raw_config(config,(1280,720))),
+        bridge=SoftwareMotionOwner())
+    def call(role,command):
+        return rpc(command) if role=='perception' else owners[role].handle(command,now_ns=time.monotonic_ns())
+    runtime=RuntimeMenuActions(RuntimeTransaction(call))
+    server=RuntimeModeServer(runtime,'tcp://127.0.0.1:15989')
+    commands=context.socket(zmq.PUSH);commands.setsockopt(zmq.LINGER,0)
+    commands.setsockopt(zmq.SNDTIMEO,500);commands.connect('tcp://127.0.0.1:15995')
+    try:
+        server.start();runtime.start()
+        if not runtime.request('camera')[0]:raise AssertionError('camera request refused')
+        for index,mode in enumerate(('yolo','roi','yolo','roi','yolo'),1):
+            started=time.monotonic_ns()
+            command=None
+            if index>1:
+                status=rpc(OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
+                command=VisualRoiMode(str(uuid.uuid4()),status['tracker_session'],mode,
+                    status['processing_revision'])
+                commands.send_json(command.as_message())
+            deadline=time.monotonic()+3
+            while True:
+                state=runtime.status()
+                if state['revision']==index and state['busy'] is None:break
+                if state['error']:raise AssertionError(state['error'])
+                if time.monotonic()>=deadline:raise TimeoutError('console transition deadline')
+                time.sleep(.005)
+            if command is not None and not runtime.processing_result(command.command_id)['ok']:
+                raise AssertionError('console processing transition failed')
+            committed=time.monotonic_ns();token=RuntimeToken.model_validate(state['token'])
+            status=rpc(OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
+            if (status['token']!=state['token'] or owners['controller'].session.token!=token
+                    or owners['bridge'].bridge.token!=token):raise AssertionError('participants disagree')
+            report['transitions'].append(dict(source='camera',mode=mode,token=state['token'],
+                started_ns=started,committed_ns=committed,pid=status['pid'],
+                native_revision=status['processing_revision'],console_request=None if command is None else command.as_message()))
+            count=0;first=None;deadline=time.monotonic()+2
+            while time.monotonic()<deadline:
+                if not sub.poll(30):continue
+                result=RuntimePerception.model_validate_json(sub.recv())
+                if result.token!=token:continue
+                if result.snapshot.frame.source_clock_domain!='jetson_monotonic':
+                    raise AssertionError('wrong native source clock')
+                count+=1
+                if first is None:first=time.monotonic_ns();deadline=time.monotonic()+.35
+            report['frames'][str(index)]=count
+            report['timing'][str(index)]=dict(console_completion_ms=(committed-started)/1e6,
+                first_observed_after_completion_ms=None if first is None else (first-committed)/1e6)
+            if count<10:raise AssertionError(f'insufficient console-mode frames: {count}')
+        if len({item['pid'] for item in report['transitions']})!=1:raise AssertionError('perception restarted')
+        report['passed']=True
+    finally:commands.close(0);server.close();runtime.close()
+
+
 def exercise_texture_lock(context,sub,token,report):
     """Known initial box only; subsequent native updates receive pixels only."""
     import zmq
@@ -75,8 +138,11 @@ def main(argv=None):
     parser.add_argument('--with-pc-rtp',action='store_true',
         help='requires the separately guarded PC fixture; metadata input only on LAN')
     parser.add_argument('--lock-texture',action='store_true')
+    parser.add_argument('--coordinated-menu',action='store_true',
+        help='camera-only mode requests through the real console wire and embedded coordinator')
     args=parser.parse_args(argv)
     if args.lock_texture and not args.with_pc_rtp:parser.error('texture lock requires PC fixture')
+    if args.coordinated_menu and args.with_pc_rtp:parser.error('console canary is camera-only')
     args.output.mkdir(parents=True,exist_ok=False)
     root=Path(__file__).resolve().parents[1]
     from common.config import resolve_config_paths
@@ -113,11 +179,17 @@ def main(argv=None):
             while True:
                 try:
                     status=rpc(OwnerCommand(request_id='ready',phase='status'))
-                    if status.get('source_ready',{}).get('camera'):break
+                    if (status.get('source_ready',{}).get('camera')
+                            and status.get('return_frames',0)>0):break
                     if time.monotonic()>=deadline:raise TimeoutError('camera startup deadline')
                     time.sleep(.05)
                 except TimeoutError:
                     if time.monotonic()>=deadline:raise
+            if args.coordinated_menu:
+                from common.config import load_config_bundle
+                config=load_config_bundle(resolve_config_paths(root/'configs/base')).mutable_copy()
+                exercise_console(context,sub,rpc,config,report)
+                return
             phases=(('camera','yolo'),('sim','yolo'),('sim','roi'),('camera','roi'),('camera','yolo')) if args.with_pc_rtp else tuple(
                 ('camera',mode) for mode in ('yolo','roi','yolo','roi','yolo'))
             generation=0;previous=None
@@ -184,6 +256,7 @@ def main(argv=None):
     report['command']=command
     if args.with_pc_rtp:
         command[command.index('--header-bind')+1]='tcp://0.0.0.0:15991'
+    if args.coordinated_menu:command+=['--resident-mode-connect','tcp://127.0.0.1:15989']
     try:
         if run(command)!=0:raise RuntimeError('pipeline returned failure')
     except Exception as exc:

@@ -58,6 +58,7 @@ class ResidentIngestOwner:
         old_selection=self.session.selection
         retire=(previous is None or previous.source_session!=token.source_session
             or old_selection.processing!=selection.processing)
+        command_id=self.session.prepared[0].request_id
         def reset(_token):
             # Native reset has retired old tracker callbacks before taking this
             # lock. Do not hold it across a native reset/GPU-worker wait.
@@ -66,7 +67,7 @@ class ResidentIngestOwner:
                     if self.stats.roi_pipeline is not None:
                         source=selection.source if selection.source!='none' else 'camera'
                         self.stats.roi_pipeline.rebind_source(source,token.source_session,
-                            selection.processing)
+                            selection.processing,command_id=command_id)
                     if self.selector is not None:
                         source=selection.source if selection.source!='none' else 'camera'
                         self.selector.reset_source(source,processing_mode=selection.processing)
@@ -75,6 +76,8 @@ class ResidentIngestOwner:
                         self.stats.stitcher.reset_source_history()
                     self.stats.raw_detections.clear()
                     self.stats.detector_output_at_s.clear()
+                elif self.stats.roi_pipeline is not None:
+                    self.stats.roi_pipeline.mode_applied(command_id)
                 self.stats.tracker_session=token.source_session
                 self.stats.latest_source_frame=None
                 self.tickets.clear()
@@ -125,7 +128,11 @@ class ResidentIngestOwner:
                         if self.native.fault:self.session.fault=self.native.fault
                         reply=self.session.handle(command,now_ns=self.clock())
                         reply=dict(reply,source_ready={source:self.native.ready(source)
-                            for source in ('camera','sim')},native_resets=self.native.reset_count)
+                            for source in ('camera','sim')},native_resets=self.native.reset_count,
+                            tracker_session=self.stats.roi.tracker_session,
+                            processing_mode=self.stats.roi.processing_mode,
+                            processing_revision=self.stats.roi.mode_revision,
+                            return_frames=self.stats.return_frames)
                     except Exception as exc:reply=dict(ok=False,owner='perception',error=str(exc))
                     socket.send_json(reply)
             except Exception as exc:

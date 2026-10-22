@@ -2075,3 +2075,30 @@ HIL target are inactive. No trial unit remains active.
   package prevents installed Linux packages shadowing repository fixtures.
   Delta16 SHA25673ea39465ac0daab830ccd659fe8154069205351653b6476ed43ecc39b778c65.
   This checkpoint is not deployment or completed console feature parity.
+- Routed opt-in resident console YOLO/ROI requests through the same runtime
+  transaction as source changes. The existing console seed socket relays only
+  processing requests over private loopback IPC; exact-frame seeds/leases stay
+  on perception. Native revisions (which also count source retirement) are
+  checked independently of runtime tracking revisions. Stale/replayed requests
+  cannot mutate mode or unnecessarily stop a healthy runtime. Preparing keeps
+  current video routing; all participants receive the new token at commit.
+  A resident graph without a coordinator refuses local mode mutation.
+- Expanded Windows regression491 passed/1 skipped in43.18s, including a real
+  loopback console relay/private owner RPC with deterministic native doubles.
+  Jetson CPU-only menu/owner/relay checks10 passed in6.51s. No physical owner.
+- Guarded native console test01 failed its initial idle barrier: source-input
+  readiness preceded native video warm-up. Kept its failure/evidence. Test
+  startup now additionally requires an actually encoded return frame, not a
+  guessed delay or increased handover timeout. Native test02 passed Camera
+  YOLO/ROI/YOLO/ROI/YOLO through the existing console message wire: same PID,
+ 23-25 qualified frames/phase, warm console completion12.1-22.9ms, first
+  observed new-token frame5.4-57.7ms later. No tracker lock or motion acceptance
+  is inferred from this idle-mode test. Native controller/bridge roles were
+  in-process software-only objects; physical services stayed off.
+- Evidence: Jetson deployments/resident-console-canary-20261022-{01,02},
+  corresponding guard receipts; trial17/18. Delta17 SHA256
+ 82d0506dffee72d6e835c581f57c2216ddf1f2c21c70b0c95f66e7febdc8388b;
+  delta18 SHA256c93b8bc5f69d12788e138a44a368be7e69aa2835c5f774b38c469a82eef0d7ef.
+  Guards restored all three previously active software services. Argus restart
+  count remained3. Subsequent relay-error hardening has local coverage, not
+  this native snapshot. No production deployment/push/service removal.

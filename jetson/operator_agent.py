@@ -423,7 +423,7 @@ class OperatorAgent:
         elif self._source_frame is not None and frame.get("frame_id", 0) < (self._source_frame[1] or 0):
             self._camera_session = uuid.uuid4().hex
         try:
-            self._camera_catalog = TargetCatalog(source="camera", session=self._camera_session,
+            self._camera_catalog = TargetCatalog(source=self.perception_source(), session=self._camera_session,
                 sequence=int(snapshot.get("sequence", frame.get("frame_id", 0))),
                 created_monotonic_ns=int(now * 1e9),
                 tracks=tuple(PerceptionTrackV2.model_validate(t) for t in (snapshot.get("tracks") or ())[:512]),
@@ -478,6 +478,10 @@ class OperatorAgent:
 
     def _perception_live(self) -> bool:
         return self._perception_s is not None and self.clock() - self._perception_s <= PERCEPTION_STALE_S
+
+    def perception_source(self):
+        """Legacy Jetson snapshots are camera-scoped; resident overrides source."""
+        return 'camera'
 
     # --- commands --------------------------------------------------------------
 

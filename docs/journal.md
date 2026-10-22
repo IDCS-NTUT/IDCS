@@ -2063,3 +2063,15 @@ HIL target are inactive. No trial unit remains active.
   PC resident-pc-transport-pc-20261022-01.json. Delta15 source SHA256
   bfdfa058da8341cbf77fcb65a3b5ac350416e156d5b5bdef178411897bf2788b;
   later deadline/shutdown hardening has local coverage, not this LAN snapshot.
+- Added an opt-in resident console transition actor and OperatorAgent adapter.
+  Existing source-scoped target selection consumes Jetson V2 catalogs in both
+  Camera and SIM; transitions queue without blocking the console or invoking
+  systemctl. Requested/applied state stays distinct, physical presets are
+  refused, and SIM profiles do not inherit camera/bench gains. Recording/score
+  commands explicitly report unconfigured adapters rather than false success.
+- Windows expanded regression488 passed/1 skipped in43.00s. Linux CPU-only
+  console/ROI/transport regression71 passed in6.21s using isolated trial16;
+  no native graph, production service or device was started. Explicit tests
+  package prevents installed Linux packages shadowing repository fixtures.
+  Delta16 SHA25673ea39465ac0daab830ccd659fe8154069205351653b6476ed43ecc39b778c65.
+  This checkpoint is not deployment or completed console feature parity.

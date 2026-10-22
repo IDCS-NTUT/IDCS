@@ -217,3 +217,20 @@ observations with worker lag26.7ms median/34.7ms p95 (cold maximum113ms), versus
 These short controlled runs do not qualify arbitrary target appearance,
 occlusion, sustained operation or closed-loop motion. See journal snapshots and
 `resident-production-canary-20261022-{08,09,10}` for retained results/failures.
+
+### Outbound transport and console adapter checkpoint
+
+PC-initiated runtime polling now carries bounded renderer-owner commands and
+actual four-timestamp clock probes without configuring the PC address on
+Jetson. A separate private proxy prevents clock polling from blocking its own
+transport responder. Actual LAN tests passed five transitions (26-31ms) and
+20 clock probes (median interval width4.81ms); no drift bound is inferred.
+
+The opt-in resident operator adapter reuses existing console target-selection
+logic and Jetson V2 catalogs. A dedicated transition actor exposes requested
+versus applied state without systemctl, keeps simulator gains independent of
+camera tuning, and maintains the coordinator lease between transitions.
+Windows regression488 passed/1 skipped; Linux CPU-only adapter/ROI/transport
+regression71 passed. Recording/score adapters, coordinated console YOLO/ROI
+requests, executable startup wiring and managed migration remain incomplete.
+Deployed behavior is unchanged; these modules are not a qualified13-role stack.

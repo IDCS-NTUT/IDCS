@@ -1,0 +1,89 @@
+from dataclasses import replace
+import threading
+import time
+from types import SimpleNamespace as NS
+
+from common.operator_commands import OperatorCommand
+from jetson.control.resident import ResidentControlProfile
+from jetson.runtime_menu import RuntimeMenuActions
+from jetson.resident_operator import ResidentOperatorAgent
+from pc.resident_sim import ResidentSimRenderer
+from pc.sim_camera import SimCamera
+from tests.test_runtime_transaction import fixture
+from tests.test_operator_agent import config,_snapshot
+
+
+def wait_for(predicate):
+    end=time.monotonic()+2
+    while not predicate() and time.monotonic()<end:time.sleep(.002)
+    assert predicate(),'bounded console wait expired'
+
+
+def runtime_fixture():
+    transaction,owners,now,calls=fixture()
+    owners['renderer']=ResidentSimRenderer(SimCamera(160,90,renderer_name='cpu'),dict(single={},swarm={}))
+    runtime=RuntimeMenuActions(transaction,camera_profile=replace(ResidentControlProfile(),yaw_kp=9.))
+    return runtime,transaction,owners,calls
+
+
+def test_console_actor_reuses_owners_and_separates_sim_profile_from_camera_gains():
+    runtime,transaction,owners,calls=runtime_fixture()
+    try:
+        runtime.start()
+        assert runtime.request('sim','single')[0]
+        wait_for(lambda:runtime.status()['revision']==1 and runtime.status()['busy'] is None)
+        first=owners['controller'].session
+        assert first.profile.yaw_kp==2.5 and first.profile.source_clock=='pc_monotonic'
+        assert owners['bridge'].bridge.backend.kind=='simulated'
+        assert runtime.request('sim','swarm',processing='roi')[0]
+        wait_for(lambda:runtime.status()['revision']==2)
+        assert runtime.status()['selection']['scene']=='swarm'
+        assert runtime.request('camera')[0]
+        wait_for(lambda:runtime.status()['revision']==3)
+        assert owners['controller'].session.profile.yaw_kp==9.
+        assert owners['bridge'].bridge.backend.kind=='disabled'
+        assert runtime.request('standby')[0]
+        wait_for(lambda:runtime.status()['revision']==4)
+        assert runtime.status()['inhibited'] and runtime.status()['selection']['source']=='none'
+        assert not runtime.request('hil')[0]
+    finally:runtime.close()
+    assert not runtime.thread.is_alive() and owners['controller'].inhibited and owners['bridge'].inhibited
+
+
+def test_pending_console_request_is_visible_and_rejects_concurrent_mutation():
+    runtime,transaction,owners,calls=runtime_fixture()
+    entered,release=threading.Event(),threading.Event()
+    original=transaction.call
+    def slow(role,command):
+        if command.phase=='prepare':entered.set();assert release.wait(1)
+        return original(role,command)
+    transaction.call=slow
+    try:
+        runtime.start();assert runtime.request('camera')[0];assert entered.wait(1)
+        assert runtime.status()['busy'] and runtime.status()['requested']['source']=='camera'
+        assert runtime.status()['selection']['source']=='none'
+        assert not runtime.request('sim')[0]
+        release.set();wait_for(lambda:runtime.status()['revision']==1)
+    finally:release.set();runtime.close()
+
+
+def test_existing_console_adapter_sends_runtime_requests_not_service_actions(config):
+    runtime,transaction,owners,calls=runtime_fixture()
+    peer=NS(online=lambda:True,pending=None)
+    agent=ResidentOperatorAgent(config,runtime,peer)
+    try:
+        runtime.start()
+        assert agent.handle(OperatorCommand('set_mode',mode='sim',scene='swarm'))[0]
+        wait_for(lambda:runtime.status()['revision']==1)
+        agent.refresh_units()
+        assert agent.current_mode()=='sim_swarm' and agent.perception_source()=='sim'
+        assert agent.state()['runtime']['selection']['backend']=='simulated'
+        assert agent.active_units==frozenset() and not agent.motors_live()
+        assert not agent.handle(OperatorCommand('set_mode',mode='hil'))[0]
+        assert not agent.handle(OperatorCommand('recording',on=True))[0]
+        # Only current logical sessions can contribute to the console catalog.
+        snapshot=_snapshot([]).model_dump(mode='json')
+        snapshot['frame']['tracker_session']='retired'
+        agent.on_snapshot(snapshot)
+        assert agent.active_catalog() is None
+    finally:runtime.close()

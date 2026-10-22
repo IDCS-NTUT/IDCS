@@ -2936,3 +2936,31 @@ HIL target are inactive. No trial unit remains active.
  4ce0ff505fedb500b70b72ac06efea8985b49e3bbf881e2c753a4012c08cd58f.
   Checkpoint then immutable source staging and actual native gate; installed
   topology still deploy-111, no cleanup/deletion, push or real-motion authority.
+
+### 2026-10-22 - Immutable candidate and native completion-race repair
+
+- Staged fresh clean Git candidate IDCS-releases/resident-20261022-01 on PC,
+  Jetson and Pi at4f181ef6064754e30b5c3c4f030d7e956ebda10f. No installed units
+  changed. Git bundle delta from deploy-111 reviewed for non-Codex addresses
+  before LAN transfer; bundle SHA256
+  80d0561b490d9ad8c13ffdde4862483f0c69c482b7f8d27cc7c8c629b3369a91.
+  Exact ignored native/model copies and hashes archived separately; deploy-111
+  remains intact. Evidence deployments/resident-stage-20261022-01-{pc,jetson,pi}.
+- Guarded actual runtime-module attempt03 completed Camera YOLO/ROI five-phase
+  service/recording/config exercise; native exit0, source337 stamped snapshots,
+  steady source59.53fps. Warm loopback CPU decode60 frames/29.021fps/max63.994ms,
+  strict PTS/receipt progression passes28fps/100ms budget. Actual native PID/
+  source/config/owning-loop receipt validated. No target-detection quality claim.
+- Overall attempt03 still FAILED: parent saw final CPU helper report before that
+  process finished interpreter exit, then close() sent SIGTERM, racing completion
+  into exit-15. Its report and all six child exits were already successful.
+  Fixed helper.result() to wait bounded3s for natural exit; cache actual exitcode
+  so cleanup cannot signal a reaped successful child. Nonzero/hung exit remains
+  failure, cancellation without result still terminates the owned child.
+- Windows19 targeted tests passed2.36s. Need actual native rerun before accepting
+  this gate. Attempt03/guard evidence retained at deployments/resident-entrypoint-
+  native-20261022-03 and resident-entrypoint-guard-20261022-03. Guard restored all
+  three previously active software units (ACK0); serial/physical remained off.
+- No installed consolidation/cutover, source/evidence deletion, GitHub push or
+  physical qualification. Commit repair checkpoint, stage next immutable source,
+  then rerun actual native gate and continue consolidation.

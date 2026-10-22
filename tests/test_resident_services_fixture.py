@@ -36,8 +36,35 @@ def test_services_fixture_owns_cpu_child_and_fresh_readiness_once(tmp_path,monke
         fixture.child_output.mkdir();(fixture.child_output/'result.json').write_text('{"passed":true}')
         assert fixture.result()=={'passed':True}
     finally:fixture.close()
-    child.terminate.assert_called_once();child.wait.assert_called_once_with(15)
+    child.terminate.assert_not_called();child.wait.assert_called_once_with(3)
     assert fixture.log.closed
+
+
+@pytest.mark.parametrize('exitcode',[0,-11])
+def test_final_report_requires_natural_exit_and_never_triggers_termination(tmp_path,monkeypatch,exitcode):
+    import tools.resident_services_fixture as module
+    child=Mock();child.poll.return_value=None;child.wait.return_value=exitcode
+    monkeypatch.setattr(module.subprocess,'Popen',Mock(return_value=child))
+    fixture=module.CameraServicesFixture(tmp_path,owner='tcp://127.0.0.1:15994',
+        snapshots='tcp://127.0.0.1:15993',mode='tcp://127.0.0.1:15989',roi='tcp://127.0.0.1:15995')
+    fixture.child_output.mkdir();(fixture.child_output/'result.json').write_text('{"passed":true}')
+    if exitcode:
+        with pytest.raises(RuntimeError,match='exit -11'):fixture.result()
+        with pytest.raises(RuntimeError,match='exit -11'):fixture.close()
+    else:
+        assert fixture.result()['passed'];fixture.close()
+    child.terminate.assert_not_called();child.wait.assert_called_once_with(3)
+    assert fixture.log.closed
+
+
+def test_cancellation_without_a_final_result_still_stops_owned_child(tmp_path,monkeypatch):
+    import tools.resident_services_fixture as module
+    child=Mock();child.poll.return_value=None;child.wait.return_value=0
+    monkeypatch.setattr(module.subprocess,'Popen',Mock(return_value=child))
+    fixture=module.CameraServicesFixture(tmp_path,owner='tcp://127.0.0.1:15994',
+        snapshots='tcp://127.0.0.1:15993',mode='tcp://127.0.0.1:15989',roi='tcp://127.0.0.1:15995')
+    fixture.close()
+    child.terminate.assert_called_once();child.wait.assert_called_once_with(15)
 
 
 def test_recording_validation_requires_actual_closed_shadow_samples(tmp_path):

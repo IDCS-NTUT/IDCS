@@ -22,6 +22,17 @@ from pc.resident_sim import ResidentSimRenderer
 from pc.sim_camera import SimCamera
 
 
+def warm_renderer(camera,*,clock=time.perf_counter_ns):
+    """Compile/upload lazy render resources before accepting source requests.
+
+    This image is discarded: no RTP/header, source ID, pose or perception
+    receipt is produced. First SIM commit still prepares/resets its own scene.
+    """
+    started=clock();ok,image=camera.next_frame();elapsed=clock()-started
+    if not ok or image is None:raise RuntimeError('resident renderer warmup failed')
+    return dict(unpublished_frames=1,render_ns=elapsed)
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',default='configs/base')
@@ -61,6 +72,8 @@ def main(argv=None):
     if sim.get('renderer')=='opengl' and getattr(camera._renderer,'_gl',None) is None:
         raise RuntimeError('configured OpenGL renderer is unavailable; CPU fallback is not qualified')
     owner=ResidentSimRenderer(camera,dict(single=sim.get('scene') or {},swarm=swarm['sim']['scene']))
+    owner.startup_warmup=warm_renderer(camera)
+    print('[resident-sim] unpublished render warmup '+json.dumps(owner.startup_warmup),flush=True)
     frame_tags=CapturedFrameTags()
     stop=install_signal_handlers();context=zmq.Context();sockets=[];writer=None;clock=None
     settings=resident_settings('pc.sim_runtime',paths,bundle)
@@ -107,12 +120,21 @@ def main(argv=None):
                     try:owner.feedback(RuntimePerception.model_validate_json(payload),now_ns=now)
                     except (ValueError,TypeError):pass
             if now>=next_frame:
+                render_started=time.perf_counter_ns()
                 frame=owner.frame(now_ns=now)
+                render_elapsed=time.perf_counter_ns()-render_started
                 if frame is not None:
+                    owner.loop_timing['render_count']+=1
+                    owner.loop_timing['last_render_ns']=render_elapsed
+                    owner.loop_timing['max_render_ns']=max(owner.loop_timing['max_render_ns'],render_elapsed)
                     frame_id,source_ns,image=frame
                     frame_tags.remember(frame_id,source_ns,owner.token)
+                    write_started=time.perf_counter_ns()
                     if not writer.write(image,frame_id=frame_id,source_time_ns=source_ns):
                         raise RuntimeError('resident encoder stopped')
+                    write_elapsed=time.perf_counter_ns()-write_started
+                    owner.loop_timing['last_write_ns']=write_elapsed
+                    owner.loop_timing['max_write_ns']=max(owner.loop_timing['max_write_ns'],write_elapsed)
                     if scene is not None:
                         message=owner.scene_telemetry(frame_id,source_ns)
                         if message is not None:

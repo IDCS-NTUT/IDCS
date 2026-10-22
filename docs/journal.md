@@ -3236,3 +3236,27 @@ HIL target are inactive. No trial unit remains active.
   inspection margin and installed SIM admission/lease validation remain pending.
   Preserve managed/resident-20261022-11/activation-failure-*.json and rollback
   files. No physical activation, deletion or GitHub push.
+
+### 2026-10-22 - Fresh cutover passes; isolate cold renderer startup
+
+- Candidate12/a852d87 passes159 tests PC13.84s, Jetson22.22s, Pi68.93s.
+  All-host cutover including FRESH final publication PASSES with the combined
+  OS query; all roles run from one immutable source, serial inactive.
+- Bounded installed source check: Camera363 unique frames,60.228Hz,290
+  controller ticks/6s, transition64.65ms. FIRST SIM still refuses after the
+  full1s native acquisition wait, now explicit rather than transport timeout.
+  Timing diagnostics show perception commit1002.56ms; renderer prepare14.55ms,
+  commit16.38ms, later abort times out500ms. Renderer produces only1 frame on
+  cold attempt. Native warm-up budget alone was NOT a demonstrated fix.
+  Preserve Jetson resident-installed-video-20261022-03 and PC adjacent launch
+  log. Controlled helper retained outside repo under idcs-dev and copied to
+  PC deployments/resident-installed-video-check-20261022-01.py.
+- Camera recovery is confirmed, then full parity rollback again restores
+  deploy-111. No overlapping GPU owners, fake panel or physical permission.
+- Candidate change pre-renders/discards ONE image before accepting renderer
+  RPCs, warming lazy GPU resources without RTP/header/source ID/pose or tracker
+  publication. First actual SIM commit still prepares/resets its own scene.
+  Startup warmup duration and separate render/write-loop durations are exposed
+  in renderer status for diagnosis; this is not yet measured as the root cause.
+  No permit/watchdog extension. Windows69 tests pass4.61s; native device startup
+  and installed source/lease gates remain pending next immutable checkpoint.

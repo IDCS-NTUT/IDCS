@@ -67,6 +67,8 @@ class ResidentSimRenderer:
         self.last_source_ns=-1
         self.last_rendered_frame=None
         self.pose_reason='pose unavailable'
+        self.startup_warmup=None
+        self.loop_timing=dict(render_count=0,last_render_ns=0,max_render_ns=0,last_write_ns=0,max_write_ns=0)
         self.score_handler=None
         self.score_frames=OrderedDict()
         self.last_feedback_frame=-1
@@ -118,7 +120,8 @@ class ResidentSimRenderer:
             selection=None if self.selection is None else self.selection.model_dump(),
             prepared=None if self.prepared is None else self.prepared[0].token.model_dump(),
             frames=self.frame_ids.frames_sent,scene_generation=self.camera.scene_generation,
-            pose_reason=self.pose_reason,local_plant=False)
+            pose_reason=self.pose_reason,local_plant=False,
+            startup_warmup=self.startup_warmup,loop_timing=dict(self.loop_timing))
         if command.phase!='status':
             self.receipts[key]=(command,reply)
             while len(self.receipts)>128:self.receipts.popitem(last=False)

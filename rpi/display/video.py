@@ -74,6 +74,7 @@ class ReturnVideo:
                  height: int = 720, on_frame: Callable[[], None], feedback_host: str | None = None,
                  feedback_port: int = 5003, sender_report_port: int = 5004,
                  recording: dict | None = None,
+                 identity_enabled: bool = True,
                  on_receiver_lost: Callable[[str], None] = lambda _reason: None) -> None:
         self._receiver_text = receiver_description(
             port=port, jitter_ms=jitter_ms, feedback_host=feedback_host,
@@ -99,6 +100,8 @@ class ReturnVideo:
         self._live_pad = self._select.request_pad_simple("sink_%u")
         self._composition: GstVideo.VideoOverlayComposition | None = None
         self._lock = threading.Lock()
+        self._identity_enabled = bool(identity_enabled)
+        self._packet_pad = self._packet_callback = self._packet_probe = None
         self.frame_identity = ReturnFrameIdentity()
         self.frame_size = (width, height)
         overlay = self.pipeline.get_by_name("overlay")
@@ -139,7 +142,7 @@ class ReturnVideo:
                 return self._on_decoded_frame(pad, info) if current() else Gst.PadProbeReturn.OK
         def packet(pad, info):
             with self._lock:
-                return self._on_return_rtp(pad, info) if current() else Gst.PadProbeReturn.OK
+                return self._on_return_rtp(pad, info) if current() and self._identity_enabled else Gst.PadProbeReturn.OK
         def event(_pad, info):
             if info.get_event().type == Gst.EventType.EOS:
                 GLib.idle_add(self._receiver_fault, "return stream EOS", generation)
@@ -147,7 +150,11 @@ class ReturnVideo:
             return Gst.PadProbeReturn.OK
         receiver.get_by_name("decoded").get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, decoded)
         receiver.get_static_pad("src").add_probe(Gst.PadProbeType.EVENT_DOWNSTREAM, event)
-        self.recovery = ReceiverRecovery(receiver, on_rtp_packet=packet, bus=self.pipeline.get_bus())
+        self.recovery = ReceiverRecovery(receiver, bus=self.pipeline.get_bus())
+        self._packet_pad = receiver.get_by_name('return_depay').get_static_pad('sink')
+        self._packet_callback = packet
+        self._packet_probe = (self._packet_pad.add_probe(Gst.PadProbeType.BUFFER, packet)
+                              if self._identity_enabled else None)
         for name,stage in (('return_parse','access_unit'),('return_decoder','decoder_output')):
             self.receiver_trace.attach(Gst,receiver.get_by_name(name),stage,
                 generation=generation,current=current)
@@ -156,6 +163,28 @@ class ReturnVideo:
             cfg = self._recording_config
             self.recorder = ReturnRecorder(receiver, receiver.get_by_name("return_tee"), cfg["dir"],
                 segment_s=cfg["segment_s"], budget_bytes=int(cfg["max_total_gb"]*1e9), gst=Gst)
+
+    def set_identity_enabled(self, enabled: bool) -> None:
+        """UI-thread lease change; idle video needs no per-packet Python probe.
+
+        Enable BEFORE requesting sender metadata. Clear both sides of each
+        change, so pre-lease packets/decoded images cannot label a later image.
+        Receiver reconstruction preserves this choice; codec recovery is always
+        active and does not depend on an ROI lease.
+        """
+        enabled = bool(enabled)
+        with self._lock:
+            if enabled == self._identity_enabled:
+                return
+            self._identity_enabled = enabled
+            self._last_rtp_sample = None
+            self.frame_identity.clear()
+        # Never hold the callback's lock while changing native probes.
+        if self._packet_probe is not None:
+            self._packet_pad.remove_probe(self._packet_probe)
+            self._packet_probe = None
+        if enabled and not self._closed and self.receiver is not None:
+            self._packet_probe = self._packet_pad.add_probe(Gst.PadProbeType.BUFFER, self._packet_callback)
 
     def start(self) -> None:
         if self.pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
@@ -311,7 +340,7 @@ class ReturnVideo:
         elif now-self._live_since >= 10.:
             self._attempts = 0  # Only sustained healthy decoding resets a fault burst.
         self._on_frame()
-        if buffer is not None:
+        if buffer is not None and self._identity_enabled:
             pts = int(buffer.pts)
             if 0 <= pts < (1 << 63) - 1:
                 self.frame_identity.push_decoded(pts)
@@ -319,7 +348,7 @@ class ReturnVideo:
 
     def _on_output_frame(self, _pad, info):
         buffer = info.get_buffer()
-        if self._showing_live:
+        if self._showing_live and self._identity_enabled:
             if buffer is None or int(buffer.pts) == int(Gst.CLOCK_TIME_NONE):
                 self.frame_identity.unidentified_output()
             else:

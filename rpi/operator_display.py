@@ -419,6 +419,7 @@ class OperatorDisplay:
                                  feedback_host=config.return_feedback_host,
                                  feedback_port=config.return_feedback_port,
                                  sender_report_port=config.return_sender_report_port,
+                                 identity_enabled=visual_roi_trial,
                                  recording=config.recording, on_receiver_lost=self._video_lost)
         if config.return_frame_identity:
             self.identity_receiver = ReturnIdentityReceiver(config.return_frame_identity,self.video.frame_identity)
@@ -506,6 +507,9 @@ class OperatorDisplay:
             and session is not None and self._sim_roi_source_available(now)
             and self.status.video.live(now) and self.status.panel.live(now)
             and self.status.panel_state.get('emergency') is False)
+        # Arm the local exact-frame join before asking for sender metadata.
+        # Idle YOLO/ROI mode and ordinary return viewing need no packet probe.
+        self.video.set_identity_enabled(self.visual_roi_trial or enabled)
         previous = self._roi_select
         if previous is not None and (not enabled or session != previous[1]):
             self._cancel_roi_select()

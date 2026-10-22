@@ -6,11 +6,11 @@ different states. Repository synchronization is separate from deployment.
 
 ## Current software checkpoint (2026-10-23, restored deploy-111)
 
-Candidate27/`57183f3` passed cold SIM switching and all eight source/processing
-phases, but FAILED mixed-source70s delivery: PC29.93fps/max209ms,
-Pi29.26fps/max319ms. PTS were strict on both. Earlier candidate24 Camera-only
+Candidate28/`f4b57a2` passed cold SIM switching and all eight source/processing
+phases, but FAILED mixed-source70s delivery: PC29.99fps/max211ms,
+Pi28.84fps/max212ms. PTS were strict on both. Earlier candidate24 Camera-only
 delivery passed both receivers at30fps, max58ms PC/65ms Pi.
-Scoped rollback27 completed on all
+Scoped rollback28 completed on all
 hosts. The PC decoder change reduced measured median decode delay from33ms to
 4ms; it did not fix upstream delivery gaps.
 Manifests deliberately say `restored-unverified`; serial/real permission remain
@@ -26,7 +26,12 @@ finds the final identity element splitting9 batch callbacks into1439 individual
 callbacks. Candidate27's queue alone was insufficient: the sender's redundant
 RTP capsfilter also flattens lists before rtpbin. Candidate28 removes it while
 retaining receiver PLI capability; native exact-packet and incoming RTCP PLI
-recovery tests pass on PC/Jetson. Installed qualification is pending.
+recovery tests pass on all three hosts. Installed28 has zero PC receiver drops,
+but Pi still drops18 packets internally and SIM input has204ms gaps. Clock
+mapping qualification gaps of278/307ms coincide with the largest input pauses.
+Candidate29 reuses clock sockets/fixed-phase polling, requests software-pose
+clock samples every20ms, and removes idle Pi identity probes outside ROI leases.
+Its installed qualification is pending; all timing/acceptance limits remain.
 Readiness deadlines and jitter policies are unchanged. Query
 manifests/actual owners during maintenance. Evidence and limitations are in the
 2026-10-23 journal entries; all rejected candidates remain preserved.

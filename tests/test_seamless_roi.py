@@ -1843,18 +1843,20 @@ def test_display_sends_select_lease_only_for_normal_mode_editor(display_module, 
     display._roi_open_cache = True
     display.roi_workflow = NS(active=False, state="camera")
     display.roi_editor = NS(active=False)
-    display.video = NS(frame_identity=NS(latest=lambda: None))
+    display.video = NS(frame_identity=NS(latest=lambda: None), set_identity_enabled=Mock())
     display.status = NS(agent_state=dict(mode=mode), video=NS(live=lambda _: True),
                         panel=NS(live=lambda _: True), panel_state=dict(emergency=False))
     display._sim_roi_source_available = lambda _: True
     display._publish_roi_select(1.)
     display.roi_seed.send_json.assert_not_called()
+    display.video.set_identity_enabled.assert_called_with(False)
     display.roi_workflow.active = display.roi_editor.active = True
     display._publish_roi_select(2.)
     if mode == "sim_visual_lock":
         display.roi_seed.send_json.assert_not_called()
         return
     first = display.roi_seed.send_json.call_args.args[0]
+    display.video.set_identity_enabled.assert_called_with(True)
     assert VisualRoiSelect.from_mapping(first).enabled
     display._publish_roi_select(2.2)
     assert display.roi_seed.send_json.call_args.args[0] == first
@@ -1895,7 +1897,7 @@ def test_normal_editor_bootstraps_without_identity_but_seed_still_requires_it(di
         managed_mode=mode, roi_capable=True, source_ready=True, control_disabled=False,
         tracker_session="run", sequence=1), 100., managed_mode=mode)
     display._roi_request_session = None
-    display.video = NS(frame_identity=NS(latest=lambda: None), frame_size=(1280, 720))
+    display.video = NS(frame_identity=NS(latest=lambda: None), frame_size=(1280, 720), set_identity_enabled=Mock())
     display.menu, display.settings = NS(_close=Mock()), dict(roi_box_size=120)
     display.roi_editor, display.roi_workflow = RoiEditor(), RoiPanelWorkflow()
     display.roi_seed, display.roi_lamp_pub = Mock(), None

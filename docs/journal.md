@@ -3826,3 +3826,38 @@ HIL target are inactive. No trial unit remains active.
   the imported changed module path before execution. Windows25pass/1native skip.
   Candidate28 full native/cutover checks pending. No rate/jitter/watchdog gate
   relaxation, lost evidence deletion or GitHub push.
+
+### 2026-10-23 - Full-path batching fixes PC drops; isolate remaining SIM/Pi gaps
+
+- Candidate28/f4b57a2 tests64pass each host; native canary16 passes61frames,
+  30.092fps/max90.798ms, strict PTS/native exit0/guard restore. Sealed cutover
+  passes; study13 all eight phases pass, cold SIM commit252.646ms. Complete70s
+  delivery FAILS: PC2099frames/29.986fps/max210.658ms, Pi2019/28.843/max212.175ms.
+  Both strict PTS/error deltas0. PC receiver latency/network drops and keyframe
+  requests0; Pi18 latency drops/8 requests, network lost/late0. Pi decoder
+  output2087 frames versus2019 delivered, so display backpressure also remains.
+- Wire07 captures446211 packets/0 observer drops. Return1484 sampled frames per
+  receiver, no sequence gaps/missing markers; max complete-frame send29.0ms PC/
+  33.3ms Pi, down from candidate26's109ms. Max return marker gap209.24ms;
+  native encoder208.20ms and SIM input203.84ms locate the worst pause upstream.
+  No claim of optical latency or causal all-settings-equivalent A/B.
+- Retained software-pose receipts show85/1560 missing mappings. Two consecutive
+  qualified mappings are307.37/278.37ms apart at the largest input gaps; renderer
+  reports45 stale-clock holds. The hold is correct, not a reason to relax it.
+  ClockPoller previously opened a new REQ connection per sample and slept50ms
+  AFTER exchange duration. Reuse a thread-owned healthy socket; retire it on
+  timeout/invalid reply, preserve four actual timestamps, use fixed-phase
+  no-catch-up scheduling. Software-pose publisher explicitly polls20ms; no
+  uncertainty, drift, sample-count, freshness or hardware policy is weakened.
+- Pi always ran packet identity callbacks despite the sender only publishing
+  exact-frame metadata for an ROI selection lease. Remove the native packet
+  probe when idle, reattach BEFORE requesting a lease, clear old join state on
+  either change, preserve choice on receiver rebuild. Native loss recovery is
+  always active. Standalone visual trial keeps its original always-on join.
+  No panel/GPIO injection or selection/authority semantics change.
+- Local deterministic regression197pass/9native skips; tests cover healthy
+  connection reuse, timeout/stale-reply retirement, fail-closed requalification,
+  drift latch, idle probe removal/rebuild and ROI bootstrap. Installed29 pending.
+  Scoped rollback28 completed all hosts, restored-unverified deploy-111.
+  Evidence study13 receiver/stage summaries, wire07/stage-summary.json,
+  native-entrypoint16, managed28 rollback; all retained. No GitHub push.

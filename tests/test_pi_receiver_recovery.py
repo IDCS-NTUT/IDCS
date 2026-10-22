@@ -28,7 +28,7 @@ def recovery(monkeypatch):
     clock=NS(now=100.)
     monkeypatch.setattr(module.time,'monotonic',lambda:clock.now)
     def receiver():
-        pad=NS(is_linked=lambda:True,unlink=Mock(),link=Mock(return_value='ok'),add_probe=Mock())
+        pad=NS(is_linked=lambda:True,unlink=Mock(),link=Mock(return_value='ok'),add_probe=Mock(return_value=7),remove_probe=Mock())
         return NS(get_static_pad=lambda _:pad,set_state=Mock(),get_state=Mock(return_value=(None,'NULL',None)),
                   set_name=Mock(),set_locked_state=Mock(),add_pad=Mock(return_value=True),sync_state_with_parent=Mock(return_value=True),
                   get_by_name=lambda _:NS(get_static_pad=lambda _:pad))
@@ -38,6 +38,8 @@ def recovery(monkeypatch):
     video._live_since=None;video._state='waiting';video._retired=deque(maxlen=2)
     video._retiring_recorder=None;video._stopping_since=None;video._receiver_text='receiver'
     video._lock=Lock();video._showing_live=True;video.frame_identity=NS(clear=Mock())
+    video._identity_enabled=True
+    video._packet_pad=video._packet_callback=video._packet_probe=None
     video._last_rtp_sample='old';video._on_receiver_lost=Mock()
     video._select=NS(set_property=Mock());video._live_pad=object();video._fallback_pad=object()
     video.recorder=None;video.recovery=NS(close=Mock())
@@ -155,7 +157,33 @@ def test_receiver_eos_is_dropped_and_recovery_dispatched_on_ui_thread(recovery):
     v.pipeline.get_bus=lambda:object()
     recovery.module.ReceiverRecovery=Mock(return_value=v.recovery)
     v._wire_receiver()
-    event_callback=v.receiver.get_static_pad('src').add_probe.call_args_list[-1].args[1]
+    event_callback=next(c.args[1] for c in v.receiver.get_static_pad('src').add_probe.call_args_list if c.args[0]=='event')
     assert event_callback(None,NS(get_event=lambda:NS(type='eos'))) == 'drop'
     recovery.module.GLib.idle_add.assert_called_once_with(v._receiver_fault,'return stream EOS',0)
     assert v._attempts==0
+
+
+def test_identity_lease_removes_idle_packet_callback_and_clears_old_join(recovery):
+    v=recovery.video
+    del v._wire_receiver
+    bus=object();v.pipeline.get_bus=lambda:bus
+    recovery.module.ReceiverRecovery=Mock(return_value=v.recovery)
+    v._identity_enabled=False
+    v._wire_receiver()
+    pad=v._packet_pad
+    assert v._packet_probe is None
+    recovery.module.ReceiverRecovery.assert_called_once_with(v.receiver,bus=v.pipeline.get_bus())
+    v.pipeline.set_state.assert_not_called()
+    v.set_identity_enabled(True)
+    assert v._packet_probe==7 and v._identity_enabled
+    v.frame_identity.clear.assert_called_once()
+    adds=pad.add_probe.call_count
+    v.set_identity_enabled(True)
+    assert pad.add_probe.call_count==adds
+    v.set_identity_enabled(False)
+    pad.remove_probe.assert_called_once_with(7)
+    assert v._packet_probe is None and v.frame_identity.clear.call_count==2
+    assert v._last_rtp_sample is None
+    v._wire_receiver()
+    assert v._packet_probe is None  # Reconstruction preserves disabled lease.
+    v.pipeline.set_state.assert_not_called()

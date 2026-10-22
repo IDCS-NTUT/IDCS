@@ -11,32 +11,52 @@ import zmq
 
 from jetson.control.clock_watchdog import ClockWatchdog, ClockWatchdogConfig
 from jetson.control.timing import ClockBounds
+from common.cadence import advance_deadline
 
 
 def exchange_clock(context: zmq.Context, endpoint: str) -> ClockBounds | None:
-    socket = context.socket(zmq.REQ)
-    socket.setsockopt(zmq.LINGER, 0)
-    socket.setsockopt(zmq.RCVTIMEO, 50)
-    socket.setsockopt(zmq.SNDTIMEO, 50)
+    client = ClockExchangeClient(context, endpoint)
     try:
-        socket.connect(endpoint)
-        sent_ns = time.monotonic_ns()
-        socket.send_json({"version": 1, "jetson_send_ns": sent_ns})
-        reply = json.loads(socket.recv())
-        received_ns = time.monotonic_ns()
-        if reply.get("version") != 1 or reply.get("jetson_send_ns") != sent_ns:
-            return None
-        return ClockBounds.from_exchange(
-            jetson_send_ns=sent_ns,
-            pc_receive_ns=int(reply["pc_receive_ns"]),
-            pc_send_ns=int(reply["pc_send_ns"]),
-            jetson_receive_ns=received_ns,
-            max_drift_ppm=None,
-        )
-    except (ValueError, TypeError, KeyError, zmq.ZMQError):
-        return None
+        return client.sample()
     finally:
-        socket.close(0)
+        client.close()
+
+
+class ClockExchangeClient:
+    """Thread-owned persistent REQ; a failed exchange retires its socket.
+
+    No reconnect/handshake on every healthy sample. A timeout never permits a
+    late old reply to count as a fresh calibration. All four actual timestamps
+    and the existing uncertainty checks remain unchanged.
+    """
+    def __init__(self, context, endpoint):
+        self.context, self.endpoint, self.socket = context, endpoint, None
+
+    def close(self):
+        if self.socket is not None:
+            self.socket.close(0)
+            self.socket = None
+
+    def sample(self):
+        try:
+            if self.socket is None:
+                self.socket = self.context.socket(zmq.REQ)
+                for option, value in ((zmq.LINGER, 0), (zmq.RCVTIMEO, 50), (zmq.SNDTIMEO, 50)):
+                    self.socket.setsockopt(option, value)
+                self.socket.connect(self.endpoint)
+            sent_ns = time.monotonic_ns()
+            self.socket.send_json({"version": 1, "jetson_send_ns": sent_ns})
+            reply = json.loads(self.socket.recv())
+            received_ns = time.monotonic_ns()
+            if not isinstance(reply, dict) or reply.get("version") != 1 or reply.get("jetson_send_ns") != sent_ns:
+                raise ValueError('clock reply does not match request')
+            return ClockBounds.from_exchange(
+                jetson_send_ns=sent_ns, pc_receive_ns=int(reply["pc_receive_ns"]),
+                pc_send_ns=int(reply["pc_send_ns"]), jetson_receive_ns=received_ns,
+                max_drift_ppm=None)
+        except (ValueError, TypeError, KeyError, zmq.ZMQError):
+            self.close()
+            return None
 
 
 class ClockPoller:
@@ -71,12 +91,18 @@ class ClockPoller:
 
     def _run(self) -> None:
         context = zmq.Context()
+        client = ClockExchangeClient(context, self.endpoint)
         try:
+            period_ns = int(self.interval_s * 1e9)
+            deadline = time.monotonic_ns()
             while not self._stop.is_set():
-                sample = exchange_clock(context, self.endpoint)
+                sample = client.sample()
                 self._observe_sample(sample)
-                self._stop.wait(self.interval_s)
+                finished = time.monotonic_ns()
+                deadline = advance_deadline(deadline, finished, period_ns)
+                self._stop.wait(max(0., (deadline-time.monotonic_ns())/1e9))
         finally:
+            client.close()
             context.destroy(linger=0)
 
     def _observe_sample(self, sample: ClockBounds | None) -> None:

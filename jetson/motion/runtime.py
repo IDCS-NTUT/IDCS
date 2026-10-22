@@ -138,7 +138,7 @@ def main(argv=None):
             if policy.get('basis')!='slew_limited_ntp':raise ValueError('qualified clock basis required')
             clock=ClockPoller(args.source_clock,ClockWatchdogConfig(max_exchange_age_ns=150_000_000,
                 configured_max_drift_ppm=float(policy['drift_ppm']),max_interval_width_ns=15_000_000,
-                max_capture_age_ns=250_000_000,max_mapping_uncertainty_ns=20_000_000))
+                max_capture_age_ns=250_000_000,max_mapping_uncertainty_ns=20_000_000),interval_s=.02)
             clock.start()
         commands=socket(zmq.REP,args.commands,True);intents=socket(zmq.SUB,args.intents,False)
         pose=socket(zmq.PUB,args.pose,True)

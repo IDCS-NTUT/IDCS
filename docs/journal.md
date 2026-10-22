@@ -2310,3 +2310,33 @@ HIL target are inactive. No trial unit remains active.
   stayed inactive. No deployed config/unit edit, GitHub push, useful source or
   recording deletion. Continue telemetry/recovery/managed migration; short
   closed-loop success does not mean the entire13-role transition is complete.
+
+### 2026-10-22 — Resident controller diagnostics, recording and panel ingress
+
+- Added strict `RuntimeControlTelemetry` carrying the current token, actual
+  atomic observation/intent, existing PID/FF diagnostics and clock reason,
+  plus optional existing engagement/refusal event. Sequence, rate and source
+  decision consistency are validated; there is no new control/effector API.
+  Original capture/receive/observe/sample times remain distinct. Configuration
+  digest is the bundle digest, not the separate profile digest. Latest HUD
+  telemetry is still not an exact returned-video-frame join.
+- The resident controller exposes optional read-only telemetry/recording PUB
+  binds, nonblocking bounded queues and one serialized record per tick. Private
+  real-process tests receive both streams across profile epochs with stable
+  owner PIDs. `--panel` additionally permits explicit trusted-LAN ingress for
+  existing Pi PUSH input; default remains loopback, no fake panel is generated,
+  and operational Pi input/deployed endpoints have not been changed or tested.
+- Fixed watchdog bypass: if its explicitly configured source-clock poller
+  supplies no usable bounds (including drift fault), the controller cannot
+  silently use its cached pose mapping. A configuration intentionally lacking
+  a separate poller can still use actual qualified bridge mapping. Camera
+  identity timing is unchanged. Added deterministic fault/provenance and
+  record-only fire-edge tests; held fire does not repeat an engagement.
+- Windows focused checks21 passed in14.70s; expanded540 passed/1 skipped in
+ 44.45s. Linux private telemetry/owner/recording checks32 passed in15.92s.
+  Six actual isolated entry-point processes again passed config, outbound
+  clock, Standby and recording on/off, then clean shutdown: PC deployments/
+  resident-startup-canary-20261022-05 (scratch /tmp/idcs-startup-5tjtwgl_).
+  Source33 uses approved changed-source transfer and SHA256
+  bf40ebdb8d4bb4618bc76bc52ac256c2c23b5712a27aac22f19d15a850a3befa.
+  No GPU/physical owner, installed unit/config edit, deployment or GitHub push.

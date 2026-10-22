@@ -13,7 +13,7 @@ import time
 import zmq
 from common.config import load_config_bundle, resolve_config_paths
 from common.control import ControlConfig,LaserMountConfig
-from common.runtime_ipc import OwnerCommand,loopback_endpoint
+from common.runtime_ipc import OwnerCommand,loopback_endpoint,tcp_endpoint
 from common.runtime_state import MotionPose,RuntimePerception
 from common.schemas import manual_control_state_from_json
 from common.shutdown import install_signal_handlers
@@ -23,8 +23,9 @@ from jetson.control.clock_watchdog import ClockWatchdogConfig
 
 
 class SoftwareControllerOwner:
-    def __init__(self,control,laser_mount=None):
+    def __init__(self,control,laser_mount=None,*,config_digest=None):
         self.control,self.laser_mount=control,laser_mount
+        self.config_digest=config_digest
         self.session=None
         self.prepared=None
         self.receipts=OrderedDict()
@@ -49,7 +50,8 @@ class SoftwareControllerOwner:
             if command.selection.source=='sim' and profile.source_clock!='pc_monotonic':
                 raise ValueError('SIM needs explicit PC clock mapping')
             session=ResidentController(command.token,self.control,profile,
-                active=command.selection.execution=='active',laser_mount=self.laser_mount)
+                active=command.selection.execution=='active',laser_mount=self.laser_mount,
+                config_digest=self.config_digest)
             self.prepared=(command,session)
         elif command.phase=='commit':
             if self.prepared is None or self.prepared[0].request_id!=command.request_id or self.prepared[0].token!=command.token:
@@ -60,10 +62,12 @@ class SoftwareControllerOwner:
             if command.phase=='abort' and self.prepared is not None and self.prepared[0].request_id==command.request_id:
                 self.prepared=None
             if self.session:self.session.core.reset()
+        sample=None if self.session is None else self.session.last_telemetry
         result=dict(ok=True,owner='controller',pid=os.getpid(),phase=command.phase,request_id=command.request_id,
             token=None if self.session is None else self.session.token.model_dump(),inhibited=self.inhibited,
             prepared=None if self.prepared is None else self.prepared[0].token.model_dump(),real_capable=False,
-            counts=dict(self.counts),last_reason=self.last_reason)
+            counts=dict(self.counts),last_reason=self.last_reason,
+            telemetry_sample_ns=None if sample is None else sample.observation.created_monotonic_ns)
         if command.phase!='status':
             self.receipts[key]=(command,result)
             while len(self.receipts)>128:self.receipts.popitem(last=False)
@@ -77,23 +81,29 @@ def main(argv=None):
     parser.add_argument('--snapshots',type=loopback_endpoint,default='tcp://127.0.0.1:25564')
     parser.add_argument('--intents',type=loopback_endpoint,default='tcp://127.0.0.1:25557')
     parser.add_argument('--pose',type=loopback_endpoint,default='tcp://127.0.0.1:25558')
-    parser.add_argument('--panel',type=loopback_endpoint,default='tcp://127.0.0.1:25559')
+    parser.add_argument('--panel',type=lambda value:tcp_endpoint(value,bind=True),default='tcp://127.0.0.1:25559',
+        help='panel PUSH ingress; explicit trusted-LAN bind permits real Pi inputs, never creates synthetic authority')
+    parser.add_argument('--telemetry-bind',type=lambda value:tcp_endpoint(value,bind=True),
+        help='optional read-only epoch-scoped controller diagnostics publication')
+    parser.add_argument('--record-bind',type=lambda value:tcp_endpoint(value,bind=True),
+        help='optional read-only atomic controller/engagement recording publication')
     parser.add_argument('--source-clock',type=loopback_endpoint,
         help='PC clock responder; absent mapping holds SIM control, never assumes zero offset')
     parser.add_argument('--duration-s',type=float)
     parser.add_argument('--check',action='store_true')
     args=parser.parse_args(argv)
     if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
-    config=load_config_bundle(resolve_config_paths(args.config)).mutable_copy()
+    bundle=load_config_bundle(resolve_config_paths(args.config));config=bundle.mutable_copy()
     control=ControlConfig.from_raw_config(config,(1280,720));laser=LaserMountConfig.from_raw_config(config)
-    if args.check:print(json.dumps(dict(real_capable=False,panel_required=True,device_access=False)));return 0
+    if args.check:print(json.dumps(dict(real_capable=False,panel_required=True,device_access=False,
+        panel=args.panel,telemetry=args.telemetry_bind,records=args.record_bind)));return 0
     stop=install_signal_handlers();context=zmq.Context();sockets=[]
     def socket(kind,endpoint,bind):
         sock=context.socket(kind);sock.setsockopt(zmq.LINGER,0)
         sock.setsockopt(zmq.SNDHWM,4);sock.setsockopt(zmq.RCVHWM,4)
         if kind==zmq.SUB:sock.setsockopt(zmq.SUBSCRIBE,b'')
         (sock.bind if bind else sock.connect)(endpoint);sockets.append(sock);return sock
-    owner=SoftwareControllerOwner(control,laser)
+    owner=SoftwareControllerOwner(control,laser,config_digest=bundle.digest)
     clock=None
     try:
         if args.source_clock:
@@ -109,6 +119,9 @@ def main(argv=None):
         commands=socket(zmq.REP,args.commands,True);snapshots=socket(zmq.SUB,args.snapshots,False)
         pose=socket(zmq.SUB,args.pose,False);panel=socket(zmq.PULL,args.panel,True)
         intents=socket(zmq.PUB,args.intents,True)
+        telemetry=None if args.telemetry_bind is None else socket(zmq.PUB,args.telemetry_bind,True)
+        records=None if args.record_bind is None else socket(zmq.PUB,args.record_bind,True)
+        if records is not None:records.setsockopt(zmq.SNDHWM,1000)
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_tick=time.monotonic_ns()
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
@@ -139,10 +152,17 @@ def main(argv=None):
             if now>=next_tick:
                 if owner.session is not None and not owner.inhibited:
                     bounds,reason=(None,'clock_unavailable') if clock is None else clock.bounds(now_ns=now)
-                    command,_=owner.session.tick(now_ns=now,clock=bounds)
+                    command,_=owner.session.tick(now_ns=now,clock=bounds,
+                        allow_pose_clock=clock is None,clock_reason=reason)
                     owner.counts['ticks']+=1
                     owner.last_reason=command.intent.reason
                     intents.send_string(command.model_dump_json(),flags=zmq.NOBLOCK)
+                    if telemetry is not None or records is not None:
+                        message=owner.session.last_telemetry.model_dump_json()
+                        for publisher in (telemetry,records):
+                            if publisher is not None:
+                                try:publisher.send_string(message,flags=zmq.NOBLOCK)
+                                except zmq.Again:owner.counts['telemetry_dropped']+=1
                 next_tick=now+20_000_000
     finally:
         if clock is not None:clock.close()

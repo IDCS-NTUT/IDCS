@@ -392,3 +392,33 @@ Snapshot32 SHA256 `9ded9d115fab0538b0964fa61b63cf7fd666a3e9ce0c505c85b0f38fa3a7f
 No source/recording/rollback deletion, installed unit/config change, deployment
 or GitHub push. Full13-role consolidation and decoded-video/endurance gates
 remain pending; neither is implied by this software control-loop proof.
+
+### Resident control telemetry and panel ingress
+
+`RuntimeControlTelemetry` is a strict read-only envelope with the applied token,
+unchanged atomic observation/intent, separate PID/FF diagnostics, clock reason
+and optional recorded engagement/refusal. Cross-tick/rate-mixed records are
+rejected. Per-source sessions reset the engagement monitor; a held fire button
+does not emit repeated events. There is still no effector. The configuration
+digest describes the actual bundle, separately from the token's control profile.
+
+Optional `--telemetry-bind` and `--record-bind` publish nonblocking read-only
+copies. Command/intent endpoints remain private. `--panel` can explicitly bind
+the trusted LAN for the real Pi PUSH source; default/test ingress stays private,
+and neither path manufactures panel permission. No live Pi endpoint is moved
+or qualified by adding the CLI. Existing PC/Pi parsers still need the resident
+display adapter; new wire support is not a claim of complete UI integration.
+
+An explicitly configured source-clock poller's fault/unavailability now forbids
+falling through to a cached bridge pose mapping. A deliberate configuration
+without that poller may still consume the bridge's qualified mapping; neither
+case invents an offset. Camera timing remains sensor-local.
+
+Windows expanded regression540 passed/1 skipped in44.45s; focused21 passed in
+14.70s includes real private controller/bridge processes and both publications
+across a profile change, without replacing PIDs. Linux checks32 passed in15.92s;
+six-process startup/recording canary05 passed, then retired all children.
+Evidence PC deployments/resident-startup-canary-20261022-05, scratch
+`/tmp/idcs-startup-5tjtwgl_`; source33 overlay SHA256
+`bf40ebdb8d4bb4618bc76bc52ac256c2c23b5712a27aac22f19d15a850a3befa`.
+No GPU/native repeat, physical I/O, deployed service/config mutation or push.

@@ -13,10 +13,13 @@ from common.control import ControlConfig, LaserMountConfig
 from common.perception import PerceptionSnapshotV2
 from common.runtime_state import MotionIntent, MotionPose, RuntimeToken
 from common.schemas import ManualControlState
+from common.runtime_telemetry import RuntimeControlTelemetry,RuntimeEngagement
 from jetson.control_observation import ControlObservationAssembler
 from jetson.control.pid import AxisPIDConfig, BasicPID
 from jetson.control.timing import ClockBounds
 from jetson.control.video_controller import VideoControllerCore, VideoControllerPolicy
+from jetson.control.diagnostics import build_diagnostics
+from jetson.control.engagement import EngagementMonitor
 
 
 @dataclass(frozen=True)
@@ -100,7 +103,7 @@ class ResidentControlProfile:
 class ResidentController:
     def __init__(self, token: RuntimeToken, control: ControlConfig,
                  profile: ResidentControlProfile, *, active: bool = False,
-                 laser_mount: LaserMountConfig | None = None):
+                 laser_mount: LaserMountConfig | None = None,config_digest:str | None=None):
         if token.profile_digest != profile.digest: raise ValueError('control profile mismatch')
         self.token, self.profile = token, profile
         self.assembler = ControlObservationAssembler(control, laser_mount=laser_mount)
@@ -110,6 +113,10 @@ class ResidentController:
         self.last_pose_time = -1
         self.last_now_ns = -1
         self.clock_mapping = None
+        self.config_digest=config_digest
+        self.frame_size_px=control.frame_size
+        self.engagement=EngagementMonitor()
+        self.last_telemetry=None
 
     def observe(self, snapshot: PerceptionSnapshotV2, *, now_ns: int):
         frame = snapshot.frame
@@ -144,11 +151,24 @@ class ResidentController:
             panel = panel.model_copy(update={'control_cmd_enabled':False})
         self.assembler.update_manual_state(panel, received_at=now_ns/1e9)
 
-    def tick(self, *, now_ns: int, clock: ClockBounds | None = None):
+    def tick(self, *, now_ns: int, clock: ClockBounds | None = None,
+             allow_pose_clock:bool=True,clock_reason:str | None=None):
         if now_ns < self.last_now_ns: raise ValueError('controller clock regressed')
         self.last_now_ns = now_ns
         observation = self.assembler.build(now=now_ns/1e9)
-        if self.profile.source_clock == 'jetson_monotonic': clock = ClockBounds.identity(now_ns)
-        elif clock is None:clock=self.clock_mapping
+        if self.profile.source_clock == 'jetson_monotonic':
+            clock=ClockBounds.identity(now_ns);clock_reason='same_host'
+        elif clock is None and allow_pose_clock:
+            clock=self.clock_mapping
+            clock_reason='pose_clock_mapping' if clock is not None else 'clock_unavailable'
+        elif clock_reason is None:
+            clock_reason='source_clock_mapping' if clock is not None else 'clock_unavailable'
         decision = self.core.decide(observation, clock)
+        event=self.engagement.update(observation,decision.intent)
+        diagnostics=build_diagnostics(observation,decision,feedforward_scale=self.profile.feedforward_scale,
+            created_monotonic_ns=now_ns,frame_size_px=self.frame_size_px,
+            engagement=self.engagement.last,config_digest=self.config_digest)
+        self.last_telemetry=RuntimeControlTelemetry(token=self.token,observation=observation,
+            intent=decision.intent,diagnostics=diagnostics,clock_reason=clock_reason,
+            engagement=None if event is None else RuntimeEngagement.model_validate(event))
         return MotionIntent(token=self.token, intent=decision.intent), decision

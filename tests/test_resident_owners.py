@@ -14,6 +14,7 @@ from common.config import load_config_bundle,resolve_config_paths
 from common.control import ControlConfig
 from common.runtime_ipc import OwnerCommand,loopback_endpoint
 from common.runtime_state import MotionPose,RuntimeSelection,RuntimeToken
+from common.runtime_telemetry import RuntimeControlTelemetry
 from common.schemas import ManualControlState
 from jetson.control.resident import ResidentControlProfile
 from jetson.control.resident_runtime import SoftwareControllerOwner
@@ -72,10 +73,10 @@ def test_two_real_processes_keep_owners_across_profile_transition(tmp_path):
     # These are actual OS processes and ZMQ sockets, but all inputs and outputs
     # are private loopback fixtures. No service, camera, GPU or motor owner.
     endpoints=[]
-    for _ in range(6):
+    for _ in range(8):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));endpoints.append('tcp://127.0.0.1:'+str(sock.getsockname()[1]))
-    bridge_rpc,controller_rpc,intents,pose_endpoint,panel_endpoint,source_endpoint=endpoints
+    bridge_rpc,controller_rpc,intents,pose_endpoint,panel_endpoint,source_endpoint,telemetry_endpoint,record_endpoint=endpoints
     context=zmq.Context();sockets=[];children=[];logs=[]
     root=Path(__file__).resolve().parents[1]
     def rpc(endpoint,command,seconds=3):
@@ -95,7 +96,8 @@ def test_two_real_processes_keep_owners_across_profile_transition(tmp_path):
     try:
         specifications=[('jetson.motion.runtime',['--commands',bridge_rpc,'--intents',intents,'--pose',pose_endpoint]),
             ('jetson.control.resident_runtime',['--commands',controller_rpc,'--intents',intents,'--pose',pose_endpoint,
-                '--panel',panel_endpoint,'--snapshots',source_endpoint])]
+                '--panel',panel_endpoint,'--snapshots',source_endpoint,
+                '--telemetry-bind',telemetry_endpoint,'--record-bind',record_endpoint])]
         for index,(module,args) in enumerate(specifications):
             log=(tmp_path/f'owner-{index}.log').open('w',encoding='utf-8');logs.append(log)
             children.append(subprocess.Popen([sys.executable,'-m',module,*args,'--duration-s','9'],
@@ -105,6 +107,12 @@ def test_two_real_processes_keep_owners_across_profile_transition(tmp_path):
         panel=context.socket(zmq.PUSH);panel.setsockopt(zmq.LINGER,0);panel.connect(panel_endpoint);sockets.append(panel)
         pose=context.socket(zmq.SUB);pose.setsockopt(zmq.LINGER,0);pose.setsockopt(zmq.SUBSCRIBE,b'')
         pose.connect(pose_endpoint);sockets.append(pose)
+        channels=[]
+        for endpoint in (telemetry_endpoint,record_endpoint):
+            subscriber=context.socket(zmq.SUB);subscriber.setsockopt(zmq.LINGER,0)
+            subscriber.setsockopt(zmq.RCVHWM,32);subscriber.setsockopt(zmq.SUBSCRIBE,b'')
+            subscriber.connect(endpoint);sockets.append(subscriber);channels.append(subscriber)
+        telemetry_seen={index:set() for index in range(2)}
         current_pose=None;max_yaw=0.;seen=0
         for epoch in (1,2):
             profile=ResidentControlProfile(feedforward_scale=0. if epoch==1 else .5)
@@ -141,11 +149,20 @@ def test_two_real_processes_keep_owners_across_profile_transition(tmp_path):
                     max_yaw=max(max_yaw,current_pose.state.pan)
                     assert current_pose.state.hardware_available is False
                     seen+=1
+                for index,subscriber in enumerate(channels):
+                    for _ in range(16):
+                        try:sample=RuntimeControlTelemetry.model_validate_json(subscriber.recv(zmq.NOBLOCK))
+                        except zmq.Again:break
+                        if sample.token==token:
+                            telemetry_seen[index].add(epoch)
+                            assert sample.diagnostics.created_monotonic_ns==sample.observation.created_monotonic_ns
+                            assert sample.clock_domain=='jetson_monotonic' and sample.clock_reason=='same_host'
                 time.sleep(.02)
         assert seen>25 and max_yaw>.01
         after=[status(bridge_rpc),status(controller_rpc)]
         assert [item['pid'] for item in before]==[item['pid'] for item in after]
         assert all(item['token']['backend_epoch']==2 for item in after)
+        assert all(epochs=={1,2} for epochs in telemetry_seen.values())
         for endpoint in (controller_rpc,bridge_rpc):rpc(endpoint,OwnerCommand(request_id='final-stop',phase='stop'))
     finally:
         for sock in sockets:sock.close(0)

@@ -178,6 +178,7 @@ def main(argv=None) -> int:
     parser.add_argument('--resident',action='store_true',help='opt-in outbound runtime protocol, no service-mode actions')
     parser.add_argument('--renderer-owner',default='tcp://127.0.0.1:25562')
     parser.add_argument('--aux-endpoint',help='independent outbound recording/score lane')
+    parser.add_argument('--clock-endpoint',help='independent outbound timestamp lane')
     parser.add_argument('--recorder-owner',default='tcp://127.0.0.1:25571')
     args = parser.parse_args(argv)
     if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')

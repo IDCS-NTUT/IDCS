@@ -81,3 +81,40 @@ def test_private_owner_rpc_has_a_bounded_deadline_and_no_lan_owner_endpoint():
     started=time.monotonic()
     with pytest.raises(TimeoutError):rpc('renderer',OwnerCommand(request_id='absent',phase='status'),timeout_s=.02)
     assert time.monotonic()-started<.5
+
+
+def test_dedicated_clock_lane_is_not_blocked_by_renderer_and_rejects_foreign_process():
+    import zmq
+    from jetson.control.clock_poller import exchange_clock
+    entered,release=threading.Event(),threading.Event();result=[]
+    expected=['pc-A']
+    core=RuntimePcChannel(allowed_roles={'renderer'});clock=RuntimePcChannel(allowed_roles={'clock'})
+    core_server=RuntimePcServer(core,endpoint())
+    clock_server=RuntimePcServer(clock,endpoint(),clock_endpoint=endpoint(),expected_peer=lambda:expected[0])
+    def slow(*args,**kwargs):
+        entered.set();assert release.wait(1)
+        return dict(ok=True)
+    renderer=RuntimePcAgent(core_server.endpoint,endpoint(),call=slow,allowed_roles={'renderer'},session='pc-A')
+    timing=RuntimePcAgent(clock_server.endpoint,endpoint(),allowed_roles={'clock'},session='pc-A')
+    caller=threading.Thread(target=lambda:result.append(core.call('renderer',
+        OwnerCommand(request_id='slow',phase='status'),timeout_s=1,include_peer=True)))
+    context=zmq.Context()
+    try:
+        core_server.start();clock_server.start();renderer.start();timing.start()
+        wait_for(lambda:core.online() and clock.online())
+        caller.start();assert entered.wait(1)
+        # Ordinary four-timestamp client remains usable while native-owner
+        # work is held; never widen its existing50ms transport deadline.
+        success=[];deadline=time.monotonic()+.5
+        while len(success)<3 and time.monotonic()<deadline:
+            bounds=exchange_clock(context,clock_server.clock_endpoint)
+            if bounds is not None:success.append(bounds)
+        assert len(success)==3 and not result
+        expected[0]='another-PC-process'
+        assert exchange_clock(context,clock_server.clock_endpoint) is None
+        release.set();caller.join(1)
+        assert result==[dict(ok=True,peer_session='pc-A')]
+    finally:
+        release.set()
+        if caller.ident is not None:caller.join(1)
+        renderer.close();timing.close();core_server.close();clock_server.close();context.term()

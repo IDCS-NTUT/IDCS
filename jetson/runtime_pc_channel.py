@@ -69,7 +69,7 @@ class RuntimePcChannel:
             return self.pending.task.model_copy(update=dict(cancel=remaining<=0,
                 ttl_ms=max(1,min(1500,math.ceil(remaining*1000)))))
 
-    def call(self,role,command=None,*,jetson_send_ns=None,timeout_s=.5,auxiliary=None):
+    def call(self,role,command=None,*,jetson_send_ns=None,timeout_s=.5,auxiliary=None,include_peer=False):
         if not 0<timeout_s<=1.5:raise ValueError('PC RPC timeout must be (0,1.5s]')
         if role not in self.allowed_roles:raise ValueError('role is not allowed on this PC channel')
         with self.condition:
@@ -84,4 +84,5 @@ class RuntimePcChannel:
                 # Never retry its mutation in a different peer session.
                 self.pending.deadline=min(self.pending.deadline,self.clock())
                 raise TimeoutError('PC runtime acknowledgement deadline')
-            return self.results.pop(task.task_id)
+            reply=self.results.pop(task.task_id)
+            return dict(reply,peer_session=task.peer_session) if include_peer else reply

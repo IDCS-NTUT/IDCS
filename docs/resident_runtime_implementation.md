@@ -322,3 +322,18 @@ one perception PID,41-43 qualified frames/phase and37 textured ROI observations
 matching publication followed commit in17.1-58.3ms. Windows checks516 passed/
 1 skipped. This closes a content-epoch admission gap that earlier timestamp-only
 canaries did not exercise; it is not distributed pose-loop or endurance proof.
+
+### Clock lane and PC identity
+
+Resident agents now use separate renderer, clock and ancillary connections
+inside their existing processes. All three share a PC process-session nonce;
+clock/ancillary requests are refused if that namespace differs from the renderer.
+Participant health retains the remote process namespace as well as numeric PID.
+The committed source cannot silently borrow a restarted/different PC's clock.
+No renderer or recorder task can occupy the clock exchange's single-flight slot.
+
+Windows checks518 passed/1 skipped, including held-renderer clock exchanges and
+foreign-session refusal. Linux six-process startup/recording canary04 and real
+LAN canary03 passed;20 actual clock probes had5.21ms median interval width.
+This is not drift qualification or an asserted improvement over the earlier
+4.81ms short sample. Full distributed video/pose and sustained budgets remain.

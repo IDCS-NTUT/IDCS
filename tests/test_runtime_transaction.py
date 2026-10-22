@@ -99,6 +99,25 @@ def test_shadow_camera_owner_health_is_monitored_without_granting_motion():
     assert ('bridge','permit') not in calls
 
 
+def test_remote_process_session_change_is_not_hidden_by_same_numeric_pid():
+    from tests.test_resident_sim import renderer
+    transaction,owners,now,calls=fixture()
+    owners['renderer']=renderer()
+    origin=['PC-process-A'];original=transaction.call
+    def call(role,command):
+        reply=original(role,command)
+        return dict(reply,peer_session=origin[0]) if role=='renderer' else reply
+    transaction.call=call
+    transaction.transition(str(uuid.uuid4()),0,
+        RuntimeSelection(source='sim',backend='simulated',execution='active'),
+        ResidentControlProfile(source_clock='pc_monotonic'),expected_session=transaction.coordinator.session)
+    assert transaction.owner_sessions['renderer']=='PC-process-A'
+    origin[0]='PC-process-B';now[0]+=20_000_000
+    transaction.maintain()
+    assert 'process session changed' in transaction.error
+    assert transaction.coordinator.inhibited and owners['bridge'].inhibited
+
+
 def test_config_profile_matches_established_defaults_and_rejects_nonfinite():
     config=load_config_bundle(resolve_config_paths('configs/base')).mutable_copy()
     profile=ResidentControlProfile.from_config(config,source_clock='jetson_monotonic')

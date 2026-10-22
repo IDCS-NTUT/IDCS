@@ -19,9 +19,10 @@ class PeerView:
 
 
 class ResidentOperatorAgent(OperatorAgent):
-    def __init__(self,config,runtime,peer,*,auxiliary=None,**kwargs):
+    def __init__(self,config,runtime,peer,*,auxiliary=None,clock_peer=None,**kwargs):
         self.runtime=runtime
         self.auxiliary=auxiliary;self._aux_sequence=0
+        self.clock_peer=clock_peer
         self._runtime_token=None
         super().__init__(config,pc=PeerView(peer),run=self._no_service_action,**kwargs)
 
@@ -118,6 +119,7 @@ class ResidentOperatorAgent(OperatorAgent):
                 dict(name='standby',label='Standby')])
         if self.auxiliary is not None:
             aux=self.auxiliary.status();state.update(auxiliary=aux,recording=aux['recording'])
+        if self.clock_peer is not None:state['clock_peer_online']=self.clock_peer.online()
         catalog=self.active_catalog()
         if catalog is not None and catalog.catalog.source=='sim':state['sim_hud_session']=catalog.catalog.session
         return state
@@ -149,6 +151,7 @@ def main(argv=None):
     parser.add_argument('--source-clock-bind',type=loopback_endpoint,default='tcp://127.0.0.1:25563')
     parser.add_argument('--pose',type=loopback_endpoint,default='tcp://127.0.0.1:25558')
     parser.add_argument('--pc-aux-bind',type=lambda value:tcp_endpoint(value,bind=True),default='tcp://0.0.0.0:25569')
+    parser.add_argument('--pc-clock-bind',type=lambda value:tcp_endpoint(value,bind=True),default='tcp://0.0.0.0:25574')
     parser.add_argument('--recorder-owner',type=loopback_endpoint,default='tcp://127.0.0.1:25570')
     parser.add_argument('--duration-s',type=float)
     parser.add_argument('--check',action='store_true')
@@ -161,28 +164,35 @@ def main(argv=None):
             pc_bind=config.pc_bind,mode_bind=args.mode_bind,source_clock_bind=args.source_clock_bind)))
         return 0
     local=LocalOwnerRpc(dict(controller=args.controller_owner,bridge=args.bridge_owner,perception=args.perception_owner))
-    peer=RuntimePcChannel()
+    peer=RuntimePcChannel(allowed_roles={'renderer'})
     def call(role,command):
-        return peer.call(role,command,timeout_s=.5) if role=='renderer' else local(role,command)
+        return peer.call(role,command,timeout_s=.5,include_peer=True) if role=='renderer' else local(role,command)
     runtime=RuntimeMenuActions(RuntimeTransaction(call),camera_profile=ResidentControlProfile.from_config(
         bundle.data,source_clock='jetson_monotonic'))
-    server=RuntimePcServer(peer,config.pc_bind,clock_endpoint=args.source_clock_bind)
+    server=RuntimePcServer(peer,config.pc_bind)
+    clock_peer=RuntimePcChannel(allowed_roles={'clock'})
+    def expected_peer():return runtime.transaction.owner_sessions.get('renderer') or peer.peer_session
+    clock_server=RuntimePcServer(clock_peer,args.pc_clock_bind,clock_endpoint=args.source_clock_bind,
+        expected_peer=expected_peer)
     modes=RuntimeModeServer(runtime,args.mode_bind)
     auxiliary_peer=RuntimePcChannel(allowed_roles={'recording','score'})
     auxiliary_server=RuntimePcServer(auxiliary_peer,args.pc_aux_bind)
     recording_rpc=LocalOwnerRpc(dict(recording=args.recorder_owner))
     def remote_aux(command):
+        if peer.peer_session is None or auxiliary_peer.peer_session!=peer.peer_session:
+            raise RuntimeError('auxiliary peer differs from renderer process session')
         role='recording' if command.type=='RecordingCommand' else 'score'
         return auxiliary_peer.call(role,auxiliary=command,timeout_s=.5)
     auxiliary=RuntimeAuxiliary(runtime,lambda command:recording_rpc('recording',command),remote_aux,
         remote_ready=auxiliary_peer.online)
     with ExitStack() as stack:
         stack.callback(server.close);server.start()
+        stack.callback(clock_server.close);clock_server.start()
         stack.callback(runtime.close);runtime.start()
         stack.callback(modes.close);modes.start()
         stack.callback(auxiliary_server.close);auxiliary_server.start()
         stack.callback(auxiliary.close);auxiliary.start()
-        agent=ResidentOperatorAgent(config,runtime,peer,auxiliary=auxiliary)
+        agent=ResidentOperatorAgent(config,runtime,peer,auxiliary=auxiliary,clock_peer=clock_peer)
         return serve_agent(agent,bundle,args,resident_pose=args.pose)
 
 

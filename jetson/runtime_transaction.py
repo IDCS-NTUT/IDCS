@@ -22,6 +22,7 @@ class RuntimeTransaction:
         self.coordinator=coordinator or RuntimeCoordinator()
         self.clock=clock
         self.owners={}
+        self.owner_sessions={}
         self.error=None
         self._shadow_health_ns=None
 
@@ -36,6 +37,9 @@ class RuntimeTransaction:
         expected=self.owners.get(owner)
         if expected is not None and reply['pid']!=expected:
             raise RuntimeError(f'{owner} restarted during resident operation')
+        scope=self.owner_sessions.get(owner)
+        if scope is not None and reply.get('peer_session')!=scope:
+            raise RuntimeError(f'{owner} process session changed during resident operation')
         return reply
 
     def _stop(self, request_id):
@@ -68,6 +72,7 @@ class RuntimeTransaction:
                 if reply.get('prepared')!=operation.token.model_dump():
                     raise RuntimeError(f'{owner} did not prepare the requested token')
                 self.owners[owner]=reply['pid']
+                if reply.get('peer_session') is not None:self.owner_sessions[owner]=reply['peer_session']
                 state.prepared(operation.request_id,owner,operation.token,now_ns=self.clock())
             errors=self._stop(operation.request_id)
             if errors:raise RuntimeError('; '.join(errors))
@@ -85,6 +90,7 @@ class RuntimeTransaction:
                 state.applied(operation.request_id,owner,operation.token,now_ns=self.clock())
             self.error=None
             self.owners={name:self.owners[name] for name in owners}
+            self.owner_sessions={name:value for name,value in self.owner_sessions.items() if name in owners}
             self.maintain()
         except (RuntimeError,ValueError,TimeoutError) as exc:
             self.error=str(exc)
@@ -125,4 +131,5 @@ class RuntimeTransaction:
             self._stop(str(uuid.uuid4()))
 
     def status(self):
-        return dict(**self.coordinator.snapshot(),error=self.error,owners=dict(self.owners))
+        return dict(**self.coordinator.snapshot(),error=self.error,owners=dict(self.owners),
+            owner_sessions=dict(self.owner_sessions))

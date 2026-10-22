@@ -17,6 +17,7 @@ def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--role',choices=('server','pc'),required=True)
     parser.add_argument('--endpoint',required=True)
+    parser.add_argument('--clock-endpoint',help='dedicated outbound clock lane, same PC process session')
     parser.add_argument('--duration-s',type=float,default=25)
     parser.add_argument('--output',type=Path,required=True)
     args=parser.parse_args(argv)
@@ -43,13 +44,21 @@ def run_pc(args,report):
     def call(role,command,**kwargs):
         calls.append(dict(role=role,phase=command.phase,request_id=command.request_id))
         return owner.handle(command,now_ns=time.monotonic_ns())
-    agent=RuntimePcAgent(args.endpoint,'tcp://127.0.0.1:25562',call=call)
+    session=uuid.uuid4().hex
+    agent=RuntimePcAgent(args.endpoint,'tcp://127.0.0.1:25562',call=call,session=session,
+        allowed_roles={'renderer'} if args.clock_endpoint else {'renderer','clock'})
+    timing=(None if not args.clock_endpoint else RuntimePcAgent(args.clock_endpoint,
+        'tcp://127.0.0.1:25562',allowed_roles={'clock'},session=session))
     try:
         agent.start();deadline=time.monotonic()+args.duration_s
+        if timing is not None:timing.start()
         while time.monotonic()<deadline:time.sleep(.02)
         report.update(calls=calls,session=agent.worker.session,polls=agent.worker.sequence,
-            peer_seen=agent.last_reply_ns is not None,passed=len(calls)>=8)
-    finally:agent.close()
+            peer_seen=agent.last_reply_ns is not None,passed=len(calls)>=8,
+            clock_peer_seen=None if timing is None else timing.last_reply_ns is not None)
+    finally:
+        if timing is not None:timing.close()
+        agent.close()
 
 
 def run_server(args,report):
@@ -65,19 +74,24 @@ def run_server(args,report):
     from jetson.runtime_pc_channel import RuntimePcChannel
     from jetson.runtime_pc_server import RuntimePcServer
     from jetson.runtime_transaction import RuntimeTransaction
-    config=load_config_bundle(resolve_config_paths('configs/base')).mutable_copy()
+    config=load_config_bundle(resolve_config_paths(Path(__file__).resolve().parents[1]/'configs/base')).mutable_copy()
     owners=dict(controller=SoftwareControllerOwner(ControlConfig.from_raw_config(config,(1280,720))),
         bridge=SoftwareMotionOwner(),perception=ResidentPerceptionSession(lambda selection,token:selection,lambda *args:None))
-    channel=RuntimePcChannel();server=RuntimePcServer(channel,args.endpoint,
-        clock_endpoint='tcp://127.0.0.1:25591')
+    channel=RuntimePcChannel(allowed_roles={'renderer'} if args.clock_endpoint else {'renderer','clock'})
+    server=RuntimePcServer(channel,args.endpoint,
+        clock_endpoint=None if args.clock_endpoint else 'tcp://127.0.0.1:25591')
+    clock_channel=None if not args.clock_endpoint else RuntimePcChannel(allowed_roles={'clock'})
+    timing=(None if clock_channel is None else RuntimePcServer(clock_channel,args.clock_endpoint,
+        clock_endpoint='tcp://127.0.0.1:25591',expected_peer=lambda:channel.peer_session))
     context=zmq.Context()
     def call(role,command):
-        if role=='renderer':return channel.call(role,command,timeout_s=.5)
+        if role=='renderer':return channel.call(role,command,timeout_s=.5,include_peer=True)
         return owners[role].handle(command,now_ns=time.monotonic_ns())
     transaction=RuntimeTransaction(call)
     try:
         server.start();deadline=time.monotonic()+args.duration_s
-        while not channel.online():
+        if timing is not None:timing.start()
+        while not channel.online() or clock_channel is not None and not clock_channel.online():
             if time.monotonic()>=deadline:raise TimeoutError('PC outbound peer unavailable')
             time.sleep(.01)
         transitions=[]
@@ -103,8 +117,11 @@ def run_server(args,report):
             raise AssertionError('clock proxy median uncertainty interval exceeds existing15ms policy')
         if server.errors:raise RuntimeError(str(server.errors))
         report.update(passed=True,transitions=transitions,clock_samples=samples,
-            clock_width_median_ns=sorted(widths)[len(widths)//2],peer_session=channel.peer_session)
-    finally:server.close();context.term()
+            clock_width_median_ns=sorted(widths)[len(widths)//2],peer_session=channel.peer_session,
+            clock_peer_session=None if clock_channel is None else clock_channel.peer_session)
+    finally:
+        if timing is not None:timing.close()
+        server.close();context.term()
 
 
 if __name__=='__main__':raise SystemExit(main())

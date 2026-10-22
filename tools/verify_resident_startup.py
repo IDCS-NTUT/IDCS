@@ -39,7 +39,7 @@ def main(argv=None):
             if port not in ports:ports.add(port);return f'tcp://127.0.0.1:{port}'
     wire={name:endpoint() for name in ('commands','selection','pc','config','activity','perception',
         'roi','controller','bridge','native','mode','clock','pose','intents','panel','snapshots','renderer','aux',
-        'record_jetson','record_pc')}
+        'record_jetson','record_pc','clock_peer')}
     import yaml
     overlay=scratch/'ports.yaml'
     overlay.write_text(yaml.safe_dump(dict(net={
@@ -79,17 +79,24 @@ def main(argv=None):
         start('operator','jetson.resident_operator',[*configs,'--controller-owner',wire['controller'],
             '--bridge-owner',wire['bridge'],'--perception-owner',wire['native'],'--pose',wire['pose'],
             '--mode-bind',wire['mode'],'--source-clock-bind',wire['clock'],'--pc-aux-bind',wire['aux'],
-            '--recorder-owner',wire['record_jetson']], 'jetson')
+            '--recorder-owner',wire['record_jetson'],'--pc-clock-bind',wire['clock_peer']], 'jetson')
         start('pc','pc.mode_agent',[*configs,'--resident','--renderer-owner',wire['renderer'],
-            '--aux-endpoint',wire['aux'],'--recorder-owner',wire['record_pc']], 'pc')
+            '--aux-endpoint',wire['aux'],'--recorder-owner',wire['record_pc'],
+            '--clock-endpoint',wire['clock_peer']], 'pc')
         deadline=time.monotonic()+12;status=None
         while time.monotonic()<deadline:
             if any(child.poll() is not None for child in children.values()):raise RuntimeError('owner exited at startup')
             status=command(dict(command='status'))
             if (status and status['state'].get('pc_online')
-                    and status['state'].get('auxiliary',{}).get('pc_online')):break
+                    and status['state'].get('auxiliary',{}).get('pc_online')
+                    and status['state'].get('clock_peer_online')):break
             time.sleep(.03)
         else:raise TimeoutError('outbound peer/config handshake did not become ready')
+        from jetson.control.clock_poller import exchange_clock
+        deadline=time.monotonic()+1;mapping=None
+        while mapping is None and time.monotonic()<deadline:mapping=exchange_clock(context,wire['clock'])
+        if mapping is None:raise AssertionError('process-scoped clock proxy unavailable')
+        report['clock_interval_width_ns']=mapping.offset_max_ns-mapping.offset_min_ns
         if status['state']['runtime']['selection']['source']!='none':raise AssertionError('startup left standby')
         reply=command(dict(command='set_mode',mode='standby'))
         if not reply or not reply.get('ok'):raise AssertionError('standby console request refused')

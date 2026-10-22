@@ -10,9 +10,10 @@ from common.runtime_ipc import loopback_endpoint
 
 
 class RuntimePcServer:
-    def __init__(self,channel,endpoint,*,clock_endpoint=None):
+    def __init__(self,channel,endpoint,*,clock_endpoint=None,expected_peer=None):
         self.channel,self.endpoint=channel,endpoint
         self.clock_endpoint=None if clock_endpoint is None else loopback_endpoint(clock_endpoint)
+        self.expected_peer=expected_peer
         self.stop=threading.Event()
         self.threads=[]
         self.errors=[]
@@ -51,9 +52,15 @@ class RuntimePcServer:
                 sent=request['jetson_send_ns']
                 if request.get('version')!=1 or type(sent) is not int or sent<0:
                     raise ValueError('invalid clock request')
+                def matched():
+                    return (self.expected_peer is None or self.expected_peer() is not None
+                        and self.expected_peer()==self.channel.peer_session)
+                if not matched():raise ValueError('clock peer differs from renderer process session')
                 # All four actual timestamps survive the proxy. Queue/network
                 # delays widen the interval, never become guessed PC offsets.
-                return self.channel.call('clock',jetson_send_ns=sent,timeout_s=.04)
+                reply=self.channel.call('clock',jetson_send_ns=sent,timeout_s=.04)
+                if not matched():raise ValueError('clock peer changed during exchange')
+                return reply
             self._start(self.clock_endpoint,clock)
 
     def close(self):

@@ -2216,3 +2216,30 @@ HIL target are inactive. No trial unit remains active.
   Both guards restored previous software; Argus NRestarts3 unchanged. No
   physical services, installed configuration changes, production deployment
   or push. Later per-phase rejection-report detail is local-only at checkpoint.
+- Isolated clock calibration from renderer-owner RPC, in addition to the
+  existing ancillary lane. Three connections/executors remain embedded in the
+  same PC/operator-agent roles, not new services. All PC lanes share one
+  process-session identity. Jetson rejects clock/auxiliary lanes from another
+  PC process and retains the committed renderer's namespace, so coincident
+  numeric PIDs on different/restarted PCs cannot pass participant health.
+  Owner work cannot occupy the actual four-timestamp exchange slot.
+- Windows expanded regression518 passed/1 skipped in48.60s; focused process-
+  namespace/clock/transaction tests31 passed in4.05s. A deliberately held
+  renderer still allowed actual clock exchanges under the unchanged50ms
+  transport policy; foreign-process clock replies were refused.
+- Linux six-process startup/recording canary04 passed all three outbound lanes,
+  actual process-scoped clock proxy, disabled Standby and both recorder toggles,
+  then clean retirement. Real PC->Jetson LAN canary03 passed five shadow
+  transitions (29.1-40.9ms) and20/20 clock exchanges; median interval width
+ 5.21ms. Renderer/clock process-session IDs matched. This is isolation and
+  namespace evidence, not a latency improvement claim, drift qualification or
+  sustained video/control acceptance. No installed services were interrupted.
+- Evidence PC deployments/resident-startup-canary-20261022-04 (scratch
+  /tmp/idcs-startup-5ckvho0b), PC/Jetson resident-pc-transport-{pc,server}-
+  20261022-03.json. Initial LAN test02 failed because the SSH command started
+  in /home/idcs rather than the trial; failure retained, rerun03 used correct
+  cwd. The tool now resolves base config from its source root independently
+  of cwd (local-only final fix). Delta25 SHA256
+ 19bcf74c65a396042a55e1981147ccbe7775706f0f8816465f7b559fea595f12.
+  No GPU, panel publisher, physical activity, production config/unit changes
+  or push in these clock/startup checks.

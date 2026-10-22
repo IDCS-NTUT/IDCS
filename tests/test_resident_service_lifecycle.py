@@ -212,9 +212,23 @@ def test_fresh_batched_queries_preserve_all_owner_checks_without_per_unit_spawns
     system.calls.clear()
     owners=owner.verify_new()
     assert len(owners)==5
-    assert len([call for call in system.calls if 'show' in call])==2
+    assert len([call for call in system.calls if 'show' in call])==1
     system.rows['idcs-perception.service']['NRestarts']='1'
     with pytest.raises(RuntimeError,match='restart'):owner.verify_new()
+
+
+@pytest.mark.parametrize('fault',['permission','serial','bridge_module','bridge_capability'])
+def test_combined_fresh_owner_query_does_not_omit_physical_guards(tmp_path,fault):
+    owner,files,system,active=fixture(tmp_path)
+    owner.quiesce_old();files.candidate=True;owner.start_new()
+    if fault=='permission':owner.permission.write_text('forbidden')
+    elif fault=='serial':system.on('idcs-serial.service')
+    elif fault=='bridge_module':
+        system.procs[int(system.rows['idcs-bridge.service']['MainPID'])]['argv']=['python','-m','jetson.gimbal_bridge']
+    else:owner.fake_probe=lambda name:dict(pid=int(system.rows[name]['MainPID']),real_capable=True)
+    mark=len(system.calls)
+    with pytest.raises(RuntimeError):owner.verify_new()
+    assert not any('stop' in call or 'start' in call for call in system.calls[mark:])
 
 
 @pytest.mark.parametrize('fault',['missing','duplicate','foreign','duplicate_property','missing_pid'])

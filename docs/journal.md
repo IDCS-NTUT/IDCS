@@ -3213,3 +3213,26 @@ HIL target are inactive. No trial unit remains active.
   result.json and resident-entrypoint-guard-20261022-06/status.json. Candidate10
   is retained failed validation, not deployed/qualified. Continue corrected
   native composition and installed parity. Serial/real inactive; no push.
+
+### 2026-10-22 - Native correction passes; final fresh inspection margin
+
+- Candidate11/f672a5a passes88 focused tests PC6.10s, Jetson11.86s,
+  Pi18.32s. Registered-return native composition now PASSES recording/config/
+  Camera mode gates:60 decoded frames,28.955fps,max gap65.245ms, native exit0,
+  guarded previous-software restoration confirmed. Evidence Jetson deployments/
+  resident-entrypoint-native-20261022-07 and resident-entrypoint-guard-20261022-07.
+- Approved cutover11 passes all-host Standby verification, then the deliberately
+  FRESH Jetson publication recheck exceeds2s. Automatic all-host rollback fully
+  restores deploy-111; failed verification is not reused or published as ready.
+  Earlier candidate09 samples near1.98s had insufficient inspection margin.
+- Combined candidate software/physical-guard states into ONE current systemctl
+  query per verify_new, not two queries and not a cache. Reuse is only inside
+  that one inspected response; source integrity, live process identities,
+  fake-capability RPCs, real-permission lstat and unmanaged-owner scans remain.
+  Explicit tests reject active serial, foreign bridge module/capability and
+  real permission through this combined path before any service mutation.
+- Windows broad153pass2skip19.03s before final guard cases; focused final52pass
+  1.48s. No per-observation deadline relaxation. Next immutable candidate/device
+  inspection margin and installed SIM admission/lease validation remain pending.
+  Preserve managed/resident-20261022-11/activation-failure-*.json and rollback
+  files. No physical activation, deletion or GitHub push.

@@ -193,11 +193,18 @@ class ServiceLifecycle:
 
     def safety(self,*,allow_fake,require_source=True):
         if require_source:self._source()
+        return self._safety_rows(self.states(self._physical_guards()),allow_fake=allow_fake)
+
+    def _physical_guards(self):
+        return (PHYSICAL-{'idcs-hil-streamer.service'} if self.host=='jetson' else
+            {'idcs-hil-streamer.service'} if self.host=='pc' else set())
+
+    def _safety_rows(self,rows,*,allow_fake):
+        if set(rows)!=self._physical_guards():raise ValueError('complete fresh physical guard set required')
         try:self.permission.lstat()
         except FileNotFoundError:pass
         else:raise RuntimeError('real permission exists; software maintenance refused')
-        guards=PHYSICAL-{'idcs-hil-streamer.service'} if self.host=='jetson' else {'idcs-hil-streamer.service'} if self.host=='pc' else set()
-        for name,row in self.states(guards).items():
+        for name,row in rows.items():
             if row['pid']==0 and row['ActiveState'] in ('inactive','failed'):continue
             if (not allow_fake or name not in FAKE_MODULES or not row['pid']
                     or row['process']['cwd']!=str(self.source)
@@ -290,10 +297,14 @@ class ServiceLifecycle:
                 wait(.05)
 
     def verify_new(self):
-        self.safety(allow_fake=True);self._candidate_static()
+        self._source()
         expected=self.new-{'idcs-runtime.target','idcs-serial.service'}
+        rows=self.states(expected|self._physical_guards())
+        self._safety_rows({name:rows[name] for name in self._physical_guards()},allow_fake=True)
+        self._candidate_static()
         owners={}
-        for name,row in self.states(expected).items():
+        for name in expected:
+            row=rows[name]
             proc=row['process']
             if (row['ActiveState']!='active' or not row['pid'] or row.get('NRestarts')!='0'
                     or proc['cwd']!=str(self.source) or module_of(proc['argv'])!=self.modules[name]):

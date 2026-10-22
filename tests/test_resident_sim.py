@@ -75,6 +75,37 @@ def test_stale_mapping_and_pose_hold_no_local_prediction_or_fallback():
         pose_age_bounds(sample,pc_now_ns=1_500_000_000)
 
 
+def test_causal_receipt_qualifies_a_fresh_pose_when_mapping_straddles_receive_time():
+    owner=renderer();token=commit(owner,1)
+    sample=pose(token,1_000_000_000)
+    # Clock interval maps this sample to [1.999,2.001] seconds. A real message
+    # received at2.000 supplies an additional causal upper bound of2.000.
+    with pytest.raises(ValueError,match='stale/future'):
+        pose_age_bounds(sample,pc_now_ns=2_000_000_000)
+    low,high=pose_age_bounds(sample,pc_now_ns=2_000_000_000,received_pc_ns=2_000_000_000)
+    assert low==0 and 1_000_000<=high<1_100_000
+    assert owner.pose(sample,now_ns=2_000_000_000)
+    assert owner.frame(now_ns=2_001_000_000) is not None
+    later=pose_age_bounds(sample,pc_now_ns=2_020_000_000,received_pc_ns=2_000_000_000)
+    assert later[0]==20_000_000 and later[1]>high
+
+
+def test_duplicate_pose_cannot_refresh_its_original_causal_receipt_or_sample_age():
+    owner=renderer();token=commit(owner,1);sample=pose(token,1_000_000_000)
+    assert owner.pose(sample,now_ns=2_000_000_000)
+    assert not owner.pose(sample,now_ns=2_050_000_000)
+    assert owner.last_pose_received_ns==2_000_000_000
+    assert owner.frame(now_ns=2_101_000_000) is None
+
+
+def test_causal_receipt_cannot_hide_definitely_future_or_stale_samples():
+    owner=renderer();token=commit(owner,1);sample=pose(token,1_000_000_000)
+    assert not owner.pose(sample,now_ns=1_990_000_000)
+    assert not owner.pose(sample,now_ns=2_101_000_000)
+    with pytest.raises(ValueError,match='receipt'):
+        pose_age_bounds(sample,pc_now_ns=2_000_000_000,received_pc_ns=2_001_000_000)
+
+
 def test_invalid_scene_preparation_does_not_mutate_live_world():
     owner=renderer();commit(owner,1)
     specs=owner.camera._billboard_specs;generation=owner.camera.scene_generation

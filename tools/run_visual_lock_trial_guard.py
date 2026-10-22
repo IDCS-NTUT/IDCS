@@ -25,7 +25,8 @@ JETSON_SOFTWARE_UNITS = (
 def video_owners(host, proc=Path("/proc")):
     """Only actual python -m video owners, not guards listing child arguments."""
     modules = {"rpi.operator_display"} if host == "pi" else {
-        "pc.streamer","pc.sim_runtime","tools.verify_resident_renderer","tools.resident_uplink_fixture"} if host == "pc" else {
+        "pc.streamer","pc.sim_runtime","tools.verify_resident_renderer","tools.resident_uplink_fixture",
+        "tools.resident_pose_fixture"} if host == "pc" else {
         "jetson.deepstream.runtime","jetson.visual_lock.live_trial","jetson.server",
         "tools.verify_visual_lock","tools.replay_visual_lock_capture","tools.verify_nvdcf_handoff",
         "tools.review_roi_seeds","tools.verify_resident_ingest","tools.verify_resident_pipeline"}

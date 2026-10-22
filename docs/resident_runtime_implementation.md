@@ -56,7 +56,7 @@ validates without starting hardware or GPU work.
 
 ## Evidence and limits
 
-Final Windows regression: 208 tests plus three subtests passed, including
+Earlier Windows regression: 208 tests plus three subtests passed, including
 departure/identity/native-fence tests. Linux PC writer/legacy
 streamer/identity/renderer tests: 53 passed (one GLib deprecation warning).
 Private real-process controller/bridge tests preserve PIDs across profile/FF
@@ -147,8 +147,8 @@ PC RTP source identity, production YOLO/ROI reset, or the full resident topology
 
 ## Not yet complete / not deployed
 
-1. Extend the now-tested opt-in camera/RTP graph to full textured ROI-lock and
-   pose-driven motion integration, plus long-run video/latency budgets. The
+1. Extend the controlled textured ROI/pose-loop proof below to installed panel,
+   source/display feature parity and long-run video/latency budgets. The
    production launcher/menu still use deploy-111, not this candidate.
 2. Complete installed console/config and dynamic viewer/HUD integration. Agent
    startup, coordinator mode requests and recording/score commands now have
@@ -346,3 +346,49 @@ foreign-session refusal. Linux six-process startup/recording canary04 and real
 LAN canary03 passed;20 actual clock probes had5.21ms median interval width.
 This is not drift qualification or an asserted improvement over the earlier
 4.81ms short sample. Full distributed video/pose and sustained budgets remain.
+
+### Distributed software video/pose loop (2026-10-22 continuation)
+
+The bounded texture -> native ROI -> resident Jetson controller -> simulated
+bridge -> clock-qualified LAN pose -> PC resident renderer loop has now passed.
+There is one Jetson plant, no PC PID/integrator, one exact-frame initial seed,
+and no truth detection/range/estimator input. Synthetic panel state is confined
+to the isolated software-only loopback endpoint and both owners prove
+`real_capable=false`. This does not qualify a real panel, OpenGL perception
+fidelity, physical tracking or the complete resident deployment.
+
+The test exposed/fixed a real receiver timing gap: a fresh pose was rejected
+when the offset interval straddled its PC receipt time. The receiver now
+intersects the event's upper bound with its **original actual message receipt**.
+Its oldest endpoint, drift expansion and100/150ms pose/mapping age limits are
+unchanged. Duplicate packets cannot refresh the causal bound, definitely future
+samples remain rejected, and display-time calls age the stored sample normally.
+No midpoint offset, extrapolation, added wait or receipt-time retimestamping.
+
+Canary05 passed under GDB (253 tracking ticks,11.505mrad steady p95 image error).
+After moving the fixture's CPU peer creation before GPU initialization,
+ordinary runs06/07 passed (247/242 tracking ticks,11.504/11.507mrad p95).
+Run07 confirms29 zero intents after its private automatic gate turned OFF and
+30.021fps from the warm encoded-return counter. This is **not decoded display
+cadence** or optical latency. The complete controller/bridge/renderer/perception
+PID set survives return to Camera/shadow. Run05 PC pose age upper bound p95 was
+7.255ms/max10.736ms; no network-delay midpoint or zero-offset assumption.
+
+Retained failures:01 startup timeout/forced retirement;02/03 fixture seed wire/
+frame-origin errors and original pose rejection;04 native SIGSEGV. Debugger05
+did not reproduce the crash. CPU peer fork/exec was then removed from the live
+CUDA/GStreamer process;06/07 are short successful repeats, **not proof of that
+crash's root cause or endurance acceptance**. Do not discard this open native
+lifetime qualification concern when authoring deployment or acceptance claims.
+
+Windows expanded checks529 passed/1 skipped in49.43s before the final fixture
+startup-order/panel-window test additions; final focused geometry/pose/scoring
+checks20 passed in1.56s. All guards restored only previously active software;
+Argus restart count remained3 and physical units stayed inactive. Evidence:
+PC/Jetson deployments `resident-pose-{pc,jetson}-20261022-01` through07,
+including guards, raw failures, native reports and per-tick traces. Local evidence
+archives are `resident-pose-{pc,jetson}-evidence-20261022-01.tar.gz`.
+Snapshot32 SHA256 `9ded9d115fab0538b0964fa61b63cf7fd666a3e9ce0c505c85b0f38fa3a7fa07`.
+No source/recording/rollback deletion, installed unit/config change, deployment
+or GitHub push. Full13-role consolidation and decoded-video/endurance gates
+remain pending; neither is implied by this software control-loop proof.

@@ -2259,3 +2259,54 @@ HIL target are inactive. No trial unit remains active.
   receipt tests. Combined fixture-geometry/recorder/auxiliary checks16 passed
   in2.42s. These use temporary test storage only; no deployed recorder, retained
   recording or physical service was touched. Checkpoint is not deployment.
+
+### 2026-10-22 — Distributed software video/pose integration
+
+- Added an isolated controlled-texture PC source using the actual resident
+  renderer/encoder/outbound clock/owner contracts. Native ROI receives one
+  exact-frame seed, thereafter pixels only. Separate Jetson controller/bridge
+  processes own PID/stable plant and publish clock-qualified pose back to PC.
+  The test-only panel uses private loopback and refuses real-capable owners;
+  no operational GPIO publisher, serial/physical command or truth observation.
+- Found/fixed genuine pose freshness rejection: the clock interval's upper
+  endpoint could lie just beyond an actually received fresh sample, causing
+  nearly every pose to be refused. Intersect that endpoint with the original
+  causal message-receipt bound; preserve oldest sample time, conservative max
+  age, drift and150ms mapping lifetime. Duplicates cannot renew receipt, and
+  definitely future/stale samples remain rejected. This is not guessed clock
+  offset, extrapolation, relaxed age policy or artificial buffering.
+- Kept all failed evidence:01 startup timeout/forced child retirement (initial
+  DISPLAY override removed for the next diagnostic; causation not established);
+ 02/03 bad test seed coordinates/origin plus original pose rejection;04 native
+  SIGSEGV during acquisition. Fixed fixture wire admission to validate integer
+  pixel ROI against the exact epoch-prefixed source frame, not a local counter
+  or normalized V2 box. GDB run05 completed normally, so it supplies no crash
+  backtrace. CPU peers now start before the GPU graph, avoiding fork/exec from
+  a live multithreaded CUDA process. Subsequent ordinary06/07 passed; this is
+  not a proven root-cause resolution or endurance claim for04.
+- Native05/06/07 closed the actual visual/fake-motion loop:253/247/242 tracking
+  ticks, steady image-error p95 11.505/11.504/11.507mrad. Run07 recorded273 visual
+  tracking observations and29 zero intents after private panel automatic OFF.
+  Return to Camera/shadow preserved all four owner PIDs. Warm encoded-return
+  counter30.021fps; decoded-screen gap/optical timing remain unqualified.
+  Run05 PC pose-age upper-bound p95/max7.255/10.736ms. Truth stayed scoring/test
+  reference only; no physical readiness or detector effectiveness inferred.
+- Windows expanded regression529 passed/1 skipped in49.43s; final focused
+  pose/scoring/fixture checks20 passed in1.56s. Earlier local and Linux CPU
+  owner/fixture checks24 passed in13.67/11.88s. The earlier test command used
+  a nonexistent test filename, failed before collecting anything, then reran
+  with discovered paths; no failed invocation is counted as a pass.
+- User explicitly approved scoped changed-source transfer after auto-review
+  blocked full archives. Trials26-32 reuse preserved25 and overlay only listed
+  changed/test files. Main code checkpoint basecc031ae (recorder checkpoint
+  e2035c5 is unrelated/not needed in native fixtures). Snapshot30 SHA256
+  efef88b220e1b31296de04f6d74b718be674e28c17c9f00fe2c97eb066b44cdb;
+ 31 93ab24ad337af0771989b2296fcb4cc8fdb40173a7de702ea5dc9126dab3a73e;
+ 32 9ded9d115fab0538b0964fa61b63cf7fd666a3e9ce0c505c85b0f38fa3a7fa07.
+- Artifacts: both hosts' deployments/resident-pose-{pc,jetson}-20261022-01..07
+  reports/guards, including startup traces and failed runs; local evidence
+  resident-pose-{pc,jetson}-evidence-20261022-01.tar.gz. Every guard restored the
+  previously active software, Argus NRestarts remained3, and physical units
+  stayed inactive. No deployed config/unit edit, GitHub push, useful source or
+  recording deletion. Continue telemetry/recovery/managed migration; short
+  closed-loop success does not mean the entire13-role transition is complete.

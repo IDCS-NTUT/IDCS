@@ -140,9 +140,13 @@ def main(argv=None):
     parser.add_argument('--lock-texture',action='store_true')
     parser.add_argument('--coordinated-menu',action='store_true',
         help='camera-only mode requests through the real console wire and embedded coordinator')
+    parser.add_argument('--pose-loop',action='store_true',
+        help='isolated fake-only controller/bridge with the separate pose-driven PC fixture')
     args=parser.parse_args(argv)
     if args.lock_texture and not args.with_pc_rtp:parser.error('texture lock requires PC fixture')
     if args.coordinated_menu and args.with_pc_rtp:parser.error('console canary is camera-only')
+    if args.pose_loop and (not args.with_pc_rtp or args.lock_texture or args.coordinated_menu):
+        parser.error('pose loop requires PC RTP and its own textured fixture')
     args.output.mkdir(parents=True,exist_ok=False)
     root=Path(__file__).resolve().parents[1]
     from common.config import resolve_config_paths
@@ -157,6 +161,16 @@ def main(argv=None):
         profile_sha256=hashlib.sha256(profile.read_bytes()).hexdigest(),
         scope=('camera/PC RTP resident identity and mode handover' if args.with_pc_rtp else
             'camera resident modes/envelopes only; no PC RTP qualification')+'; no motion or detector-effectiveness qualification')
+    if args.pose_loop:
+        import faulthandler
+        faulthandler.dump_traceback_later(8,repeat=True)
+        report['scope']='native texture/controller/fake bridge/cross-host pose loop; no physical or detector-quality qualification'
+        report['physical']=False
+    pose_owners=None
+    if args.pose_loop:
+        from common.config import load_config_bundle
+        from tools.resident_pose_loop import SoftwareLoopOwners
+        pose_owners=SoftwareLoopOwners(load_config_bundle(resolve_config_paths(root/'configs/base')).mutable_copy(),args.output)
     done=threading.Event()
     def exercise():
         import zmq
@@ -175,7 +189,7 @@ def main(argv=None):
                 return reply
             finally:sock.close(0)
         try:
-            if args.with_pc_rtp:
+            if args.with_pc_rtp and not args.pose_loop:
                 from jetson.runtime_pc_channel import RuntimePcChannel
                 from jetson.runtime_pc_server import RuntimePcServer
                 pc_channel=RuntimePcChannel();pc_server=RuntimePcServer(pc_channel,'tcp://0.0.0.0:15988')
@@ -199,6 +213,10 @@ def main(argv=None):
                 from common.config import load_config_bundle
                 config=load_config_bundle(resolve_config_paths(root/'configs/base')).mutable_copy()
                 exercise_console(context,sub,rpc,config,report)
+                return
+            if args.pose_loop:
+                from tools.resident_pose_loop import exercise_pose_loop
+                exercise_pose_loop(context,sub,rpc,report,args.output,pose_owners)
                 return
             phases=(('camera','yolo'),('sim','yolo'),('sim','roi'),('camera','roi'),('camera','yolo')) if args.with_pc_rtp else tuple(
                 ('camera',mode) for mode in ('yolo','roi','yolo','roi','yolo'))
@@ -254,10 +272,13 @@ def main(argv=None):
             if len({item['pid'] for item in report['transitions']})!=1:
                 raise AssertionError('perception restarted')
             report['passed']=True
-        except Exception as exc:report['errors'].append(str(exc))
+        except Exception as exc:
+            report['errors'].append(str(exc))
+            print('resident control exercise failed: '+str(exc),flush=True)
         finally:
             if pc_server is not None:pc_server.close()
             sub.close(0);context.term();done.set()
+            (args.output/'control-result.json').write_text(json.dumps(report,indent=2)+'\n')
     thread=threading.Thread(target=exercise,name='resident-canary-control',daemon=True)
     thread.start()
     command=['--live-argus','--rtp-input-port','15990','--duration-s','12',
@@ -276,13 +297,16 @@ def main(argv=None):
     report['command']=command
     if args.with_pc_rtp:
         command[command.index('--header-bind')+1]='tcp://0.0.0.0:15991'
+    if args.pose_loop:command[command.index('--duration-s')+1]='28'
     if args.coordinated_menu:command+=['--resident-mode-connect','tcp://127.0.0.1:15989']
     try:
         if run(command)!=0:raise RuntimeError('pipeline returned failure')
     except Exception as exc:
         report['errors'].append(str(exc));report['passed']=False
     finally:
+        if args.pose_loop:faulthandler.cancel_dump_traceback_later()
         thread.join(2)
+        if pose_owners is not None:pose_owners.close()
         if thread.is_alive():
             report['passed']=False;report['errors'].append('control fixture did not retire')
         (args.output/'result.json').write_text(json.dumps(report,indent=2)+'\n')

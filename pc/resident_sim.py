@@ -14,12 +14,12 @@ from common.source_frame_ids import SourceFrameIds
 from common.sim_score import ScoreResetHandler
 
 
-def pose_age_bounds(pose, *, pc_now_ns):
+def pose_age_bounds(pose, *, pc_now_ns,received_pc_ns=None):
     return mapped_age_bounds((pose.state.pan_sample_monotonic_ns,pose.state.tilt_sample_monotonic_ns),
-        pose.clock_mapping,pc_now_ns=pc_now_ns,max_age_ns=100_000_000)
+        pose.clock_mapping,pc_now_ns=pc_now_ns,max_age_ns=100_000_000,received_pc_ns=received_pc_ns)
 
 
-def mapped_age_bounds(samples,mapping,*,pc_now_ns,max_age_ns):
+def mapped_age_bounds(samples,mapping,*,pc_now_ns,max_age_ns,received_pc_ns=None):
     if mapping is None:raise ValueError('pose clock mapping unavailable')
     origin=mapping.observed_jetson_ns
     fraction=mapping.max_drift_ppm/1e6
@@ -28,10 +28,23 @@ def mapped_age_bounds(samples,mapping,*,pc_now_ns,max_age_ns):
     drift=math.ceil(span*fraction/(1-fraction))
     earliest_origin=origin+mapping.offset_min_ns-drift
     latest_origin=origin+mapping.offset_max_ns+drift
+    if received_pc_ns is not None:
+        # Both the mapping and samples arrived in this message. Their events
+        # necessarily precede application receipt, even when an offset interval
+        # straddles that instant. Intersect with that ACTUAL causal upper bound;
+        # never shift its oldest endpoint, pick a midpoint or relax max age.
+        if (type(received_pc_ns) is not int or not 0<=received_pc_ns<=pc_now_ns
+                or earliest_origin>received_pc_ns):
+            raise ValueError('pose clock mapping inconsistent with receipt')
+        latest_origin=min(latest_origin,received_pc_ns)
     if pc_now_ns<latest_origin or pc_now_ns-earliest_origin>150_000_000:
         raise ValueError('pose clock mapping stale/future')
     earliest=min(samples)+mapping.offset_min_ns-drift
     latest=max(samples)+mapping.offset_max_ns+drift
+    if received_pc_ns is not None:
+        if max(samples)+mapping.offset_min_ns-drift>received_pc_ns:
+            raise ValueError('pose samples inconsistent with receipt')
+        latest=min(latest,received_pc_ns)
     if latest>pc_now_ns or pc_now_ns-earliest>max_age_ns:
         raise ValueError('pose samples stale/future')
     return pc_now_ns-latest,pc_now_ns-earliest
@@ -50,6 +63,7 @@ class ResidentSimRenderer:
         self.frame_ids=SourceFrameIds()
         self.last_pose=None
         self.last_pose_ns=-1
+        self.last_pose_received_ns=None
         self.last_source_ns=-1
         self.pose_reason='pose unavailable'
         self.score_handler=None
@@ -88,6 +102,7 @@ class ResidentSimRenderer:
             self.prepared=None
             self.last_pose=None
             self.last_pose_ns=-1
+            self.last_pose_received_ns=None
             self.pose_reason='waiting for current-epoch pose'
             self.score_frames.clear();self.last_feedback_frame=-1;self.last_feedback_ns=None
             if self.selection.backend=='disabled':
@@ -133,13 +148,14 @@ class ResidentSimRenderer:
 
     def pose(self,pose,*,now_ns):
         if pose.token!=self.token:return False
-        try:pose_age_bounds(pose,pc_now_ns=now_ns)
+        try:pose_age_bounds(pose,pc_now_ns=now_ns,received_pc_ns=now_ns)
         except ValueError as exc:
             self.pose_reason=str(exc)
             return False
         sampled=min(pose.state.pan_sample_monotonic_ns,pose.state.tilt_sample_monotonic_ns)
         if sampled<=self.last_pose_ns:return False
         self.last_pose_ns=sampled
+        self.last_pose_received_ns=now_ns
         self.last_pose=pose
         state=pose.state
         self.camera.apply_cam_state(pan=state.pan,tilt=state.tilt,
@@ -151,7 +167,7 @@ class ResidentSimRenderer:
         if self.selection is None or self.selection.source!='sim':return None
         if self.selection.backend!='disabled':
             if self.last_pose is None:return None
-            try:pose_age_bounds(self.last_pose,pc_now_ns=now_ns)
+            try:pose_age_bounds(self.last_pose,pc_now_ns=now_ns,received_pc_ns=self.last_pose_received_ns)
             except ValueError as exc:
                 self.pose_reason=str(exc)
                 return None
@@ -166,7 +182,7 @@ class ResidentSimRenderer:
                 and activity.reason in ('tracking','coasting'))
             if applied:
                 try:mapped_age_bounds((activity.created_monotonic_ns,),self.last_pose.clock_mapping,
-                    pc_now_ns=now_ns,max_age_ns=50_000_000)
+                    pc_now_ns=now_ns,max_age_ns=50_000_000,received_pc_ns=self.last_pose_received_ns)
                 except ValueError:applied=False
             self.score_frames[frame_id]=(now_ns,self.camera.capture_score_sample(tracking_applied=applied))
             while len(self.score_frames)>256:self.score_frames.popitem(last=False)

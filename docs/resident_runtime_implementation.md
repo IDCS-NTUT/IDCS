@@ -947,3 +947,36 @@ cohort activation and acceptance remain pending. The old `scripts/deploy.sh`
 cannot be used as if it supports this migration. No SSH/systemctl adapter is
 hidden in the new modules; no physical-named unit activation, deployment, push,
 source/evidence deletion or production config change occurred.
+
+### Concrete host unit/config file adapter
+
+`tools.resident_host_files.HostFiles` now composes exact IDCS-unit and explicit
+overlay/shared-marker transactions. It requires explicit unit ownership, overlay
+content and boot links (including an explicitly empty boot policy). Only the
+host's reviewed runtime.target link is accepted; serial autostart is refused.
+IDCS unit bytes/modes/links and durable overlay must match the reviewed package.
+The original package remains archived. A final quiesced legacy marker may have
+progressed transient status/ready fields, but its shared values/topology must
+match and unresolved decisions/preparations/conflicts refuse cutover. Its actual
+last bytes, not a stale package's status, are the rollback backup. Resident peers
+start without that marker and must reconcile afresh.
+
+Explicit-file selection avoids touching agent sockets or unrelated config state.
+After candidate operation, a new resident marker needs an exact final record-hash
+review under caller-established quiescence before retirement; its bytes are
+archived transactionally. Interrupted retirement/old-marker restoration resumes
+correctly. Runtime overlay edits refuse rollback overwrite rather than discard
+operator progress. This component still has no process/service/network API and
+does not establish quiescence or qualify a new config against native/video code.
+
+Final Windows67 passed/31 POSIX skips3.80s; PC98 passed27.52s,Jetson98 passed
+38.46s,Pi98 passed59.16s (includes cohort/file/topology regressions). All three
+captured host packages passed sandbox-rebased unit+config placement/restoration;
+original and rebased package hashes are separately retained. No installed paths
+were substituted as test destinations, and no new boot enablement was inferred.
+Artifacts deployments/resident-host-files-tests-20261022-80-{pc,jetson,pi}
+and resident-host-files-rehearsal-20261022-80-{pc,jetson,pi}/result.json.
+Source80 SHA256
+`056c26d922197c09362fa5d6b96b9d73806dfd0ba0755332fd6d4e8d35e7564c`.
+Concrete service lifecycle/provenance/manifest adapters and actual cohort
+activation remain pending, with separate maintenance/fake-unit approval required.

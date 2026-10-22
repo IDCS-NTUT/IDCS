@@ -80,7 +80,7 @@ def safe_path(root,name):
 
 def managed_name(name,namespace):
     path=check_relative(name)
-    if namespace=='whole':return path
+    if namespace in ('whole','explicit'):return path
     if namespace!='idcs_units':raise ValueError('unknown filesystem namespace')
     parts=path.parts
     if (len(parts)==1 and parts[0].startswith('idcs-')
@@ -89,9 +89,17 @@ def managed_name(name,namespace):
     raise ValueError('path outside IDCS unit namespace')
 
 
-def snapshot(root,*,namespace='whole'):
+def snapshot(root,*,namespace='whole',managed_paths=None):
     """Exact non-directory objects; refuse special files and linked directories."""
     root=safe_root(root);result={}
+    if namespace=='explicit':
+        if not isinstance(managed_paths,(tuple,list)) or len(set(managed_paths))!=len(managed_paths):
+            raise ValueError('exact explicit paths required')
+        for name in managed_paths:
+            item=record(safe_path(root,name))
+            if item is not None:result[name]=item
+        return result
+    if managed_paths is not None:raise ValueError('explicit paths only allowed with explicit namespace')
     if namespace=='idcs_units':
         from tools.resident_migration import capture_tree
         return {name:record(root.joinpath(*check_relative(name).parts)) for name in capture_tree(root)}
@@ -125,7 +133,14 @@ class FileTransaction:
         if digest(body)!=self.descriptor.get('sha256'):raise ValueError('transaction descriptor changed')
         self.root=safe_root(Path(self.descriptor['destination']))
         self.namespace=self.descriptor.get('namespace','whole')
-        if self.namespace not in ('whole','idcs_units'):raise ValueError('unknown filesystem namespace')
+        self.managed_paths=self.descriptor.get('managed_paths')
+        if self.namespace not in ('whole','idcs_units','explicit'):raise ValueError('unknown filesystem namespace')
+        if self.namespace=='explicit':
+            if (not isinstance(self.managed_paths,list) or not self.managed_paths
+                    or len(set(self.managed_paths))!=len(self.managed_paths)):
+                raise ValueError('exact explicit paths required')
+            for name in self.managed_paths:safe_path(self.root,name)
+        elif self.managed_paths is not None:raise ValueError('explicit paths only allowed with explicit namespace')
         if self.artifact.is_relative_to(self.root) or self.root.is_relative_to(self.artifact):
             raise ValueError('artifact/destination trees must be disjoint')
         self.staging=safe_root(self.artifact/'staging')
@@ -137,6 +152,7 @@ class FileTransaction:
         if expected!=self.descriptor['changes']:raise ValueError('inconsistent transaction changes')
         for tree in (self.descriptor['before'],self.descriptor['after']):
             for name,item in tree.items():
+                if self.managed_paths is not None and name not in self.managed_paths:raise ValueError('unreviewed explicit path')
                 managed_name(name,self.namespace)
                 safe_path(self.root,name);validate_record(item)
                 if item is None:raise ValueError('snapshot must omit absent objects')
@@ -146,7 +162,7 @@ class FileTransaction:
             validate_record(change['before']);validate_record(change['after'])
 
     @classmethod
-    def create(cls,root,artifact,before,after,*,scope,namespace='whole'):
+    def create(cls,root,artifact,before,after,*,scope,namespace='whole',managed_paths=None):
         if os.name!='posix':raise ValueError('POSIX durable placement required')
         root=safe_root(Path(root));artifact=Path(artifact)
         if not artifact.is_absolute() or artifact!=artifact.resolve():raise ValueError('canonical absolute artifact directory required')
@@ -154,15 +170,22 @@ class FileTransaction:
         if root.stat().st_dev!=parent.stat().st_dev:raise ValueError('atomic placement requires same-filesystem staging')
         if artifact.is_relative_to(root) or root.is_relative_to(artifact):raise ValueError('artifact/destination trees must be disjoint')
         if not isinstance(scope,str) or not scope:raise ValueError('explicit review scope required')
+        if namespace=='explicit':
+            if not isinstance(managed_paths,(tuple,list)) or not managed_paths or len(set(managed_paths))!=len(managed_paths):
+                raise ValueError('exact explicit paths required')
+            managed_paths=list(managed_paths)
+            for name in managed_paths:safe_path(root,name)
+        elif managed_paths is not None:raise ValueError('explicit paths only allowed with explicit namespace')
         for tree in (before,after):
             for name,item in tree.items():
+                if managed_paths is not None and name not in managed_paths:raise ValueError('unreviewed explicit path')
                 managed_name(name,namespace)
                 safe_path(root,name);validate_record(item)
                 if item is None:raise ValueError('snapshot must omit absent objects')
-        if snapshot(root,namespace=namespace)!=before:raise ValueError('destination differs from captured baseline')
+        if snapshot(root,namespace=namespace,managed_paths=managed_paths)!=before:raise ValueError('destination differs from captured baseline')
         changes={name:dict(before=before.get(name),after=after.get(name))
             for name in sorted(before.keys()|after.keys()) if before.get(name)!=after.get(name)}
-        descriptor=dict(version=1,destination=str(root),scope=scope,namespace=namespace,before=before,after=after,changes=changes,
+        descriptor=dict(version=1,destination=str(root),scope=scope,namespace=namespace,managed_paths=managed_paths,before=before,after=after,changes=changes,
             service_authority=False,physical_authority=False)
         descriptor['sha256']=digest(descriptor)
         artifact.mkdir(mode=0o700,exist_ok=False);sync_dir(artifact.parent)
@@ -185,7 +208,7 @@ class FileTransaction:
 
     def save(self,state):durable_json(self.artifact/'state.json',state)
 
-    def capture(self):return snapshot(self.root,namespace=self.namespace)
+    def capture(self):return snapshot(self.root,namespace=self.namespace,managed_paths=self.managed_paths)
 
     @contextmanager
     def lock(self):

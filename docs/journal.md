@@ -2775,3 +2775,30 @@ HIL target are inactive. No trial unit remains active.
 - No installed service/config/boot mutation, GPIO access, physical activation,
   deletion or push. Commit checkpoint then continue actual managed host adapter
   work; old installer still cannot implicitly migrate26 ->13.
+
+### 2026-10-22 - Concrete host unit/config file transactions
+
+- Added HostFiles: exact reviewed IDCS fragments/overrides/links and explicit
+  overlay/shared-state files; unrelated config files and Unix sockets untouched.
+  Unit UID/GID, overlay contents and boot links are mandatory explicit policies;
+  only the host runtime.target boot link is accepted, no serial autostart.
+- Archive actual final quiesced legacy marker bytes while checking reviewed
+  shared values/topology and refusing unresolved prepares/decisions/conflicts.
+  Do not inherit ready=True. New peers must reconcile fresh resident state.
+  Retain the original package and exact final rollback backup separately.
+- A candidate-generated resident marker requires exact final record-hash review
+  before transactional retirement; its bytes are retained. Interruption during
+  old-marker restoration resumes safely. Runtime overlay edits refuse rollback
+  overwrite rather than lose useful operator progress. Caller must establish
+  whole-cohort quiescence; no service/network/physical API added here.
+- Windows67 passed/31 POSIX skips3.80s. PC98 passed27.52s,Jetson98 38.46s,
+  Pi98 59.16s. Actual captured packages passed sandbox-rebased unit+config
+  placement/rollback on all three hosts; original/rebased hashes explicitly
+  separated. No installed paths used for mutation; no boot policy inferred.
+- Evidence deployments/resident-host-files-tests-20261022-80-{pc,jetson,pi},
+  resident-host-files-rehearsal-20261022-80-{pc,jetson,pi}/result.json.
+  Source80 SHA256
+ 056c26d922197c09362fa5d6b96b9d73806dfd0ba0755332fd6d4e8d35e7564c.
+- No installed service/config change, GPIO access, activation, deletion or push.
+  Checkpoint then continue concrete lifecycle/provenance/manifest adapters;
+  full managed activation still awaits implementation and explicit authority.

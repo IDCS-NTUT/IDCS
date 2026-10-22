@@ -140,6 +140,31 @@ def test_shared_unit_directory_only_manages_explicit_idcs_namespace(tmp_path):
 
 
 @posix
+def test_exact_config_paths_do_not_touch_sockets_or_other_state_and_restore_old_ready_marker(tmp_path,monkeypatch):
+    import socket
+    root=tmp_path/'config';root.mkdir()
+    (root/'live.yaml').write_bytes(b'old: true\n')
+    (root/'config-shared.json').write_bytes(b'{"ready":true,"topology":"legacy"}\n')
+    monkeypatch.chdir(root)  # bind a short relative sockaddr_un, independent of pytest artifact depth
+    sock=socket.socket(socket.AF_UNIX);sock.bind('agent.sock')
+    try:
+        names=['live.yaml','config-shared.json']
+        before=snapshot(root,namespace='explicit',managed_paths=names)
+        transaction=FileTransaction.create(root,tmp_path/'transaction',before,{'live.yaml':value(b'{}\n')},
+            scope='explicit config migration only',namespace='explicit',managed_paths=names)
+        transaction.apply()
+        assert not (root/'config-shared.json').exists() and (root/'agent.sock').is_socket()
+        (root/'unrelated-state.json').write_bytes(b'keep')
+        transaction.rollback()
+        assert snapshot(root,namespace='explicit',managed_paths=names)==before
+        assert (root/'agent.sock').is_socket() and (root/'unrelated-state.json').read_bytes()==b'keep'
+        with pytest.raises(ValueError,match='unreviewed explicit'):
+            FileTransaction.create(root,tmp_path/'bad',before,{'unrelated-state.json':value()},
+                scope='bad',namespace='explicit',managed_paths=names)
+    finally:sock.close()
+
+
+@posix
 def test_staged_rename_cas_detects_a_concurrent_edit_and_preserves_temp_evidence(tmp_path):
     root,before,after,transaction=fixture(tmp_path)
     def edit(stage,name):

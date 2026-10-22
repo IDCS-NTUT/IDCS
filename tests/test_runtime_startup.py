@@ -35,6 +35,18 @@ def test_resident_pc_viewer_does_not_regress_to_fixed_pc_receive_identity():
     assert runtime_bundle(stack['paths'],overlay={}).data['net']['pc_bind_ip'] is None
 
 
+def test_jetson_recorder_has_managed_user_writable_directory_matching_config():
+    from pathlib import Path
+    from common.live_config import unit_stacks,runtime_bundle
+    root=Path(__file__).resolve().parents[1]
+    text=(root/'deploy/resident-systemd/jetson/idcs-recorder.service').read_text()
+    directory=next(line.split('=',1)[1] for line in text.splitlines() if line.startswith('LogsDirectory='))
+    stack=unit_stacks(root,'jetson',topology='resident')['jetson/idcs-recorder.service']
+    config=runtime_bundle(stack['paths'],overlay={})
+    assert config.data['recorder']['root']=='/var/log/'+directory
+    assert 'User=idcs' in text
+
+
 def test_entry_checks_do_not_start_runtime_or_legacy_service_actions(monkeypatch,capsys):
     from jetson import resident_operator
     from jetson.runtime_pc_server import RuntimePcServer

@@ -3013,3 +3013,22 @@ HIL target are inactive. No trial unit remains active.
 - Windows startup/topology/host-preflight/lifecycle67 tests passed5.74s. Actual
   installed unit/source remains deploy-111; next immutable stage includes this
   correction. No deployment, physical activation or GitHub push.
+
+### 2026-10-22 - Final candidate regression and recorder ownership declaration
+
+- Clean candidate03 at516fdd0e83848cb6a4f2569fdfbff7ed09011fbd passes189 tests
+  on PC44.87s,Jetson68.22s,Pi121.21s. Fresh read-only inventories/packages show
+  no drop-ins, live overlays{} on PC/Jetson (Pi absent), serial/real units inactive.
+  Old boot links archived exactly. No installed unit changes. Package evidence
+  deployments/managed/resident-20261022-03/{pc,jetson,pi}; staging evidence
+  deployments/resident-stage-20261022-03-{pc,jetson,pi}.
+- Added missing LogsDirectory=idcs/resident-flight to the candidate Jetson
+  recorder, matching its configured /var/log/idcs/resident-flight root and idcs
+  service user. Read-only OS check shows current /var/log/idcs is ALREADY owned
+  byuid1000/mode755/writable, so this is explicit managed ownership and future
+  startup robustness, not evidence of an existing permission failure. New
+  subdirectory does not yet exist; old recordings unchanged.
+- Windows startup/topology24 tests passed4.02s, including exact managed log-path
+  and PC identity-independent receive-profile regressions. Need next clean
+  candidate/package refresh for changed unit bytes before preflight/activation.
+  No installed cutover, GPIO access, real activation, deletion or GitHub push.

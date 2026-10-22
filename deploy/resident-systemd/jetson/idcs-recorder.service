@@ -13,6 +13,7 @@ User=idcs
 WorkingDirectory=@RELEASE@
 Environment=PYTHONPATH=@RELEASE@ PYTHONUNBUFFERED=1 IDCS_RUNTIME_TOPOLOGY=resident
 RuntimeDirectory=idcs
+LogsDirectory=idcs/resident-flight
 ExecStartPre=/home/idcs/Desktop/project/bin/python3 tools/runtime_process_guard.py --module tools.resident_recorder
 ExecStart=/home/idcs/Desktop/project/bin/python3 -m tools.resident_recorder --config configs/resident/recorder_jetson.yaml --commands tcp://127.0.0.1:25570
 Restart=on-failure

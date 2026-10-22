@@ -1164,7 +1164,7 @@ def _return_rate_probe(
     return gst.PadProbeReturn.OK
 
 
-def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
+def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only=False) -> int | dict:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, nargs="?", help="H.264 MP4 replay source")
     parser.add_argument("--live-argus", action="store_true", help="use the local CSI/Argus camera instead of replay")
@@ -1345,9 +1345,16 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
             parser.error(f"IDCS config does not exist: {config_path}")
     if not args.nvinfer_config.is_file():
         parser.error(f"nvinfer config does not exist: {args.nvinfer_config}")
-    if args.seamless_roi and (not args.return_udp_host or not has_metadata_output
+    has_rtp_return=(args.return_udp_port is not None
+        and (args.return_udp_host is not None or args.resident_return_register))
+    if args.seamless_roi and (not has_rtp_return or not has_metadata_output
                              or (not args.live_argus and not args.verified_rtp_headers)):
         parser.error("--seamless-roi requires live exact identity, snapshot and RTP return output")
+    if validate_only:
+        # Same argument contract as native startup, before fonts, GI/CUDA,
+        # sockets, signal handlers, readiness files or any pipeline creation.
+        return dict(validated=True,resident=args.resident_sources,seamless_roi=args.seamless_roi,
+            registered_return=args.resident_return_register,rtp_return=has_rtp_return,native_opened=False)
 
     if args.gpu_osd:
         from common.ui_fonts import configure_fonts
@@ -1649,8 +1656,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
         None
         if not args.return_h264
         else {
-            "mode": "rtp_udp" if args.return_udp_host is not None else "encoded_fakesink",
-            "rtp_payload_type": 97 if args.return_udp_host is not None else None,
+            "mode": ("registered_rtp_udp" if args.resident_return_register else
+                "rtp_udp" if args.return_udp_host is not None else "encoded_fakesink"),
+            "rtp_payload_type": 97 if args.return_udp_host is not None or args.resident_return_register else None,
             "host": args.return_udp_host,
             "mirror_hosts": list(args.return_mirror_host),
             "port": args.return_udp_port,
@@ -1658,6 +1666,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
         }
     )
     report["snapshot_transport"] = None if snapshot_transport is None else snapshot_transport.report()
+    report['registered_return']=(None if stats.resident_ingest is None or stats.resident_ingest.return_routes is None
+        else stats.resident_ingest.return_routes.status())
     report['return_recovery'] = None if return_recovery is None else return_recovery.stats()
     report["target_selection"] = None if target_selector is None else target_selector.report()
     report['resident_input_branches']=(None if stats.resident_ingest is None else stats.resident_ingest.branches.status())

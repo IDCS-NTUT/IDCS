@@ -1,6 +1,7 @@
 """Configuration isolation only: never import Gst or start native owners."""
 from pathlib import Path
 import sys
+import pytest
 
 from common.config import resolve_config_paths
 from common.live_config import runtime_bundle
@@ -22,3 +23,24 @@ def test_actual_native_canary_settings_preserve_candidate_camera_and_private_out
     assert not settings.resident_return_register and settings.runtime_snapshot_export is None
     args=build_pipeline_argv(settings,paths,25,tmp_path/'report.json')
     assert '--resident-sources' in args and '--seamless-roi' in args
+
+
+def test_production_registered_roi_arguments_reach_bindings_without_a_fixed_host(tmp_path,monkeypatch):
+    import yaml
+    from jetson.deepstream import pipeline
+    overlay=tmp_path/'private.yaml';overlay.write_text(yaml.safe_dump(isolated_overlay(registered_return=True)))
+    paths=resolve_config_paths(ROOT/'configs/base',[overlay]);bundle=runtime_bundle(paths,overlay={})
+    settings=load_settings(bundle.data,base_dir=ROOT)
+    args=build_pipeline_argv(settings,paths,25,tmp_path/'report.json')
+    assert settings.return_host is None and '--resident-return-register' in args and '--return-udp-host' not in args
+    class BindingsBoundary(Exception):pass
+    def reached():raise BindingsBoundary('validated production CLI; no GPU opened')
+    monkeypatch.setattr(pipeline,'_require_bindings',reached)
+    monkeypatch.setattr('common.ui_fonts.configure_fonts',lambda:None)
+    assert pipeline.run(args,validate_only=True)==dict(validated=True,resident=True,seamless_roi=True,
+        registered_return=True,rtp_return=True,native_opened=False)
+    with pytest.raises(BindingsBoundary):pipeline.run(args)
+    # Removing registration must not turn a missing destination into valid ROI.
+    args.remove('--resident-return-register')
+    with pytest.raises(SystemExit):pipeline.run(args)
+    with pytest.raises(SystemExit):pipeline.run(args,validate_only=True)

@@ -19,14 +19,19 @@ import time
 
 def camera_bindings(value):
     from common.runtime_ipc import loopback_endpoint
-    if set(value)!={'owner','snapshots','mode','roi','ready_file','test_session'}:
+    required={'owner','snapshots','mode','roi','ready_file','test_session'}
+    if not required<=set(value) or set(value)-required-{'registered_return'}:
         raise ValueError('exact private camera fixture bindings required')
     result={key:loopback_endpoint(value[key]) for key in ('owner','snapshots','mode','roi')}
     if len(set(result.values()))!=4:raise ValueError('private camera fixture endpoints must be distinct')
     path=Path(value['ready_file'])
     if not path.is_absolute() or not isinstance(value['test_session'],str) or not value['test_session']:
         raise ValueError('absolute fresh camera readiness path/test session required')
-    return dict(result,ready_file=str(path),test_session=value['test_session'])
+    result.update(ready_file=str(path),test_session=value['test_session'])
+    if 'registered_return' in value:
+        if type(value['registered_return']) is not bool:raise ValueError('registered return fixture flag must be boolean')
+        result['registered_return']=value['registered_return']
+    return result
 
 
 def validate_camera_recordings(output,token):
@@ -51,6 +56,20 @@ def validate_camera_recordings(output,token):
         if count<5:raise AssertionError('insufficient actual closed recorder samples: '+host)
         result[host]=dict(messages=count,segments=[str(path) for path in segments])
     return result
+
+
+def registered_return_proof(runtime,agent,native):
+    expected=dict(host='127.0.0.1',rtp_port=15997,report_port=15999)
+    if not isinstance(agent,dict) or agent.get('error'):raise AssertionError('registered return actor unhealthy')
+    routes=(agent.get('receipt'),native.get('return_route'))
+    for route in routes:
+        if (not isinstance(route,dict) or route.get('ok') is not True or route.get('owner')!='return_route'
+                or route.get('owner_session')!=runtime['coordinator_session'] or route.get('receiver')!=expected
+                or not isinstance(route.get('peer_session'),str) or not route['peer_session']
+                or type(route.get('sequence')) is not int or route['sequence']<1 or route.get('fault')):
+            raise AssertionError('registered return route/peer/source receipt differs')
+    if routes[0]['peer_session']!=routes[1]['peer_session']:raise AssertionError('return route peer changed')
+    return dict(agent=routes[0],native=routes[1],qualification='current route receipts; decoded pixels checked separately')
 
 
 def exercise_config_presence(context,scratch,children,stop,report):
@@ -270,11 +289,15 @@ def main(argv=None):
         report['scope']='actual resident entry points/Camera shadow/processing/REC/config; external native video, no panel or physical control'
     import yaml
     overlay=scratch/'ports.yaml'
-    overlay.write_text(yaml.safe_dump(dict(net={
+    private_config=dict(net={
         'zmq_operator_command':wire['commands'],'zmq_operator_selection':wire['selection'],
         'zmq_operator_pc':wire['pc'],'zmq_config_link':wire['config'],'zmq_sim_activity':wire['activity'],
         'zmq_perception_v2':wire['perception'],'zmq_return_frame_identity':wire['roi']},
-        operator=dict(state_file=str(scratch/'operator-state.json')))))
+        operator=dict(state_file=str(scratch/'operator-state.json')))
+    registered=bindings is not None and bindings.get('registered_return',False)
+    if registered:private_config['net'].update(rtp_return_port=15997,return_rtcp_feedback_port=15998,
+        return_rtcp_sender_report_port=15999,return_mirror_ips=[])
+    overlay.write_text(yaml.safe_dump(private_config))
     configs=['--config',str(root/'configs/base'),'--config-extra',str(overlay)]
     def start(name,module,extra,host):
         env=dict(os.environ,IDCS_LIVE_CONFIG=str(scratch/host/'live.yaml'),PYTHONUNBUFFERED='1',
@@ -306,12 +329,13 @@ def main(argv=None):
         start('controller','jetson.control.resident_runtime',['--config',str(root/'configs/base'),
             '--commands',wire['controller'],'--intents',wire['intents'],'--pose',wire['pose'],
             '--snapshots',wire['snapshots'],'--panel',wire['panel'],'--source-clock',wire['clock']], 'jetson')
-        start('operator','jetson.resident_operator',[*configs,'--controller-owner',wire['controller'],
+        registration=['--return-register'] if registered else []
+        start('operator','jetson.resident_operator',[*configs,*registration,'--controller-owner',wire['controller'],
             '--bridge-owner',wire['bridge'],'--perception-owner',wire['native'],'--pose',wire['pose'],
             '--snapshots',wire['snapshots'],
             '--mode-bind',wire['mode'],'--source-clock-bind',wire['clock'],'--pc-aux-bind',wire['aux'],
             '--recorder-owner',wire['record_jetson'],'--pc-clock-bind',wire['clock_peer']], 'jetson')
-        start('pc','pc.mode_agent',[*configs,'--resident','--renderer-owner',wire['renderer'],
+        start('pc','pc.mode_agent',[*configs,'--resident',*registration,'--renderer-owner',wire['renderer'],
             '--aux-endpoint',wire['aux'],'--recorder-owner',wire['record_pc'],
             '--clock-endpoint',wire['clock_peer']], 'pc')
         deadline=time.monotonic()+12;status=None
@@ -397,6 +421,13 @@ def main(argv=None):
                     time.sleep(.01)
                 else:raise TimeoutError('actual Camera recorder counts did not progress')
         if bindings is not None:report['recorded_samples']=validate_camera_recordings(args.output,state['token'])
+        if registered:
+            from common.runtime_ipc import OwnerCommand
+            from common.runtime_rpc import LocalOwnerRpc
+            import uuid
+            native=LocalOwnerRpc(dict(perception=wire['native']))('perception',
+                OwnerCommand(request_id=uuid.uuid4().hex,phase='status'))
+            report['registered_return']=registered_return_proof(state,status['state'].get('return_route'),native)
         report.update(state=state,pids={name:child.pid for name,child in children.items()},wire=wire,
             recording=recording,
             shared_state={host:json.loads((scratch/host/'config-shared.json').read_text())

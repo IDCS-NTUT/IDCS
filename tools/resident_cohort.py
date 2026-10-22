@@ -91,7 +91,8 @@ class Cohort:
             reply=self.hosts[host].call(deepcopy(request))
             fields={'ok','cohort_id','host','phase','package_sha256','request_id','proof'}
             if not isinstance(reply,dict) or set(reply)!=fields or reply.get('ok') is not True:
-                raise RuntimeError(f'{phase}/{host}: invalid/refused receipt')
+                detail=str(reply.get('error',''))[:2000] if isinstance(reply,dict) else type(reply).__name__
+                raise RuntimeError(f'{phase}/{host}: invalid/refused receipt: {detail}')
             for key in ('cohort_id','host','phase','package_sha256','request_id'):
                 if reply[key]!=request[key]:raise RuntimeError(f'{phase}/{host}: foreign receipt {key}')
             proof=reply['proof']

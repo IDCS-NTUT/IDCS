@@ -14,7 +14,7 @@ import sys
 import time
 
 
-def isolated_overlay():
+def isolated_overlay(*,registered_return=False):
     return dict(video=dict(active_profile='720p'),net=dict(rtp_port=15990,
         header_push='tcp://127.0.0.1:15991',zmq_perception_v2='tcp://127.0.0.1:15992',
         zmq_operator_selection='tcp://127.0.0.1:15980',
@@ -23,11 +23,12 @@ def isolated_overlay():
         return_rtcp_feedback_port=15998,return_rtcp_sender_report_port=15999),
         deepstream=dict(input_mode='resident',argus_flip_method=2,argus_wb_mode=3,
             resident=dict(owner_bind='tcp://127.0.0.1:15994',snapshot_bind='tcp://127.0.0.1:15993',
-                mode_connect='tcp://127.0.0.1:15989',return_register=False)))
+                mode_connect='tcp://127.0.0.1:15989',return_register=registered_return)))
 
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--registered-return',action='store_true',help='qualify the production agent-registered receiver path')
     args=parser.parse_args(argv)
     if sys.platform!='linux':parser.error('Jetson Linux native integration required')
     args.output=args.output.resolve();args.output.mkdir(parents=True,exist_ok=False)
@@ -56,11 +57,11 @@ def main(argv=None):
         report['commit']=subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()
         report['dirty']=bool(subprocess.check_output(['git','-C',str(root),'status','--porcelain','--untracked-files=normal'],text=True).strip())
         import yaml
-        overlay=args.output/'native-private.yaml';overlay.write_text(yaml.safe_dump(isolated_overlay()))
+        overlay=args.output/'native-private.yaml';overlay.write_text(yaml.safe_dump(isolated_overlay(registered_return=args.registered_return)))
         paths=resolve_config_paths(root/'configs/base',[overlay]);bundle=runtime_bundle(paths,overlay={})
         report['native_config_digest']=bundle.digest
         services=CameraServicesFixture(args.output,owner='tcp://127.0.0.1:15994',snapshots='tcp://127.0.0.1:15993',
-            mode='tcp://127.0.0.1:15989',roi='tcp://127.0.0.1:15995')
+            mode='tcp://127.0.0.1:15989',roi='tcp://127.0.0.1:15995',registered_return=args.registered_return)
         env=dict(os.environ,IDCS_LIVE_CONFIG=str(args.output/'native-config/live.yaml'),IDCS_RUNTIME_TOPOLOGY='resident',
             PYTHONUNBUFFERED='1')
         command=[sys.executable,'-m','jetson.deepstream.runtime','--config',str(root/'configs/base'),
@@ -76,6 +77,8 @@ def main(argv=None):
         services.ready(native.pid,decoder.warm_ready_ns)
         result=services.result();report['services']=result
         if not result.get('passed'):raise RuntimeError('actual resident service composition refused: '+repr(result.get('errors')))
+        if args.registered_return:
+            report['registered_return']=result['registered_return']
         receipt=json.loads((args.output/'native-config/config-status/local--jetson.deepstream.runtime.json').read_text())
         tick=receipt.get('owner_tick_monotonic_ns');now=time.monotonic_ns()
         if (presence(receipt,module='jetson.deepstream.runtime',root=root,now_ns=now)!='active'

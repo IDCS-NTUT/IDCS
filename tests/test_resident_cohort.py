@@ -33,6 +33,15 @@ def test_every_forward_phase_is_a_three_host_barrier_and_source_is_never_real():
     with pytest.raises(ValueError,match='forward replay'):cohort.activate()
 
 
+def test_host_refusal_retains_underlying_error_for_activation_failure_archive():
+    def refused(request,reply):
+        if request['phase']=='verify_new' and request['host']=='jetson':
+            reply.clear();reply.update(ok=False,error='native parser rejected registered return')
+    cohort,calls,journal=fixture(fault=refused)
+    with pytest.raises(RuntimeError,match='native parser rejected registered return'):cohort.activate()
+    assert 'registered return' in cohort.state['error']
+
+
 @pytest.mark.parametrize('failed_phase',[phase for phase,_ in FORWARD])
 @pytest.mark.parametrize('failed_host',HOSTS)
 def test_every_partial_forward_failure_requires_whole_cohort_restore(failed_phase,failed_host):

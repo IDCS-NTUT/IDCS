@@ -23,6 +23,21 @@ def test_camera_bindings_are_explicit_and_private(tmp_path):
     with pytest.raises(ValueError):camera_bindings(value)
 
 
+def test_registered_return_fixture_is_explicit_boolean_and_has_matching_receipts(tmp_path):
+    from tools.verify_resident_startup import registered_return_proof
+    value=dict(bindings(tmp_path),registered_return=True)
+    assert camera_bindings(value)==value
+    value['registered_return']='true'
+    with pytest.raises(ValueError):camera_bindings(value)
+    route=dict(ok=True,owner='return_route',owner_session='session',peer_session='peer',sequence=1,
+        receiver=dict(host='127.0.0.1',rtp_port=15997,report_port=15999),fault=None)
+    proof=registered_return_proof(dict(coordinator_session='session'),dict(receipt=route,error=None),dict(return_route=route))
+    assert proof['native']['receiver']['host']=='127.0.0.1'
+    for change in (dict(peer_session='foreign'),dict(receiver=None),dict(owner_session='foreign')):
+        with pytest.raises(AssertionError):registered_return_proof(dict(coordinator_session='session'),
+            dict(receipt=route,error=None),dict(return_route=dict(route,**change)))
+
+
 def test_services_fixture_owns_cpu_child_and_fresh_readiness_once(tmp_path,monkeypatch):
     import tools.resident_services_fixture as module
     child=Mock();child.poll.return_value=None;child.wait.return_value=0

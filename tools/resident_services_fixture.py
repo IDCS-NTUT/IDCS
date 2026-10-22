@@ -12,12 +12,14 @@ import uuid
 
 
 class CameraServicesFixture:
-    def __init__(self,output,*,owner,snapshots,mode,roi):
+    def __init__(self,output,*,owner,snapshots,mode,roi,registered_return=False):
         from tools.verify_resident_startup import camera_bindings
         self.output=Path(output);self.child_output=self.output/'services'
         self.ready_file=self.output/'services-native-ready.json';self.test_session=uuid.uuid4().hex
-        bindings=camera_bindings(dict(owner=owner,snapshots=snapshots,mode=mode,roi=roi,
-            ready_file=str(self.ready_file),test_session=self.test_session))
+        supplied=dict(owner=owner,snapshots=snapshots,mode=mode,roi=roi,
+            ready_file=str(self.ready_file),test_session=self.test_session)
+        if registered_return:supplied['registered_return']=True
+        bindings=camera_bindings(supplied)
         path=self.output/'services-bindings.json'
         with path.open('x') as stream:stream.write(json.dumps(bindings,indent=2)+'\n')
         self.log=(self.output/'services.log').open('x')

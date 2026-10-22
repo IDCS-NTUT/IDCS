@@ -149,8 +149,11 @@ def main(argv=None):
             for host in HOSTS:remotes[host]=connect(plan,host,artifact,retry=args.action=='rollback')
             cohort=Cohort(remotes,plan['grant'],lambda state:durable_json(journal,state),previous=previous)
             try:result=cohort.activate() if args.action=='activate' else cohort.rollback()
-            except Exception:
+            except Exception as failure:
                 if args.action!='activate':raise
+                durable_json(artifact/('activation-failure-'+uuid.uuid4().hex+'.json'),
+                    dict(error=str(failure),cohort_state=cohort.state,physical_authority=False))
+                print('activation refused: '+str(failure),flush=True)
                 if cohort.state.get('mutations_started'):
                     for host in HOSTS:
                         remote=remotes[host]

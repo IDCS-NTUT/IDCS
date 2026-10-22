@@ -412,9 +412,12 @@ def run(argv: Sequence[str] | None = None) -> int:
             args.health_file,
         )
         if args.check:
+            from jetson.deepstream.pipeline import run as validate_pipeline
+            validated=validate_pipeline(pipeline_argv,validate_only=True)
             print(json.dumps({
                 "settings": asdict(settings),
                 "pipeline_argv": pipeline_argv,
+                "pipeline_validation": validated,
                 **bundle.provenance(),
             }, default=str, indent=2))
             return 0

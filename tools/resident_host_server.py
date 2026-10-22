@@ -79,7 +79,11 @@ def review_config(plan):
     digests={}
     for name,spec in unit_stacks(source,role,topology='resident').items():
         if name.endswith('/idcs-serial.service'):continue
-        digests[name]=runtime_bundle(spec['paths'],overlay=overlay).digest
+        bundle=runtime_bundle(spec['paths'],overlay=overlay);digests[name]=bundle.digest
+        if spec['module']=='jetson.deepstream.runtime':
+            from jetson.deepstream.runtime import load_settings,build_pipeline_argv
+            from jetson.deepstream.pipeline import run as validate_pipeline
+            validate_pipeline(build_pipeline_argv(load_settings(bundle.data,base_dir=source),spec['paths']),validate_only=True)
         for variant,paths in spec.get('variants',{}).items():digests[name+':'+variant]=runtime_bundle(paths,overlay=overlay).digest
     return dict(config_reviewed=True,boot_reviewed=True,config_digests=digests)
 

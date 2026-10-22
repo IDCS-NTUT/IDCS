@@ -3076,3 +3076,42 @@ HIL target are inactive. No trial unit remains active.
  73fada641b5f68823e2f3a8a81c2159c07b09505b75aaee435a2293e4bdfeb1b.
 - No installed cutover, GPIO access, deletion, GitHub push or real/serial authority.
   Commit then stage corrected immutable source and continue; do not relax gates.
+
+### 2026-10-22 - Actual whole-cohort recovery; registered-return validation gap
+
+- Candidate06/tag resident-20261022-06 at5d58b70c1507490db06c963fe8512f2901657f94
+  passed49 focused tests PC5.28s,Jetson6.29s,Pi10.56s and all3 distributed
+  preflights. Approved cutover progressed through all-host quiescence, exact
+  unit/config/boot placement, reload/verification and software target startup.
+  Pi panel/ADC/GPIO ran normally during this approved maintenance start; no
+  motor/serial/real permission was activated. Fake bridge/controller exited0.
+- Standby gate REFUSED Jetson perception startup after automatic restarts. Native
+  CLI still required a static return host for seamless ROI, contradicting resident
+  agent registration (host intentionallyNone). The static loopback canary had not
+  exercised this production combination. Native parser rejected before GI/pipeline
+  startup; retained journal shows INVALIDARGUMENT and5 automatic restarts.
+- Whole-cohort rollback PASSED all barriers on actual hosts: all new owners
+  quiesced, exact old files/overlays/boot links restored, only previous deploy-111
+  software restarted, sources/PIDs stable and fresh restored-unverified manifests
+  published. Serial, physical controller/bridge inactive/MainPID0 afterward. Do
+  not call this installed resident acceptance. Failed unit/evidence retained.
+- Fixed ROI validator to accept a qualified registered RTP destination path
+  without weakening metadata/live-identity/encoder requirements; report now labels
+  registered RTP instead of encoded_fakesink. Added native argument validate-only
+  boundary before fonts/GI/sockets/signals/readiness files. Runtime --check and
+  cohort profile preflight now validate the SAME native CLI constraints, preventing
+  this class of mismatch from reaching service startup.
+- Added --registered-return native canary: actual PC/operator registration actors,
+  private receiver, matching native/agent/session receipts AND decoded pixels.
+  This native variant is pending next checkpoint, not yet qualified. Activation
+  refusal now includes host error and archives original failed state before
+  rollback clears current error. Windows113/3skip4.61s before final error test.
+- Evidence managed/resident-20261022-06/{cohort-state.json,activation-launch.log,
+  activation-exit.json,jetson/events/*.json}, per-host file/restore transactions,
+  deployments/resident-manifest-archives/resident-20261022-06/{pc,jetson,pi}.
+  Bundle06 SHA256
+  ebd26a83fdef2fa469ca8079623501be22b4430351a089e3fa28faab37f8f7e3.
+- Useful unit/boot files were temporarily retired but recovered exactly from
+  archived bytes/UID/GID/modes; old source/recordings never deleted. Continue
+  registered-return native proof, then retry reviewed software rollout. No
+  GitHub push or physical authority. Current installed topology is deploy-111.

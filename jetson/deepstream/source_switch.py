@@ -66,6 +66,7 @@ class NativeSourceSwitch:
         self.output=self.selector.get_static_pad('src')
         self.seen={}
         self.first_seen={}
+        self.input_stages={}
         self.reconfigure_blocked={source:0 for source in fixed_sources}
         if not set(fixed_sources)<=set(sources):raise ValueError('unknown fixed capture source')
         self.current=None
@@ -110,7 +111,8 @@ class NativeSourceSwitch:
         """Actual local input/transport receipts; never a readiness substitute."""
         with self.lock:
             result=dict(clock='jetson-local monotonic_ns',first_decoded_ns=dict(self.first_seen),
-                last_decoded_ns=dict(self.seen))
+                last_decoded_ns=dict(self.seen),
+                stages={name:dict(value) for name,value in self.input_stages.items()})
         jitter=self.pipeline.get_by_name('rtp_jitter')
         if jitter is not None:
             stats=jitter.get_property('stats')
@@ -119,6 +121,31 @@ class NativeSourceSwitch:
         queue=self.pipeline.get_by_name('sim_queue')
         if queue is not None:result['sim_decoded_queue_buffers']=int(queue.get_property('current-level-buffers'))
         return result
+
+    def observe_input_stage(self,name,pad):
+        """Read-only cold-start counters, independent of selected-source admission."""
+        if name not in ('sim_parsed','sim_decoded') or pad is None:
+            raise ValueError('known native input stage and pad required')
+        with self.lock:
+            if name in self.input_stages:raise ValueError('input stage already observed')
+            self.input_stages[name]=dict(buffers=0,first_ns=None,last_ns=None,
+                first_pts_ns=None,last_pts_ns=None,first_nondelta_ns=None,last_size=None,caps=None)
+        def observe(_pad,info):
+            buffer=info.get_buffer()
+            if buffer is not None:
+                now=self.clock();pts=int(buffer.pts)
+                delta=buffer.has_flags(self.gst.BufferFlags.DELTA_UNIT)
+                with self.lock:
+                    value=self.input_stages[name]
+                    if value['first_ns'] is None:
+                        caps=pad.get_current_caps()
+                        value.update(first_ns=now,first_pts_ns=pts,
+                            caps=None if caps is None else caps.to_string())
+                    value.update(buffers=value['buffers']+1,last_ns=now,last_pts_ns=pts,
+                        last_size=buffer.get_size())
+                    if not delta and value['first_nondelta_ns'] is None:value['first_nondelta_ns']=now
+            return self.gst.PadProbeReturn.OK
+        self.probes.append((pad,pad.add_probe(self.gst.PadProbeType.BUFFER,observe)))
 
     def input_failed(self,source,reason):
         if source not in self.pads:raise ValueError('unknown failed input')

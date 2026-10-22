@@ -3644,7 +3644,7 @@ HIL target are inactive. No trial unit remains active.
   PC59 latency drops/8 keyframe requests; Pi156/12; network lost/late/too-late0.
 - Native encoded original PTS are strictly increasing; its largest gap114.657ms
   precedes receivers. A CPU-only replay of1050 synthetic H264 AUs with retained
-  native PTS/arrival intervals reproduces one repeated local output PTS with
+  native PTS/arrival intervals reproduces one repeated jitter-output PTS with
   zero packet loss and zero latency drops. Native jitterbuffer clock-skew
   correction can clamp an output PTS to the previous value. Diagnostic
   buffer-mode=none removes that repetition but is NOT applied: loss/reorder,
@@ -3670,3 +3670,40 @@ HIL target are inactive. No trial unit remains active.
   PC/Pi receiver-summary.json; resident-return-trace-replay-20261023-01/02.json;
   resident-wire-20261023-02/03; managed/resident-20261023-22 rollback log.
   Candidate23 installed qualification pending. No acceptance limits relaxed.
+
+### 2026-10-23 - Candidate23 warm transitions pass; cold decoder remains unresolved
+
+- Candidate23/6b0180f isolated tests pass PC87/5skip, Jetson91/1skip, Pi92;
+  Windows46pass/1skip. Sealed cutover accepts. Study08 first SIM commit refuses
+  after1s:490 RTP packets pushed by the end,0 reported lost/late/duplicates,
+  but no first decoded SIM frame/queued raw frame. Camera persists. Pi's
+  Camera-only70s return passes30fps/max62.099ms; PC29.971/max113.103ms fails.
+  The warm branch assumption is NOT proven merely by a PLAYING native bin.
+- Same-process study09 warm retry passes all eight source/processing phases.
+  Complete70s delivery still FAILS PC29.971/max152.748ms and Pi29.429/max150.611ms;
+  PC has2 nonmonotonic-PTS increments/Pi1. PC median decode4.034ms/max12.572;
+  Pi8.277/max23.989. Receiver counter deltas: PC1 latency drop/2 requests,
+  Pi194/6; network lost/late/too-late0. Do not call this a causal installed
+  queue A/B or full fix: startup history/scenarios differ, and native drop
+  messages can aggregate earlier events until another drop posts a message.
+- Scoped rollback23 completes on all hosts, with previous manifests explicitly
+  restored-unverified. No serial/real permission/GPIO injection or GitHub push.
+- The timestamp replay's exact marker trace confirms distinct original RTP
+  timestamps were clamped to one Gst PTS. Its CPU decoder produced an invalid
+  PTS for that picture (rather than pixel duplication); the live receivers
+  instead reported a repeated PTS. Neither is fixed or filtered from gates.
+  Diagnostic mode=none is REJECTED: a synthetic5ms reorder is correctly handled
+  by slave mode after both immediate and500ms-delayed starts, but mode=none
+  declares the delayed-start packet lost/late. Do not disable clock slaving.
+- Wire capture04 observes egress but reports11 observer-socket drops among
+  536026 captured packets. Retain evidence, but do not infer complete lossless
+  return delivery from it. No source pixels or payload recordings are retained.
+- Candidate24 adds passive first/last parsed-H264 and native-decoder-output
+  counters, first non-delta buffer time and negotiated caps. These distinguish
+  ingress/parsing/allocation/selector readiness; they grant no readiness/token,
+  mutate no PTS and change no deadlines. Pure regression37pass/4native skips.
+  Do not assume the cold issue is lost first-keyframe or slow allocation before
+  these boundaries are observed. Both input bins already start with the owner.
+- Evidence: study08/09 (receiver summaries09 on PC/Pi), wire04, managed23
+  rollback, resident-jitter-reorder-20261023-01.json and timing replays01/02.
+  Native and installed candidate24 checks remain pending.

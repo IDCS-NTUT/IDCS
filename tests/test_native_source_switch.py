@@ -77,6 +77,30 @@ def test_cold_input_priming_never_grants_token_or_bypasses_committed_handover():
     assert not switch.prime_unbound('sim') and switch.current==('camera','epoch1')
 
 
+def test_cold_input_diagnostics_separate_parser_decoder_and_selected_readiness():
+    switch,now,reset,pads=setup();switch.seen.clear()
+    switch.gst.BufferFlags=SimpleNamespace(DELTA_UNIT=1)
+    parsed,decoded=Pad(),Pad()
+    parsed.get_current_caps=lambda:SimpleNamespace(to_string=lambda:'video/x-h264,alignment=au')
+    decoded.get_current_caps=lambda:None
+    switch.observe_input_stage('sim_parsed',parsed)
+    switch.observe_input_stage('sim_decoded',decoded)
+    def mark(pad,pts,delta):
+        callback=next(iter(pad.probes.values()))[1]
+        buffer=SimpleNamespace(pts=pts,has_flags=lambda flag:delta,get_size=lambda:128)
+        assert callback(pad,SimpleNamespace(get_buffer=lambda:buffer))==0
+    mark(parsed,77,False);now[0]+=1_000_000;mark(parsed,78,True)
+    assert switch.input_stages['sim_parsed']==dict(buffers=2,first_ns=1_000_000_000,
+        last_ns=1_001_000_000,first_pts_ns=77,last_pts_ns=78,first_nondelta_ns=1_000_000_000,
+        last_size=128,caps='video/x-h264,alignment=au')
+    assert switch.input_stages['sim_decoded']['buffers']==0
+    assert not switch.ready('sim') and switch.current is None
+    mark(decoded,77,False)
+    assert not switch.ready('sim')  # Decoder output is diagnostic, not selector admission.
+    with pytest.raises(ValueError,match='already'):switch.observe_input_stage('sim_parsed',parsed)
+    switch.close();assert not parsed.probes and not decoded.probes
+
+
 def test_mux_resource_rekey_is_exact_and_does_not_rewrite_source_identity():
     switch,now,reset,pads=setup()
     switch.drain_required=True;switch.batch_rekey=True

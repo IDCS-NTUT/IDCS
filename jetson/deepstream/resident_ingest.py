@@ -29,7 +29,7 @@ def resident_source_description(camera_source,*,width,height,port):
         f'bin.( name=sim_ingest udpsrc name=rtp_input port={port} '
         'caps=application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000 ! '
         'rtpjitterbuffer name=rtp_jitter latency=50 drop-on-latency=true ! '
-        'rtph264depay ! h264parse ! nvv4l2decoder name=decoder enable-max-performance=1 ! '
+        'rtph264depay ! h264parse name=sim_parse ! nvv4l2decoder name=decoder enable-max-performance=1 ! '
         'queue name=sim_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 '
         'leaky=downstream ) ! source_selector.sink_1 ')
 

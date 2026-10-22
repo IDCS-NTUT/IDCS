@@ -39,6 +39,7 @@ def test_shared_source_description_keeps_one_fixed_camera_and_decoder():
     assert 'source_selector.sink_0' in desc and 'source_selector.sink_1' in desc
     assert 'disable-passthrough=true' in desc
     assert 'name=camera_queue' in desc and 'name=rtp_jitter' in desc
+    assert 'h264parse name=sim_parse ! nvv4l2decoder name=decoder' in desc
     assert 'bin.( name=camera_ingest' in desc and 'bin.( name=sim_ingest' in desc
     with pytest.raises(ValueError):resident_source_description(desc,width=640,height=480,port=5000)
 

@@ -1522,6 +1522,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         native=NativeSourceSwitch(pipeline,Gst,pyds,reset_sender=NativeResetSender(),
             batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=('camera',),
             header_source=snapshot_transport.next_header)
+        for element,stage in (('sim_parse','sim_parsed'),('decoder','sim_decoded')):
+            native.observe_input_stage(stage,pipeline.get_by_name(element).get_static_pad('src'))
         return_routes=None
         if args.resident_return_register:
             from common.runtime_return import ReturnRouteOwner

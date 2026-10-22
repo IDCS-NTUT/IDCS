@@ -56,12 +56,13 @@ class RuntimePcWorker:
         self._remember(self.active,reply)
         self.active=self.future=None;self.cancelled=False
 
-    def poll(self,*,config_ready=True,renderer_capable=True):
+    def poll(self,*,config_ready=True,renderer_capable=True,return_receiver=None):
         with self.lock:
             self._collect();self.sequence+=1
             self.ready=config_ready and renderer_capable
             return PcRuntimePoll(peer_session=self.session,sequence=self.sequence,
-                config_ready=config_ready,renderer_capable=renderer_capable,receipt=self.receipt)
+                config_ready=config_ready,renderer_capable=renderer_capable,receipt=self.receipt,
+                return_receiver=return_receiver)
 
     def accept(self,value):
         if value is None:return

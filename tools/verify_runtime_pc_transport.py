@@ -20,6 +20,7 @@ def main(argv=None):
     parser.add_argument('--clock-endpoint',help='dedicated outbound clock lane, same PC process session')
     parser.add_argument('--duration-s',type=float,default=25)
     parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--return-register',action='store_true',help='also verify TCP-peer-scoped PC return address, no video delivery')
     args=parser.parse_args(argv)
     if not 0<args.duration_s<=30:parser.error('duration must be (0,30s]')
     report=dict(passed=False,host=socket.gethostname(),python=platform.python_version(),
@@ -36,7 +37,7 @@ def main(argv=None):
 
 
 def run_pc(args,report):
-    from pc.runtime_pc_agent import RuntimePcAgent
+    from pc.runtime_pc_agent import RuntimePcAgent,local_return_receiver
     from pc.resident_sim import ResidentSimRenderer
     from pc.sim_camera import SimCamera
     owner=ResidentSimRenderer(SimCamera(160,90,renderer_name='cpu'),dict(single={},swarm={}))
@@ -46,7 +47,8 @@ def run_pc(args,report):
         return owner.handle(command,now_ns=time.monotonic_ns())
     session=uuid.uuid4().hex
     agent=RuntimePcAgent(args.endpoint,'tcp://127.0.0.1:25562',call=call,session=session,
-        allowed_roles={'renderer'} if args.clock_endpoint else {'renderer','clock'})
+        allowed_roles={'renderer'} if args.clock_endpoint else {'renderer','clock'},
+        return_receiver=local_return_receiver(args.endpoint,25596,25597) if args.return_register else None)
     timing=(None if not args.clock_endpoint else RuntimePcAgent(args.clock_endpoint,
         'tcp://127.0.0.1:25562',allowed_roles={'clock'},session=session))
     try:
@@ -94,6 +96,8 @@ def run_server(args,report):
         while not channel.online() or clock_channel is not None and not clock_channel.online():
             if time.monotonic()>=deadline:raise TimeoutError('PC outbound peer unavailable')
             time.sleep(.01)
+        registered_peer,registered_receiver=channel.registered_return()
+        if args.return_register and registered_receiver is None:raise AssertionError('actual TCP peer return address was not registered')
         transitions=[]
         for source,scene,processing in (('sim','single','yolo'),('sim','swarm','roi'),
                 ('camera','single','roi'),('sim','single','yolo'),('none','single','yolo')):
@@ -118,7 +122,8 @@ def run_server(args,report):
         if server.errors:raise RuntimeError(str(server.errors))
         report.update(passed=True,transitions=transitions,clock_samples=samples,
             clock_width_median_ns=sorted(widths)[len(widths)//2],peer_session=channel.peer_session,
-            clock_peer_session=None if clock_channel is None else clock_channel.peer_session)
+            clock_peer_session=None if clock_channel is None else clock_channel.peer_session,
+            return_registration=None if registered_receiver is None else registered_receiver.model_dump())
     finally:
         if timing is not None:timing.close()
         server.close();context.term()

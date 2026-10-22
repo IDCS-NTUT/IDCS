@@ -2447,3 +2447,40 @@ HIL target are inactive. No trial unit remains active.
   serial/real adapter software fences, cold-config coordination, managed cutover
   executor and the still-open native video/endurance/Pi-device qualification.
   Continue after checkpoint; this does not complete the13-role migration.
+
+### 2026-10-22 - Session-scoped PC return registration
+
+- Added typed read-only return receiver/lease contracts, actual TCP-peer address
+  checking, retired PC process rejection, reconnect route discovery and an
+  independent embedded coordinator renewal actor. PC return address comes from
+  its outbound route, not a fixed net.pc_bind_ip; resident PC receiver likewise
+  does not bind an obsolete configured PC address. Dynamic resident perception
+  no longer requires/uses net.return_ip, while static mirror routes are retained.
+- Native multiudpsink add/remove signals change only RTP/SR recipients. A500ms
+  same-Jetson-clock lease expires on coordinator/peer loss; duplicates cannot
+  renew it. No sink clearing, encoder/source/decoder rebuild, service action,
+  camera/controller stop or motion authority is added. Route application faults
+  remain visible. The private native owner RPC additionally bounds input size.
+- Found/fixed candidate PC recorder default25571 vs unit25570 mismatch. Both
+  candidate endpoints now use25570 on their own hosts. No installed endpoints
+  were moved. Resident unit/config flags are opt-in, not deployed behavior.
+- Windows expanded767 passed/4 skipped in105.56s before final builder assertions;
+  final focused44 passed. PC focused44 passed in4.36s; Jetson44 in7.17s.
+  The final parser fixture initially referenced an incorrectly named helper/
+  argument; fixed to the discovered private builder, then9 passed in1.51s.
+  Failed source42 archive retained but not run/deployed; source43 supersedes it.
+- Native UDP route canaries passed on PC GStreamer1.28.2 and Jetson1.24.2:
+ 20/20 arbitrary labelled datagrams reached the protected loopback mirror in
+  each PC1, PC2 and expired phase; only the intended dynamic recipient received
+  each phase. This is not real Pi delivery, H264/RTCP or decoded-frame proof.
+- Real LAN registration passed, recipient192.168.0.1 derived and TCP-peer checked;
+  five shadow/software transactions and20 actual timestamp exchanges passed,
+  median interval width4.825ms (not drift qualification). No panel publisher,
+  native video, installed unit or physical device in this control-plane trial.
+- Evidence deployments/resident-return-routes-20261022-01/result.json on both
+  hosts, resident-return-registration-{pc,jetson}-20261022-01.json and PC server
+  log. Approved changed-source41 SHA256
+ 535a9709a537c0f0b537aaca4a206ae7a9c79a57a7814a0205d05850f8ea6339;
+  tool/test43 657f017cc995f2bef26c57d6a9f935bf516481955d3ceb34dd1d3f1091d8078f.
+  No deployment, physical activation, deletion or GitHub push. Native encoded
+  route/PLI/cold-readiness/endurance and remaining13-role parity still pending.

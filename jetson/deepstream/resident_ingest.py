@@ -6,10 +6,12 @@ Native handover is serialized separately from admission/async-result fencing.
 from collections import OrderedDict
 import threading
 import time
+import json
 
 from common.runtime_ipc import OwnerCommand,loopback_endpoint
 from jetson.deepstream.runtime_session import ResidentPerceptionSession
 from jetson.deepstream.metadata_adapter import MissedFrameCounter
+from common.runtime_return import ReturnRouteUpdate
 
 
 def resident_source_description(camera_source,*,width,height,port):
@@ -34,7 +36,7 @@ def resident_source_description(camera_source,*,width,height,port):
 
 
 class ResidentIngestOwner:
-    def __init__(self,native,stats,*,selector=None,clock=time.monotonic_ns):
+    def __init__(self,native,stats,*,selector=None,clock=time.monotonic_ns,return_routes=None):
         self.native,self.stats,self.selector,self.clock=native,stats,selector,clock
         self.metadata_lock=threading.RLock()
         self.tickets=OrderedDict()
@@ -43,6 +45,7 @@ class ResidentIngestOwner:
         self.thread=None
         self.error=None
         self.bound=threading.Event()
+        self.return_routes=return_routes
 
     def prepare(self,selection,token):
         if selection.source not in ('none','camera','sim'):raise ValueError('source unavailable')
@@ -119,12 +122,21 @@ class ResidentIngestOwner:
             context=zmq.Context()
             socket=context.socket(zmq.REP)
             socket.setsockopt(zmq.LINGER,0)
+            socket.setsockopt(zmq.MAXMSGSIZE,65536)
             try:
                 socket.bind(endpoint);self.bound.set()
                 while not self.stop_event.is_set():
+                    if self.return_routes is not None:
+                        try:self.return_routes.poll(self.clock())
+                        except Exception:pass  # Read-only route fault remains in its status, not a camera fault.
                     if not socket.poll(20):continue
                     try:
-                        command=OwnerCommand.model_validate_json(socket.recv())
+                        payload=socket.recv()
+                        if json.loads(payload).get('type')=='ReturnRouteUpdate':
+                            if self.return_routes is None:raise ValueError('return registration is not configured')
+                            reply=self.return_routes.update(ReturnRouteUpdate.model_validate_json(payload),now_ns=self.clock())
+                            socket.send_json(reply);continue
+                        command=OwnerCommand.model_validate_json(payload)
                         if self.native.fault:self.session.fault=self.native.fault
                         reply=self.session.handle(command,now_ns=self.clock())
                         reply=dict(reply,source_ready={source:self.native.ready(source)
@@ -132,7 +144,8 @@ class ResidentIngestOwner:
                             tracker_session=self.stats.roi.tracker_session,
                             processing_mode=self.stats.roi.processing_mode,
                             processing_revision=self.stats.roi.mode_revision,
-                            return_frames=self.stats.return_frames,input_epoch_rejected=self.native.epoch_rejected)
+                            return_frames=self.stats.return_frames,input_epoch_rejected=self.native.epoch_rejected,
+                            return_route=None if self.return_routes is None else self.return_routes.status())
                     except Exception as exc:reply=dict(ok=False,owner='perception',error=str(exc))
                     socket.send_json(reply)
             except Exception as exc:

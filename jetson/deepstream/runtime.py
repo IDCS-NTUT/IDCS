@@ -25,7 +25,7 @@ class RuntimeSettings:
     nvinfer_config: Path
     header_bind: str
     snapshot_bind: str
-    return_host: str
+    return_host: str | None
     return_port: int
     return_width: int
     return_height: int
@@ -58,6 +58,7 @@ class RuntimeSettings:
     runtime_snapshot_bind: str | None = None
     resident_mode_connect: str | None = None
     runtime_snapshot_export: str | None = None
+    resident_return_register: bool = False
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -162,8 +163,10 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         path = base_dir / path
     if not path.is_file():
         raise ValueError(f"DeepStream nvinfer config does not exist: {path}")
-    host = str(net.get("return_ip") or "").strip()
-    if not host:
+    dynamic_return=mode=='resident' and (ds.get('resident') or {}).get('return_register',False)
+    if type(dynamic_return) is not bool:raise ValueError('resident return_register must be boolean')
+    host = None if dynamic_return else str(net.get("return_ip") or "").strip()
+    if not host and not dynamic_return:
         raise ValueError("net.return_ip is required")
     try:
         rtp_port, return_port = int(net["rtp_port"]), int(net["rtp_return_port"])
@@ -260,6 +263,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         f"tcp://0.0.0.0:{_port(str(net.get('zmq_return_frame_identity', 'tcp://127.0.0.1:5595')), 'net.zmq_return_frame_identity')}",
         *endpoints,
         runtime_export,
+        dynamic_return,
     )
 
 
@@ -311,8 +315,8 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
                         report: Path | None = None, ready_file: Path | None = None,
                         health_file: Path | None = None) -> list[str]:
     argv = [
-        "--tracker", settings.tracker, "--gpu-osd", "--return-h264", "--return-udp-host",
-        settings.return_host, "--return-udp-port", str(settings.return_port),
+        "--tracker", settings.tracker, "--gpu-osd", "--return-h264",
+        "--return-udp-port", str(settings.return_port),
         "--nvinfer-config", str(settings.nvinfer_config),
         "--snapshot-result-bind", settings.snapshot_bind,
         "--return-width", str(settings.return_width),
@@ -323,6 +327,8 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
         '--return-feedback-port',str(settings.return_feedback_port),
         '--return-sender-report-port',str(settings.return_sender_report_port),
     ]
+    if settings.return_host is not None:argv.extend(['--return-udp-host',settings.return_host])
+    if settings.resident_return_register:argv.append('--resident-return-register')
     if settings.seamless_roi:
         argv.extend(["--seamless-roi", "--roi-bind", settings.roi_bind,
                      "--return-identity-bind", settings.return_identity_bind])

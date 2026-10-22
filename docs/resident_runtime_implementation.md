@@ -534,3 +534,44 @@ Evidence: deployments/resident-startup-canary-20261022-07 (scratch
 resident-{pc,jetson}-units-20261022-01. Source40 SHA256
 `037e6ec0a90b059b8a4a32c3f9f12bea32213ced5a21269cb56e8b6ca0e192ce`.
 No installed unit/config change, physical activation, deployment or push.
+
+### PC return registration without fixed PC identity
+
+Resident PC agent `--return-register` advertises its OS-selected outbound LAN
+address and configured RTP/SR ports. It refreshes route selection on reconnect,
+not from `net.pc_bind_ip`. The Jetson validates the address against actual ZMQ
+TCP peer metadata; arbitrary recipients, multicast/unspecified addresses,
+foreign lanes and retired PC sessions are refused. The PC viewer's resident
+receiver listens on current interfaces rather than an obsolete fixed bind IP.
+
+An embedded operator actor renews a500ms, same-Jetson-clock data-only lease on
+the private perception RPC. Dynamic return configuration no longer requires or
+uses `net.return_ip`; static mirrors remain independent. Native multiudpsink
+add/remove signals update RTP and sender-report destinations without clearing
+sinks or replacing any encoder/decoder/source. Duplicate revisions cannot
+renew old leases. Peer/coordinator loss removes only the dynamic route; route
+faults are observable and cannot start a video/control recovery action. This
+remains a trusted-LAN display capability, not authentication or motion authority.
+
+Fixed a candidate wiring mismatch discovered while composing the units: PC
+agent recorder-owner default25571 differed from the resident recorder's25570;
+they now agree. Installed legacy configuration/units were not changed.
+
+Windows expanded767 passed/4 skipped in105.56s before final builder assertions;
+final focused44 passed. PC/Jetson focused44 passed in4.36/7.17s on source41.
+Native multiudpsink loopback canaries passed on installed GStreamer1.28.2 (PC)
+and1.24.2 (Jetson): all20 labelled UDP datagrams reached the protected mirror
+in every phase; PC1 then PC2 received only their respective phases, and expiry
+withdrew both dynamic recipients while preserving the mirror. These are arbitrary
+UDP payloads, **not H264/RTCP/decoded-video or actual Pi-device qualification**.
+
+Actual LAN registration canary passed five shadow/software transactions and20
+four-timestamp exchanges (median width4.825ms); verified recipient192.168.0.1
+was derived/checked from the live connection, not a configured PC command host.
+No video delivery or physical permission was attempted in that canary. Evidence
+both hosts deployments/resident-return-routes-20261022-01/result.json; PC/Jetson
+resident-return-registration-*-20261022-01.json and server log. Source41 SHA256
+`535a9709a537c0f0b537aaca4a206ae7a9c79a57a7814a0205d05850f8ea6339`;
+tool/test43 `657f017cc995f2bef26c57d6a9f935bf516481955d3ceb34dd1d3f1091d8078f`.
+Full native encoded-route continuity, cold acquisition/PLI and endurance gates
+remain open; no seamless-decoder claim follows from a sink/registration pass.

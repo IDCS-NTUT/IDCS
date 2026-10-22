@@ -31,8 +31,10 @@ class RuntimePcServer:
                 finally:ready.set()
                 while not self.stop.is_set():
                     if not socket.poll(20):continue
-                    payload=socket.recv()
-                    try:reply=handler(payload)
+                    frame=socket.recv(copy=False)
+                    try:peer_host=frame.get('Peer-Address')
+                    except (ValueError,KeyError,zmq.ZMQError):peer_host=None
+                    try:reply=handler(bytes(frame),peer_host=peer_host)
                     except Exception as exc:reply=dict(ok=False,error=str(exc))
                     socket.send_json(reply)
             except Exception as exc:self.errors.append(str(exc))
@@ -42,12 +44,12 @@ class RuntimePcServer:
         if not ready.wait(1) or startup:raise RuntimeError('; '.join(startup) or 'PC server startup timeout')
 
     def start(self):
-        def poll(payload):
-            task=self.channel.poll(payload)
+        def poll(payload,*,peer_host=None):
+            task=self.channel.poll(payload,peer_host=peer_host)
             return dict(ok=True,task=None if task is None else task.model_dump(mode='json'))
         self._start(self.endpoint,poll)
         if self.clock_endpoint:
-            def clock(payload):
+            def clock(payload,*,peer_host=None):
                 request=json.loads(payload)
                 sent=request['jetson_send_ns']
                 if request.get('version')!=1 or type(sent) is not int or sent<0:

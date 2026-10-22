@@ -20,10 +20,11 @@ class PeerView:
 
 
 class ResidentOperatorAgent(OperatorAgent):
-    def __init__(self,config,runtime,peer,*,auxiliary=None,clock_peer=None,**kwargs):
+    def __init__(self,config,runtime,peer,*,auxiliary=None,clock_peer=None,return_routes=None,**kwargs):
         self.runtime=runtime
         self.auxiliary=auxiliary;self._aux_sequence=0
         self.clock_peer=clock_peer
+        self.return_routes=return_routes
         self._runtime_token=None
         super().__init__(config,pc=PeerView(peer),run=self._no_service_action,**kwargs)
 
@@ -129,6 +130,7 @@ class ResidentOperatorAgent(OperatorAgent):
         if self.auxiliary is not None:
             aux=self.auxiliary.status();state.update(auxiliary=aux,recording=aux['recording'])
         if self.clock_peer is not None:state['clock_peer_online']=self.clock_peer.online()
+        if self.return_routes is not None:state['return_route']=self.return_routes.status()
         catalog=self.active_catalog()
         if catalog is not None and catalog.catalog.source=='sim':state['sim_hud_session']=catalog.catalog.session
         return state
@@ -165,6 +167,7 @@ def main(argv=None):
     parser.add_argument('--recorder-owner',type=loopback_endpoint,default='tcp://127.0.0.1:25570')
     parser.add_argument('--duration-s',type=float)
     parser.add_argument('--check',action='store_true')
+    parser.add_argument('--return-register',action='store_true',help='renew registered PC return route independently of motion')
     args=parser.parse_args(argv)
     if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
     bundle=runtime_bundle(resolve_config_paths(args.config,args.config_extra))
@@ -195,6 +198,10 @@ def main(argv=None):
         return auxiliary_peer.call(role,auxiliary=command,timeout_s=.5)
     auxiliary=RuntimeAuxiliary(runtime,lambda command:recording_rpc('recording',command),remote_aux,
         remote_ready=auxiliary_peer.online)
+    routes=None
+    if args.return_register:
+        from jetson.runtime_return import RuntimeReturnRoutes
+        routes=RuntimeReturnRoutes(peer,local,runtime.transaction.coordinator.session)
     with ExitStack() as stack:
         stack.callback(server.close);server.start()
         stack.callback(clock_server.close);clock_server.start()
@@ -202,7 +209,8 @@ def main(argv=None):
         stack.callback(modes.close);modes.start()
         stack.callback(auxiliary_server.close);auxiliary_server.start()
         stack.callback(auxiliary.close);auxiliary.start()
-        agent=ResidentOperatorAgent(config,runtime,peer,auxiliary=auxiliary,clock_peer=clock_peer)
+        if routes is not None:stack.callback(routes.close);routes.start()
+        agent=ResidentOperatorAgent(config,runtime,peer,auxiliary=auxiliary,clock_peer=clock_peer,return_routes=routes)
         return serve_agent(agent,bundle,args,resident_pose=args.pose,resident_perception=args.snapshots)
 
 

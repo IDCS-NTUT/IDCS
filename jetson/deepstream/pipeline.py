@@ -408,6 +408,7 @@ def _pipeline_description(
     return_sender_report_port: int = 5004,
     seamless_roi: bool = False,
     resident_sources: bool = False,
+    resident_return_register: bool = False,
 ) -> str:
     if input_file is not None and "'" in str(input_file):
         raise ValueError("input path cannot contain a single quote")
@@ -478,10 +479,11 @@ def _pipeline_description(
         encoded_sink = "fakesink name=sink sync=false"
         if return_h264_file is not None:
             encoded_sink = f"filesink name=encoded_file location={return_h264_file.resolve()} sync=false"
-        if return_udp_host is not None:
+        if return_udp_host is not None or resident_return_register:
             assert return_udp_port is not None
             from common.return_rtp import sender_tail
-            encoded_sink = sender_tail((return_udp_host,*return_mirror_hosts),return_udp_port,
+            hosts=tuple(return_mirror_hosts) if resident_return_register else (return_udp_host,*return_mirror_hosts)
+            encoded_sink = sender_tail(hosts,return_udp_port,allow_empty=resident_return_register,
                 pay_name='rtp_pay',feedback_port=return_feedback_port,
                 sender_report_port=return_sender_report_port)
         rate = _return_rate_description(return_fps,file_replay=not live_argus and rtp_input_port is None)
@@ -1236,6 +1238,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
     parser.add_argument("--seamless-roi", action="store_true")
     parser.add_argument('--resident-sources',action='store_true',
         help='opt-in shared camera/RTP ingest; no service or physical lifecycle')
+    parser.add_argument('--resident-return-register',action='store_true',
+        help='PC return recipient registered on private RPC; static mirrors are preserved')
     parser.add_argument('--resident-owner-bind')
     parser.add_argument('--resident-mode-connect',help='private coordinator console-mode relay')
     parser.add_argument('--runtime-snapshot-bind')
@@ -1268,6 +1272,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
         help="SUB endpoint for the operator agent's lock and target classes (with --target-selection)",
     )
     args = parser.parse_args(argv)
+    if args.resident_return_register and (not args.resident_sources or not args.return_h264
+            or args.return_udp_port is None):parser.error('return registration requires resident RTP return')
     if args.nvsort:
         if args.tracker not in ("none", "nvsort"):
             parser.error("--nvsort conflicts with --tracker")
@@ -1296,13 +1302,13 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
         parser.error("--rtp-input-port must be between 1 and 65535")
     if args.return_h264 and not args.gpu_osd:
         parser.error("--return-h264 requires --gpu-osd so the encoded path exercises GPU OSD")
-    if (args.return_udp_host is None) != (args.return_udp_port is None):
+    if not args.resident_return_register and (args.return_udp_host is None) != (args.return_udp_port is None):
         parser.error("--return-udp-host and --return-udp-port must be supplied together")
     if args.return_udp_host is not None and not args.return_h264:
         parser.error("--return-udp-host/--return-udp-port require --return-h264")
     if args.return_udp_host is not None and not re.fullmatch(r"[A-Za-z0-9._:-]+", args.return_udp_host):
         parser.error("--return-udp-host must be a hostname, IPv4 address, or IPv6 address without brackets")
-    if args.return_mirror_host and args.return_udp_host is None:
+    if args.return_mirror_host and args.return_udp_host is None and not args.resident_return_register:
         parser.error("--return-mirror-host requires --return-udp-host")
     for mirror in args.return_mirror_host:
         if not re.fullmatch(r"[A-Za-z0-9._-]+", mirror):
@@ -1311,7 +1317,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
         parser.error("--return-udp-port must be between 1 and 65535")
     if args.return_h264_file is not None and not args.return_h264:
         parser.error("--return-h264-file requires --return-h264")
-    if args.return_h264_file is not None and args.return_udp_host is not None:
+    if args.return_h264_file is not None and (args.return_udp_host is not None or args.resident_return_register):
         parser.error("--return-h264-file cannot be combined with RTP return output")
     if min(
         args.return_width,
@@ -1389,6 +1395,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
                 gpu_osd=args.gpu_osd,
                 return_h264=args.return_h264,
                 return_udp_host=args.return_udp_host,
+                resident_return_register=args.resident_return_register,
                 return_mirror_hosts=tuple(args.return_mirror_host),
                 return_udp_port=args.return_udp_port,
                 return_h264_file=args.return_h264_file,
@@ -1470,7 +1477,14 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
         native=NativeSourceSwitch(pipeline,Gst,pyds,reset_sender=NativeResetSender(),
             batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=('camera',),
             header_source=snapshot_transport.next_header)
-        stats.resident_ingest=ResidentIngestOwner(native,stats,selector=target_selector)
+        return_routes=None
+        if args.resident_return_register:
+            from common.runtime_return import ReturnRouteOwner
+            from common.return_rtp import NativeReturnRoutes
+            routes=NativeReturnRoutes(pipeline,static_hosts=tuple(args.return_mirror_host),
+                rtp_port=args.return_udp_port,report_port=args.return_sender_report_port)
+            return_routes=ReturnRouteOwner(routes.apply)
+        stats.resident_ingest=ResidentIngestOwner(native,stats,selector=target_selector,return_routes=return_routes)
     if args.seamless_roi:
         metadata_id = src_pad.add_probe(Gst.PadProbeType.BUFFER, _metadata_probe, metadata_data)
         def roi_fail(reason):

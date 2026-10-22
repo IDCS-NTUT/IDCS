@@ -10,6 +10,7 @@ import math
 import threading
 import time
 import uuid
+import ipaddress
 
 from common.runtime_pc import PcRuntimePoll,PcRuntimeTask
 
@@ -35,6 +36,8 @@ class RuntimePcChannel:
         self.ready=False
         self.pending=None
         self.results=OrderedDict()
+        self.return_receiver=None
+        self.retired_peers=set()
 
     def online(self):
         return (self.ready and self.last_seen is not None
@@ -44,19 +47,28 @@ class RuntimePcChannel:
         self.results[task_id]=reply
         while len(self.results)>128:self.results.popitem(last=False)
 
-    def poll(self,value):
+    def poll(self,value,*,peer_host=None):
         poll=(value if isinstance(value,PcRuntimePoll) else PcRuntimePoll.model_validate_json(value))
         with self.condition:
+            if poll.peer_session in self.retired_peers:raise ValueError('retired resident PC process')
+            if poll.return_receiver is not None:
+                if ('renderer' not in self.allowed_roles or peer_host is None
+                        or ipaddress.ip_address(peer_host)!=ipaddress.ip_address(poll.return_receiver.host)):
+                    raise ValueError('return receiver differs from actual TCP peer')
             if poll.peer_session!=self.peer_session:
                 if self.last_seen is not None and 0<=self.clock()-self.last_seen<=1.:
                     raise ValueError('another resident PC process is still connected')
                 if self.pending is not None:
                     self._result(self.pending.task.task_id,dict(ok=False,error='PC process session changed'))
                     self.pending=None
+                if self.peer_session is not None:
+                    if len(self.retired_peers)>=64:raise ValueError('PC retirement limit; restart coordinator')
+                    self.retired_peers.add(self.peer_session)
                 self.peer_session=poll.peer_session;self.last_sequence=-1
             if poll.sequence<=self.last_sequence:raise ValueError('replayed PC poll')
             self.last_sequence=poll.sequence;self.last_seen=self.clock()
             self.ready=poll.renderer_capable and poll.config_ready
+            self.return_receiver=poll.return_receiver
             if not self.ready and self.pending is not None:
                 self.pending.deadline=min(self.pending.deadline,self.clock())
             if (poll.receipt is not None and self.pending is not None
@@ -68,6 +80,10 @@ class RuntimePcChannel:
             remaining=self.pending.deadline-self.clock()
             return self.pending.task.model_copy(update=dict(cancel=remaining<=0,
                 ttl_ms=max(1,min(1500,math.ceil(remaining*1000)))))
+
+    def registered_return(self):
+        with self.condition:
+            return self.peer_session,self.return_receiver if self.online() else None
 
     def call(self,role,command=None,*,jetson_send_ns=None,timeout_s=.5,auxiliary=None,include_peer=False):
         if not 0<timeout_s<=1.5:raise ValueError('PC RPC timeout must be (0,1.5s]')

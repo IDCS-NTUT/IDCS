@@ -27,11 +27,11 @@ def _host(host: str) -> str:
 
 
 def sender_tail(hosts, rtp_port: int, *, pay_name: str, feedback_port: int = 5003,
-                sender_report_port: int = 5004) -> str:
+                sender_report_port: int = 5004,allow_empty=False) -> str:
     """One encoder, mirrored RTP/SR, multiple receivers' native PLI feedback."""
     validate_ports(rtp_port, feedback_port, sender_report_port)
     hosts = tuple(_host(h) for h in hosts)
-    if not hosts:
+    if not hosts and not allow_empty:
         raise ValueError('return hosts required')
     def clients(port):
         return ','.join(f'[{h}]:{port}' if ':' in h else f'{h}:{port}' for h in hosts)
@@ -81,6 +81,36 @@ def receiver_head(rtp_port: int, jitter_ms: int, *, feedback_host: str | None = 
         'rtph264depay name=return_depay wait-for-keyframe=true request-keyframe=true ! '
         'video/x-h264,stream-format=byte-stream,alignment=au ! '
     )
+
+
+class NativeReturnRoutes:
+    """Change only UDP/SR clients using installed multiudpsink action signals.
+
+    Static mirrors (e.g. Pi) are protected. Never clear sinks, set pipeline
+    state, replace the encoder/decoder, or rebuild a receiver here.
+    """
+    def __init__(self,pipeline,*,static_hosts,rtp_port,report_port):
+        self.sinks=(pipeline.get_by_name('return_udp'),pipeline.get_by_name('return_reports'))
+        if any(sink is None for sink in self.sinks):raise ValueError('native return sinks unavailable')
+        self.ports=(rtp_port,report_port);static_hosts=tuple(static_hosts)
+        self.static=tuple({(host,port) for host in static_hosts} for port in self.ports)
+
+    @staticmethod
+    def clients(sink):
+        values=set()
+        for item in str(sink.get_property('clients') or '').split(','):
+            if item:
+                host,port=item.rsplit(':',1);values.add((host.strip('[]'),int(port)))
+        return values
+
+    def apply(self,receiver):
+        for index,sink in enumerate(self.sinks):
+            desired=set(self.static[index])
+            if receiver is not None:desired.add((receiver.host,receiver.rtp_port if index==0 else receiver.report_port))
+            actual=self.clients(sink)
+            for host,port in sorted(desired-actual):sink.emit('add',host,port)
+            for host,port in sorted(actual-desired):sink.emit('remove',host,port)
+            if self.clients(sink)!=desired:raise RuntimeError('native return sink update unconfirmed')
 
 
 class ReceiverRecovery:

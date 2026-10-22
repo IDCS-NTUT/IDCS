@@ -12,7 +12,7 @@ Type=simple
 WorkingDirectory=@RELEASE@
 Environment=PYTHONPATH=@RELEASE@ PYTHONUNBUFFERED=1 IDCS_RUNTIME_TOPOLOGY=resident
 ExecStartPre=/home/idcs/Desktop/project/venv/bin/python3 tools/runtime_process_guard.py --module pc.mode_agent
-ExecStart=/home/idcs/Desktop/project/venv/bin/python3 -m pc.mode_agent --config configs/base --resident
+ExecStart=/home/idcs/Desktop/project/venv/bin/python3 -m pc.mode_agent --config configs/base --resident --return-register
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=15

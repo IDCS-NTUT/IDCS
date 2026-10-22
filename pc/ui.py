@@ -361,6 +361,7 @@ def main():
     net_cfg = cfg.get("net", {}) if isinstance(cfg, dict) else {}
     pc_bind_ip_raw = net_cfg.get("pc_bind_ip")
     pc_bind_ip = str(pc_bind_ip_raw).strip() if pc_bind_ip_raw else None
+    if args.resident:pc_bind_ip=None  # Listen on this PC's current interfaces; address is registered by its agent.
     pc_iface_raw = net_cfg.get("pc_iface")
     pc_iface = str(pc_iface_raw).strip() if pc_iface_raw else None
     diagnostics_endpoint_raw = args.diagnostics_sub or net_cfg.get("zmq_control_diagnostics")

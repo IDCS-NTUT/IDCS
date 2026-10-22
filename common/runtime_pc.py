@@ -9,6 +9,7 @@ from common.runtime_state import RuntimeModel
 from common.runtime_ipc import OwnerCommand
 from common.recording import RecordingCommand
 from common.sim_score import ScoreResetRequest
+from common.runtime_return import ReturnReceiver
 
 
 class PcRuntimeTask(RuntimeModel):
@@ -51,6 +52,7 @@ class PcRuntimePoll(RuntimeModel):
     renderer_capable:bool=True
     config_ready:bool=True
     receipt:PcRuntimeReceipt | None=None
+    return_receiver:ReturnReceiver | None=None
 
     @model_validator(mode='after')
     def scoped(self):

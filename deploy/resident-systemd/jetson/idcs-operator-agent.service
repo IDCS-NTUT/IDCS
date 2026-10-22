@@ -14,7 +14,7 @@ WorkingDirectory=@RELEASE@
 Environment=PYTHONPATH=@RELEASE@ PYTHONUNBUFFERED=1 IDCS_RUNTIME_TOPOLOGY=resident
 RuntimeDirectory=idcs
 ExecStartPre=/home/idcs/Desktop/project/bin/python3 tools/runtime_process_guard.py --module jetson.resident_operator
-ExecStart=/home/idcs/Desktop/project/bin/python3 -m jetson.resident_operator --config configs/base
+ExecStart=/home/idcs/Desktop/project/bin/python3 -m jetson.resident_operator --config configs/base --return-register
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=15

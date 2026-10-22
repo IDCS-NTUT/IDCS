@@ -86,3 +86,34 @@ def test_new_coordinator_does_not_restore_old_permission():
     assert new.inhibited and new.selection.backend=='disabled' and new.session!=old.session
     with pytest.raises(ValueError,match='session mismatch'):
         new.begin(str(uuid.uuid4()),0,operation.selection,'a'*64,now_ns=12,expected_session=old.session)
+
+
+@pytest.mark.parametrize('destination,confirmed,prepared,allowed',[
+    (RuntimeSelection(source='camera'),True,True,True),
+    (RuntimeSelection(),True,True,True),
+    (RuntimeSelection(source='camera'),False,True,False),
+    (RuntimeSelection(source='camera'),True,False,False),
+    (RuntimeSelection(source='camera',backend='simulated',execution='active'),True,True,False),
+    (RuntimeSelection(source='sim',backend='simulated',execution='active'),True,True,False),
+])
+def test_optional_renderer_retirement_never_replaces_active_or_unconfirmed_owner(
+        destination,confirmed,prepared,allowed):
+    coordinator=RuntimeCoordinator()
+    first=start(coordinator,RuntimeSelection(source='sim',backend='simulated',execution='active'),
+        owners={'controller','bridge','perception','renderer'})
+    finish(coordinator,first)
+    operation=coordinator.begin(str(uuid.uuid4()),1,destination,'a'*64,now_ns=12,
+        expected_session=coordinator.session,owners={'controller','bridge','perception','renderer'})
+    if prepared:
+        for owner in ('controller','bridge','perception'):
+            coordinator.prepared(operation.request_id,owner,operation.token,now_ns=13)
+    def retire():
+        return coordinator.retire_optional_renderer(operation.request_id,operation.token,
+            confirmed_software_stop=confirmed,reason='offline',now_ns=14)
+    if not allowed:
+        with pytest.raises(ValueError,match='not qualified'):retire()
+        assert 'renderer' in operation.owners and not operation.retired
+    else:
+        assert retire() and operation.phase=='quiescing' and coordinator.inhibited
+        assert operation.retired=={'renderer':'offline'}
+        assert 'renderer' not in operation.prepared and 'renderer' not in operation.applied

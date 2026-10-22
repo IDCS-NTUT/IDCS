@@ -422,3 +422,30 @@ Evidence PC deployments/resident-startup-canary-20261022-05, scratch
 `/tmp/idcs-startup-5tjtwgl_`; source33 overlay SHA256
 `bf40ebdb8d4bb4618bc76bc52ac256c2c23b5712a27aac22f19d15a850a3befa`.
 No GPU/native repeat, physical I/O, deployed service/config mutation or push.
+
+### Explicit software recovery and optional PC departure
+
+Monitor-detected owner replacement remains fail-closed. A deliberate new
+transition can rebind replacement software peers only after querying both
+local owners, proving `real_capable=false`, and matching confirmed stop
+receipts to the queried identities/tokens. It then allocates a fresh epoch
+and repeats all prepare/commit receipts. Unknown real capability gets reads
+only; it cannot infer stop/abort authority to an unqualified replacement.
+
+Camera no longer monitors a confirmed-departed PC renderer as a required
+participant. If an outgoing software SIM PC is unavailable, disabled/shadow
+Camera or Standby may explicitly quarantine it after local fake stop proof.
+The missing PC ACK is not fabricated: status retains the unconfirmed request
+and reason; incoming SIM still requires its renderer and clears only that
+specific late preparation before a fresh full transaction. Real/active
+handover cannot use the quarantine exception.
+
+Windows focused integration46 passed in15.36s (before the final seven guard
+cases); Linux transition/menu/coordinator checks36 passed in4.00s including
+those cases. Actual controller/bridge process replacement canaries passed on
+Windows and Linux, two deliberate restarts each, with monitor inhibition,
+confirmed fake stops and explicit fresh-epoch recovery. They use empty
+perception and no panel publisher/video/GPU/device/service changes; not
+native video or hardware recovery qualification. Linux evidence:
+`deployments/resident-recovery-20261022-02`; source34 SHA256
+`d7e0bb62db3ff46d6ffdb7740dc836b7897b536246498a8a9660ac1ca8ffaece`.

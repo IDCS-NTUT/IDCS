@@ -2340,3 +2340,31 @@ HIL target are inactive. No trial unit remains active.
   Source33 uses approved changed-source transfer and SHA256
   bf40ebdb8d4bb4618bc76bc52ac256c2c23b5712a27aac22f19d15a850a3befa.
   No GPU/physical owner, installed unit/config edit, deployment or GitHub push.
+
+### 2026-10-22 - Explicit resident software recovery
+
+- Fixed restart lockout: monitoring still inhibits on owner PID/process-session
+  replacement, but an explicit new transition can query/prove both local
+  software owners, confirm their stops under the queried identities, then bind
+  fresh prepare/commit receipts in a new epoch. No automatic re-arm or real
+  backend recovery. Unknown capability permits reads only, not inferred cleanup
+  writes. Receipt PIDs reject bool values and malformed peer sessions.
+- Fixed optional PC dependency after Camera handoff. A departed renderer is not
+  a Camera health prerequisite; a restarted inactive renderer can join a later
+  SIM transaction. Unavailable outgoing software SIM may enter disabled/shadow
+  Camera/Standby only after qualified fake stops. Missing PC ACK stays explicit
+  in unconfirmed_departures; a returning SIM renderer must abort exactly that
+  pending request before fresh preparation. Incoming SIM/active/real handovers
+  cannot use this exception. Migration plan amended to describe this boundary.
+- Windows transition/menu/PC/owner integration46 passed in15.36s before final
+  guard cases; Linux transition/menu/coordinator36 passed in4.00s includes all
+  final quarantine guards. Actual two-process restart canaries each passed two
+  replacements on Windows (local evidence resident-recovery-20261022-03) and
+  Linux (PC deployments/resident-recovery-20261022-02). They supply no target,
+  panel publisher, video/GPU, services or physical device. Perception is an
+  explicit empty double, not native source recovery evidence.
+- Scoped source/test overlay34 SHA256
+  d7e0bb62db3ff46d6ffdb7740dc836b7897b536246498a8a9660ac1ca8ffaece,
+  copied to a fresh isolated PC trial under existing transfer approval.
+  No installed deployment/config change, physical activation or GitHub push.
+  Continue display adapters and remaining resident migration after checkpoint.

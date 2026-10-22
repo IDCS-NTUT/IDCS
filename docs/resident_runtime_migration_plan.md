@@ -310,6 +310,18 @@ runtime tracking revision; exact seed/lease/release stay on perception. The
 relay is embedded IPC, not a service-management transaction (camera canary warm
 completion12-23ms). Legacy deploy-111 behavior is unchanged until cutover.
 
+Recovery amendment (2026-10-22): monitor-detected software owner replacement
+stays inhibited. An explicit fresh transition may bind new PIDs only after
+both local owners report software-only capability and confirm stopped under
+their queried identities. No permission or epoch is restored from a restart.
+An unavailable outgoing SIM renderer may be quarantined only when leaving
+software SIM for disabled/shadow Camera or Standby, after those stop receipts
+and preparation of the other participants. Its missing receipt is retained as
+an unconfirmed departure, never counted as an ACK. Returning to SIM requires
+that renderer, aborts only the recorded outstanding departure request, and
+performs a fresh complete transaction. Incoming SIM, active motion and real
+handover cannot omit a required participant through this exception.
+
 | State | Required behavior |
 |---|---|
 | Running | Publish applied state and active owner health; request is not yet application proof |

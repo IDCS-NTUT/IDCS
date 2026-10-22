@@ -24,6 +24,7 @@ class Transition:
     prepared: set[str] = field(default_factory=set)
     applied: set[str] = field(default_factory=set)
     error: str | None = None
+    retired: dict[str,str] = field(default_factory=dict)
 
 
 class RuntimeCoordinator:
@@ -110,6 +111,28 @@ class RuntimeCoordinator:
         operation.phase='committing'
         return True
 
+    def retire_optional_renderer(self,request_id,token,*,confirmed_software_stop,reason,now_ns):
+        """Quarantine an unconfirmed PC departure, never fabricate its ACK.
+
+        Only an old software SIM -> disabled/shadow Camera/Standby handover
+        may omit the outgoing data-only renderer after local fake stop proof.
+        Incoming SIM and every real/backend-active transition remain strict.
+        """
+        self._time(now_ns);self.poll(now_ns=now_ns)
+        operation=self.pending
+        if (operation is None or operation.request_id!=request_id or operation.token!=token
+                or operation.phase!='preparing' or 'renderer' not in operation.owners
+                or self.selection.source!='sim' or self.selection.backend not in ('disabled','simulated')
+                or operation.selection.source=='sim' or operation.selection.backend!='disabled'
+                or operation.selection.execution!='shadow' or confirmed_software_stop is not True
+                or not {'controller','bridge','perception'}<=operation.prepared):
+            raise ValueError('optional renderer retirement is not qualified')
+        operation.owners=frozenset(operation.owners-{'renderer'})
+        operation.retired['renderer']=str(reason)[:300]
+        self.inhibited=True
+        if operation.prepared==operation.owners:operation.phase='quiescing'
+        return True
+
     def applied(self, request_id, owner, token, *, now_ns):
         operation=self._match(request_id,owner,token,now_ns)
         if operation.phase!='committing':return False
@@ -151,4 +174,5 @@ class RuntimeCoordinator:
             selection=self.selection.model_dump(),token=self.token.model_dump(),inhibited=self.inhibited,
             transition=None if operation is None else dict(request_id=operation.request_id,
                 phase=operation.phase,requested=operation.selection.model_dump(),token=operation.token.model_dump(),
-                prepared=sorted(operation.prepared),applied=sorted(operation.applied),deadline_ns=operation.deadline_ns))
+                prepared=sorted(operation.prepared),applied=sorted(operation.applied),
+                retired=dict(operation.retired),deadline_ns=operation.deadline_ns))

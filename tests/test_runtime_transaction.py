@@ -80,6 +80,154 @@ def test_role_restart_or_wrong_token_revokes_coordinator_lease():
     assert 'restarted' in transaction.error
 
 
+@pytest.mark.parametrize('role',['controller','bridge','perception'])
+def test_explicit_software_retry_rebinds_restarted_owner_after_confirmed_stop(role):
+    transaction,owners,now,calls=fixture();start(transaction)
+    previous=transaction.coordinator.token;original=transaction.call
+    def restarted(name,command):
+        reply=original(name,command)
+        return dict(reply,pid=reply['pid']+123) if name==role else reply
+    transaction.call=restarted;now[0]+=20_000_000;transaction.maintain()
+    assert transaction.coordinator.inhibited and transaction.error
+    assert owners['bridge'].inhibited
+    calls.clear()
+    result=start(transaction,processing='roi')
+    assert result['revision']==2 and not result['inhibited'] and result['error'] is None
+    assert result['token']['backend_epoch']>previous.backend_epoch
+    assert result['recovery']['software_only'] and result['owners'][role]>0
+    first_prepare=next(i for i,item in enumerate(calls) if item[1]=='prepare')
+    assert ('controller','stop') in calls[:first_prepare] and ('bridge','stop') in calls[:first_prepare]
+    assert not owners['bridge'].inhibited
+
+
+def test_recovery_rejects_unproven_real_capable_owner_before_any_write():
+    transaction,owners,now,calls=fixture();start(transaction)
+    transaction.error='lost owner';transaction.coordinator.inhibited=True
+    original=transaction.call
+    def unknown(name,command):
+        reply=original(name,command)
+        return dict(reply,real_capable=True) if name=='bridge' else reply
+    transaction.call=unknown;calls.clear()
+    result=start(transaction,processing='roi')
+    assert 'not a proven software-only' in result['error'] and result['inhibited']
+    assert all(phase=='status' for _,phase in calls)
+
+
+def test_departed_pc_loss_does_not_inhibit_healthy_camera_owners():
+    from tests.test_resident_sim import renderer
+    transaction,owners,now,calls=fixture();owners['renderer']=renderer()
+    transaction.transition(str(uuid.uuid4()),0,RuntimeSelection(source='sim',backend='simulated',execution='active'),
+        ResidentControlProfile(source_clock='pc_monotonic'),expected_session=transaction.coordinator.session)
+    now[0]+=20_000_000;start(transaction)
+    original=transaction.call
+    def offline(name,command):
+        if name=='renderer':raise TimeoutError('optional PC offline')
+        return original(name,command)
+    transaction.call=offline;now[0]+=20_000_000;transaction.maintain()
+    assert transaction.error is None and not transaction.coordinator.inhibited
+    assert not owners['bridge'].inhibited
+
+
+def test_restarted_inactive_pc_may_join_new_sim_prepare_without_stale_identity_lockout():
+    from tests.test_resident_sim import renderer
+    transaction,owners,now,calls=fixture();owners['renderer']=renderer()
+    peer=['first'];original=transaction.call
+    def scoped(name,command):
+        reply=original(name,command)
+        return dict(reply,peer_session=peer[0]) if name=='renderer' else reply
+    transaction.call=scoped
+    sim=RuntimeSelection(source='sim',backend='simulated',execution='active')
+    profile=ResidentControlProfile(source_clock='pc_monotonic')
+    transaction.transition(str(uuid.uuid4()),0,sim,profile,expected_session=transaction.coordinator.session)
+    now[0]+=20_000_000;start(transaction)
+    peer[0]='replacement';owners['renderer']=renderer();now[0]+=20_000_000
+    result=transaction.transition(str(uuid.uuid4()),2,sim,profile,expected_session=transaction.coordinator.session)
+    assert result['revision']==3 and result['error'] is None and not result['inhibited']
+    assert transaction.owner_sessions['renderer']=='replacement'
+
+
+@pytest.mark.parametrize('destination',['camera','none'])
+def test_offline_outgoing_pc_can_be_quarantined_only_after_confirmed_fake_stop(destination):
+    from tests.test_resident_sim import renderer
+    transaction,owners,now,calls=fixture();owners['renderer']=renderer()
+    sim=RuntimeSelection(source='sim',backend='simulated',execution='active')
+    profile=ResidentControlProfile(source_clock='pc_monotonic')
+    transaction.transition(str(uuid.uuid4()),0,sim,profile,expected_session=transaction.coordinator.session)
+    original=transaction.call
+    def offline(name,command):
+        if name=='renderer':raise TimeoutError('PC unavailable')
+        return original(name,command)
+    transaction.call=offline;now[0]+=20_000_000;calls.clear()
+    result=transaction.transition(str(uuid.uuid4()),1,RuntimeSelection(source=destination),
+        ResidentControlProfile(),expected_session=transaction.coordinator.session)
+    assert result['error'] is None and result['revision']==2 and result['inhibited']
+    assert result['selection']['source']==destination and owners['bridge'].bridge.backend.kind=='disabled'
+    assert 'renderer' not in result['owners']
+    departure=result['unconfirmed_departures']['renderer']
+    operation=transaction.coordinator.history[departure['request_id']]
+    assert operation.retired=={'renderer':'PC unavailable'}
+    assert 'renderer' not in operation.prepared and 'renderer' not in operation.applied
+    assert ('bridge','permit') not in calls
+    assert owners['bridge'].inhibited and owners['controller'].session.token==transaction.coordinator.token
+
+
+def test_quarantined_pc_late_prepare_is_aborted_by_exact_id_before_new_sim():
+    from tests.test_resident_sim import renderer
+    transaction,owners,now,calls=fixture();owners['renderer']=renderer()
+    sim=RuntimeSelection(source='sim',backend='simulated',execution='active')
+    profile=ResidentControlProfile(source_clock='pc_monotonic')
+    transaction.transition(str(uuid.uuid4()),0,sim,profile,expected_session=transaction.coordinator.session)
+    original=transaction.call;late=[]
+    def delayed(name,command):
+        if name=='renderer' and command.phase=='prepare':
+            late.append(command);raise TimeoutError('receipt missing')
+        return original(name,command)
+    transaction.call=delayed;now[0]+=20_000_000
+    result=transaction.transition(str(uuid.uuid4()),1,RuntimeSelection(source='camera'),
+        ResidentControlProfile(),expected_session=transaction.coordinator.session)
+    assert result['error'] is None and len(late)==1
+    owners['renderer'].handle(late[0],now_ns=now[0])  # The timed-out prepare finally runs.
+    assert owners['renderer'].prepared is not None
+    transaction.call=original;now[0]+=20_000_000
+    result=transaction.transition(str(uuid.uuid4()),2,sim,profile,expected_session=transaction.coordinator.session)
+    assert result['error'] is None and result['revision']==3 and not result['inhibited']
+    assert owners['renderer'].selection.source=='sim' and not result['unconfirmed_departures']
+
+
+def test_active_incoming_sim_cannot_omit_its_missing_renderer():
+    transaction,owners,now,calls=fixture()
+    original=transaction.call
+    def no_pc(name,command):
+        if name=='renderer':raise TimeoutError('absent')
+        return original(name,command)
+    transaction.call=no_pc
+    result=transaction.transition(str(uuid.uuid4()),0,
+        RuntimeSelection(source='sim',backend='simulated',execution='active'),
+        ResidentControlProfile(source_clock='pc_monotonic'),expected_session=transaction.coordinator.session)
+    assert result['error'] and result['revision']==0 and result['inhibited']
+    assert not result['unconfirmed_departures'] and ('bridge','permit') not in calls
+
+
+def test_renderer_retirement_cannot_infer_cleanup_authority_to_unknown_replacement():
+    from tests.test_resident_sim import renderer
+    transaction,owners,now,calls=fixture();owners['renderer']=renderer()
+    transaction.transition(str(uuid.uuid4()),0,
+        RuntimeSelection(source='sim',backend='simulated',execution='active'),
+        ResidentControlProfile(source_clock='pc_monotonic'),expected_session=transaction.coordinator.session)
+    original=transaction.call
+    def unknown(name,command):
+        if name=='renderer':raise TimeoutError('PC unavailable')
+        reply=original(name,command)
+        if name=='bridge' and command.phase=='status':return dict(reply,real_capable=True)
+        return reply
+    transaction.call=unknown;calls.clear();now[0]+=20_000_000
+    result=transaction.transition(str(uuid.uuid4()),1,RuntimeSelection(source='camera'),
+        ResidentControlProfile(),expected_session=transaction.coordinator.session)
+    assert result['inhibited'] and result['revision']==1 and result['error']
+    assert not result['unconfirmed_departures']
+    assert not any(phase in ('stop','abort','commit','permit') for _,phase in calls)
+
+
 def test_shadow_camera_owner_health_is_monitored_without_granting_motion():
     transaction,owners,now,calls=fixture()
     result=transaction.transition(str(uuid.uuid4()),0,RuntimeSelection(source='camera'),

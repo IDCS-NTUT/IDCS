@@ -12,8 +12,13 @@ import time
 import uuid
 
 from common.runtime_ipc import OwnerCommand
+from common.runtime_state import RuntimeToken
 from jetson.control.resident import ResidentControlProfile
 from jetson.runtime_coordinator import RuntimeCoordinator
+
+
+class UnconfirmedSoftwareStop(RuntimeError):
+    """No write/cleanup authority to an unknown replacement can be inferred."""
 
 
 class RuntimeTransaction:
@@ -25,22 +30,68 @@ class RuntimeTransaction:
         self.owner_sessions={}
         self.error=None
         self._shadow_health_ns=None
+        self.recovery=None
+        self.unconfirmed_departures={}
 
-    def _call(self, owner, command):
+    def _call(self, owner, command,*,check_identity=True):
         reply=self.call(owner,command)
         if not isinstance(reply,dict) or reply.get('ok') is not True or reply.get('owner')!=owner:
             raise RuntimeError(f'{owner} refused {command.phase}: {reply}')
         if reply.get('request_id')!=command.request_id or reply.get('phase')!=command.phase:
             raise RuntimeError(f'{owner} returned an unrelated receipt')
-        if not isinstance(reply.get('pid'),int) or reply['pid']<=0:
+        if type(reply.get('pid')) is not int or reply['pid']<=0:
             raise RuntimeError(f'{owner} has no process identity')
+        peer=reply.get('peer_session')
+        if peer is not None and (not isinstance(peer,str) or not 1<=len(peer)<=80):
+            raise RuntimeError(f'{owner} has invalid process-session identity')
         expected=self.owners.get(owner)
-        if expected is not None and reply['pid']!=expected:
+        if check_identity and expected is not None and reply['pid']!=expected:
             raise RuntimeError(f'{owner} restarted during resident operation')
         scope=self.owner_sessions.get(owner)
-        if scope is not None and reply.get('peer_session')!=scope:
+        if check_identity and scope is not None and reply.get('peer_session')!=scope:
             raise RuntimeError(f'{owner} process session changed during resident operation')
         return reply
+
+    def _confirmed_software_stop(self,request_id):
+        try:return self._software_stop_receipts(request_id)
+        except (RuntimeError,ValueError,TimeoutError) as exc:
+            raise UnconfirmedSoftwareStop(str(exc)) from exc
+
+    def _software_stop_receipts(self,request_id):
+        """Query both owners before any write; never target unknown real owners."""
+        if self.coordinator.selection.backend=='real':raise RuntimeError('real recovery is unavailable')
+        probes={}
+        for owner in ('controller','bridge'):
+            reply=self._call(owner,OwnerCommand(request_id=str(uuid.uuid4()),phase='status'),check_identity=False)
+            if reply.get('real_capable') is not False:
+                raise RuntimeError(f'{owner} is not a proven software-only owner')
+            token=reply.get('token')
+            if token is not None and RuntimeToken.model_validate(token).backend=='real':
+                raise RuntimeError(f'{owner} still describes real motion')
+            if owner=='bridge' and reply.get('backend') not in ('disabled','simulated'):
+                raise RuntimeError('bridge backend is not software-only')
+            probes[owner]=reply
+        receipts={}
+        for owner in ('controller','bridge'):
+            reply=self._call(owner,OwnerCommand(request_id=request_id,phase='stop'),check_identity=False)
+            old=probes[owner]
+            if (reply['pid']!=old['pid'] or reply.get('peer_session')!=old.get('peer_session')
+                    or reply.get('token')!=old.get('token') or reply.get('real_capable') is not False
+                    or reply.get('inhibited') is not True):
+                raise RuntimeError(f'{owner} replacement/stop was not confirmed')
+            if owner=='bridge' and (reply.get('stopped') is not True or reply.get('fault')):
+                raise RuntimeError('software bridge recovery stop unconfirmed')
+            receipts[owner]=reply
+        return receipts
+
+    def _recover_software(self,request_id):
+        """Only an explicit retry may rebind peers after proven software stop."""
+        receipts=self._confirmed_software_stop(request_id)
+        self.recovery=dict(software_only=True,request_id=request_id,observed_ns=self.clock(),
+            previous_owners=dict(self.owners),stopped_owners={name:value['pid'] for name,value in receipts.items()})
+        # No permission survives this point. Fresh prepare/commit receipts must
+        # bind every replacement under a new allocated epoch before any permit.
+        self.owners.clear();self.owner_sessions.clear()
 
     def _stop(self, request_id):
         errors=[]
@@ -65,10 +116,36 @@ class RuntimeTransaction:
         operation=state.begin(request_id,expected_revision,selection,profile.digest,
             now_ns=self.clock(),expected_session=expected_session,owners=owners)
         if operation.phase in ('running','failed'):return self.status()
+        if self.error is not None:
+            try:self._recover_software(operation.request_id)
+            except (RuntimeError,ValueError,TimeoutError) as exc:
+                self.error='software recovery refused: '+str(exc)
+                state.fail(operation.request_id,self.error,now_ns=self.clock())
+                return self.status()  # Do not dispatch cleanup writes to an unproven owner.
         try:
             for owner in sorted(owners):
-                reply=self._call(owner,OwnerCommand(request_id=operation.request_id,phase='prepare',
-                    token=operation.token,selection=selection,profile=asdict(profile)))
+                if owner=='renderer' and selection.source=='sim' and owner in self.unconfirmed_departures:
+                    # A timed-out departure preparation may have run late. Clear
+                    # only that recorded ID before a new SIM request; no generic
+                    # reset, stale commit replay or automatic real permission.
+                    self._call(owner,OwnerCommand(request_id=self.unconfirmed_departures[owner]['request_id'],
+                        phase='abort'),check_identity=False)
+                try:
+                    reply=self._call(owner,OwnerCommand(request_id=operation.request_id,phase='prepare',
+                        token=operation.token,selection=selection,profile=asdict(profile)),
+                        check_identity=not (owner=='renderer' and state.selection.source!='sim'))
+                except (RuntimeError,ValueError,TimeoutError) as exc:
+                    if not (owner=='renderer' and state.selection.source=='sim' and selection.source!='sim'
+                            and selection.backend=='disabled' and selection.execution=='shadow'):
+                        raise
+                    receipts=self._confirmed_software_stop(operation.request_id)
+                    state.retire_optional_renderer(operation.request_id,operation.token,
+                        confirmed_software_stop=True,reason=str(exc),now_ns=self.clock())
+                    self.unconfirmed_departures[owner]=dict(request_id=operation.request_id,
+                        reason=str(exc),outgoing_token=state.token.model_dump(),
+                        stopped_owners={name:value['pid'] for name,value in receipts.items()})
+                    owners.remove(owner)
+                    continue
                 if reply.get('prepared')!=operation.token.model_dump():
                     raise RuntimeError(f'{owner} did not prepare the requested token')
                 self.owners[owner]=reply['pid']
@@ -91,15 +168,18 @@ class RuntimeTransaction:
             self.error=None
             self.owners={name:self.owners[name] for name in owners}
             self.owner_sessions={name:value for name,value in self.owner_sessions.items() if name in owners}
+            self.unconfirmed_departures={name:value for name,value in self.unconfirmed_departures.items()
+                if name not in owners}
             self.maintain()
         except (RuntimeError,ValueError,TimeoutError) as exc:
             self.error=str(exc)
             state.fail(operation.request_id,self.error,now_ns=self.clock())
             state.inhibited=True
-            self._stop(str(uuid.uuid4()))
-            for owner in sorted(owners):
-                try:self._call(owner,OwnerCommand(request_id=operation.request_id,phase='abort'))
-                except (RuntimeError,ValueError,TimeoutError):pass
+            if not isinstance(exc,UnconfirmedSoftwareStop):
+                self._stop(str(uuid.uuid4()))
+                for owner in sorted(owners):
+                    try:self._call(owner,OwnerCommand(request_id=operation.request_id,phase='abort'))
+                    except (RuntimeError,ValueError,TimeoutError):pass
         return self.status()
 
     def maintain(self):
@@ -112,6 +192,10 @@ class RuntimeTransaction:
             return
         try:
             for owner in sorted(self.owners):
+                # A confirmed departing renderer is no longer a required
+                # Camera participant. Optional PC loss must not stop same-host
+                # preview/control while all actual active owners remain healthy.
+                if owner=='renderer' and state.selection.source!='sim':continue
                 reply=self._call(owner,OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
                 if reply.get('token')!=state.token.model_dump() or reply.get('fault'):
                     raise RuntimeError(f'{owner} lost the applied runtime epoch')
@@ -132,4 +216,5 @@ class RuntimeTransaction:
 
     def status(self):
         return dict(**self.coordinator.snapshot(),error=self.error,owners=dict(self.owners),
-            owner_sessions=dict(self.owner_sessions))
+            owner_sessions=dict(self.owner_sessions),recovery=self.recovery,
+            unconfirmed_departures=dict(self.unconfirmed_departures))

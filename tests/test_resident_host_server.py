@@ -1,5 +1,6 @@
 """Sealed plan/preflight and identity-window tests; never start host endpoint."""
 import base64
+import os
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -7,7 +8,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from tools.resident_file_transaction import digest,sha
-from tools.resident_host_server import checked_plan,previous_stability,review_config,configure_environment
+from tools.resident_host_server import checked_plan,previous_stability,review_config,configure_environment,manifest_archive_path
 from tests.test_resident_service_lifecycle import fixture as lifecycle_fixture
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -76,6 +77,25 @@ def test_endpoint_establishes_source_context_instead_of_inheriting_ssh_home(tmp_
     configure_environment(plan)
     assert Path.cwd()==ROOT and os.environ['IDCS_LIVE_CONFIG']==str(tmp_path/'config/live.yaml')
     assert review_config(plan)['config_reviewed']
+
+
+def test_manifest_archive_is_outside_managed_current_files_not_inside_cohort_plan(tmp_path):
+    plan,source=fixture(tmp_path)
+    path=manifest_archive_path(plan)
+    assert not path.is_relative_to(Path(plan['manifest_dir']))
+    assert path==source.parent.parent/'deployments/resident-manifest-archives/fixture/pc'
+
+
+@pytest.mark.skipif(os.name!='posix',reason='actual durable publisher preparation requires Linux')
+def test_host_constructor_prepares_actual_disjoint_manifest_backup_without_services(tmp_path,monkeypatch):
+    import tools.resident_host_server as server
+    plan,source=fixture(tmp_path);artifact=Path(plan['artifact']);artifact.mkdir(parents=True)
+    lifecycle=NS(grant=plan['grant'],host='pc',source=source,files=None)
+    monkeypatch.setattr(server,'ServiceLifecycle',lambda *a,**k:lifecycle)
+    host=server.compose(plan,NS(held=lambda:True))
+    assert host.publisher.plan['before'] is None
+    assert not host.publisher.artifact.is_relative_to(Path(plan['manifest_dir']))
+    assert not (Path(plan['manifest_dir'])/'pc-current.json').exists()
 
 
 def test_previous_pid_stability_never_claims_standby_video_or_restored_health():

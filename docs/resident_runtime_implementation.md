@@ -1098,3 +1098,12 @@ Earlier cleanup -15 was a helper completion race fixed with bounded natural-exit
 join; failed attempts retained. Camera/shadow only, not installed/Pi/physical or
 endurance qualification. Guard restored deploy-111 software. Next: fresh reviewed
 packages, installed cohort/video gates and sustained software transitions.
+
+Actual distributed preflight now passes all3 on candidate05. First activation
+connection setup refused before any service operation: composed manifest archive
+was nested under current-manifest root. Publisher isolation was preserved; host
+archives now live at deployments/resident-manifest-archives/<cohort>/<host>,
+outside managed current files. Actual Linux durable-publisher construction tests
+pass on all3 (49 focused tests each). Rejected setup evidence retained under
+managed/resident-20261022-05. Deploy-111 remains installed; topology activation,
+installed video and endurance gates still pending.

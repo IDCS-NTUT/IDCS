@@ -3053,3 +3053,26 @@ HIL target are inactive. No trial unit remains active.
 - No installed cutover or cohort-state journal yet; deploy-111 services unchanged
   by preflight. Keep failed plans/evidence, stage corrected immutable source and
   rerun. No source deletion, GitHub push or serial/real authority.
+
+### 2026-10-22 - Distributed preflight pass and disjoint archive constructor fix
+
+- Clean candidate05/c5e58133dca634382017ea8d8ace3932614826ea passes47 focused
+  tests PC7.63s,Jetson11.49s,Pi13.46s. Fresh sealed plans pass actual distributed
+  --action check on all3 (source/assets/config profiles); no service actions.
+  Evidence deployments/managed/resident-20261022-05/preflight-*.json.
+- Approved activate invocation refused at FIRST endpoint construction, BEFORE
+  any lifecycle phase or cohort-state journal. ManifestPublisher correctly rejects
+  archives nested inside its current-manifest destination tree; composed host
+  had put them under managed/cohort/host/manifest. Deploy-111 never stopped.
+- Keep that disjoint-tree safety gate. Host now uses the separately scoped
+  deployments/resident-manifest-archives/<cohort>/<host> tree, validates canonical
+  disjoint placement during check and creates parents only during serve. Added
+  actual durable-publisher constructor regression with injected lifecycle/no
+  service API. Source93 Linux49 tests pass PC5.33s,Jetson5.90s,Pi12.58s; Windows
+ 32/3skip2.71s. Existing manifests untouched; rejected activation logs retained.
+- Evidence deployments/managed/resident-20261022-05/activation-launch.log,
+  activation-exit.json, jetson-channel-*.log; resident-archive-scope-tests-
+  20261022-93-{pc,jetson,pi}. Source93 SHA256
+ 73fada641b5f68823e2f3a8a81c2159c07b09505b75aaee435a2293e4bdfeb1b.
+- No installed cutover, GPIO access, deletion, GitHub push or real/serial authority.
+  Commit then stage corrected immutable source and continue; do not relax gates.

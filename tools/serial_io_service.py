@@ -13,6 +13,7 @@ import signal
 import socket
 import time
 import uuid
+import hashlib
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,7 @@ import zmq
 from common.config import ConfigError, load_config_bundle
 from common.config_sync import expand_config_paths
 from common.gimbal.mks_servo42_rs485 import RS485Bus
+from common.serial_io.runtime_fence import SerialDispatchTicket,SerialEpochFence,SerialRuntimeBatch,SerialRuntimeOutcome
 
 
 _LOG = logging.getLogger(__name__)
@@ -89,6 +91,34 @@ class SerialCommand:
     request_monotonic_ns: Optional[int] = None
     request_host: Optional[str] = None
     update_id: Optional[str] = None
+    runtime_ticket: SerialDispatchTicket | None = None
+
+
+def runtime_serial_commands(fence:SerialEpochFence,batch:SerialRuntimeBatch,*,now_ns,expect_reply,target='gimbal'):
+    """Explicit in-process adapter only; no public/legacy IPC grants a lease.
+
+    Queue admission is not application. The same immutable ticket is checked
+    again in _process_command immediately before the sole bus write attempt.
+    """
+    scope=hashlib.sha256(batch.model_dump_json().encode()).hexdigest()[:20]
+    return [SerialCommand(cmd_id=f'resident:{scope}:{ticket.write.address}',
+        func='F6',addr=ticket.write.address,payload=ticket.write.payload,expect_reply=expect_reply,
+        expected_len=1 if expect_reply else None,priority='high',target=target,
+        timeout_ms=None,retry=0,enqueued_monotonic_ns=now_ns,runtime_ticket=ticket)
+        for ticket in fence.admit(batch,now_ns=now_ns)]
+
+
+def _runtime_wire_admission(fence,cmd,now_ns):
+    function=_func_to_byte(cmd.func)
+    ticket=cmd.runtime_ticket
+    if ticket is None:
+        if fence.cleanup_allowed(cmd.addr,function,cmd.payload):return False
+        if cmd.addr in fence.addresses and function in (0xF1,0x31,0x33) and not cmd.payload:return False
+        raise ValueError('unfenced motion/enable/maintenance is unavailable')
+    if (cmd.addr!=ticket.write.address or function!=ticket.write.function
+            or tuple(cmd.payload)!=ticket.write.payload):raise ValueError('serial ticket differs from queued wire command')
+    fence.before_dispatch(ticket,now_ns=now_ns)
+    return True
 
 
 @dataclass
@@ -222,6 +252,14 @@ class SerialExecutionPublisher:
             self._send(
                 f"serial.command.{cmd.target}", message, snapshot=False
             )
+            if cmd.runtime_ticket is not None:
+                batch=cmd.runtime_ticket.batch
+                outcome=SerialRuntimeOutcome(serial_session=self.service_epoch,
+                    requested_serial_session=batch.serial_session,bridge_session=batch.bridge_session,
+                    token=batch.token,batch_sequence=batch.sequence,command_id=cmd.cmd_id,address=cmd.addr,
+                    event=event,event_monotonic_ns=event_ns,wire_completed_ns=wire_monotonic_ns,
+                    reply_confirmed=reply_confirmed,reason=reason)
+                self._send(f'serial.runtime.{cmd.target}',outcome.model_dump(mode='json'),snapshot=False)
         if (
             event in {"wire_sent", "wire_uncertain"}
             and _is_f6_command(cmd)
@@ -941,7 +979,14 @@ def _process_command(
     execution: Optional[SerialExecutionPublisher] = None,
     critical_latency_budget_ms: float = 25.0,
     max_non_emergency_block_ms: float = 20.0,
+    runtime_fence: SerialEpochFence | None = None,
+    on_wire_result: Callable[...,None] | None = None,
 ) -> None:
+    if (cmd.runtime_ticket is not None and runtime_fence is None
+            or runtime_fence is not None and execution is not None
+            and execution.service_epoch!=runtime_fence.serial_session):
+        if execution is not None:execution.terminal(cmd,'cancelled',reason='runtime_fence: missing/mismatched serial owner')
+        return
     sent_ts_ms = cmd.sent_ts_ms or int(time.time() * 1000)
     cmd.sent_ts_ms = sent_ts_ms
     execute_start_monotonic_ns = time.monotonic_ns()
@@ -952,7 +997,7 @@ def _process_command(
     requested_retries = (
         bus_retry_limit if cmd.retry is None else max(int(cmd.retry), 0)
     )
-    resolved_retries = 0 if emergency else min(requested_retries, bus_retry_limit)
+    resolved_retries = 0 if emergency or cmd.runtime_ticket is not None else min(requested_retries, bus_retry_limit)
     current_timeout_s = max(float(bus._serial.timeout or 0.0), 0.0)
     requested_timeout_s = (
         max(float(cmd.timeout_ms) / 1000.0, 0.0)
@@ -996,7 +1041,13 @@ def _process_command(
             func_byte = None
         if func_byte in _DEFAULT_SINGLE_BYTE_REPLY_FUNCS:
             resolved_expected_len = 1
+    runtime_dispatched=False
     try:
+        if runtime_fence is not None:
+            try:runtime_dispatched=_runtime_wire_admission(runtime_fence,cmd,time.monotonic_ns())
+            except ValueError as exc:
+                if execution is not None:execution.terminal(cmd,'cancelled',reason='runtime_fence: '+str(exc))
+                return
         reply = bus.send_command(
             cmd.addr,
             _func_to_byte(cmd.func),
@@ -1007,6 +1058,11 @@ def _process_command(
         )
     except Exception as exc:  # noqa: BLE001
         wire_complete_ns = getattr(bus, "last_tx_complete_monotonic_ns", None)
+        if runtime_dispatched:
+            if type(wire_complete_ns) is int and wire_complete_ns>=execute_start_monotonic_ns:
+                runtime_fence.record_wire_complete(cmd.runtime_ticket,completed_ns=wire_complete_ns)
+                runtime_fence.revoke(now_ns=time.monotonic_ns())
+            else:runtime_fence.record_dispatch_failure(cmd.runtime_ticket,now_ns=time.monotonic_ns())
         if execution is not None:
             if (
                 isinstance(wire_complete_ns, int)
@@ -1044,9 +1100,20 @@ def _process_command(
     wire_complete_monotonic_ns = getattr(
         bus, "last_tx_complete_monotonic_ns", None
     )
+    if runtime_dispatched:
+        if type(wire_complete_monotonic_ns) is int and wire_complete_monotonic_ns>=execute_start_monotonic_ns:
+            runtime_fence.record_wire_complete(cmd.runtime_ticket,completed_ns=wire_complete_monotonic_ns)
+        else:
+            runtime_fence.record_dispatch_failure(cmd.runtime_ticket,now_ns=time.monotonic_ns())
+            if execution is not None:execution.terminal(cmd,'wire_uncertain',
+                reason='actual write completion unavailable',execute_start_monotonic_ns=execute_start_monotonic_ns)
+            return  # Never borrow the legacy publication-time fallback for fenced physical evidence.
     if wire_complete_monotonic_ns is None:
         wire_complete_monotonic_ns = wire_monotonic_ns
     reply_valid = _validate_reply(cmd, reply)
+    if on_wire_result is not None:
+        on_wire_result(cmd,reply,reply_valid=reply_valid,query_started_ns=execute_start_monotonic_ns,
+            reply_completed_ns=time.monotonic_ns(),wire_completed_ns=wire_complete_monotonic_ns)
     if execution is not None:
         execution.terminal(
             cmd,

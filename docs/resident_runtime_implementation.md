@@ -575,3 +575,31 @@ resident-return-registration-*-20261022-01.json and server log. Source41 SHA256
 tool/test43 `657f017cc995f2bef26c57d6a9f935bf516481955d3ceb34dd1d3f1091d8078f`.
 Full native encoded-route continuity, cold acquisition/PLI and endurance gates
 remain open; no seamless-decoder claim follows from a sink/registration pass.
+
+### Injected serial queue/dispatch fence
+
+The serial software candidate now has strict real-scope leases, timed F6 batches,
+independent per-motor F1 stop evidence, admission tickets and a second check
+immediately before the existing sole bus write. In-flight/unknown writes prevent
+epoch handover; stopped replies must postdate actual prior motion writes. Expired
+permission cannot be renewed. Enqueue/F6 ACK is not stop or wire-completion proof.
+Fake queue tests cover latest-wins, stop priority, partial motor evidence,
+revocation, stale/foreign/tampered packets and exactly one attempt per scoped write.
+
+`ResidentSerialQueue` takes an injected bus; no main/public RPC/unit constructs
+it. Installed serial IPC remains legacy and the real MKS/backend composition is
+still pending. No new physical permission or automatic enable/calibration/homing
+path exists. Timer ceiling and sample-age policy are explicit software admission
+limits, not claimed firmware/mechanical acceptance.
+
+Scoped writes without a fence are refused. Unknown completion time is explicit
+`wire_uncertain`, never the legacy publication-time fallback. Read-only typed
+outcomes retain full runtime/serial/bridge scope without changing old V1 wire;
+batch-digest command IDs prevent equal-counter collisions after coordinator restart.
+Pure fence import does not load physical driver/serial/SMBus modules. The injected
+queue intentionally resides on the real-only side and never opens its own bus.
+
+Windows106 passed in2.73s; Linux PC106 in1.41s, Jetson106 in1.78s. Every bus was
+a test double; no service/port/device activation. Source45 SHA256
+`8c7ed552e49abfee67f9ed3908f64db8b2f2ffabe566e25cedabe9e416f5c800`;
+fresh isolated resident-serial-20261022-45 trials on PC/Jetson. No deployment or push.

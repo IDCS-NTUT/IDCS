@@ -1,0 +1,82 @@
+"""Injected resident serial queue component; no main, bus open or public RPC.
+
+Software tests inject a fake bus. A future authorized serial composition can
+reuse it, but this module is not selected by installed/candidate service units.
+It cannot enable, home, calibrate, write parameters or manufacture permission.
+"""
+from collections import deque
+import time
+
+from common.serial_io.runtime_fence import FirmwareStoppedSample,SerialStoppedEvidence,SerialEpochFence
+from tools.serial_io_service import (SerialCommand,runtime_serial_commands,_process_command,
+    _func_to_byte,_pop_next_command)
+
+
+class ResidentSerialQueue:
+    """All methods belong to the single serial-owner thread, never concurrent."""
+    def __init__(self,bus,execution,*,addresses,max_firmware_runtime_ns,clock=time.monotonic_ns):
+        self.bus,self.execution,self.clock=bus,execution,clock
+        self.fence=SerialEpochFence(execution.service_epoch,addresses=addresses,
+            max_firmware_runtime_ns=max_firmware_runtime_ns)
+        self.queue=deque();self.stopped_samples={}
+
+    def status_result(self,cmd,reply,*,reply_valid,query_started_ns,reply_completed_ns,wire_completed_ns):
+        function=_func_to_byte(cmd.func)
+        if function==0xF1:
+            if reply_valid and reply==b'\x01':
+                self.stopped_samples[cmd.addr]=FirmwareStoppedSample(address=cmd.addr,
+                    query_started_ns=query_started_ns,reply_completed_ns=reply_completed_ns,status=1)
+            else:self.stopped_samples.pop(cmd.addr,None)
+        elif function in (0xF6,0xF7):self.stopped_samples.pop(cmd.addr,None)
+
+    def activate(self,lease):
+        now=self.clock();self.fence.revoke(now_ns=now)
+        evidence=SerialStoppedEvidence(serial_session=self.fence.serial_session,
+            samples=tuple(self.stopped_samples.values()))
+        self.fence.activate(lease,stopped=evidence,now_ns=now)
+        # Every old pending command gets a terminal receipt, never a silent
+        # drop or a replay under the freshly bound motion generation.
+        while self.queue:self.execution.terminal(self.queue.popleft(),'cancelled',reason='resident epoch changed')
+
+    def renew(self,lease):self.fence.renew(lease,now_ns=self.clock())
+
+    def motion(self,batch,*,expect_reply):
+        commands=runtime_serial_commands(self.fence,batch,now_ns=self.clock(),expect_reply=expect_reply)
+        # Latest-wins admission: only obsolete scoped motion is replaced.
+        # Critical stop/query work is not displaced by a new tracking command.
+        retained=deque()
+        while self.queue:
+            old=self.queue.popleft()
+            if old.runtime_ticket is not None:self.execution.terminal(old,'superseded',reason='new resident batch')
+            else:retained.append(old)
+        self.queue=retained
+        for command in commands:self.execution.admit(command);self.queue.append(command)
+
+    def query_stopped(self):
+        for address in sorted(self.fence.addresses):
+            command=SerialCommand(cmd_id=f'resident-status:{address}:{self.clock()}',func='F1',addr=address,
+                payload=(),expect_reply=True,expected_len=1,priority='normal',target='gimbal',timeout_ms=None,retry=0)
+            self.execution.admit(command);self.queue.append(command)
+
+    def request_stop(self):
+        self.fence.revoke(now_ns=self.clock())
+        while self.queue:self.execution.terminal(self.queue.popleft(),'cancelled',reason='resident authority revoked')
+        self.stopped_samples.clear()
+        for address in sorted(self.fence.addresses):
+            command=SerialCommand(cmd_id=f'resident-stop:{address}:{self.clock()}',func='F7',addr=address,
+                payload=(),expect_reply=False,expected_len=None,priority='critical',target='gimbal',timeout_ms=None,retry=0)
+            self.execution.admit(command);self.queue.append(command)
+        self.query_stopped()
+        return dict(authority_revoked=True,stopped=False)  # Enqueue is NOT physical stop proof.
+
+    def tick(self):
+        self.fence.poll(self.clock())
+        if not self.queue:return False
+        command=_pop_next_command(self.queue)
+        try:
+            _process_command(self.bus,command,None,execution=self.execution,runtime_fence=self.fence,
+                on_wire_result=self.status_result)
+        except Exception:
+            self.fence.revoke(now_ns=self.clock())
+            raise
+        return True

@@ -2484,3 +2484,36 @@ HIL target are inactive. No trial unit remains active.
   tool/test43 657f017cc995f2bef26c57d6a9f935bf516481955d3ceb34dd1d3f1091d8078f.
   No deployment, physical activation, deletion or GitHub push. Native encoded
   route/PLI/cold-readiness/endurance and remaining13-role parity still pending.
+
+### 2026-10-22 - Serial admission/dispatch fence with protocol fake
+
+- Added strict serial-session/bridge/token permission and timed F6 batch
+  contracts. Explicit fresh epoch requires independent fresh F1 stopped status
+  for all configured motors after prior actual motion writes. Enqueue/F6 ACK
+  is not stop evidence. In-flight or unknown writes block handover; expired
+  permission cannot renew. Revocation is not a physical stop claim.
+- Added an injected real-side serial queue (no main/public permit RPC/bus open)
+  and optional hook in the existing sole `_process_command` path. Scoped motion
+  is checked at admission and again directly before the bus call. Latest-wins
+  queues preserve stop/query priority and issue terminal cancellation receipts;
+  scoped writes force a single attempt. Configured F7 cleanup is separate from
+  nonzero/enable/config authority. All tests inject fake buses; installed serial
+  service/legacy IPC is not yet switched to this composition.
+- Caught/fixed two evidence gaps: equal-counter command IDs could collide after
+  a coordinator restart (now include batch-scope digest), and the old fallback
+  could label publication time as wire completion (fenced path now latches
+  wire_uncertain). Typed read-only SerialRuntimeOutcome retains full token,
+  bridge and actual/requested serial sessions separately from unchanged V1.
+- Windows serial/bridge/F6 regression106 passed in2.73s. PC106 passed in1.41s,
+  Jetson106 in1.78s; preceding component/scheduler51 passed on each host. Pure
+  fence import proves no serial/SMBus/physical driver import. Timed-payload
+  ceiling and stopped-sample age remain software policies, not newly qualified
+  firmware expiry or mechanical-stop guarantees. Real timing/provenance,
+  MKS adapter/initialization/anchoring and production serial admission remain
+  pending and cannot be inferred from these fake-queue tests.
+- Approved scoped source45 SHA256
+ 8c7ed552e49abfee67f9ed3908f64db8b2f2ffabe566e25cedabe9e416f5c800,
+  fresh PC/Jetson IDCS-trials/resident-serial-20261022-45. No physical serial
+  port, GPIO, motor enable/parameter/home/calibration operation, installed unit
+  change, deployment, deletion or push. Continue remaining resident software
+  composition/qualification after this checkpoint, not completion of migration.

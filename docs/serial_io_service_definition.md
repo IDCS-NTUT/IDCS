@@ -3,6 +3,41 @@
 Cross-checked against `tools/serial_io_service.py` on 2026-10-11.
 This describes code, not authorization to start hardware.
 
+## Resident fence candidate (2026-10-22, not installed/selected)
+
+`common.serial_io.runtime_fence` supplies strict real-scope permission/batch
+contracts and checks both queue admission and immediately before wire dispatch.
+The latter hook is optional in `_process_command` and is exercised only through
+an injected fake-bus composition, `jetson.motion.serial_runtime.ResidentSerialQueue`.
+There is no new main, public permit RPC or unit flag selecting that component;
+the installed serial service still uses its existing legacy IPC. The real MKS
+backend/authorized serial composition remains pending. Passing these tests does
+not mean the production endpoint already rejects every unscoped legacy producer.
+
+The candidate requires a fresh serial process session, explicit bridge/token
+scope and short local leases; activation requires independent F1 stopped-status
+samples for every configured motor, queried after actual prior motion writes.
+An enqueue or F6 ACK cannot create those samples. In-flight/unknown writes block
+handover, expiry/revoke withdraws dispatch permission, and only configured F7
+cleanup or limited read queries can bypass motion admission. Timed F6 is required,
+with an explicit adapter timer ceiling; that ceiling and the stopped-sample age
+policy are not firmware/mechanical-stop qualification or a clock-drift bound.
+
+Scoped tickets cannot run without their fence, obsolete batches are replaced
+with terminal receipts, and a revoked/stale/foreign/tampered command never reaches
+the injected bus. Each scoped write has one attempt; driver retries cannot replay
+motion after its dispatch check. Missing actual write-completion time latches
+wire uncertainty rather than borrowing legacy publication time. Versioned
+`SerialRuntimeOutcome` on `serial.runtime.<target>` preserves full token/bridge/
+serial scope separately from unchanged V1 events. Command IDs include a full
+batch-scope digest so coordinator restarts cannot collide at equal counters.
+
+Windows/PC/Jetson106 focused tests passed using fake buses, recorded explicit
+status/ACK bytes and deterministic clocks. No serial port, GPIO, parameter,
+enable/homing/calibration operation, physical service or firmware probe ran.
+Actual reply provenance, timer bounds, real pose anchoring and authorized
+real-backend integration remain separate pending gates.
+
 ## Ownership
 
 The managed Jetson `idcs-serial.service` is the sole physical RS485 owner,

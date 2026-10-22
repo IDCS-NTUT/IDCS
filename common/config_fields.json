@@ -157,6 +157,7 @@
   "deepstream.resident.owner_bind": {"tier": "restart", "types": ["str"]},
   "deepstream.resident.snapshot_bind": {"tier": "restart", "types": ["str"]},
   "deepstream.resident.mode_connect": {"tier": "restart", "types": ["str"]},
+  "deepstream.resident.snapshot_export": {"tier": "restart", "types": ["str"]},
   "deepstream.nvinfer_config": {"tier": "restart", "types": ["str"]},
   "deepstream.return_iframe_interval": {"integer": true, "tier": "restart", "types": ["number"]},
   "deepstream.shadow_tracks": {"tier": "restart", "types": ["map"]},

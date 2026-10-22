@@ -79,6 +79,35 @@ def test_transport_requires_snapshot_endpoint():
         SnapshotTransport(header_bind=None, snapshot_bind="")
 
 
+def test_runtime_export_broadcasts_same_original_envelope_without_an_owner_listener():
+    import time
+    import zmq
+    from common.runtime_state import RuntimeToken,RuntimePerception
+    from tests.test_runtime_pc_transport import endpoint
+    private,export=endpoint(),endpoint()
+    token=RuntimeToken(coordinator_session='test',source_session='source',source_generation=1,
+        tracking_revision=1,backend_epoch=1,backend='disabled',profile_digest='a'*64)
+    snap=_snapshot()
+    snap=snap.model_copy(update={'frame':snap.frame.model_copy(update={'tracker_session':token.source_session})})
+    message=RuntimePerception(token=token,snapshot=snap)
+    context=zmq.Context();subscribers=[]
+    transport=SnapshotTransport(header_bind=None,snapshot_bind=endpoint(),runtime_bind=private,runtime_export=export)
+    try:
+        for address in (private,export):
+            sub=context.socket(zmq.SUB);sub.setsockopt(zmq.LINGER,0)
+            sub.setsockopt(zmq.SUBSCRIBE,b'');sub.connect(address);subscribers.append(sub)
+        received={};deadline=time.monotonic()+1
+        while time.monotonic()<deadline and len(received)<2:
+            transport.publish_runtime(message)
+            for index,sub in enumerate(subscribers):
+                if sub.poll(10):received[index]=RuntimePerception.model_validate_json(sub.recv())
+        assert received=={0:message,1:message}
+    finally:
+        transport.close()
+        for sub in subscribers:sub.close(0)
+        context.term()
+
+
 def test_verified_transport_joins_by_rtp_key_and_decoded_pts(monkeypatch):
     context = _FakeContext()
     monkeypatch.setattr(snapshot_transport.zmq, "Context", lambda: context)

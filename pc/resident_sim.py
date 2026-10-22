@@ -15,10 +15,13 @@ from common.sim_score import ScoreResetHandler
 
 
 def pose_age_bounds(pose, *, pc_now_ns):
-    mapping=pose.clock_mapping
+    return mapped_age_bounds((pose.state.pan_sample_monotonic_ns,pose.state.tilt_sample_monotonic_ns),
+        pose.clock_mapping,pc_now_ns=pc_now_ns,max_age_ns=100_000_000)
+
+
+def mapped_age_bounds(samples,mapping,*,pc_now_ns,max_age_ns):
     if mapping is None:raise ValueError('pose clock mapping unavailable')
     origin=mapping.observed_jetson_ns
-    samples=(pose.state.pan_sample_monotonic_ns,pose.state.tilt_sample_monotonic_ns)
     fraction=mapping.max_drift_ppm/1e6
     span=max(abs(pc_now_ns-origin-mapping.offset_min_ns),
         abs(pc_now_ns-origin-mapping.offset_max_ns),*(abs(t-origin) for t in samples))
@@ -29,7 +32,7 @@ def pose_age_bounds(pose, *, pc_now_ns):
         raise ValueError('pose clock mapping stale/future')
     earliest=min(samples)+mapping.offset_min_ns-drift
     latest=max(samples)+mapping.offset_max_ns+drift
-    if latest>pc_now_ns or pc_now_ns-earliest>100_000_000:
+    if latest>pc_now_ns or pc_now_ns-earliest>max_age_ns:
         raise ValueError('pose samples stale/future')
     return pc_now_ns-latest,pc_now_ns-earliest
 
@@ -50,6 +53,10 @@ class ResidentSimRenderer:
         self.last_source_ns=-1
         self.pose_reason='pose unavailable'
         self.score_handler=None
+        self.score_frames=OrderedDict()
+        self.last_feedback_frame=-1
+        self.last_feedback_ns=None
+        self.last_score_epoch=-1
 
     def handle(self,command,*,now_ns):
         key=(command.request_id,command.phase)
@@ -76,11 +83,13 @@ class ResidentSimRenderer:
             self.selection=proposal.selection
             if self.token is None or self.token.source_session!=command.token.source_session:
                 self.score_handler=None
+                self.last_score_epoch=-1
             self.token=command.token
             self.prepared=None
             self.last_pose=None
             self.last_pose_ns=-1
             self.pose_reason='waiting for current-epoch pose'
+            self.score_frames.clear();self.last_feedback_frame=-1;self.last_feedback_ns=None
             if self.selection.backend=='disabled':
                 self.camera.apply_cam_state(pan=0.,tilt=0.,pan_rate=0.,tilt_rate=0.)
         elif command.phase=='abort':
@@ -103,7 +112,24 @@ class ResidentSimRenderer:
             return dict(type='SimScoreResetReply',ok=False,message='score reset requires software Swarm scene')
         if self.score_handler is None:
             self.score_handler=ScoreResetHandler(self.token.source_session,self.camera)
-        return self.score_handler.handle(raw)
+        reply=self.score_handler.handle(raw)
+        if reply.get('ok') and reply['epoch']>self.last_score_epoch:
+            self.last_score_epoch=reply['epoch']
+            self.score_frames.clear();self.last_feedback_frame=-1;self.last_feedback_ns=None
+        return reply
+
+    def feedback(self,envelope,*,now_ns):
+        """Read-only visual results enter scoring only, never mount control."""
+        frame=envelope.snapshot.frame
+        cached=self.score_frames.get(frame.frame_id)
+        if (envelope.token!=self.token or self.selection.source!='sim' or self.selection.scene!='swarm'
+                or not frame.source_identity_verified or frame.source_clock_domain!='pc_monotonic'
+                or cached is None or cached[0]!=frame.source_time_ns
+                or not 0<=now_ns-frame.source_time_ns<=250_000_000
+                or frame.frame_id<=self.last_feedback_frame):return False
+        reset=self.last_feedback_ns is not None and frame.source_time_ns-self.last_feedback_ns>100_000_000
+        self.last_feedback_frame=frame.frame_id;self.last_feedback_ns=frame.source_time_ns
+        return self.camera.apply_score_sample(envelope.snapshot,cached[1],reset_dwell=reset)
 
     def pose(self,pose,*,now_ns):
         if pose.token!=self.token:return False
@@ -133,4 +159,15 @@ class ResidentSimRenderer:
         ok,image=self.camera.next_frame()
         if not ok:raise RuntimeError('renderer failed')
         self.last_source_ns=now_ns
-        return self.frame_ids.next(),now_ns,image
+        frame_id=self.frame_ids.next()
+        if self.selection.scene=='swarm':
+            activity=None if self.last_pose is None else self.last_pose.state.control_activity
+            applied=(activity is not None and activity.applied and activity.mode=='live'
+                and activity.reason in ('tracking','coasting'))
+            if applied:
+                try:mapped_age_bounds((activity.created_monotonic_ns,),self.last_pose.clock_mapping,
+                    pc_now_ns=now_ns,max_age_ns=50_000_000)
+                except ValueError:applied=False
+            self.score_frames[frame_id]=(now_ns,self.camera.capture_score_sample(tracking_applied=applied))
+            while len(self.score_frames)>256:self.score_frames.popitem(last=False)
+        return frame_id,now_ns,image

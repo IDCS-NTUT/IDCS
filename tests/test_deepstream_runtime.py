@@ -11,6 +11,12 @@ from jetson.deepstream.runtime import (
 )
 
 
+@pytest.fixture(autouse=True)
+def isolated_live_overlay(tmp_path,monkeypatch):
+    # A developer/production host overlay is not part of this parser fixture.
+    monkeypatch.setenv('IDCS_LIVE_CONFIG',str(tmp_path/'host/live.yaml'))
+
+
 def test_runtime_base_dir_follows_active_config_tree(tmp_path):
     overlay = tmp_path / "overlay"
     primary = overlay / "configs" / "network.yaml"

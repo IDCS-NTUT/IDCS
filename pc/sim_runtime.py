@@ -13,7 +13,7 @@ import zmq
 
 from common.config import load_config_bundle,resolve_config_paths,resolve_active_video_profile
 from common.runtime_ipc import OwnerCommand,loopback_endpoint,tcp_endpoint,network_host
-from common.runtime_state import MotionPose
+from common.runtime_state import MotionPose,RuntimePerception
 from common.shutdown import install_signal_handlers
 from pc.clock_sync_service import ClockSyncResponder
 from pc.resident_sim import ResidentSimRenderer
@@ -28,6 +28,7 @@ def main(argv=None):
     parser.add_argument('--commands',type=loopback_endpoint,default='tcp://127.0.0.1:25562')
     parser.add_argument('--pose',type=tcp_endpoint,default='tcp://127.0.0.1:25558',help='read-only selected-backend pose')
     parser.add_argument('--clock',type=loopback_endpoint,default='tcp://127.0.0.1:25563')
+    parser.add_argument('--feedback',type=tcp_endpoint,help='read-only RuntimePerception for exact-frame Swarm scoring only')
     parser.add_argument('--headers',type=tcp_endpoint,required=True)
     parser.add_argument('--host',type=network_host,default='127.0.0.1')
     parser.add_argument('--port',type=int,required=True)
@@ -67,6 +68,7 @@ def main(argv=None):
             (sock.bind if bind else sock.connect)(endpoint);sockets.append(sock);return sock
         commands=socket(zmq.REP,args.commands,True)
         pose=socket(zmq.SUB,args.pose,False)
+        feedback=None if args.feedback is None else socket(zmq.SUB,args.feedback,False)
         headers=socket(zmq.PUSH,args.headers,False)
         clock=ClockSyncResponder(args.clock);clock.start()
         writer,_=create_video_writer_with_auto_encoder(w=width,h=height,fps=fps,
@@ -78,7 +80,9 @@ def main(argv=None):
             if commands.poll(1):
                 try:
                     payload=commands.recv()
-                    if json.loads(payload).get('type')=='SimScoreReset':reply=owner.clear_score(payload)
+                    message=json.loads(payload)
+                    if not isinstance(message,dict):raise ValueError('renderer command must be an object')
+                    if message.get('type')=='SimScoreReset':reply=owner.clear_score(payload)
                     else:reply=owner.handle(OwnerCommand.model_validate_json(payload),now_ns=time.monotonic_ns())
                 except (ValueError,RuntimeError,TypeError) as exc:reply=dict(ok=False,error=str(exc))
                 commands.send_json(reply)
@@ -88,6 +92,12 @@ def main(argv=None):
                 try:owner.pose(MotionPose.model_validate_json(payload),now_ns=time.monotonic_ns())
                 except (ValueError,TypeError):pass
             now=time.monotonic_ns()
+            if feedback is not None:
+                for _ in range(8):
+                    try:payload=feedback.recv(zmq.NOBLOCK)
+                    except zmq.Again:break
+                    try:owner.feedback(RuntimePerception.model_validate_json(payload),now_ns=now)
+                    except (ValueError,TypeError):pass
             if now>=next_frame:
                 frame=owner.frame(now_ns=now)
                 if frame is not None:

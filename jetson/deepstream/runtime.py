@@ -57,6 +57,7 @@ class RuntimeSettings:
     resident_owner_bind: str | None = None
     runtime_snapshot_bind: str | None = None
     resident_mode_connect: str | None = None
+    runtime_snapshot_export: str | None = None
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -207,12 +208,16 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         raise ValueError("deepstream.argus_sensor_id must be non-negative")
     resident = ds.get('resident') or {}
     endpoints = (None,None,None)
+    runtime_export=None
     if mode == 'resident':
         from common.runtime_ipc import loopback_endpoint
         if tracker!='nvdcf' or not ds.get('seamless_roi') or not ds.get('verified_rtp_headers'):
             raise ValueError('resident ingest requires NvDCF, seamless ROI and verified RTP headers')
         endpoints = tuple(loopback_endpoint(str(resident.get(key,''))) for key in
             ('owner_bind','snapshot_bind','mode_connect'))
+        if resident.get('snapshot_export'):
+            from common.runtime_ipc import tcp_endpoint
+            runtime_export=tcp_endpoint(str(resident['snapshot_export']),bind=True)
         if len({_port(value,'resident endpoint') for value in endpoints}) != 3:
             raise ValueError('resident private endpoints must have distinct ports')
         if (positive('argus_width',1280),positive('argus_height',720))!=(1280,720):
@@ -254,6 +259,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         f"tcp://0.0.0.0:{_port(str(net.get('zmq_visual_roi_seed', 'tcp://127.0.0.1:5596')), 'net.zmq_visual_roi_seed')}",
         f"tcp://0.0.0.0:{_port(str(net.get('zmq_return_frame_identity', 'tcp://127.0.0.1:5595')), 'net.zmq_return_frame_identity')}",
         *endpoints,
+        runtime_export,
     )
 
 
@@ -348,6 +354,7 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
         argv.extend(['--resident-sources','--resident-owner-bind',settings.resident_owner_bind,
             '--runtime-snapshot-bind',settings.runtime_snapshot_bind,
             '--resident-mode-connect',settings.resident_mode_connect])
+        if settings.runtime_snapshot_export:argv.extend(['--runtime-snapshot-export',settings.runtime_snapshot_export])
     for path in paths:
         argv.extend(["--idcs-config", str(path)])
     if settings.target_selection:

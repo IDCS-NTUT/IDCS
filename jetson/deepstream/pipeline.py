@@ -1239,6 +1239,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
     parser.add_argument('--resident-owner-bind')
     parser.add_argument('--resident-mode-connect',help='private coordinator console-mode relay')
     parser.add_argument('--runtime-snapshot-bind')
+    parser.add_argument('--runtime-snapshot-export',help='optional read-only resident perception PUB on LAN')
     parser.add_argument("--roi-build", type=Path, default=REPO_ROOT / "build/visual-lock")
     parser.add_argument("--roi-evidence-root", type=Path, default=Path("/var/lib/idcs/visual-lock/seamless"))
     parser.add_argument("--roi-bind", default="tcp://0.0.0.0:5596")
@@ -1279,7 +1280,10 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
         from common.runtime_ipc import loopback_endpoint
         loopback_endpoint(args.resident_owner_bind);loopback_endpoint(args.runtime_snapshot_bind)
         if args.resident_mode_connect:loopback_endpoint(args.resident_mode_connect)
-    elif args.resident_owner_bind or args.runtime_snapshot_bind or args.resident_mode_connect:
+        if args.runtime_snapshot_export:
+            from common.runtime_ipc import tcp_endpoint
+            tcp_endpoint(args.runtime_snapshot_export,bind=True)
+    elif args.resident_owner_bind or args.runtime_snapshot_bind or args.resident_mode_connect or args.runtime_snapshot_export:
         parser.error('resident endpoints require --resident-sources')
     elif sum(value is not None for value in (args.input, args.rtp_input_port)) + int(args.live_argus) != 1:
         parser.error("select exactly one input: file, --live-argus, or --rtp-input-port")
@@ -1415,6 +1419,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None) -> int:
             snapshot_bind=args.snapshot_result_bind,
             verified_rtp_headers=args.verified_rtp_headers,
             runtime_bind=args.runtime_snapshot_bind,
+            runtime_export=args.runtime_snapshot_export,
         )
     if args.verified_rtp_headers:
         jitter = pipeline.get_by_name("rtp_jitter")

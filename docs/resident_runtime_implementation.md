@@ -293,3 +293,14 @@ Six-process isolated startup canary03 confirmed real console recording on/off
 through both recorder processes without changing the Standby epoch, then cleanly
 retired every child. This does not qualify video recording/retention throughput,
 physical control, HUD treatment of partial recording, or managed deployment.
+
+Resident Swarm scoring now consumes exact current-token RuntimePerception via
+an optional read-only publication export (`deepstream.resident.snapshot_export`
+and PC `sim_runtime --feedback`). Frozen render-time projections/aim geometry
+prevent assessing an old visual box at a newer camera pose. Scoring requires
+fresh clock-qualified applied activity; no target, stale activity, duplicate/
+unknown/retired frames or large feedback gaps cannot accumulate dwell. Score
+reset retires old scoring samples. Truth stays inside scoring, never control.
+Windows expanded checks512 passed/1 skipped; Linux scoring/camera/transport
+checks57 passed plus3 subtests. Live Swarm effectiveness and the full distributed
+video/pose loop still need acceptance; these tests do not qualify either.

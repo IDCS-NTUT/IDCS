@@ -25,9 +25,17 @@ class SnapshotTransport:
         capacity: int = 8,
         verified_rtp_headers: bool = False,
         runtime_bind: str | None = None,
+        runtime_export: str | None = None,
     ) -> None:
         if not snapshot_bind:
             raise ValueError("snapshot_bind is required")
+        if runtime_bind is not None:
+            from common.runtime_ipc import loopback_endpoint
+            loopback_endpoint(runtime_bind)
+        if runtime_export is not None:
+            from common.runtime_ipc import tcp_endpoint
+            if runtime_bind is None:raise ValueError('runtime export requires private publication too')
+            tcp_endpoint(runtime_export,bind=True)
         self._ctx = zmq.Context()
         self._pull = None
         if header_bind is not None:
@@ -46,6 +54,9 @@ class SnapshotTransport:
             self._runtime_pub.setsockopt(zmq.SNDHWM,1)
             self._runtime_pub.setsockopt(zmq.LINGER,0)
             self._runtime_pub.bind(loopback_endpoint(runtime_bind))
+            if runtime_export is not None:
+                from common.runtime_ipc import tcp_endpoint
+                self._runtime_pub.bind(tcp_endpoint(runtime_export,bind=True))
         self.correlator = HeaderCorrelator(capacity=capacity)
         self.verified_rtp_headers = verified_rtp_headers
         self.identity_joiner = FrameIdentityJoiner(capacity=max(capacity, 256)) if verified_rtp_headers else None

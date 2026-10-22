@@ -20,6 +20,14 @@ from common.perception import (
 _TAU = math.tau if hasattr(math, "tau") else (2.0 * math.pi)
 
 
+@dataclass(frozen=True)
+class PlannerScoreSample:
+    """Scoring-only projections frozen at render time, never controller data."""
+    frame_id:int
+    projected:tuple
+    tracking_applied:bool
+
+
 def _clamp(value: float, lo: float, hi: float) -> float:
     if value < lo:
         return lo
@@ -1081,6 +1089,41 @@ class SimCamera:
         if self._planner_eval is None:
             raise ValueError('Swarm scenario is not active')
         return self._planner_eval.clear_score()
+
+    def capture_score_sample(self,*,tracking_applied=False):
+        if self._planner_eval is None:return None
+        projected=self._project_planner_eval_targets(self._frame_id)
+        values=[]
+        for target_id,uv in projected:
+            miss=self._laser_miss_px(self._frame_id,target_id)
+            aimed=(miss<=self._planner_eval.match_radius_px if miss is not None else
+                math.hypot(uv[0]-self.width*.5,uv[1]-self.height*.5)<=self._planner_eval.match_radius_px)
+            values.append((target_id,tuple(uv),aimed))
+        return PlannerScoreSample(self._frame_id,tuple(values),tracking_applied)
+
+    def apply_score_sample(self,snapshot,sample,*,reset_dwell=False):
+        """Score visual selection against its actual rendered pose/scene.
+
+        The legacy feedback API remains unchanged. Resident consumers use this
+        frozen sample instead of re-projecting an old box at today's pose.
+        """
+        if self._planner_eval is None or sample is None:return False
+        selected=(None if snapshot.selection is None else next(
+            (track for track in snapshot.tracks if track.track_id==snapshot.selection.track_id),None))
+        target_id=None
+        if selected is not None:
+            uv=((selected.box.x+selected.box.w/2)*self.width,
+                (selected.box.y+selected.box.h/2)*self.height)
+            target_id=self._planner_eval.nearest_projected_target(uv,
+                [(target_id,point) for target_id,point,_ in sample.projected])
+        aimed=sample.tracking_applied and any(t==target_id and yes for t,_,yes in sample.projected)
+        for target in list(self._planner_eval.active):
+            if reset_dwell or target.target_id!=target_id or not aimed:
+                self._planner_eval.ingest_aim_feedback(target_id=target.target_id,
+                    frame_id=sample.frame_id,aimed=False)
+        if target_id is not None and aimed:
+            self._planner_eval.ingest_aim_feedback(target_id=target_id,frame_id=sample.frame_id,aimed=True)
+        return target_id is not None
 
     def apply_perception_feedback(self, snapshot: Any, *, frame_id: Optional[int] = None) -> None:
         """Apply selected-track feedback from a PerceptionSnapshot V2.

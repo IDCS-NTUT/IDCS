@@ -2158,3 +2158,26 @@ HIL target are inactive. No trial unit remains active.
   Delta20 SHA256ba54d2a1061dba25b556e758e68065d57630d40cb5e6b34471124b1e5ef2d018;
   delta21 SHA2561d20a5488f7ff8af3dd1d2dc0fd39c27e39165cc30062951335f058d44e30dca.
   No live native video/physical trial or installed service/config change.
+- Restored the resident renderer's missing visual-selection-to-Swarm-score
+  feedback path. RuntimePerception can be exported on an explicit read-only
+  second PUB binding; PC `sim_runtime --feedback` consumes it for scoring only.
+  No visual/control estimator receives truth. Feedback requires exact current
+  token, source frame/time and verified PC clock identity, <=250ms same-PC
+  source age, and advancing frame IDs. Unknown/replayed/retired frames drop.
+- Scoring freezes projected target/aim geometry at rendering, avoiding the old
+  feedback API's use of today's camera pose for an earlier box. A scored dwell
+  requires clock-qualified applied tracking/coasting evidence within50ms;
+  stale activity, no selection or a >100ms feedback gap resets dwell. Score
+  reset retires old pending score samples without changing source/controller
+  epochs. This is score bookkeeping, not physical fire or tracker feedback.
+- Windows expanded regression512 passed/1 skipped in47.29s. The separate local
+  legacy score/HUD test could not import Pillow; no package was installed or
+  dependency failure described as a product pass. Linux scoring/camera/transport
+  regression57 passed plus3 subtests in3.31s. An initial Linux provenance test
+  read the host's live overlay; its fixture now isolates ambient config, and
+  the full focused suite was rerun. Production config was not modified.
+  Delta22 SHA25634ae00ae09f61874d60588280cf323f3eb6c39dd5c5c81eb1aab9d0c05e80226;
+  delta23 SHA256b1a8ae85101170d04910755d808a6715cf34a3e6f35d9bb165b975dafa941a36.
+  Evidence trial22/23 and deployments/resident-linux-tests-20261022-{07,08}.
+  These are deterministic scoring/transport tests, not a live Swarm tracking
+  acceptance, full software pose loop or installed service migration.

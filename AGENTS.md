@@ -2,9 +2,12 @@
 
 ## Safety and authority
 
-- No motor/HIL commands, bridge/serial activation, homing, steps or sweeps until
+- No motor/HIL commands, real bridge/serial activation, homing, steps or sweeps until
   the user confirms repaired panel/motor wiring and every RS485 motor answers.
   Pitch address2 stopped answering after wiring disturbance on 2026-09-29.
+- Resident fake-only controller/bridge startup is allowed only in the approved
+  software cutover after its gates. Serial and real-bus permission stay inactive;
+  this exception is not physical/HIL authority.
 - Hardware testing is performed by the user at the bench. Camera, software SIM,
   read-only diagnostics and display work are permitted. Cleanup never starts
   inactive motor/HIL units.

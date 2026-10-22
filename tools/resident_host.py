@@ -133,7 +133,7 @@ class Host:
                 life.verify_quiesced();self._files().verify(candidate=True)
                 proof.update(candidate_files_match=True,config_prepared=True,boot_links_match=True,old_owners_absent=True)
             elif phase=='start_new':
-                life.start_new();life.safety(allow_fake=True)
+                life.start_new();life.confirm_fake_startup()
                 proof.update(fake_only=True,serial_inactive=True)
             elif phase=='verify_new':
                 receipt=self._verified()
@@ -166,7 +166,8 @@ class Host:
                 owners=self._previous()
                 current=record(self.publisher.root/self.publisher.name)
                 baseline=self.publisher.plan['before']
-                publication=self.publisher.restore_unverified(request['request_id'],previous_units=owners,
+                publication_id=digest(dict(request_id=request['request_id'],before=current,previous_units=owners))
+                publication=self.publisher.restore_unverified(publication_id,previous_units=owners,
                     check_current_owners=lambda previous:self.lifecycle.verify_previous()==previous,
                     candidate_record=None if current==baseline else current)
                 if publication.get('published') is not True:raise RuntimeError('restored manifest publication unconfirmed')

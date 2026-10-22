@@ -2964,3 +2964,41 @@ HIL target are inactive. No trial unit remains active.
 - No installed consolidation/cutover, source/evidence deletion, GitHub push or
   physical qualification. Commit repair checkpoint, stage next immutable source,
   then rerun actual native gate and continue consolidation.
+
+### 2026-10-22 - Native module accepted; sealed cohort runner/recovery
+
+- Clean candidate02 atf91267e791b7e6597426b7ff5afac453acb5f715 staged on all3;
+  focused52 tests pass PC3.18s,Jetson5.50s,Pi7.46s. Bundle SHA256
+  67192c2b9cd380535982533263de094dca876344e7697025aef0dfac13e9c6ad.
+- Actual native entrypoint attempt04 PASSED, errors[], native exit0 and CPU
+  helper/six child natural exits0. Five Camera YOLO/ROI phases, closed recordings
+  and actual native config/loop identity receipts pass. Warm decoded return61
+  frames29.360fps/max73.805ms/strict progressing PTS meets28fps/100ms gate.
+  This is loopback Camera/shadow/CPU decode, not physical, optical, Pi decoding,
+  target quality or sustained/endurance qualification. Guard restored all3 prior
+  software units (ACK0). Deploy-111 remains installed.
+- Added sealed host endpoint and explicit PC-side check/activate/rollback runner.
+  Fixed project host routing only, full source/package/grant binding, read-only
+  profile/asset preflight, bounded partial-line-safe stdio, host-wide flock across
+  all barriers, durable journals, no blind forward replay; activation failure
+  attempts whole-cohort restore. Broken/unknown channels cannot be reused; fresh
+  endpoint must acquire the same host lock before recovery. No real/serial path.
+- Repeated restore now retains exact quiesced legacy status bytes if only peer
+  metadata advanced after previous-source startup, without dropping durable edits
+  or unresolved prepares. Crash after that archival rename recovers. Restored
+  manifest suboperations bind fresh owner identities and current file instead of
+  reusing an incompatible immutable publication body. prepare_unknown now refuses
+  file preparation/recovery. New-owner startup retries only bounded status-RPC bind
+  timeout, never wrong source/PID/capability or permission.
+- Source91 recovery132 tests pass PC37.09s,Jetson54.71s,Pi84.37s. Source92 adds
+  runner/real Linux pipe tests:143 pass PC40.31s,Jetson55.17s,Pi87.82s. Windows
+  focused91/3skip3.76s; startup bind-grace/lifecycle/server66/3skip3.33s.
+- Artifacts deployments/resident-entrypoint-native-20261022-04, resident-entrypoint-
+  guard-20261022-04, resident-stage-20261022-02-{pc,jetson,pi}, resident-host-endpoint-
+  tests-20261022-91-{pc,jetson,pi}, resident-cutover-runner-tests-20261022-92-{pc,jetson,pi}.
+  Source92 SHA256
+ 409bcc7f6e1952bbb14f0a429a71a33e3424a27514793a913e67fceb6974ef95.
+- AGENTS safety wording now explicitly distinguishes approved fake-only resident
+  startup from still-prohibited real bridge/serial/HIL authority. No installed
+  cohort invocation/cutover yet; proceed to fresh reviewed packages/preflight,
+  activation/installed video checks and endurance. No deletion or GitHub push.

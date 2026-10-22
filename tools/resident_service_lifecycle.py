@@ -9,6 +9,7 @@ state; process or systemctl ACKs alone do not prove readiness.
 from pathlib import Path
 import re
 import subprocess
+import time
 import uuid
 
 from common.config_presence import process_identity
@@ -246,6 +247,20 @@ class ServiceLifecycle:
         self._absent((self.old|self.new)-PHYSICAL)
         self.run([*self.ctl,'start','idcs-runtime.target'])
         return True  # ACK only; verify_new must prove actual ownership/readiness.
+
+    def confirm_fake_startup(self,*,clock=time.monotonic,wait=time.sleep):
+        """Bounded RPC bind grace, not config/Standby/native readiness.
+
+        Type=simple startup ACK may precede the private REP socket bind. Only
+        transport timeout may be retried: wrong PID/capability/permission/source
+        is an immediate refusal. This sends status only, never motion requests.
+        """
+        deadline=clock()+3
+        while True:
+            try:return self.safety(allow_fake=True)
+            except TimeoutError:
+                if clock()>=deadline:raise
+                wait(.05)
 
     def verify_new(self):
         self.safety(allow_fake=True);self._candidate_static()

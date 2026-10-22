@@ -24,6 +24,11 @@ def marker_data(item):
     return value
 
 
+def marker_unresolved(value):
+    return (any(value.get(key) for key in ('prepared','decision','conflicts','recovery_error'))
+        or value.get('hosts',{}).get('pc',{}).get('state')=='prepare_unknown')
+
+
 class HostFiles:
     """Two exact file transactions, not an installed-state or readiness claim."""
     def __init__(self,artifact):
@@ -71,7 +76,7 @@ class HostFiles:
         actual_marker=marker_data(config_before.get('config-shared.json'))
         reviewed_marker=marker_data(package['shared_marker_backup'])
         for value in (actual_marker,reviewed_marker):
-            if value.get('prepared') or value.get('decision') or value.get('conflicts') or value.get('recovery_error'):
+            if marker_unresolved(value):
                 raise ValueError('shared config transaction/conflict requires resolution before cutover')
         if (actual_marker.get('topology','legacy')!=reviewed_marker.get('topology','legacy')
                 or actual_marker.get('shared',{})!=reviewed_marker.get('shared',{})):
@@ -115,7 +120,41 @@ class HostFiles:
         # A restarted resident config agent legitimately writes a new marker.
         # Never silently overwrite it: require caller's exact reviewed final
         # record hash under confirmed quiescence; archive it transactionally.
-        if self.config.state()['phase']!='restored':
+        if self.config.state()['phase']=='restored':
+            # A previous source may have restarted before the cohort's final
+            # publication, then advanced only transient legacy peer status.
+            # Repeated whole-cohort rollback must archive those actual bytes,
+            # not reject harmless progress or silently discard a user edit.
+            actual_all=self.config.capture();baseline_all=self.config.descriptor['before']
+            actual=actual_all.get('config-shared.json');baseline=baseline_all.get('config-shared.json')
+            if ({key:item for key,item in actual_all.items() if key!='config-shared.json'}
+                    !={key:item for key,item in baseline_all.items() if key!='config-shared.json'}
+                    or self.units.capture()!=self.units.descriptor['before']):
+                raise RuntimeError('restored durable config/unit drift; preserve external work')
+            for path in self.artifact.glob('retired-restored-marker-*'):
+                transaction=FileTransaction(path);descriptor=transaction.descriptor
+                before=descriptor['before'].get('config-shared.json')
+                after={} if baseline is None else {'config-shared.json':baseline}
+                if (transaction.root!=self.config.root or transaction.managed_paths!=['config-shared.json']
+                        or transaction.namespace!='explicit' or set(descriptor['before'])!={'config-shared.json'}
+                        or before is None or descriptor['after']!=after
+                        or descriptor['scope']!='retained restored marker '+digest(before)):
+                    raise ValueError('restored marker archive differs')
+                if actual==baseline and transaction.state()['phase']!='placed':transaction.apply()
+            if actual!=baseline:
+                current=marker_data(actual);original=marker_data(baseline)
+                if (actual is None or runtime_marker_sha256!=digest(actual)
+                        or marker_unresolved(current) or marker_unresolved(original)
+                        or current.get('topology','legacy')!='legacy' or original.get('topology','legacy')!='legacy'
+                        or current.get('shared',{})!=original.get('shared',{})):
+                    raise ValueError('restored marker change needs exact quiesced review and unchanged legacy values')
+                path=self.artifact/('retired-restored-marker-'+digest(actual))
+                if path.exists():transaction=FileTransaction(path)
+                else:transaction=FileTransaction.create(self.config.root,path,{'config-shared.json':actual},
+                    {} if baseline is None else {'config-shared.json':baseline},namespace='explicit',
+                    managed_paths=['config-shared.json'],scope='retained restored marker '+digest(actual))
+                transaction.apply(fault=lambda stage,name:fault('restored-marker',stage,name))
+        else:
             capture=self.artifact/'retired-resident-marker'
             actual=self.config.capture().get('config-shared.json')
             baseline=self.config.descriptor['before'].get('config-shared.json')

@@ -172,6 +172,26 @@ def test_candidate_integrity_failure_does_not_block_scoped_stop_and_previous_res
     assert system.rows['idcs-serial.service']['ActiveState']=='inactive'
 
 
+def test_only_private_rpc_bind_timeout_gets_bounded_startup_grace(tmp_path):
+    owner,files,system,active=fixture(tmp_path)
+    owner.quiesce_old();files.candidate=True;owner.start_new()
+    original=owner.fake_probe;calls=[];clock=[0.]
+    def wait(delay):clock[0]+=delay
+    def delayed(name):
+        calls.append(name)
+        if len(calls)<3:raise TimeoutError('private socket not bound yet')
+        return original(name)
+    owner.fake_probe=delayed
+    assert owner.confirm_fake_startup(clock=lambda:clock[0],wait=wait)
+    assert clock[0]==.1
+    owner.fake_probe=lambda name:dict(pid=999,real_capable=False)
+    with pytest.raises(RuntimeError,match='PID proof'):owner.confirm_fake_startup(clock=lambda:clock[0],wait=wait)
+    assert clock[0]==.1
+    owner.fake_probe=lambda name:(_ for _ in ()).throw(TimeoutError('still unavailable'))
+    with pytest.raises(TimeoutError):owner.confirm_fake_startup(clock=lambda:clock[0],wait=wait)
+    assert clock[0]>=3
+
+
 def test_new_owner_ack_is_not_readiness_and_duplicates_or_restarts_refuse(tmp_path):
     owner,files,system,active=fixture(tmp_path)
     owner.quiesce_old();files.candidate=True;assert owner.start_new()

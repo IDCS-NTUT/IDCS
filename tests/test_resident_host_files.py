@@ -72,16 +72,17 @@ def test_runtime_overlay_edits_are_not_discarded_by_rollback(tmp_path):
     assert (config/'live.yaml').read_bytes()==b'operator_progress: keep\n'
 
 
-@pytest.mark.parametrize('fault',['overlay','shared','pending','topology','boot'])
+@pytest.mark.parametrize('fault',['overlay','shared','pending','unknown_prepare','topology','boot'])
 def test_unreviewed_config_or_boot_changes_refuse_before_target_mutation(tmp_path,fault):
     adapter,units,config,package=fixture(tmp_path)
     # Preparing a second independent candidate is allowed only against the
     # original still-unmodified unit tree and reviewed durable values.
     if fault=='overlay':(config/'live.yaml').write_bytes(b'changed: true\n')
-    elif fault in ('shared','pending','topology'):
+    elif fault in ('shared','pending','unknown_prepare','topology'):
         marker=dict(topology='legacy',shared={})
         if fault=='shared':marker['shared']={'operator.lock_lost_s':2}
         elif fault=='pending':marker['decision']={'pending':'not resolved'}
+        elif fault=='unknown_prepare':marker['hosts']={'pc':dict(state='prepare_unknown')}
         else:marker['topology']='resident'
         (config/'config-shared.json').write_text(json.dumps(marker))
     before=snapshot(units,namespace='idcs_units')
@@ -101,3 +102,36 @@ def test_progressing_transient_marker_is_archived_at_actual_quiescence_not_stale
     assert fresh.config.descriptor['before']['config-shared.json']==final
     fresh.apply();fresh.rollback()
     assert record(marker)==final
+
+
+@pytest.mark.parametrize('crash',[False,True])
+def test_repeated_restore_archives_fresh_previous_peer_progress_without_losing_bytes(tmp_path,crash):
+    adapter,units,config,package=fixture(tmp_path);adapter.apply();adapter.rollback()
+    marker=config/'config-shared.json';baseline=record(marker)
+    marker.write_text(json.dumps(dict(topology='legacy',shared={},ready=True,updated_ns=999,
+        hosts={'pc':dict(state='ready')},useful_diagnostic='retain these actual bytes')))
+    actual=record(marker)
+    with pytest.raises(ValueError,match='quiesced review'):adapter.rollback()
+    def fault(component,stage,name):
+        if crash and component=='restored-marker' and stage=='replaced':raise Crash()
+    if crash:
+        with pytest.raises(Crash):adapter.rollback(runtime_marker_sha256=digest(actual),fault=fault)
+    else:assert adapter.rollback(runtime_marker_sha256=digest(actual))['files_match']
+    assert HostFiles(adapter.artifact).rollback()['files_match'] and record(marker)==baseline
+    archives=list(adapter.artifact.glob('retired-restored-marker-*'));assert len(archives)==1
+    saved=json.loads((archives[0]/'descriptor.json').read_text())
+    assert saved['before']['config-shared.json']==actual
+
+
+@pytest.mark.parametrize('fault',['overlay','shared','pending','unknown_prepare','resident'])
+def test_repeated_restore_never_hides_a_new_durable_or_uncertain_change(tmp_path,fault):
+    adapter,units,config,package=fixture(tmp_path);adapter.apply();adapter.rollback()
+    marker=config/'config-shared.json';row=dict(topology='legacy',shared={},ready=True,updated_ns=999)
+    if fault=='overlay':(config/'live.yaml').write_bytes(b'operator_progress: retain\n')
+    elif fault=='shared':row['shared']={'operator.lock_lost_s':.91}
+    elif fault=='pending':row['decision']={'transaction':'uncertain'}
+    elif fault=='unknown_prepare':row['hosts']={'pc':dict(state='prepare_unknown')}
+    else:row['topology']='resident'
+    marker.write_text(json.dumps(row));actual=record(marker)
+    with pytest.raises((ValueError,RuntimeError)):adapter.rollback(runtime_marker_sha256=digest(actual))
+    assert record(marker)==actual

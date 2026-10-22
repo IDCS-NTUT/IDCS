@@ -1077,3 +1077,24 @@ and current loop receipts pass/all exits0. Windows concrete health/recorder/
 renderer suite86/1skip2.91s. Actual native-entrypoint canary is implemented and
 configuration-tested but not yet GPU-qualified at this checkpoint. Installed
 deploy-111 remains unchanged; no physical authority or GitHub push.
+
+### Concrete sealed runner and actual native module gate
+
+`tools.resident_host_server` and `tools.resident_cutover` provide explicit sealed
+host/cohort plans and check/activate/rollback actions. Only the existing three
+project hosts and canonical installed paths are accepted. Source/asset/profile
+preflight precedes quiescence; stdio receipts are bounded and must be complete;
+host locks span every barrier. Failure attempts whole-cohort restore. Unknown
+delivery cannot reuse a stale reply or bypass the same host lock on reconnect.
+Restore archives quiesced old-peer metadata progress, refuses durable edits or
+uncertain prepares and publishes fresh restored-unverified owner identities.
+No real/serial path or implicit activation; installed invocation still pending.
+
+Source92 runner/recovery143 tests pass on PC40.31s,Jetson55.17s,Pi87.82s. Actual
+native runtime-module canary04 passes on immutable candidate02/f91267e: five
+Camera YOLO/ROI phases, six CPU owners/recording/config receipts, all exits0;
+warm loopback CPU return decode29.360fps/max73.805ms,61 frames, strict PTS.
+Earlier cleanup -15 was a helper completion race fixed with bounded natural-exit
+join; failed attempts retained. Camera/shadow only, not installed/Pi/physical or
+endurance qualification. Guard restored deploy-111 software. Next: fresh reviewed
+packages, installed cohort/video gates and sustained software transitions.

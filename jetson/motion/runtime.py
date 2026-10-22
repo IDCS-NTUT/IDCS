@@ -11,7 +11,7 @@ import json
 import os
 import time
 import zmq
-from common.runtime_ipc import OwnerCommand, loopback_endpoint
+from common.runtime_ipc import OwnerCommand, loopback_endpoint,tcp_endpoint
 from common.runtime_state import MotionIntent
 from common.runtime_state import RuntimeClockMapping
 from common.shutdown import install_signal_handlers
@@ -106,6 +106,8 @@ def main(argv=None):
     parser.add_argument('--commands',type=loopback_endpoint,default='tcp://127.0.0.1:25560')
     parser.add_argument('--intents',type=loopback_endpoint,default='tcp://127.0.0.1:25557')
     parser.add_argument('--pose',type=loopback_endpoint,default='tcp://127.0.0.1:25558')
+    parser.add_argument('--pose-export',type=lambda value:tcp_endpoint(value,bind=True),
+        help='optional read-only LAN pose PUB; command and intent endpoints stay private')
     parser.add_argument('--source-clock',type=loopback_endpoint,
         help='PC clock responder for software-only cross-clock pose mapping')
     parser.add_argument('--config',default='configs/base')
@@ -136,6 +138,7 @@ def main(argv=None):
             clock.start()
         commands=socket(zmq.REP,args.commands,True);intents=socket(zmq.SUB,args.intents,False)
         pose=socket(zmq.PUB,args.pose,True)
+        if args.pose_export:pose.bind(args.pose_export)
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_tick=time.monotonic_ns()
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):

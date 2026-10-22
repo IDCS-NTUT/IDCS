@@ -54,6 +54,9 @@ class RuntimeSettings:
     seamless_roi: bool = False
     roi_bind: str = "tcp://0.0.0.0:5596"
     return_identity_bind: str = "tcp://0.0.0.0:5595"
+    resident_owner_bind: str | None = None
+    runtime_snapshot_bind: str | None = None
+    resident_mode_connect: str | None = None
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -135,8 +138,8 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
     if not isinstance(net, Mapping) or not isinstance(ds, Mapping):
         raise ValueError("configuration requires net and deepstream mappings")
     mode = str(ds.get("input_mode", "rtp")).lower()
-    if mode not in {"rtp", "argus"}:
-        raise ValueError("deepstream.input_mode must be 'rtp' or 'argus'")
+    if mode not in {"rtp", "argus", "resident"}:
+        raise ValueError("deepstream.input_mode must be 'rtp', 'argus' or 'resident'")
     tracker = str(ds.get("tracker", "nvsort")).lower()
     if tracker not in TRACKERS:
         raise ValueError(f"deepstream.tracker must be one of {TRACKERS}")
@@ -202,9 +205,23 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
     sensor_id = int(ds.get("argus_sensor_id", 0))
     if sensor_id < 0:
         raise ValueError("deepstream.argus_sensor_id must be non-negative")
+    resident = ds.get('resident') or {}
+    endpoints = (None,None,None)
+    if mode == 'resident':
+        from common.runtime_ipc import loopback_endpoint
+        if tracker!='nvdcf' or not ds.get('seamless_roi') or not ds.get('verified_rtp_headers'):
+            raise ValueError('resident ingest requires NvDCF, seamless ROI and verified RTP headers')
+        endpoints = tuple(loopback_endpoint(str(resident.get(key,''))) for key in
+            ('owner_bind','snapshot_bind','mode_connect'))
+        if len({_port(value,'resident endpoint') for value in endpoints}) != 3:
+            raise ValueError('resident private endpoints must have distinct ports')
+        if (positive('argus_width',1280),positive('argus_height',720))!=(1280,720):
+            raise ValueError('resident ingest requires 1280x720 capture')
+    elif resident:
+        raise ValueError('deepstream.resident requires resident input mode')
     return RuntimeSettings(
         mode,
-        rtp_port if mode == "rtp" else None,
+        rtp_port if mode in ("rtp","resident") else None,
         path,
         f"tcp://0.0.0.0:{_port(str(net.get('header_push', '')), 'net.header_push')}",
         f"tcp://0.0.0.0:{_port(str(net.get('zmq_perception_v2', '')), 'net.zmq_perception_v2')}",
@@ -224,7 +241,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         tracker_config,
         shadow_min_confidence,
         int(shadow.get("max_age_frames", 30)),
-        bool(ds.get("verified_rtp_headers", False)) and mode == "rtp",
+        bool(ds.get("verified_rtp_headers", False)) and mode in ("rtp","resident"),
         _id_stitch_max_gap(ds),
         _argus_flip_method(ds),
         _argus_wb_mode(ds),
@@ -236,6 +253,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         bool(ds.get("seamless_roi", False)),
         f"tcp://0.0.0.0:{_port(str(net.get('zmq_visual_roi_seed', 'tcp://127.0.0.1:5596')), 'net.zmq_visual_roi_seed')}",
         f"tcp://0.0.0.0:{_port(str(net.get('zmq_return_frame_identity', 'tcp://127.0.0.1:5595')), 'net.zmq_return_frame_identity')}",
+        *endpoints,
     )
 
 
@@ -311,13 +329,13 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
         argv.extend(["--tracker-config", str(settings.tracker_config)])
     if settings.id_stitch_max_gap is not None:
         argv.extend(["--id-stitch-max-gap", str(settings.id_stitch_max_gap)])
-    if settings.input_mode == "rtp":
+    if settings.input_mode in ("rtp","resident"):
         argv.extend(["--rtp-input-port", str(settings.rtp_input_port), "--header-bind", settings.header_bind])
         if settings.verified_rtp_headers:
             # Frame id and source time travel inside the RTP stream; the
             # streamer must also run with --verified-rtp-headers.
             argv.append("--verified-rtp-headers")
-    else:
+    if settings.input_mode in ("argus","resident"):
         argv.extend([
             "--live-argus", "--argus-sensor-id", str(settings.argus_sensor_id),
             "--argus-sensor-mode", str(settings.argus_sensor_mode), "--argus-width",
@@ -326,6 +344,10 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
             "--argus-flip-method", str(settings.argus_flip_method),
             "--argus-wb-mode", str(settings.argus_wb_mode),
         ])
+    if settings.input_mode=='resident':
+        argv.extend(['--resident-sources','--resident-owner-bind',settings.resident_owner_bind,
+            '--runtime-snapshot-bind',settings.runtime_snapshot_bind,
+            '--resident-mode-connect',settings.resident_mode_connect])
     for path in paths:
         argv.extend(["--idcs-config", str(path)])
     if settings.target_selection:

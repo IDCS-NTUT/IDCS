@@ -1,16 +1,18 @@
 # Resident runtime implementation status
 
-This is an **opt-in software checkpoint**, based on `3aed196` on
-`work/resident-normal-camera`. It is not the deployed topology. The complete
+This is an **opt-in software candidate** on `work/resident-normal-camera`.
+It is not the deployed topology. Checkpoint commits/evidence are in the journal;
+the complete
 ownership/migration specification remains
 [the migration plan](resident_runtime_migration_plan.md).
 
 ## Implemented and software-verified
 
-The outbound-PC runtime protocol/channel/worker has now passed pure bounded
-tests (peer/process fences, cancellation, retries and actual clock timestamps).
-It is not yet wired into the operational agents or an active LAN listener;
-this is a control-plane implementation checkpoint, not deployed consolidation.
+The outbound-PC runtime protocol/channel/worker has passed bounded tests
+(peer/process fences, cancellation, retries and actual clock timestamps).
+Explicit resident Jetson/PC-agent entry points now compose these components;
+existing installed units still use the legacy entry points. This is not
+deployed consolidation or full feature parity.
 
 The embedded transport subsequently passed real PC->Jetson LAN tests: five
 software/shadow owner transactions in26-31ms with stable PIDs,20 actual clock
@@ -46,9 +48,11 @@ console integration or the complete13-role topology.
 - `tools.resident_recorder`: acknowledged, revisioned recording sessions while
   the subscriber/process stays resident, reusing the existing segment format.
 
-The new owner CLIs are **private loopback test interfaces**, not installed
-services or LAN authority endpoints. No real backend is selectable through
-them. `--check` validates without starting hardware or GPU work.
+New owner command/intent endpoints remain **private loopback interfaces**.
+Read-only pose PUB export and PC media/header transport can explicitly use LAN
+addresses; this never exposes a bridge command endpoint. No real backend is
+selectable through these CLIs. They are not installed services. `--check`
+validates without starting hardware or GPU work.
 
 ## Evidence and limits
 
@@ -73,11 +77,11 @@ Full dirty snapshot 03 SHA256:
 `dbec9a5338fcceb09600b1d102b0d69e4a0bea140b44a450b7d9a2714f3b5cc4`.
 Native trial directories are evidence only, never service source folders.
 
-## Native qualification in progress
+## Earlier native qualification history (see integrated canaries below)
 
 `jetson.deepstream.source_switch` and `tools.verify_resident_ingest` are an
 isolated camera/synthetic-NVMM tracker/encoder handover experiment. They are
-**not wired into the production pipeline**. Synthetic object metadata removes
+initially **not wired into the production pipeline**. Synthetic object metadata removes
 YOLO recognition as a confounder; this does not qualify PC RTP input identity.
 The helper requires source progression, a streaming barrier, native stream
 reset and exact admission-time epoch rejection. GPU resource completion must
@@ -231,8 +235,8 @@ logic and Jetson V2 catalogs. A dedicated transition actor exposes requested
 versus applied state without systemctl, keeps simulator gains independent of
 camera tuning, and maintains the coordinator lease between transitions.
 Windows regression488 passed/1 skipped; Linux CPU-only adapter/ROI/transport
-regression71 passed. Recording/score adapters, coordinated console YOLO/ROI
-requests, executable startup wiring and managed migration remain incomplete.
+regression71 passed at that checkpoint. Recording/score adapters and managed
+migration remain incomplete; coordinated processing/startup are described below.
 Deployed behavior is unchanged; these modules are not a qualified13-role stack.
 
 Resident console processing requests now use an embedded private relay and
@@ -244,3 +248,30 @@ one PID, with12.1-22.9ms warm console completion and23-25 qualified frames per
 phase. This qualifies idle processing handover, not ROI lock/motion or full
 console parity. Startup requires actual return-video progression; canary01's
 earlier input-only readiness/idle-barrier failure is retained in the journal.
+
+### Explicit startup candidate
+
+`python -m jetson.resident_operator` starts the coordinator and embedded
+PC/mode/clock relays, inhibited in Standby. `python -m pc.mode_agent --resident`
+retains shared-config participation while replacing old unit-mode actions with
+outbound runtime polling. Managed config restarts are explicitly refused until
+the versioned unit migration exists; they cannot restart legacy source owners.
+Camera/SIM selection remains a console request, not startup motor authority.
+
+`deepstream.input_mode: resident` opts the existing native launcher into both
+camera/RTP inputs. It requires `deepstream.resident.{owner_bind,snapshot_bind,
+mode_connect}` private distinct endpoints, NvDCF, seamless ROI and verified
+headers. Portable nvinfer asset resolution is unchanged. No base/deployed
+configuration was switched to this mode.
+
+Controller/bridge owner IPC remains loopback-only. Explicit bridge `--pose-export`
+is read-only PUB telemetry, and PC `sim_runtime --pose/--headers/--host` may use
+LAN destinations. Qualified actual pose sample times/mapping are still required;
+the renderer never advances another plant on link loss. Current-token bridge
+activity supplies SIM lamp evidence, never physical availability.
+
+Windows regression502 passed/1 skipped, plus197 config/startup checks. Linux
+four-process canary passed actual config/outbound handshake, disabled/shadow
+Standby commit and clean retirement of all children, using fresh private ports
+and isolated config state. This does not qualify video, motion, display feature
+parity or an installed13-role service topology.

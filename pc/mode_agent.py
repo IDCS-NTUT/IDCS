@@ -169,13 +169,16 @@ class SimActivitySampler:
         return self.cache.forward(now_ns / 1e9) if self.cache.fresh(now_ns / 1e9) else None
 
 
-def main() -> int:
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/base")
     parser.add_argument("--config-extra")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--duration-s", type=float)
-    args = parser.parse_args()
+    parser.add_argument('--resident',action='store_true',help='opt-in outbound runtime protocol, no service-mode actions')
+    parser.add_argument('--renderer-owner',default='tcp://127.0.0.1:25562')
+    args = parser.parse_args(argv)
+    if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
     bundle = runtime_bundle(resolve_config_paths(args.config, args.config_extra))
     cfg = bundle.data
     endpoint = str((cfg.get("net") or {}).get("zmq_operator_pc") or "")
@@ -192,6 +195,9 @@ def main() -> int:
         parser.error("net.zmq_config_link must be a tcp:// endpoint")
     if not endpoint.startswith("tcp://"):
         parser.error("net.zmq_operator_pc must be a tcp:// endpoint")
+    if args.resident:
+        from pc.runtime_pc_agent import run_configured
+        return run_configured(args,bundle,endpoint)
     if args.check:
         print(json.dumps({"endpoint": endpoint, "actions": sorted(PC_ACTIONS), 'score_endpoint': score_endpoint,
                           **bundle.provenance(), "pending_config_keys": []}))

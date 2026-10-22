@@ -12,7 +12,7 @@ import time
 import zmq
 
 from common.config import load_config_bundle,resolve_config_paths,resolve_active_video_profile
-from common.runtime_ipc import OwnerCommand,loopback_endpoint
+from common.runtime_ipc import OwnerCommand,loopback_endpoint,tcp_endpoint,network_host
 from common.runtime_state import MotionPose
 from common.shutdown import install_signal_handlers
 from pc.clock_sync_service import ClockSyncResponder
@@ -26,10 +26,10 @@ def main(argv=None):
     parser.add_argument('--extra-config',default='configs/sim/v2_scene.yaml,configs/sim/renderer.yaml')
     parser.add_argument('--swarm-config',default='configs/sim/swarm.yaml')
     parser.add_argument('--commands',type=loopback_endpoint,default='tcp://127.0.0.1:25562')
-    parser.add_argument('--pose',type=loopback_endpoint,default='tcp://127.0.0.1:25558')
+    parser.add_argument('--pose',type=tcp_endpoint,default='tcp://127.0.0.1:25558',help='read-only selected-backend pose')
     parser.add_argument('--clock',type=loopback_endpoint,default='tcp://127.0.0.1:25563')
-    parser.add_argument('--headers',type=loopback_endpoint,required=True)
-    parser.add_argument('--host',choices=('127.0.0.1',),default='127.0.0.1')
+    parser.add_argument('--headers',type=tcp_endpoint,required=True)
+    parser.add_argument('--host',type=network_host,default='127.0.0.1')
     parser.add_argument('--port',type=int,required=True)
     parser.add_argument('--duration-s',type=float)
     parser.add_argument('--check',action='store_true')
@@ -44,7 +44,7 @@ def main(argv=None):
         parser.error('software resident renderer requires explicit non-HIL configuration')
     if args.check:
         print(json.dumps(dict(real_capable=False,local_plant=False,resident_encoder=True,
-            scenes=['single','swarm'],network='private loopback candidate')))
+            scenes=['single','swarm'],private_control=True,pose=args.pose,video_host=args.host,headers=args.headers)))
         return 0
     # Keep GI/native writer import out of pure state-machine tests.
     from pc.video_writer import Gst,create_video_writer_with_auto_encoder

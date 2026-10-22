@@ -774,15 +774,20 @@ def reply(agent: OperatorAgent, raw: bytes) -> str:
 
 
 def serve_loop(agent, config_channel, settings, poller, rep, pc_rep, pub, activity_pub,
-               perception, stop, roi_status=None):
+               perception, stop, roi_status=None, runtime_pose=None, deadline=None):
     """Run the owning loop; configuration work stays on its worker."""
     next_units = time.monotonic() + UNIT_POLL_S
     next_selection = 0.0
     published_sequence = -1
-    while not stop.is_set():
+    while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
         config_channel.poll()
         settings.tick(engaged=False)
         events = dict(poller.poll(50))
+        if runtime_pose is not None and runtime_pose in events:
+            for _ in range(8):
+                try:agent.on_motion_pose(runtime_pose.recv(zmq.NOBLOCK))
+                except zmq.Again:break
+                except (ValueError,TypeError):continue
         if roi_status is not None and roi_status in events:
             for _ in range(64):
                 try:
@@ -812,7 +817,7 @@ def serve_loop(agent, config_channel, settings, poller, rep, pc_rep, pub, activi
                                       config_channel.send(rep, envelope, response))
             else:
                 config_channel.send(rep, envelope, json.loads(reply(agent, raw)))
-        if pc_rep in events:
+        if pc_rep is not None and pc_rep in events:
             try:
                 response = agent.pc.poll(pc_rep.recv())
                 decoded = json.loads(response)
@@ -855,7 +860,12 @@ def main() -> int:
                           "modes": [m.name for m in config.modes], "classes": config.class_names}))
         return 0
 
-    agent = OperatorAgent(config)
+    return serve_agent(OperatorAgent(config),bundle,args)
+
+
+def serve_agent(agent,bundle,args,*,resident_pose=None):
+    """Shared console/config/selection loop; resident transport is embedded."""
+    config=agent.config
     ctx = zmq.Context()
     from common.live_config import ConfigAgent, AgentChannel, LiveSettings, service_unit
     config_paths = resolve_config_paths(args.config, args.config_extra)
@@ -877,9 +887,11 @@ def main() -> int:
     rep = ctx.socket(zmq.ROUTER)
     rep.setsockopt(zmq.LINGER, 0)
     rep.bind(config.command_bind)
-    pc_rep = ctx.socket(zmq.REP)
-    pc_rep.setsockopt(zmq.LINGER, 0)
-    pc_rep.bind(config.pc_bind)
+    pc_rep = None
+    if resident_pose is None:
+        pc_rep = ctx.socket(zmq.REP)
+        pc_rep.setsockopt(zmq.LINGER, 0)
+        pc_rep.bind(config.pc_bind)
     pub = ctx.socket(zmq.PUB)
     pub.setsockopt(zmq.LINGER, 0)
     pub.bind(config.selection_bind)
@@ -897,9 +909,15 @@ def main() -> int:
     poller = zmq.Poller()
     config_channel.register(poller)
     poller.register(rep, zmq.POLLIN)
-    poller.register(pc_rep, zmq.POLLIN)
+    if pc_rep is not None:poller.register(pc_rep, zmq.POLLIN)
     if perception is not None:
         poller.register(perception, zmq.POLLIN)
+    runtime_pose=None
+    if resident_pose is not None:
+        runtime_pose=ctx.socket(zmq.SUB)
+        runtime_pose.setsockopt(zmq.LINGER,0);runtime_pose.setsockopt(zmq.CONFLATE,1)
+        runtime_pose.setsockopt_string(zmq.SUBSCRIBE,'');runtime_pose.connect(resident_pose)
+        poller.register(runtime_pose,zmq.POLLIN)
     roi_status = None
     if config.roi_status:
         roi_status = ctx.socket(zmq.SUB)
@@ -919,7 +937,8 @@ def main() -> int:
              config.command_bind, config.selection_bind, list(agent.target_classes), agent.current_mode())
     try:
         serve_loop(agent, config_channel, settings, poller, rep, pc_rep, pub, activity_pub,
-                   perception, stop, roi_status)
+                   perception, stop, roi_status,runtime_pose,
+                   None if getattr(args,'duration_s',None) is None else time.monotonic()+args.duration_s)
     finally:
         config_link.close()
         config_channel.close()

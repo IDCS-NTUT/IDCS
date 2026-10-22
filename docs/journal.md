@@ -2102,3 +2102,29 @@ HIL target are inactive. No trial unit remains active.
   Guards restored all three previously active software services. Argus restart
   count remained3. Subsequent relay-error hardening has local coverage, not
   this native snapshot. No production deployment/push/service removal.
+- Added explicit resident agent startup wiring: `jetson.resident_operator`
+  composes the coordinator, private mode/clock relays and outbound PC server,
+  starts inhibited in Standby, and reuses the existing console/config/selection
+  loop. `pc.mode_agent --resident` retains the shared config participant but
+  never operates legacy mode units. Until versioned unit migration is ready,
+  managed config restart requests are explicitly refused, not redirected to
+  old source-owner services. Default installed entry points are unchanged.
+- Added opt-in config-driven resident ingest to the existing portable native
+  launcher, preserving nvinfer asset materialization and both Argus/RTP inputs.
+  Requires NvDCF, seamless ROI, verified headers, 1280x720 capture and distinct
+  private owner/snapshot/mode endpoints. Default configs still select old mode.
+  PC renderer can consume explicit read-only LAN pose; software bridge may
+  export pose on a second PUB binding. Owner/intent endpoints stay loopback.
+  Actual bridge activity (current token/sample age/sequence), not unit state,
+  supplies SIM lamp evidence; fake feedback cannot claim hardware availability.
+  Profile-only changes no longer discard source-scoped operator locks.
+- Windows runtime/UI/owner regression502 passed/1 skipped in43.75s, plus197
+  config/shared-config/startup checks in170.47s. CLI checks did not open GPU,
+  hardware or runtime sockets. Isolated Linux four-process entry-point canary
+  passed real Jetson-agent/PC-agent config readiness and outbound handshake,
+  disabled Standby transaction through separate software controller/bridge,
+  and clean retirement of all four children. No video/physical qualification.
+  Evidence PC deployments/resident-startup-canary-20261022-01/result.json and
+  per-child logs; isolated state retained at /tmp/idcs-startup-nq6s9f_b.
+  Snapshot delta19 SHA2569472e2163e9f7d8ad6ad520ba4bf4871d77df281331c3c7eab0ef10e3b6735ce.
+  No production units/configs modified, source removal, push or deployment.

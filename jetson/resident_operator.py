@@ -4,13 +4,16 @@ No service-mode inference. Used only when explicitly constructed by resident
 startup; the legacy deployment remains unaffected until the managed cutover.
 """
 from common.operator_commands import OperatorSelection
+from common.control_activity import ActivityCache,ActivityEnvelope
+from common.runtime_state import MotionPose,RuntimeToken
 from common.target_authority import CatalogCache
 from jetson.operator_agent import OperatorAgent
+from contextlib import contextmanager
 
 
 class PeerView:
     active_units=frozenset()
-    def __init__(self,channel):self.channel=channel
+    def __init__(self,channel):self.channel=channel;self.activity=ActivityCache('sim')
     def online(self):return self.channel.online()
     def pending(self):return self.channel.pending is not None
 
@@ -30,11 +33,16 @@ class ResidentOperatorAgent(OperatorAgent):
         self.busy=state['busy']
         token=state['token']
         if token!=self._runtime_token:
+            retired=(self._runtime_token is None
+                or token['source_session']!=self._runtime_token['source_session']
+                or token['tracking_revision']!=self._runtime_token['tracking_revision'])
             self._runtime_token=token
-            self.lock_track_id=self._lock_seen_s=None
-            self._camera_targets=CatalogCache()
-            self._roi_capable=self._roi_owns_selection=False
-            self._perception_s=None;self.sequence+=1
+            self.pc.activity.invalidate()
+            if retired:
+                self.lock_track_id=self._lock_seen_s=None
+                self._camera_targets=CatalogCache()
+                self._roi_capable=self._roi_owns_selection=False
+                self._perception_s=None;self.sequence+=1
         self.last_message=state.get('error') or self.last_message
         return True
 
@@ -45,6 +53,11 @@ class ResidentOperatorAgent(OperatorAgent):
         return selection['source']
 
     def motors_live(self):return False  # This adapter cannot select a real backend.
+
+    @contextmanager
+    def config_restart_guard(self):
+        # Do not let old deployment inventory restart legacy mode owners.
+        yield 'resident managed config restart requires completed unit migration'
 
     def active_catalog(self):
         if self.busy is not None or self.visual_lock_active():return None
@@ -61,6 +74,17 @@ class ResidentOperatorAgent(OperatorAgent):
         if (state['selection']['source']=='none'
                 or frame.get('tracker_session')!=state['token']['source_session']):return
         super().on_snapshot(snapshot)
+
+    def on_motion_pose(self,payload):
+        pose=MotionPose.model_validate_json(payload)
+        self.refresh_units()
+        now=self.clock();state=self.runtime.status()
+        if pose.token!=RuntimeToken.model_validate(state['token']):return False
+        activity=pose.state.control_activity
+        if activity is None or activity.backend!='sim':return False
+        age_ns=int(now*1e9)-activity.created_monotonic_ns
+        if age_ns<0:return False
+        return self.pc.activity.accept(ActivityEnvelope(activity=activity,age_ms=age_ns/1e6),now)
 
     def selection(self):
         catalog=self.active_catalog()
@@ -87,3 +111,56 @@ class ResidentOperatorAgent(OperatorAgent):
         catalog=self.active_catalog()
         if catalog is not None and catalog.catalog.source=='sim':state['sim_hud_session']=catalog.catalog.session
         return state
+
+
+def main(argv=None):
+    """Explicit candidate entry point; starts no other process or service."""
+    import argparse
+    import json
+    from contextlib import ExitStack
+    from common.config import resolve_config_paths
+    from common.live_config import runtime_bundle
+    from common.runtime_ipc import loopback_endpoint
+    from common.runtime_rpc import LocalOwnerRpc
+    from jetson.operator_agent import AgentConfig,serve_agent
+    from jetson.control.resident import ResidentControlProfile
+    from jetson.runtime_menu import RuntimeMenuActions
+    from jetson.runtime_mode_channel import RuntimeModeServer
+    from jetson.runtime_pc_channel import RuntimePcChannel
+    from jetson.runtime_pc_server import RuntimePcServer
+    from jetson.runtime_transaction import RuntimeTransaction
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config',default='configs/base')
+    parser.add_argument('--config-extra',default=None)
+    for name,port in (('controller',25561),('bridge',25560),('perception',25565)):
+        parser.add_argument('--'+name+'-owner',type=loopback_endpoint,default=f'tcp://127.0.0.1:{port}')
+    parser.add_argument('--mode-bind',type=loopback_endpoint,default='tcp://127.0.0.1:25566')
+    parser.add_argument('--source-clock-bind',type=loopback_endpoint,default='tcp://127.0.0.1:25563')
+    parser.add_argument('--pose',type=loopback_endpoint,default='tcp://127.0.0.1:25558')
+    parser.add_argument('--duration-s',type=float)
+    parser.add_argument('--check',action='store_true')
+    args=parser.parse_args(argv)
+    if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
+    bundle=runtime_bundle(resolve_config_paths(args.config,args.config_extra))
+    config=AgentConfig.from_config(bundle.data)
+    if args.check:
+        print(json.dumps(dict(resident=True,initial_source='standby',physical=False,
+            pc_bind=config.pc_bind,mode_bind=args.mode_bind,source_clock_bind=args.source_clock_bind)))
+        return 0
+    local=LocalOwnerRpc(dict(controller=args.controller_owner,bridge=args.bridge_owner,perception=args.perception_owner))
+    peer=RuntimePcChannel()
+    def call(role,command):
+        return peer.call(role,command,timeout_s=.5) if role=='renderer' else local(role,command)
+    runtime=RuntimeMenuActions(RuntimeTransaction(call),camera_profile=ResidentControlProfile.from_config(
+        bundle.data,source_clock='jetson_monotonic'))
+    server=RuntimePcServer(peer,config.pc_bind,clock_endpoint=args.source_clock_bind)
+    modes=RuntimeModeServer(runtime,args.mode_bind)
+    with ExitStack() as stack:
+        stack.callback(server.close);server.start()
+        stack.callback(runtime.close);runtime.start()
+        stack.callback(modes.close);modes.start()
+        agent=ResidentOperatorAgent(config,runtime,peer)
+        return serve_agent(agent,bundle,args,resident_pose=args.pose)
+
+
+if __name__=='__main__':raise SystemExit(main())

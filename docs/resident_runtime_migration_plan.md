@@ -302,9 +302,13 @@ One serialized transition owner coordinates the active participants. Typed
 messages carry request ID, expected state revision, coordinator/process session,
 affected dimensions, deadline and desired profile digests. Commands are
 idempotent; duplicate requests return their recorded result, not another switch.
-The existing ROI mode command remains its low-latency, session-scoped path;
-coordinator state observes its applied revision instead of replacing it with
-a slow service-management transaction.
+The existing ROI mode command remains the console-facing, session-scoped path.
+Implementation amendment (2026-10-22): resident perception relays that request
+through the coordinator before native commit, so the controller cannot retain
+the old tracking token. It checks the native mode revision separately from the
+runtime tracking revision; exact seed/lease/release stay on perception. The
+relay is embedded IPC, not a service-management transaction (camera canary warm
+completion12-23ms). Legacy deploy-111 behavior is unchanged until cutover.
 
 | State | Required behavior |
 |---|---|

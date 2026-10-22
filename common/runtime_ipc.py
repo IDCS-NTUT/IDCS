@@ -6,14 +6,40 @@ from __future__ import annotations
 
 from typing import Literal
 from urllib.parse import urlsplit
+import ipaddress
+import re
 from pydantic import Field, model_validator
 from common.runtime_state import RuntimeModel, RuntimeSelection, RuntimeToken
+
+
+def network_host(value:str,*,bind=False)->str:
+    """Explicit address/hostname, safe for a Gst property (no pipeline text)."""
+    if not isinstance(value,str) or not value or len(value)>253:raise ValueError('invalid network host')
+    try:
+        address=ipaddress.ip_address(value)
+        if address.is_unspecified and not bind:raise ValueError('connect needs a destination host')
+        return value
+    except ValueError:
+        if not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?',value):
+            raise ValueError('invalid network host') from None
+        if value=='0.0.0.0' and not bind:raise ValueError('connect needs a destination host')
+        return value
+
+
+def tcp_endpoint(value:str,*,bind=False)->str:
+    parsed=urlsplit(value)
+    if (parsed.scheme!='tcp' or parsed.hostname is None or parsed.port is None
+            or parsed.port==0 or parsed.username is not None or parsed.password is not None
+            or parsed.path or parsed.query or parsed.fragment):raise ValueError('invalid TCP endpoint')
+    network_host(parsed.hostname,bind=bind)
+    return value
 
 
 def loopback_endpoint(value: str) -> str:
     parsed=urlsplit(value)
     if parsed.scheme!='tcp' or parsed.hostname not in ('127.0.0.1','::1') or parsed.port is None:
         raise ValueError('resident software endpoint must be explicit loopback TCP')
+    tcp_endpoint(value)
     return value
 
 

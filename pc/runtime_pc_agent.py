@@ -57,3 +57,50 @@ class RuntimePcAgent:
         if self.thread.ident is not None:self.thread.join(2)
         if self.thread.is_alive():raise RuntimeError('outbound PC thread did not retire')
         self.worker.close()
+
+
+def run_configured(args,bundle,endpoint):
+    """Resident variant of the existing PC-agent role, including config link.
+
+    Managed config restarts are explicitly refused until the versioned unit
+    migration is installed. Hot/durable config coordination is retained; this
+    path never runs a legacy source-mode action or probes legacy active units.
+    """
+    import json
+    from contextlib import contextmanager,ExitStack
+    from pathlib import Path
+    import zmq
+    from common.config import resolve_config_paths
+    from common.runtime_ipc import loopback_endpoint
+    from common.shutdown import install_signal_handlers
+    renderer=loopback_endpoint(args.renderer_owner)
+    if args.check:
+        print(json.dumps(dict(endpoint=endpoint,resident=True,actions=[],renderer_owner=renderer,
+            inbound_pc_control=False,**bundle.provenance())))
+        return 0
+    from common.live_config import ConfigAgent,AgentChannel,LiveSettings,service_unit
+    from common.shared_config import SharedConfigAgent,ConfigLink
+    def no_service_action(*args,**kwargs):raise RuntimeError('resident PC agent cannot operate legacy service modes')
+    @contextmanager
+    def restart_guard():yield 'resident managed config restart requires completed unit migration'
+    with ExitStack() as stack:
+        context=zmq.Context();stack.callback(context.term)
+        local=ConfigAgent(Path(__file__).resolve().parents[1],'pc',run=no_service_action,
+            active=lambda:frozenset(),restart_guard=restart_guard)
+        config=SharedConfigAgent(local)
+        link=ConfigLink(context,str(bundle.data['net']['zmq_config_link']),config)
+        stack.callback(link.close)
+        channel=AgentChannel(context,config);stack.callback(channel.close)
+        paths=resolve_config_paths(args.config,args.config_extra)
+        settings=LiveSettings(paths,unit=service_unit('pc.mode_agent',paths),apply=lambda _:None,initial_bundle=bundle)
+        stack.callback(settings.close);settings.subscribe()
+        agent=RuntimePcAgent(endpoint,renderer)
+        agent.config_ready=False
+        stack.callback(agent.close);agent.start()
+        stop=install_signal_handlers()
+        deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
+        while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
+            channel.poll();settings.tick(engaged=False)
+            agent.config_ready=bool(config.state.get('ready',False))
+            stop.wait(.02)
+    return 0

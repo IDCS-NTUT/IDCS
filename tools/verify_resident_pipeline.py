@@ -154,6 +154,8 @@ def main(argv=None):
         help='controlled invalid camera index; shared SIM graph must still work (requires PC fixture)')
     parser.add_argument('--decode-return',action='store_true',
         help='persistent loopback CPU decoder; qualify warm window across actual native transitions')
+    parser.add_argument('--resident-services',action='store_true',
+        help='actual isolated CPU entry points/console/REC, Camera shadow only, no panel or physical output')
     args=parser.parse_args(argv)
     if args.lock_texture and not args.with_pc_rtp:parser.error('texture lock requires PC fixture')
     if args.coordinated_menu and args.with_pc_rtp:parser.error('console canary is camera-only')
@@ -161,7 +163,9 @@ def main(argv=None):
         parser.error('pose loop requires PC RTP and its own textured fixture')
     if args.camera_unavailable and (not args.with_pc_rtp or args.pose_loop or args.coordinated_menu):
         parser.error('absent camera requires PC RTP without pose loop/console variant')
-    args.output.mkdir(parents=True,exist_ok=False)
+    if args.resident_services and (args.with_pc_rtp or args.pose_loop or args.coordinated_menu or args.camera_unavailable):
+        parser.error('resident services fixture is the isolated Camera/shadow variant')
+    args.output=args.output.resolve();args.output.mkdir(parents=True,exist_ok=False)
     root=Path(__file__).resolve().parents[1]
     from common.config import resolve_config_paths
     from jetson.deepstream.runtime import materialize_nvinfer_config
@@ -187,10 +191,20 @@ def main(argv=None):
         from common.config import load_config_bundle
         from tools.resident_pose_loop import SoftwareLoopOwners
         pose_owners=SoftwareLoopOwners(load_config_bundle(resolve_config_paths(root/'configs/base')).mutable_copy(),args.output)
+    services=None
+    if args.resident_services:
+        from tools.resident_services_fixture import CameraServicesFixture
+        services=CameraServicesFixture(args.output,owner=owner,snapshots=runtime,
+            mode='tcp://127.0.0.1:15989',roi='tcp://127.0.0.1:15995')
+        report['scope']='actual resident CPU entry points/Camera shadow/native modes/recording; no panel, live motion or physical service activation'
     decoder=None
     if args.decode_return:
         from tools.resident_return_decode import ReturnDecodeMonitor
-        decoder=ReturnDecodeMonitor()
+        try:decoder=ReturnDecodeMonitor()
+        except BaseException:
+            if services is not None:services.close()
+            if pose_owners is not None:pose_owners.close()
+            raise
     done=threading.Event()
     def exercise():
         import zmq
@@ -234,6 +248,12 @@ def main(argv=None):
                 except TimeoutError:
                     if time.monotonic()>=deadline:raise
             if decoder is not None and not args.camera_unavailable:decoder.wait_warm()
+            if services is not None:
+                services.ready(status['pid'],None if decoder is None else decoder.warm_ready_ns)
+                result=services.result();report['resident_services']=result
+                for key in ('transitions','frames','timing'):report[key]=result.get(key,{})
+                if not result['passed']:raise AssertionError('resident services composition failed: '+str(result['errors']))
+                report['passed']=True;return
             if args.coordinated_menu:
                 from common.config import load_config_bundle
                 config=load_config_bundle(resolve_config_paths(root/'configs/base')).mutable_copy()
@@ -327,9 +347,19 @@ def main(argv=None):
     if args.with_pc_rtp:
         command[command.index('--header-bind')+1]='tcp://0.0.0.0:15991'
     if args.camera_unavailable:command+=['--argus-sensor-id','255']
+    if args.resident_services:
+        from common.config import load_config_bundle
+        candidate=load_config_bundle(resolve_config_paths(root/'configs/base',
+            [root/'configs/resident/perception.yaml']))
+        native=candidate.mutable_copy()['deepstream']
+        report['candidate_camera_config_digest']=candidate.digest
+        report['candidate_camera_settings']={key:native[key] for key in ('argus_sensor_id','argus_sensor_mode',
+            'argus_width','argus_height','argus_fps','argus_flip_method','argus_wb_mode')}
+        for key,value in report['candidate_camera_settings'].items():
+            command+=['--'+key.replace('_','-'),str(value)]
     if args.pose_loop:command[command.index('--duration-s')+1]='28'
-    elif args.decode_return:command[command.index('--duration-s')+1]='20'
-    if args.coordinated_menu:command+=['--resident-mode-connect','tcp://127.0.0.1:15989']
+    elif args.decode_return or args.resident_services:command[command.index('--duration-s')+1]='20'
+    if args.coordinated_menu or args.resident_services:command+=['--resident-mode-connect','tcp://127.0.0.1:15989']
     try:
         if run(command)!=0:raise RuntimeError('pipeline returned failure')
     except Exception as exc:
@@ -338,6 +368,9 @@ def main(argv=None):
         if args.pose_loop:faulthandler.cancel_dump_traceback_later()
         thread.join(2)
         if pose_owners is not None:pose_owners.close()
+        if services is not None:
+            try:services.close()
+            except Exception as exc:report['errors'].append(str(exc));report['passed']=False
         if decoder is not None:
             from tools.resident_return_decode import decode_window
             decoded=decoder.close();report['decoded_return']=decoded

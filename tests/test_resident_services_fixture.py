@@ -1,0 +1,61 @@
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from tools.verify_resident_startup import camera_bindings
+
+
+def bindings(tmp_path):
+    return dict(owner='tcp://127.0.0.1:15994',snapshots='tcp://127.0.0.1:15993',
+        mode='tcp://127.0.0.1:15989',roi='tcp://127.0.0.1:15995',
+        ready_file=str(tmp_path/'ready.json'),test_session='private-test')
+
+
+def test_camera_bindings_are_explicit_and_private(tmp_path):
+    value=bindings(tmp_path)
+    assert camera_bindings(value)==value
+    value['owner']='tcp://192.168.0.5:15994'
+    with pytest.raises(ValueError):camera_bindings(value)
+    value=bindings(tmp_path);value['hardware']=True
+    with pytest.raises(ValueError):camera_bindings(value)
+    value=bindings(tmp_path);value['ready_file']='relative.json'
+    with pytest.raises(ValueError):camera_bindings(value)
+
+
+def test_services_fixture_owns_cpu_child_and_fresh_readiness_once(tmp_path,monkeypatch):
+    import tools.resident_services_fixture as module
+    child=Mock();child.poll.return_value=None;child.wait.return_value=0
+    popen=Mock(return_value=child);monkeypatch.setattr(module.subprocess,'Popen',popen)
+    fixture=module.CameraServicesFixture(tmp_path,owner='tcp://127.0.0.1:15994',
+        snapshots='tcp://127.0.0.1:15993',mode='tcp://127.0.0.1:15989',roi='tcp://127.0.0.1:15995')
+    try:
+        assert popen.call_args.args[0][1:3]==['-m','tools.verify_resident_startup']
+        fixture.ready(123,456)
+        with pytest.raises(FileExistsError):fixture.ready(123,456)
+        fixture.child_output.mkdir();(fixture.child_output/'result.json').write_text('{"passed":true}')
+        assert fixture.result()=={'passed':True}
+    finally:fixture.close()
+    child.terminate.assert_called_once();child.wait.assert_called_once_with(15)
+    assert fixture.log.closed
+
+
+def test_recording_validation_requires_actual_closed_shadow_samples(tmp_path):
+    import gzip
+    import json
+    from tests.test_resident_motion import token,command
+    from tools.verify_resident_startup import validate_camera_recordings
+    tok=token(backend='disabled');motion=command(tok,mode='shadow',yaw_rate_rad_s=0.,pitch_rate_rad_s=0.)
+    row=dict(rx_ns=1_001_000_000,wall_ns=1,stream='intent',topic=None,msg=motion.model_dump())
+    for host in ('jetson','pc'):
+        folder=tmp_path/(host+'-recordings')/'fixture';folder.mkdir(parents=True)
+        with gzip.open(folder/'segment-000001.jsonl.gz','wt') as stream:
+            for index in range(5):
+                row['msg']['intent']['sequence']=index+1;row['rx_ns']=1_001_000_000+index
+                stream.write(json.dumps(row)+'\n')
+    result=validate_camera_recordings(tmp_path,tok.model_dump())
+    assert result['jetson']['messages']==result['pc']['messages']==5
+    row['msg']['intent']['mode']='live'
+    with gzip.open(tmp_path/'pc-recordings/fixture/segment-000001.jsonl.gz','wt') as stream:
+        stream.write(json.dumps(row)+'\n')
+    with pytest.raises(AssertionError,match='scope/authority/time'):validate_camera_recordings(tmp_path,tok.model_dump())

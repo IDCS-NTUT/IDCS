@@ -2653,3 +2653,32 @@ HIL target are inactive. No trial unit remains active.
   Installed units/config/source remain deploy-111; no physical activation,
   deployment, push or deletion. Continue actual normal-Camera composition and
   remaining managed migration/qualified device work after this checkpoint.
+
+### 2026-10-22 - Normal Camera with actual resident CPU entry points
+
+- Extended the bounded native verifier with a CPU-only fixture launched before
+  GPU initialization. It uses actual controller, fake bridge, coordinator,
+  PC-agent and two recorder processes, private endpoints/config namespaces,
+  explicit decoder/native readiness and software capability/PID proofs. Logical
+  PC/Jetson roles are co-located for this test, not deployed/cross-host parity.
+- Actual console path passed Standby -> Camera and five YOLO/ROI phases with
+  candidate camera settings sensor0/mode4,1280x720@60,flip2,WB3. No synthetic
+  panel publisher. Run01 controller consumed115 frames/180 ticks; run02
+ 119/140 with no panel ingress, safety_hold and only zero shadow intents.
+- Recording on/off preserves epoch. Strengthened the second run to await
+  healthy writer counts and decompress both closed segments:6 progressing,
+  current-token, zero-shadow records per logical host. All six child exits0.
+- Run02 warm decoded30.237fps,max55.12ms gap,strict PTS/no warm jitter drops;
+  cold startup-to-stability4.146s. Whole-run33 jitter drops/17 keyframe requests
+  outside the accepted short window remain visible; not endurance/all-time
+  latency, detector quality or tracking proof. Candidate camera config digest
+ 92c1b1b9db85fe7534dc42b11d04ce21d181fa6a63d703d98cf1841f91ffce4e.
+- Windows resident233 passed/9 skips in25.26s before the stricter recording
+  validator; final local focused21 passed. PC58 passed in5.62s,Jetson58 in7.88s.
+  PC ordinary six-process startup09 passed. Source68 SHA256
+ 3cfdbf8cc8ac66dd2894f57f42d8351f65511875778fa8a60cd672f674892ed4.
+- Evidence Jetson deployments/resident-services-native-20261022-01..02,
+  matching guards, services/result.json and closed recorder segments. Final
+  process audit found no fixture owners; guards restored previous software,
+  physical controller/bridge/serial/HIL inactive. No deployment/deletion/push.
+  Continue managed cohort/remaining software parity; Pi test permission pending.

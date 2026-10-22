@@ -796,3 +796,41 @@ Source65 SHA256
 Managed installation/retirement/config reconciliation and Pi/device/endurance
 acceptance still require implementation/qualification and explicit activation
 authority. No deployment, push, physical activation or source/evidence deletion.
+
+### Actual process composition on normal Camera/shadow
+
+`--resident-services` launches the actual controller, fake bridge, coordinator,
+PC-agent and two recorder entry points from a CPU-only helper created before
+GPU initialization. All channels/config state are private; the two logical
+hosts run on the same Jetson for this composition test. It is not cross-host
+PC/Pi or installed systemd qualification. No panel publisher, hardware endpoint
+or physical-named unit is created. Both software owners prove capability/PID
+before Camera is selected; every observed intent must be shadow and zero.
+
+The actual console/coordinator/native RPC path completes Standby -> Camera
+and five YOLO/ROI phases, retaining every owner. Candidate camera settings
+come from the resident YAML: sensor0/mode4,1280x720@60,flip2,WB3; digest
+`92c1b1b9db85fe7534dc42b11d04ce21d181fa6a63d703d98cf1841f91ffce4e`.
+REC on/off must preserve runtime revision. The second trial additionally waits
+for healthy writer counts, then decompresses both closed gzip segments and
+checks progressing sequence/receipt time, current token and zero shadow output.
+
+Native run01 passed115 controller frames/180 ticks; run02 passed119/140 with no
+panel messages and safety_hold. Both completed five native phases with one
+perception/decoder and all six child exits0. Run02 stored6 validated records in
+each logical recorder. Warm decoded61 frames at30.237fps,max55.12ms gap,strict
+PTS and zero warm drop events; cold startup-to-stability4.146s. Whole-run33
+jitter drops/17 keyframe requests remain recorded, outside the accepted short
+window; not a clean endurance or all-time latency claim. No tracking-quality
+conclusion follows from a target-independent shadow/absence-of-panel test.
+
+Windows resident233 passed/9 optional/POSIX skips in25.26s before the stricter
+recording check; final local focused21 passed. PC/Jetson focused58 passed in
+5.62/7.88s. PC ordinary six-process startup09 also passed after the tool changes.
+Artifacts: Jetson deployments/resident-services-native-20261022-01..02 with
+services/result.json/logs/recordings and matching guard folders. Source68 SHA256
+`3cfdbf8cc8ac66dd2894f57f42d8351f65511875778fa8a60cd672f674892ed4`.
+Guard restoration completed; explicit final process inventory found no fixture
+owners. Physical controller/bridge/serial/HIL inactive, original camera active.
+Managed cohort activation, actual PC/Pi console/display, real backend, long
+endurance and remaining parity are not qualified by this composition canary.

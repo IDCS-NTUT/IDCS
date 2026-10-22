@@ -2405,3 +2405,45 @@ HIL target are inactive. No trial unit remains active.
   Sources/tests copied only to fresh isolated PC trials; installed deploy-111,
   service/config state and physical owners unchanged. No deployment or push.
   Continue managed topology/config and remaining feature parity after checkpoint.
+
+### 2026-10-22 - Versioned resident topology and actual config consumers
+
+- Added separate13-role candidate units (Jetson6, PC5, Pi2), not extra running
+  services. Host-local software targets exclude serial; no new physical
+  authorization file is created. Controller/bridge candidates are fake-only,
+  but physical-named activation still needs explicit permission. Existing26
+  deployed templates/manifests remain untouched.
+- Added offline topology/migration receipt tool with exact26-to-13 mapping,
+  cross-host PC controller/panel -> Jetson controller ownership, unknown-fragment
+  rejection, retained complete rollback inventory and fresh unit artifacts.
+  No install/start/stop/enable/delete/activation code is exposed by this tool.
+  Actual managed retirement/rollback executor remains pending.
+- Registered actual resident config modules and both renderer scene branches;
+  unknown topology fails closed. Resident startup overlays/consumer receipts now
+  exist for controller, fake bridge, renderer, viewers/relay and recorders.
+  Unsupported hot changes stay restart-pending, never falsely applied by a
+  no-op callback. Windows uses durable polling instead of unsupported Unix ZMQ
+  IPC (the first focused test exposed that thread error; fixed and reran with
+  thread exceptions treated as failures).
+- Shared keys now follow actual topology (removed PC PID owner does not keep
+  hardware gains shared). Mixed peers fail before writes; old shared-state
+  files require reviewed backup/reconciliation rather than silent reuse.
+  Console perception now uses strict current-token envelopes, closing a late
+  tracking/backend epoch gap that source-session-only checking could miss.
+- Windows expanded808 passed/4 skipped in231.69s before final shared guard;
+  final topology/startup/shared87 passed in115.75s. Linux PC final87 passed in
+ 86.84s; Jetson37 passed in7.21s. Earlier local console regression failure was
+  a test mutating the transaction behind the actor's cached status; corrected
+  to execute a real same-source ROI transition, then26 passed in14.47s.
+- Six-process software startup06/07 passed config/clock, Standby, independent
+  recording on/off and teardown.07 uses actual resident topology handshake,
+  private snapshots/ports and scratch /tmp/idcs-startup-9tr0uneu. Offline PC and
+  Jetson unit verification passed; only unrelated existing host-unit warnings.
+  Plans/rendered artifacts remain in deployments/resident-{pc,jetson}-{plan,
+  units}-20261022-01. Approved source40 SHA256
+ 037e6ec0a90b059b8a4a32c3f9f12bea32213ced5a21269cb56e8b6ca0e192ce.
+- No installed unit/config write, Pi deployment, GPU owner or physical service
+  activation, deletion or push. Remaining work includes dynamic return routes,
+  serial/real adapter software fences, cold-config coordination, managed cutover
+  executor and the still-open native video/endurance/Pi-device qualification.
+  Continue after checkpoint; this does not complete the13-role migration.

@@ -64,3 +64,24 @@ def test_resident_activity_accepts_only_applied_current_token_bridge_samples(con
         assert not agent.pc.activity.fresh(10.)
         with agent.config_restart_guard() as refusal:assert 'migration' in refusal
     finally:runtime.close()
+
+
+def test_resident_console_rejects_old_tracking_envelope_even_if_source_session_is_unchanged(config):
+    from common.runtime_state import RuntimePerception
+    from tests.test_resident_motion import snapshot
+    runtime,transaction,owners,calls=runtime_fixture()
+    peer=NS(online=lambda:True,pending=None)
+    agent=ResidentOperatorAgent(config,runtime,peer,clock=lambda:10.)
+    try:
+        runtime.start();assert runtime.request('camera')[0]
+        wait_for(lambda:runtime.status()['revision']==1)
+        token=transaction.coordinator.token
+        message=RuntimePerception(token=token,snapshot=snapshot(token,10_000_000_000,1))
+        assert agent.on_runtime_snapshot(message.model_dump(mode='json'))
+        assert not agent.on_runtime_snapshot(message.snapshot.model_dump(mode='json'))
+        # Apply an actual tracking transition while retaining source identity.
+        assert runtime.request('camera',processing='roi')[0]
+        wait_for(lambda:runtime.status()['revision']==2)
+        assert runtime.status()['token']['source_session']==token.source_session
+        assert not agent.on_runtime_snapshot(message.model_dump(mode='json'))
+    finally:runtime.close()

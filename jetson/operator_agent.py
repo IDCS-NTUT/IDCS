@@ -803,8 +803,10 @@ def serve_loop(agent, config_channel, settings, poller, rep, pc_rep, pub, activi
                 snapshot = json.loads(perception.recv(zmq.NOBLOCK))
             except (zmq.Again, ValueError):
                 snapshot = None
-            if isinstance(snapshot, dict) and snapshot.get("type") == "PerceptionSnapshot":
-                agent.on_snapshot(snapshot)
+            if isinstance(snapshot, dict):
+                if hasattr(agent,'on_runtime_snapshot'):
+                    if snapshot.get('type')=='RuntimePerception':agent.on_runtime_snapshot(snapshot)
+                elif snapshot.get('type')=='PerceptionSnapshot':agent.on_snapshot(snapshot)
         if rep in events:
             frames = rep.recv_multipart()
             envelope, raw = frames[:-1], frames[-1]
@@ -863,24 +865,26 @@ def main() -> int:
     return serve_agent(OperatorAgent(config),bundle,args)
 
 
-def serve_agent(agent,bundle,args,*,resident_pose=None):
+def serve_agent(agent,bundle,args,*,resident_pose=None,resident_perception=None):
     """Shared console/config/selection loop; resident transport is embedded."""
     config=agent.config
     ctx = zmq.Context()
     from common.live_config import ConfigAgent, AgentChannel, LiveSettings, service_unit
     config_paths = resolve_config_paths(args.config, args.config_extra)
+    topology='resident' if resident_pose is not None else None
+    module='jetson.resident_operator' if resident_pose is not None else 'jetson.operator_agent'
     config_agent = ConfigAgent(Path(__file__).resolve().parents[1], "jetson",
         run=agent.run, active=agent.config_active_units,
         motors_live=lambda: not agent.refresh_units() or agent.motors_live(),
-        restart_guard=agent.config_restart_guard)
+        restart_guard=agent.config_restart_guard,topology=topology)
     from common.shared_config import SharedConfigAgent, ConfigLink
     config_agent = SharedConfigAgent(config_agent)
     config_link = ConfigLink(ctx, _bind_address(str(bundle.data["net"]["zmq_config_link"])),
                              config_agent, server=True)
     config_channel = AgentChannel(ctx, config_agent)
-    settings = LiveSettings(config_paths, unit=service_unit("jetson.operator_agent", config_paths),
+    settings = LiveSettings(config_paths, unit=service_unit(module, config_paths,topology=topology),
         prepare=AgentConfig.from_config, apply=lambda prepared: setattr(agent, "config", prepared),
-        hot_prefixes=("operator.lock_lost_s",), initial_bundle=bundle)
+        hot_prefixes=("operator.lock_lost_s",), initial_bundle=bundle,topology=topology)
     settings.subscribe()
     agent.live_settings = settings
     config_channel.on_update = lambda event: settings.tick(engaged=False, force=True)
@@ -900,12 +904,12 @@ def serve_agent(agent,bundle,args,*,resident_pose=None):
     activity_pub.setsockopt(zmq.SNDHWM, 1)
     activity_pub.bind(config.activity_bind)
     perception = None
-    if config.perception:
+    if resident_perception or config.perception:
         perception = ctx.socket(zmq.SUB)
         perception.setsockopt(zmq.CONFLATE, 1)
         perception.setsockopt(zmq.LINGER, 0)
         perception.setsockopt_string(zmq.SUBSCRIBE, "")
-        perception.connect(config.perception)
+        perception.connect(resident_perception or config.perception)
     poller = zmq.Poller()
     config_channel.register(poller)
     poller.register(rep, zmq.POLLIN)

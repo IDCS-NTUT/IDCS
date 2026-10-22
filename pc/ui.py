@@ -35,7 +35,7 @@ else:
     gi.require_version("Gst", "1.0")
     from gi.repository import Gst
 
-from common.live_config import runtime_bundle
+from common.live_config import runtime_bundle,resident_settings
 from common.config import (
     ConfigError,
     resolve_active_return_video_profile,
@@ -423,6 +423,7 @@ def main():
 
     # ZMQ
     ctx = zmq.Context()
+    settings=resident_settings('pc.ui',config_paths,bundle) if args.resident else None
     resident = RuntimeDisplayState() if args.resident else None
     status_reader = RuntimeStatusReader(ctx, resident_agent) if args.resident else None
     scene_sub=None
@@ -510,6 +511,7 @@ def main():
 
     try:
         while not stop_event.is_set():
+            if settings is not None:settings.tick(engaged=False)
             if deadline is not None and time.monotonic() >= deadline:
                 break
             now = time.time()
@@ -757,6 +759,7 @@ def main():
                 pass
         if status_reader is not None:status_reader.close()
         if scene_sub is not None:scene_sub.close(0)
+        if settings is not None:settings.close()
         try:
             ctx.destroy(linger=0)
         except Exception:

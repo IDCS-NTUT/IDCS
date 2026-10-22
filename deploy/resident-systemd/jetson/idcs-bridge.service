@@ -1,0 +1,22 @@
+# Candidate only. Installing is not activation or physical permission.
+[Unit]
+Description=IDCS resident disabled/simulated motion owner; no device access
+Wants=network-online.target
+After=network-online.target
+PartOf=idcs-runtime.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=idcs
+WorkingDirectory=@RELEASE@
+Environment=PYTHONPATH=@RELEASE@ PYTHONUNBUFFERED=1 IDCS_RUNTIME_TOPOLOGY=resident
+RuntimeDirectory=idcs
+ExecStartPre=/home/idcs/Desktop/project/bin/python3 tools/runtime_process_guard.py --module jetson.motion.runtime --module jetson.gimbal_bridge
+ExecStart=/home/idcs/Desktop/project/bin/python3 -m jetson.motion.runtime --config configs/base --pose-export tcp://0.0.0.0:5558 --source-clock tcp://127.0.0.1:25563
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+NoNewPrivileges=true
+

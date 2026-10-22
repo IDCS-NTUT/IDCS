@@ -1,0 +1,13 @@
+recorder:
+  root: /var/log/idcs/resident-flight
+  segment_s: 300
+  max_total_gb: 10
+  streams:
+    - name: perception
+      endpoint: tcp://127.0.0.1:25564
+    - name: controller
+      endpoint: tcp://127.0.0.1:25571
+    - name: intent
+      endpoint: tcp://127.0.0.1:25557
+    - name: pose
+      endpoint: tcp://127.0.0.1:25558

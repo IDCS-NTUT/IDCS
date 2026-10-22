@@ -5,7 +5,8 @@ startup; the legacy deployment remains unaffected until the managed cutover.
 """
 from common.operator_commands import OperatorSelection
 from common.control_activity import ActivityCache,ActivityEnvelope
-from common.runtime_state import MotionPose,RuntimeToken
+from common.runtime_state import MotionPose,RuntimeToken,RuntimePerception
+import json
 from common.target_authority import CatalogCache
 from jetson.operator_agent import OperatorAgent
 from contextlib import contextmanager
@@ -81,6 +82,14 @@ class ResidentOperatorAgent(OperatorAgent):
                 or frame.get('tracker_session')!=state['token']['source_session']):return
         super().on_snapshot(snapshot)
 
+    def on_runtime_snapshot(self,payload):
+        try:envelope=RuntimePerception.model_validate_json(json.dumps(payload))
+        except (ValueError,TypeError):return False
+        self.refresh_units();state=self.runtime.status()
+        if state['busy'] is not None or envelope.token!=RuntimeToken.model_validate(state['token']):return False
+        self.on_snapshot(envelope.snapshot.model_dump(mode='json'))
+        return True
+
     def on_motion_pose(self,payload):
         pose=MotionPose.model_validate_json(payload)
         self.refresh_units()
@@ -150,6 +159,7 @@ def main(argv=None):
     parser.add_argument('--mode-bind',type=loopback_endpoint,default='tcp://127.0.0.1:25566')
     parser.add_argument('--source-clock-bind',type=loopback_endpoint,default='tcp://127.0.0.1:25563')
     parser.add_argument('--pose',type=loopback_endpoint,default='tcp://127.0.0.1:25558')
+    parser.add_argument('--snapshots',type=loopback_endpoint,default='tcp://127.0.0.1:25564')
     parser.add_argument('--pc-aux-bind',type=lambda value:tcp_endpoint(value,bind=True),default='tcp://0.0.0.0:25569')
     parser.add_argument('--pc-clock-bind',type=lambda value:tcp_endpoint(value,bind=True),default='tcp://0.0.0.0:25574')
     parser.add_argument('--recorder-owner',type=loopback_endpoint,default='tcp://127.0.0.1:25570')
@@ -193,7 +203,7 @@ def main(argv=None):
         stack.callback(auxiliary_server.close);auxiliary_server.start()
         stack.callback(auxiliary.close);auxiliary.start()
         agent=ResidentOperatorAgent(config,runtime,peer,auxiliary=auxiliary,clock_peer=clock_peer)
-        return serve_agent(agent,bundle,args,resident_pose=args.pose)
+        return serve_agent(agent,bundle,args,resident_pose=args.pose,resident_perception=args.snapshots)
 
 
 if __name__=='__main__':raise SystemExit(main())

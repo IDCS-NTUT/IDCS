@@ -115,6 +115,9 @@ def main(argv=None):
     parser.add_argument('--check',action='store_true')
     args=parser.parse_args(argv)
     if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
+    from common.config import resolve_config_paths
+    from common.live_config import runtime_bundle,resident_settings
+    paths=resolve_config_paths(args.config);bundle=runtime_bundle(paths)
     if args.check:
         print(json.dumps(dict(real_capable=False,backend='disabled',device_access=False)));return 0
     stop=install_signal_handlers();context=zmq.Context();sockets=[]
@@ -124,12 +127,12 @@ def main(argv=None):
         if kind==zmq.SUB:sock.setsockopt(zmq.SUBSCRIBE,b'')
         (sock.bind if bind else sock.connect)(endpoint);sockets.append(sock);return sock
     owner=SoftwareMotionOwner();clock=None
+    settings=resident_settings('jetson.motion.runtime',paths,bundle)
     try:
         if args.source_clock:
-            from common.config import load_config_bundle,resolve_config_paths
             from jetson.control.clock_poller import ClockPoller
             from jetson.control.clock_watchdog import ClockWatchdogConfig
-            config=load_config_bundle(resolve_config_paths(args.config)).mutable_copy()
+            config=bundle.mutable_copy()
             policy=config['controller']['clock']
             if policy.get('basis')!='slew_limited_ntp':raise ValueError('qualified clock basis required')
             clock=ClockPoller(args.source_clock,ClockWatchdogConfig(max_exchange_age_ns=150_000_000,
@@ -142,6 +145,7 @@ def main(argv=None):
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_tick=time.monotonic_ns()
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
+            settings.tick(engaged=not owner.inhibited)
             if commands.poll(1):
                 try:reply=owner.handle(OwnerCommand.model_validate_json(commands.recv()),now_ns=time.monotonic_ns())
                 except (ValueError,RuntimeError) as exc:reply=dict(ok=False,error=str(exc))
@@ -167,6 +171,7 @@ def main(argv=None):
                 next_tick=now+20_000_000
     finally:
         owner.bridge.stop(time.monotonic_ns())
+        settings.close()
         if clock is not None:clock.close()
         for sock in sockets:sock.close(0)
         context.term()

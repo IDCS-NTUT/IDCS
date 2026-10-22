@@ -156,6 +156,12 @@ def append_journal(record: dict, path: Path | None = None) -> None:
 DEFAULT_MODULES = {"jetson.deepstream.runtime", "jetson.operator_agent", "pc.hud_relay",
                    "rpi.runtime_control", "rpi.operator_display"}
 CONSUMERS = {
+    "jetson.resident_operator": {"operator", "net", "perception", "swarm_eval", "controller"},
+    "jetson.control.resident_runtime": {"control", "camera", "laser", "controller"},
+    "jetson.motion.runtime": {"controller"},
+    "pc.sim_runtime": {"sim", "video", "net", "camera", "laser", "threat_eval", "renderer",
+        "pbr", "ground", "building", "ibl", "sky", "shadows", "post_processing", "camera_sensor", "performance", "presets"},
+    "tools.resident_recorder": {"recorder"},
     "jetson.control.video_runtime": {"controller", "control", "camera", "laser", "net", "video"},
     "jetson.deepstream.runtime": {"deepstream", "swarm_eval", "threat_eval", "camera", "laser",
                                    "control", "controller", "operator", "perception", "net", "video"},
@@ -175,9 +181,11 @@ CONSUMERS = {
 def uses_key(module: str, key: str) -> bool:
     if key.split(".")[0] not in CONSUMERS.get(module, set()):
         return False
-    if key.startswith("controller.") and module != "jetson.control.video_runtime":
+    if module == 'jetson.motion.runtime':return key.startswith('controller.clock.')
+    if key.startswith("controller.") and module not in (
+            "jetson.control.video_runtime", "jetson.resident_operator", "jetson.control.resident_runtime"):
         return key in {"controller.rate_limit_rad_s", "controller.accel_limit_rad_s2"}
-    if module == "jetson.operator_agent" and key.startswith("swarm_eval."):
+    if module in ("jetson.operator_agent", "jetson.resident_operator") and key.startswith("swarm_eval."):
         return key == "swarm_eval.excluded_target_classes"
     if module == "pc.mode_agent" and key.startswith("operator."):
         return key in {"operator.sim_activity_sub", "operator.sim_selection_bind", "operator.sim_score_endpoint"}
@@ -190,9 +198,16 @@ def uses_key(module: str, key: str) -> bool:
     return True
 
 
-def unit_stacks(root: Path, host: str | None = None) -> dict:
+def runtime_topology(topology=None):
+    value = topology if topology is not None else os.environ.get('IDCS_RUNTIME_TOPOLOGY','legacy')
+    if value not in ('legacy','resident'):raise ConfigError('unknown runtime topology')
+    return value
+
+
+def unit_stacks(root: Path, host: str | None = None, *, topology=None) -> dict:
     result = {}
-    for unit in sorted((root / "deploy/systemd").rglob("*.service")):
+    folder = 'deploy/resident-systemd' if runtime_topology(topology)=='resident' else 'deploy/systemd'
+    for unit in sorted((root / folder).rglob("*.service")):
         role = unit.parent.name
         if host is not None and role != host:
             continue
@@ -200,23 +215,41 @@ def unit_stacks(root: Path, host: str | None = None) -> dict:
         command = next((line for line in text.splitlines() if line.startswith("ExecStart=")), "")
         module = re.search(r" -m ([\w.]+)", command)
         primary = re.search(r"--config(?:=|\s+)(\S+)", command)
-        extra = re.search(r"--config-extra(?:=|\s+)(\S+)", command)
+        extra = re.search(r"--(?:config-extra|extra-config)(?:=|\s+)(\S+)", command)
         if module is None or (primary is None and module[1] not in DEFAULT_MODULES):
             continue
         paths = resolve_config_paths(root / (primary[1] if primary else "configs/base"),
             [root / p for p in extra[1].split(",")] if extra else None)
-        result[f"{role}/{unit.name}"] = dict(paths=paths, module=module[1])
+        spec = dict(paths=paths, module=module[1])
+        if module[1]=='pc.sim_runtime':
+            swarm = re.search(r'--swarm-config(?:=|\s+)(\S+)', command)
+            if swarm:spec['variants']={'swarm':[*paths,*resolve_config_paths(root/swarm[1])]}
+        result[f"{role}/{unit.name}"] = spec
     return result
 
 
-def service_unit(module: str, paths: Sequence[Path]) -> str:
+def service_unit(module: str, paths: Sequence[Path], *, topology=None) -> str:
     """Identify the current template from its module and exact ordered stack."""
     root = Path(__file__).resolve().parents[1]
     resolved = tuple(Path(p).resolve() for p in paths)
-    for name, spec in unit_stacks(root).items():
+    for name, spec in unit_stacks(root,topology=topology).items():
         if spec["module"] == module and tuple(p.resolve() for p in spec["paths"]) == resolved:
             return name
     return "local/" + module
+
+
+def resident_settings(module, paths, bundle):
+    """Report the actual startup snapshot; unsupported live changes stay pending.
+
+    No hot keys or restart authority are inferred from process residency.
+    Callers tick this at their owning safe point and close it during teardown.
+    """
+    settings=LiveSettings(paths,unit=service_unit(module,paths,topology='resident'),
+        apply=lambda _value:None,initial_bundle=bundle,topology='resident')
+    # Windows' bundled libzmq has no Unix-domain IPC transport. Durable polling
+    # retains the same validation/receipt semantics for local software tests.
+    if os.name=='posix':settings.subscribe()
+    return settings
 
 
 def shared_receipt_status(path=None):
@@ -259,11 +292,11 @@ class LiveSettings:
     Neither callback may replace queues or reset controller sequencing.
     """
     def __init__(self, paths, *, unit: str, apply: Callable[[Any], None], prepare=lambda values: values,
-                 hot_prefixes=(), initial_bundle=None):
+                 hot_prefixes=(), initial_bundle=None, topology=None):
         self.paths = tuple(paths)
         self.unit, self.apply, self.prepare = unit, apply, prepare
         self.hot_prefixes = tuple(hot_prefixes)
-        self.module = unit_stacks(Path(__file__).resolve().parents[1]).get(unit, {}).get("module")
+        self.module = unit_stacks(Path(__file__).resolve().parents[1],topology=topology).get(unit, {}).get("module")
         self.bundle = runtime_bundle(paths) if initial_bundle is None else initial_bundle
         # Do not reread here: the caller's startup snapshot may already be
         # running while a newer (possibly invalid) overlay arrives. The first
@@ -507,11 +540,12 @@ class ConfigAgent:
     """Revalidate all local unit stacks before any durable change or restart."""
     def __init__(self, root, host, *, run, publish=lambda event: None, active=lambda: set(),
                  stacks=None, result_wait_s=1.0, motors_live=None, controller_engaged=None,
-                 restart_guard=lambda: nullcontext(None), path=None):
+                 restart_guard=lambda: nullcontext(None), path=None, topology=None):
         self.root, self.host = Path(root), host
+        self.topology=runtime_topology(topology)
         self.path = Path(path) if path is not None else live_path()
         self.run, self.publish, self.active = run, publish, active
-        self.stacks = unit_stacks(self.root, host) if stacks is None else stacks
+        self.stacks = unit_stacks(self.root, host,topology=self.topology) if stacks is None else stacks
         self.result_wait_s = result_wait_s
         self.restart_guard = restart_guard
         self._bundle_cache = {}
@@ -578,6 +612,14 @@ class ConfigAgent:
                     files[path] = (str(path.resolve()), stat.st_size, stat.st_mtime_ns)
                 paths.append(files[path])
             stacks.append((unit, spec["module"], tuple(paths)))
+            for variant, raw_paths in sorted(spec.get('variants',{}).items()):
+                variant_files=[]
+                for raw in raw_paths:
+                    path=Path(raw)
+                    if path not in files:
+                        stat=path.stat();files[path]=(str(path.resolve()),stat.st_size,stat.st_mtime_ns)
+                    variant_files.append(files[path])
+                stacks.append((unit+':'+variant,spec['module'],tuple(variant_files)))
         return tuple(stacks)
 
     def bundles(self, overlay):
@@ -597,6 +639,10 @@ class ConfigAgent:
                 self._release_cache[paths] = load_config_bundle(paths)
             release_bundle = self._release_cache[paths]
             bundle = runtime_bundle(paths, overlay=overlay, base_bundle=release_bundle)
+            for variant_paths in spec.get('variants',{}).values():
+                # One renderer has distinct Single/Swarm stacks. Validate both;
+                # do not collapse two conflicting scene presets into one stack.
+                runtime_bundle(variant_paths,overlay=overlay)
             if unit.startswith("pc/") and spec["module"] == "jetson.control.video_runtime":
                 from common.sim_mode import require_simulation_loopback_endpoint
                 from jetson.control.runtime_config import ControlRuntimeConfig
@@ -892,6 +938,7 @@ HOT_PREFIXES = {
     "jetson.deepstream.runtime": ("deepstream.shadow_tracks", "deepstream.id_stitching", "swarm_eval",
                                   "threat_eval.zones", "camera.known_size_ranging.class_sizes_m", "laser"),
     "jetson.operator_agent": ("operator.lock_lost_s",),
+    "jetson.resident_operator": ("operator.lock_lost_s",),
     "pc.streamer": ("laser", "threat_eval.zones"),
 }
 

@@ -1,6 +1,31 @@
 # Configuration architecture
 
-Cross-checked against the repository on 2026-10-17.
+Base architecture cross-checked on 2026-10-17; resident candidate update2026-10-22.
+
+## Resident candidate ownership (not deployed)
+
+`deploy/systemd` remains the installed legacy registry. The separately versioned
+`deploy/resident-systemd` candidate has13 roles (Jetson6, PC5, Pi2), selected
+explicitly or with `IDCS_RUNTIME_TOPOLOGY=resident`. Unknown topology names are
+rejected, not silently treated as legacy. `tools.resident_topology` validates all
+26 old service mappings and emits offline fragment/rollback plans; it installs
+or activates nothing. The existing deployment installer is not yet a13-role
+retirement/cutover implementation.
+
+Resident operator/config agents use their actual modules and topology. Shared
+keys derive from those consumers, not retired PC controllers: hardware/PID
+controller gains are no longer shared with a removed PC control owner. Both
+Single and Swarm renderer stacks are validated and fingerprinted independently.
+Mixed-topology peers are refused, and an existing shared-state file cannot be
+silently reused across the change; reviewed backup/reconciliation is required.
+
+Resident controller/bridge/renderer/recorders now read the actual startup host
+overlay and emit consumer receipts. Unsupported hot changes remain explicitly
+restart-pending, not reported applied by a no-op callback. Geometry/profile
+reconstruction and cold config restart/cutover parity still need completion.
+Physical serial remains release-only, excluded from software target startup;
+candidate fake-capable physical-named units still require activation approval.
+See [resident implementation evidence](resident_runtime_implementation.md).
 
 ## Authoring and layer order
 
@@ -33,7 +58,7 @@ states the local proof and remaining target checks.
 
 | Path | Current behavior |
 |---|---|
-| DeepStream, PC streamer/UI, video controller, operator/mode agents, Pi `runtime_control` | Strict schema + local host overlay; safe-point updates in controller, perception, operator and simulator consumers; no cross-host synchronization |
+| DeepStream, PC streamer/UI, video controller, operator/mode agents, Pi `runtime_control` | Strict schema + local host overlay; tested consumers use safe-point updates; operator/mode agents coordinate explicitly owned shared PC/Jetson keys through `common.shared_config`, not winner-by-mtime synchronization |
 | Physical `gimbal_bridge`, `tools.serial_io_service` | Strict local bundle loading; bridge also validates an explicitly configured parameter file |
 | `rpi.manual_control` | Shared GPIO/ADC helpers only; no standalone serial command loop |
 | Auxiliary/bench utilities | May retain the local helpers in `common.config_sync`; not all use strict bundle loading |

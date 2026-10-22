@@ -49,7 +49,8 @@ def main(argv=None):
         operator=dict(state_file=str(scratch/'operator-state.json')))))
     configs=['--config',str(root/'configs/base'),'--config-extra',str(overlay)]
     def start(name,module,extra,host):
-        env=dict(os.environ,IDCS_LIVE_CONFIG=str(scratch/host/'live.yaml'),PYTHONUNBUFFERED='1')
+        env=dict(os.environ,IDCS_LIVE_CONFIG=str(scratch/host/'live.yaml'),PYTHONUNBUFFERED='1',
+            IDCS_RUNTIME_TOPOLOGY='resident')
         log=(args.output/(name+'.log')).open('w');logs[name]=log
         children[name]=subprocess.Popen([sys.executable,'-m',module,*extra],cwd=root,env=env,
             stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT)
@@ -78,6 +79,7 @@ def main(argv=None):
             '--snapshots',wire['snapshots'],'--panel',wire['panel'],'--source-clock',wire['clock']], 'jetson')
         start('operator','jetson.resident_operator',[*configs,'--controller-owner',wire['controller'],
             '--bridge-owner',wire['bridge'],'--perception-owner',wire['native'],'--pose',wire['pose'],
+            '--snapshots',wire['snapshots'],
             '--mode-bind',wire['mode'],'--source-clock-bind',wire['clock'],'--pc-aux-bind',wire['aux'],
             '--recorder-owner',wire['record_jetson'],'--pc-clock-bind',wire['clock_peer']], 'jetson')
         start('pc','pc.mode_agent',[*configs,'--resident','--renderer-owner',wire['renderer'],

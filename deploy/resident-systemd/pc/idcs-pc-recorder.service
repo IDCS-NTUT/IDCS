@@ -1,0 +1,19 @@
+# Candidate only. Installing is not activation or physical permission.
+[Unit]
+Description=IDCS resident read-only PC recording sessions
+Wants=network-online.target
+After=network-online.target
+PartOf=idcs-runtime.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=@RELEASE@
+Environment=PYTHONPATH=@RELEASE@ PYTHONUNBUFFERED=1 IDCS_RUNTIME_TOPOLOGY=resident
+ExecStartPre=/home/idcs/Desktop/project/venv/bin/python3 tools/runtime_process_guard.py --module tools.resident_recorder
+ExecStart=/home/idcs/Desktop/project/venv/bin/python3 -m tools.resident_recorder --config configs/resident/recorder_pc.yaml --commands tcp://127.0.0.1:25570
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+

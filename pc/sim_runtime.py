@@ -11,7 +11,8 @@ import time
 
 import zmq
 
-from common.config import load_config_bundle,resolve_config_paths,resolve_active_video_profile
+from common.config import resolve_config_paths,resolve_active_video_profile
+from common.live_config import runtime_bundle,resident_settings
 from common.runtime_ipc import OwnerCommand,loopback_endpoint,tcp_endpoint,network_host
 from common.runtime_state import MotionPose,RuntimePerception
 from common.runtime_frame_tags import CapturedFrameTags
@@ -41,8 +42,8 @@ def main(argv=None):
     if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
     if not 1<=args.port<=65535:parser.error('invalid destination port')
     paths=resolve_config_paths(args.config,args.extra_config)
-    config=load_config_bundle(paths).mutable_copy()
-    swarm=load_config_bundle([*paths,*resolve_config_paths(args.swarm_config)]).mutable_copy()
+    bundle=runtime_bundle(paths);config=bundle.mutable_copy()
+    swarm=runtime_bundle([*paths,*resolve_config_paths(args.swarm_config)]).mutable_copy()
     sim=config.get('sim') or {}
     if sim.get('use_jetson_cam_state') is not False:
         parser.error('software resident renderer requires explicit non-HIL configuration')
@@ -62,6 +63,7 @@ def main(argv=None):
     owner=ResidentSimRenderer(camera,dict(single=sim.get('scene') or {},swarm=swarm['sim']['scene']))
     frame_tags=CapturedFrameTags()
     stop=install_signal_handlers();context=zmq.Context();sockets=[];writer=None;clock=None
+    settings=resident_settings('pc.sim_runtime',paths,bundle)
     try:
         def socket(kind,endpoint,bind):
             sock=context.socket(kind);sock.setsockopt(zmq.LINGER,0)
@@ -82,6 +84,7 @@ def main(argv=None):
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_frame=time.monotonic_ns()
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
+            settings.tick(engaged=owner.selection is not None and owner.selection.source=='sim')
             if commands.poll(1):
                 try:
                     payload=commands.recv()
@@ -124,6 +127,7 @@ def main(argv=None):
                 try:headers.send_json(header,flags=zmq.NOBLOCK)
                 except zmq.Again:pass # Missing identity must inhibit perception, never be invented.
     finally:
+        settings.close()
         if writer is not None:writer.release()
         if clock is not None:clock.close()
         for sock in sockets:sock.close(0)

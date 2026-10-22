@@ -492,3 +492,45 @@ dense-scene or transport acceptance). Evidence deployments/
 retained (fixture selection/frame IDs corrected before successful02).
 Installed deploy-111 remains unchanged; no real panel/video canary or physical
 activation is implied. Managed topology/config and remaining parity work continue.
+
+### Versioned13-role candidate and configuration ownership
+
+Added separate `deploy/resident-systemd` candidates: Jetson6, PC5, Pi2, with
+software-only host targets. Serial is excluded from target dependencies and
+requires a separate authorization-file condition, which this work never creates.
+The fake controller/bridge candidates cannot select real hardware. They retain
+physical-named units and must not be activated without explicit permission.
+Legacy26 templates and installed manifests remain unchanged. The offline
+`tools.resident_topology` covers all26 mappings (old PC controllers/panel move
+to Jetson controller, not renderer), rejects unknown installed fragments,
+retains full rollback inventory and emits fresh plan/render artifacts. It has
+no installation, service action, data deletion or activation path.
+
+Configuration registry selection is explicit; resident agents identify their
+actual consumers, not old `jetson.operator_agent` stacks. Single/Swarm branches
+are independently validated/fingerprinted. Shared-key ownership follows that
+topology; mixed peers and silent reuse of legacy shared-state files are refused.
+Reviewed backup/reconciliation remains a real cutover requirement. Existing
+durable overlay polling also supports Windows tests without Unix-domain ZMQ.
+Resident software owners now read startup overlays and emit actual receipts;
+unsupported live changes stay restart-pending. Full cold-config/runtime profile
+reconstruction/restart coordination is not yet qualified.
+
+Console perception now consumes the strict current `RuntimePerception` envelope
+and rejects old tracking/backend epochs even with an unchanged source session.
+The candidate reuses normal panel ingress; no synthetic permission is published.
+
+Windows expanded808 passed/4 skipped in231.69s before the final shared-topology
+guard; final topology/startup/shared checks87 passed in115.75s. Linux PC final
+87 passed in86.84s, Jetson37 passed in7.21s. Six-process isolated startup06/07
+passed;07 exercises the new resident shared-key handshake, Standby and recording
+on/off with private ports. All children retired. Offline PC/Jetson systemd unit
+verification passed; warnings were pre-existing host units, not candidate units.
+Pi device/Wayland/GPIO, decoded video/endurance, real adapter/serial fences,
+dynamic return registration, full cold-config and managed install/retirement/
+rollback acceptance remain open. Do not use the old installer to infer them.
+Evidence: deployments/resident-startup-canary-20261022-07 (scratch
+`/tmp/idcs-startup-9tr0uneu`), resident-{pc,jetson}-plan-20261022-01.json and
+resident-{pc,jetson}-units-20261022-01. Source40 SHA256
+`037e6ec0a90b059b8a4a32c3f9f12bea32213ced5a21269cb56e8b6ca0e192ce`.
+No installed unit/config change, physical activation, deployment or push.

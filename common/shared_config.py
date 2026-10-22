@@ -26,9 +26,9 @@ LOG = logging.getLogger(__name__)
 RPC_TIMEOUT_S = 2.0
 
 
-def shared_keys(root):
-    """Ownership is derived from deployed stacks, including inactive units."""
-    stacks = unit_stacks(root)
+def shared_keys(root,*,topology=None):
+    """Ownership follows the selected topology, including inactive consumers."""
+    stacks = unit_stacks(root,topology=topology)
     return frozenset(k for k, spec in FIELDS.items() if "map" not in spec["types"]
                      and "[]" not in k and spec["tier"] != "fixed"
                      and len({u.split("/")[0] for u, stack in stacks.items()
@@ -43,14 +43,16 @@ class SharedConfigAgent:
     """
     def __init__(self, local):
         self.local = local
-        self.keys = shared_keys(local.root)
+        self.keys = shared_keys(local.root,topology=local.topology)
         self.lock = threading.RLock()
         self.peer = None
         self.state_path = local.path.with_name("config-shared.json")
         try:
             self.state = json.loads(self.state_path.read_text())
         except FileNotFoundError:
-            self.state = dict(ready=False, shared={}, hosts={}, prepared=None, decision=None)
+            self.state = dict(ready=False, shared={}, hosts={}, prepared=None, decision=None,topology=local.topology)
+        if self.state.get('topology','legacy')!=local.topology:
+            raise ConfigError('configuration topology migration requires reviewed state backup/reconciliation')
         if local.host == "jetson" and self.state.get("decision"):
             decision = self.state["decision"]
             plan = decision["plan"]
@@ -96,13 +98,19 @@ class SharedConfigAgent:
     def _save(self):
         self.state["updated_ns"] = time.time_ns()
         self.state["keys"] = sorted(self.keys)
+        self.state['topology']=self.local.topology
         self.state["conflicts"] = self._conflicts()
         atomic_write(self.state_path, json.dumps(self.state, sort_keys=True))
 
     def _call(self, request):
         if self.peer is None:
             raise TimeoutError("config peer offline")
-        return self.peer.call(dict(request, type="ConfigCommand"), timeout=RPC_TIMEOUT_S)
+        wire=dict(request,type='ConfigCommand')
+        if self.local.topology=='resident':wire['topology']='resident'
+        response=self.peer.call(wire,timeout=RPC_TIMEOUT_S)
+        if self.local.topology=='resident' and response.get('topology')!='resident':
+            raise ConfigError('configuration peer topology differs')
+        return response
 
     def _metadata(self, result):
         result["shared"] = dict(ready=self.state.get("ready", False),
@@ -404,6 +412,13 @@ class SharedConfigAgent:
         return self._metadata(result)
 
     def receive(self, request):
+        if request.get('topology','legacy')!=self.local.topology:
+            return dict(type='ConfigReply',ok=False,error='configuration peer topology differs',topology=self.local.topology)
+        response=self._receive(request)
+        if self.local.topology=='resident':response=dict(response,topology='resident')
+        return response
+
+    def _receive(self, request):
         """Dedicated-link entry point; never a PcModeTask or PC_ACTION."""
         try:
             phase = request.get("phase")
@@ -576,7 +591,7 @@ class SharedConfigAgent:
                 recovery_before = None
             if decision:
                 transaction = decision["transaction"]
-                result = self.receive(dict(phase="commit", actor="config-reconcile", transaction=transaction,
+                result = self._receive(dict(phase="commit", actor="config-reconcile", transaction=transaction,
                                            coordinator=snapshot.get("hosts", {}).get("jetson", dict(state="committed"))))
             elif (self.state.get("ready") and not self.state.get("prepared") and not self._conflicts()
                   and self._projection(read_overlay(self.local.path)) == snapshot["shared"]):
@@ -587,16 +602,16 @@ class SharedConfigAgent:
                 if prepared:
                     if prepared["transaction"] != initial_transaction:
                         return dict(state="pending", error="coordinator prepare in progress")
-                    self.receive(dict(phase="abort", transaction=prepared["transaction"]))
+                    self._receive(dict(phase="abort", transaction=prepared["transaction"]))
                 transaction = snapshot["transaction"]
-                result = self.receive(dict(phase="prepare", actor="config-reconcile", transaction=transaction,
+                result = self._receive(dict(phase="prepare", actor="config-reconcile", transaction=transaction,
                                            shared=snapshot["shared"], expected_digest=digest(read_overlay(self.local.path))))
                 if result.get("ok"):
                     if recovery_before is not None:
                         # A prepared reconciliation is not permission to reuse
                         # an old panel sample when recovery changes Rules/Calibration.
                         self.local.fire_control_notice(changed(recovery_before, candidate))
-                    result = self.receive(dict(phase="commit", actor="config-reconcile", transaction=transaction,
+                    result = self._receive(dict(phase="commit", actor="config-reconcile", transaction=transaction,
                                            coordinator=snapshot.get("hosts", {}).get("jetson", dict(state="committed"))))
             host = dict(state="ready" if result.get("ok") else "rejected",
                         digest=digest(read_overlay(self.local.path)), shared_digest=digest(self._projection(read_overlay(self.local.path))),

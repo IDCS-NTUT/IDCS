@@ -1,0 +1,13 @@
+recorder:
+  root: /home/idcs/.local/share/idcs/resident-flight
+  segment_s: 300
+  max_total_gb: 10
+  streams:
+    - name: scene
+      endpoint: tcp://127.0.0.1:25572
+    - name: pose
+      endpoint: tcp://192.168.0.5:5558
+    - name: controller
+      endpoint: tcp://192.168.0.5:5565
+    - name: perception
+      endpoint: tcp://192.168.0.5:25568

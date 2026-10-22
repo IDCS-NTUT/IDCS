@@ -8,7 +8,7 @@ import uuid
 
 import zmq
 
-from common.live_config import runtime_bundle
+from common.live_config import runtime_bundle,resident_settings
 from common.config import resolve_config_paths
 from common.hud_telemetry import validate_message, validate_data
 from common.perception import PerceptionSnapshotV2
@@ -109,7 +109,8 @@ def main():
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--resident-scene', help='forward only strict PC-local resident scene counters')
     args = parser.parse_args()
-    bundle = runtime_bundle(resolve_config_paths(args.config, args.config_extra))
+    paths=resolve_config_paths(args.config,args.config_extra)
+    bundle = runtime_bundle(paths)
     cfg = bundle.data
     wire = (cfg.get('operator') or {}).get('hud') or {}
     dest = str(wire['push_endpoint'])
@@ -142,10 +143,12 @@ def main():
     push.setsockopt(zmq.LINGER, 0)
     push.connect(dest)
     sampler = HudSampler();scene_message=None;last_scene_ns=-1
+    settings=resident_settings('pc.hud_relay',paths,bundle) if args.resident_scene else None
     deadline = None if args.duration_s is None else time.monotonic() + args.duration_s
     sent = 0
     try:
         while not stop.is_set() and (deadline is None or time.monotonic() < deadline):
+            if settings is not None:settings.tick(engaged=False)
             for name, sub in sockets.items():
                 try:
                     raw=sub.recv(zmq.NOBLOCK)
@@ -171,6 +174,7 @@ def main():
                     pass
             stop.wait(1 / 30)
     finally:
+        if settings is not None:settings.close()
         for sock in (*sockets.values(), push):
             sock.close(0)
         ctx.term()

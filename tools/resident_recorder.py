@@ -91,10 +91,13 @@ def main(argv=None):
     parser.add_argument('--check',action='store_true')
     args=parser.parse_args(argv)
     if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
-    from common.config import load_config_bundle
-    config=RecorderConfig.from_mapping(load_config_bundle([args.config]).mutable_copy())
+    from common.live_config import runtime_bundle,resident_settings
+    from pathlib import Path
+    paths=[Path(args.config)];bundle=runtime_bundle(paths)
+    config=RecorderConfig.from_mapping(bundle.mutable_copy())
     if args.check:print(json.dumps(dict(resident=True,starts_recording=False,device_access=False)));return 0
     owner=RecordingSessions(config);context=zmq.Context();sockets={}
+    settings=resident_settings('tools.resident_recorder',paths,bundle)
     commands=context.socket(zmq.REP);commands.setsockopt(zmq.LINGER,0)
     stop=install_signal_handlers();deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
     try:
@@ -105,6 +108,7 @@ def main(argv=None):
             sub.setsockopt_string(zmq.SUBSCRIBE,spec.subscribe);sub.connect(spec.endpoint)
             sockets[sub]=spec.name;poller.register(sub,zmq.POLLIN)
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
+            settings.tick(engaged=owner.writer is not None)
             for sock,_ in poller.poll(20):
                 if sock is commands:
                     try:reply=owner.command(RecordingCommand.model_validate_json(sock.recv()))
@@ -118,6 +122,7 @@ def main(argv=None):
                         owner.append(sockets[sock],topic,message,now_ns=time.monotonic_ns(),wall_ns=time.time_ns())
     finally:
         owner.close()
+        settings.close()
         for sock in sockets:sock.close(0)
         commands.close(0);context.term()
     return 0

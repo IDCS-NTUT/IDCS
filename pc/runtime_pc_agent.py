@@ -94,13 +94,14 @@ def run_configured(args,bundle,endpoint):
     with ExitStack() as stack:
         context=zmq.Context();stack.callback(context.term)
         local=ConfigAgent(Path(__file__).resolve().parents[1],'pc',run=no_service_action,
-            active=lambda:frozenset(),restart_guard=restart_guard)
+            active=lambda:frozenset(),restart_guard=restart_guard,topology='resident')
         config=SharedConfigAgent(local)
         link=ConfigLink(context,str(bundle.data['net']['zmq_config_link']),config)
         stack.callback(link.close)
         channel=AgentChannel(context,config);stack.callback(channel.close)
         paths=resolve_config_paths(args.config,args.config_extra)
-        settings=LiveSettings(paths,unit=service_unit('pc.mode_agent',paths),apply=lambda _:None,initial_bundle=bundle)
+        settings=LiveSettings(paths,unit=service_unit('pc.mode_agent',paths,topology='resident'),
+            apply=lambda _:None,initial_bundle=bundle,topology='resident')
         stack.callback(settings.close);settings.subscribe()
         session=uuid.uuid4().hex
         agent=RuntimePcAgent(endpoint,renderer,allowed_roles={'renderer'},session=session)

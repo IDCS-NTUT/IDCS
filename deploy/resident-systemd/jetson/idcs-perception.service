@@ -1,0 +1,22 @@
+# Candidate only. Installing is not activation or physical permission.
+[Unit]
+Description=IDCS resident Camera/SIM perception and shared return encoder
+Wants=network-online.target
+After=network-online.target
+PartOf=idcs-runtime.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=idcs
+WorkingDirectory=@RELEASE@
+Environment=PYTHONPATH=@RELEASE@ PYTHONUNBUFFERED=1 IDCS_RUNTIME_TOPOLOGY=resident
+RuntimeDirectory=idcs
+ExecStartPre=/home/idcs/Desktop/project/bin/python3 tools/runtime_process_guard.py --module jetson.deepstream.runtime --module jetson.visual_lock.live_trial
+ExecStart=/home/idcs/Desktop/project/bin/python3 -m jetson.deepstream.runtime --config configs/base --config-extra configs/resident/perception.yaml --ready-file /run/idcs/resident-perception.ready --health-file /run/idcs/resident-perception-health.json
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+NoNewPrivileges=true
+

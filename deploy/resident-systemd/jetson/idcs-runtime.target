@@ -1,0 +1,8 @@
+[Unit]
+Description=IDCS resident software owners (no real bus activation)
+Wants=idcs-perception.service idcs-controller.service idcs-bridge.service idcs-operator-agent.service idcs-recorder.service
+After=network-online.target
+
+[Install]
+WantedBy=multi-user.target
+

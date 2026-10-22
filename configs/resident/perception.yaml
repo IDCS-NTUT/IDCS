@@ -1,0 +1,13 @@
+# Candidate resident graph: local Camera and verified PC RTP share one owner.
+# Does not select/enable a motion backend or change its timing policy.
+video:
+  active_profile: 720p
+deepstream:
+  input_mode: resident
+  argus_flip_method: 2
+  argus_wb_mode: 3
+  resident:
+    owner_bind: tcp://127.0.0.1:25565
+    snapshot_bind: tcp://127.0.0.1:25564
+    snapshot_export: tcp://0.0.0.0:25568
+    mode_connect: tcp://127.0.0.1:25566

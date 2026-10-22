@@ -33,7 +33,7 @@ import zmq
 gi.require_version("Gst", "1.0")
 from gi.repository import GLib, Gst  # noqa: E402
 
-from common.live_config import runtime_bundle
+from common.live_config import runtime_bundle,resident_settings
 from common.config import ConfigError, resolve_config_paths  # noqa: E402
 from common.operator_commands import OperatorCommand  # noqa: E402
 from rpi.display.config_menu import ConfigMenu, fire_control_enabled
@@ -542,6 +542,7 @@ class OperatorDisplay:
 
     def tick(self) -> bool:
         now = time.monotonic()
+        if getattr(self,'live_settings',None) is not None:self.live_settings.tick(engaged=False)
         self.video.service(now)
         self._read_messages(now)
         if self._processing_pending is not None and now-self._processing_pending[1] > 2.0:
@@ -998,6 +999,7 @@ class OperatorDisplay:
         return hud_detail_lines(view)
 
     def close(self) -> None:
+        if getattr(self,'live_settings',None) is not None:self.live_settings.close()
         if self.identity_receiver is not None:
             self.identity_receiver.close()
         if self.roi_workflow.request_id is not None:
@@ -1060,6 +1062,9 @@ def main() -> int:
         return 0
 
     display = OperatorDisplay(config, args.settings, args.report, args.visual_roi_trial, resident=args.resident)
+    if args.resident:
+        display.live_settings=resident_settings('rpi.operator_display',
+            resolve_config_paths(args.config,args.config_extra),bundle)
     loop = GLib.MainLoop()
     bus = display.video.pipeline.get_bus()
     bus.add_signal_watch()

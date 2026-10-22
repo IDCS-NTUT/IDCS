@@ -43,13 +43,14 @@ def test_decoder_stall_does_not_immediately_block_packet_drain_or_drop_aus():
             assert source.emit('push-buffer',buffer)==Gst.FlowReturn.OK
         assert entered.wait(1)
         deadline=time.monotonic()+1
-        while queue.get_property('current-level-buffers')<2 and time.monotonic()<deadline:
+        while queue.get_property('current-level-buffers')<4 and time.monotonic()<deadline:
             time.sleep(.001)
-        assert queue.get_property('current-level-buffers')==2
-        assert len(input_seen)>=3  # Two frame timestamps drained while first consumer is blocked.
+        assert queue.get_property('current-level-buffers')==4
+        # Three nominal intervals plus Gst's crossing buffer; no timed wait.
+        assert len(input_seen)>=5
         assert queue.get_property('leaky')==0
         time.sleep(.02)
-        assert len(input_seen)<=4  # In-flight sink call plus the bounded queue, never all eight.
+        assert len(input_seen)<=6  # In-flight sink call plus bounded queue, never all eight.
         release.set()
         assert complete.wait(1)
         assert not errors and output==originals

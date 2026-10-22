@@ -15,11 +15,14 @@ RTP_CAPS = ('application/x-rtp,media=video,encoding-name=H264,payload=97,'
 # Packet callbacks as well as depay/parser/decoder work must run downstream of
 # a native task boundary. Otherwise Python/GIL or decoder stalls block the
 # jitterbuffer's drain and trigger packet loss inside a complete frame. Bound
-# the non-leaky queue by one nominal 30fps timestamp interval and 512KiB; Gst
-# also retains the buffer crossing a limit. There is no timed playout delay.
+# the non-leaky queue by three nominal 30fps timestamp intervals and 512KiB;
+# Gst also retains the buffer crossing a limit. Recorded mixed-source bursts
+# plus a24ms consumer exhaust a one-frame queue despite service being faster
+# than the nominal frame period. Three frames absorb that burst without making
+# the jitterbuffer discard compressed reference packets. No timed playout delay.
 # Sustained overload still backpressures; reference packets are never leaked.
 RETURN_PACKET_QUEUE = ('queue name=return_packets max-size-buffers=0 '
-                       'max-size-bytes=524288 max-size-time=33333334 ! ')
+                       'max-size-bytes=524288 max-size-time=100000000 ! ')
 
 
 def validate_ports(rtp_port: int, feedback_port: int, sender_report_port: int) -> None:

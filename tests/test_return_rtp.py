@@ -33,7 +33,7 @@ def test_standalone_receiver_still_waits_for_keyframes_without_claiming_feedback
 def test_packet_drain_is_decoupled_before_callbacks_and_depay(feedback_host):
     text=receiver_head(5002,20,feedback_host=feedback_host)
     assert text.index('queue name=return_packets') < text.index('rtph264depay name=return_depay')
-    assert 'max-size-buffers=0 max-size-bytes=524288 max-size-time=33333334' in text
+    assert 'max-size-buffers=0 max-size-bytes=524288 max-size-time=100000000' in text
     assert 'latency=20' in text and 'drop-on-latency=true' in text
     assert 'leaky' not in text  # Gst queue defaults to non-leaky; never drop reference AUs.
 

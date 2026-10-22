@@ -3630,3 +3630,43 @@ HIL target are inactive. No trial unit remains active.
   PC/Pi; source result on Jetson; resident-nvdec-delay-20261023-01/02/03.json
   and matching restore guards; resident-wire-20261023-01. Hardware remains
   inactive. Candidate22 installed qualification pending; no GitHub push.
+
+### 2026-10-23 - Reproduce burst backpressure; preserve the remaining failures
+
+- Candidate22/a69de79 isolated tests pass PC96/6skip, Jetson101/1skip, Pi102.
+  Sealed cutover and eight-phase study07 source transitions pass. Full70s
+  delivery FAILS PC29.871fps/max132.197ms and Pi29.20fps/max226.396ms; each has
+  one repeated receiver-local PTS. All-host scoped rollback22 completes;
+  restored manifests remain unverified. No physical activation or GitHub push.
+- PC actual compressed-input to decoded-output median4.072ms/p955.612/max12.841,
+  versus candidate21 median33.38ms. Pi median8.115/max19.950ms. The PC change
+  removes the measured decoder hold, not all upstream gaps. Candidate22 adds
+  PC59 latency drops/8 keyframe requests; Pi156/12; network lost/late/too-late0.
+- Native encoded original PTS are strictly increasing; its largest gap114.657ms
+  precedes receivers. A CPU-only replay of1050 synthetic H264 AUs with retained
+  native PTS/arrival intervals reproduces one repeated local output PTS with
+  zero packet loss and zero latency drops. Native jitterbuffer clock-skew
+  correction can clamp an output PTS to the previous value. Diagnostic
+  buffer-mode=none removes that repetition but is NOT applied: loss/reorder,
+  delayed-start and clock-drift behavior require qualification. Increasing
+  jitter from20 to60ms does not fix the repeated PTS and introduces a drop in
+  this fixture; the deployed20ms policy stays unchanged.
+- Controlled24ms downstream service time is below the nominal33.3ms period,
+  yet the same recorded bursts with the one-frame packet queue cause168
+  latency drops/17 keyframe requests,982/1050 decoded frames and max694.6msgap.
+  Three-frame capacity yields1050/1050,0 latency/network drops, only the initial
+  keyframe request, max113.6ms (the original upstream gap remains). Increase
+  only the non-leaky native packet queue to100ms of media time, retaining512KiB
+  byte bound and Gst's one crossing buffer. It introduces no timed playout
+  wait; sustained overload still backpressures. Original bytes/PTS remain
+  untouched. Native queue tests explicitly verify bounded stalled consumption.
+- Header capture02 had0 capture drops but captured only incoming uplink RTP:
+  Linux protocol-specific packet capture did not observe egress. Do not use it
+  as return-wire evidence. Correct the external observer to ETH_P_ALL with the
+  same project-only retained header filter. Five-second capture03 observes9271
+  outgoing packets to EACH receiver,0 capture drops; no payloads retained.
+- The earlier decoder fixture's matching150 images means frame counts and
+  original PTS matched; pixel equality was not measured. Evidence: study07 and
+  PC/Pi receiver-summary.json; resident-return-trace-replay-20261023-01/02.json;
+  resident-wire-20261023-02/03; managed/resident-20261023-22 rollback log.
+  Candidate23 installed qualification pending. No acceptance limits relaxed.

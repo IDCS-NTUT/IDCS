@@ -3459,3 +3459,47 @@ HIL target are inactive. No trial unit remains active.
   parked-poll wakeup, no fabricated acknowledgement, unsupported lane/wait
   refusal and unchanged stale-pose/no-frame behavior. Device verification is
   still required before promoting the transport candidate.
+
+### 2026-10-23 - Clock candidate measured; reproduce receiver backpressure
+
+- Candidate18/4e397bf passes95 focused tests on EACH PC/Jetson/Pi. An isolated
+  real-LAN clock comparison completes100/100 exchanges each: source17 interval
+  width median6.752ms/p959.267ms/max13.096ms versus18 median3.068ms/p954.806ms/
+  max5.613ms. This is a scheduling improvement, not drift qualification or an
+  installed-video claim. Both benchmark clients record a final coordinator
+  reply timeout during bounded server retirement; threads exit and no owner
+  remains. Retain that teardown artifact rather than claiming an error-free run.
+- Native Camera canary10 refuses a102.114ms decoded gap (28.540fps); PTS and
+  native exit0 remain valid. The gap is already visible in RTP markers, so it
+  is not purely decoder work. Diagnostic canary11 adds ONE read-only pad
+  snapshot after the measured window, passes29.488fps/max73.610ms/native0;
+  both guards restore the previous services. The failed sample is preserved.
+- Sealed cutover18 accepts; installed eight-phase source test02 passes. Actual
+  70s decoded-return gate still FAILS: PC2032frames/29.029fps/max236.730ms,
+  Pi1963frames/28.043fps/max433.791ms. PTS/clock/generation error deltas remain0.
+  PC holds record4 initial unavailable-pose ticks and6 stale-mapping ticks over
+  the SIM phases; no acceptance limits or pose fallback were changed. Pi adds
+  33 drop-on-latency and48 keyframe requests with0 lost/late/too-late packets.
+  Camera restoration and all-host scoped rollback18 to deploy-111 complete.
+- CPU replay of retained source17 input receipts reproduces the same selected
+  frames with arrival+PTS versus arrival-only filters. Removing videorate alone
+  cannot solve these samples; the original rate policy remains in place.
+- Controlled CPU loopback H264 experiment injects75ms consumer stalls. Without
+  task separation:268frames,2 latency drops,3 keyframe requests,0 network loss.
+  With a non-leaky2-AU queue before parser/decoder:270frames,0 latency drops,
+  1 initial keyframe request,0 network loss. Both cases keep20ms RTP jitter.
+  This establishes a downstream-backpressure loss mechanism, not the complete
+  explanation of every live gap. The real Pi comparison remains pending.
+- Shared return receiver now separates complete-AU delivery from parser/decoder
+  work with a native queue bounded to2 AUs. It has no timed playout delay, never
+  drops compressed reference frames, and still backpressures under sustained
+  overload. No bitrate, frame identity, timestamps or acceptance thresholds are
+  changed. Native CPU test exercises the bounded stall and exact AU bytes/PTS.
+- Local regression39pass/1native-GI skip; first two restricted runs cannot load
+  existing isolated Pillow dependencies, then the same suite passes with their
+  required filesystem access. Device/native/installed receiver qualification is
+  pending. Evidence: managed/resident-20261023-18; native10/11 and matching
+  guards; resident-return-samples-20261023-02; resident-clock-transport-
+  20261023-01-{baseline,candidate}; resident-return-rate-replay-20261023-01.json;
+  resident-return-backpressure-20261023-01.json. Diagnostic helpers are retained
+  outside the repo. No physical activation, deletion or GitHub push.

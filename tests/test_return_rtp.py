@@ -29,6 +29,15 @@ def test_standalone_receiver_still_waits_for_keyframes_without_claiming_feedback
     assert 'rtpbin' not in text and 'udpsink' not in text
 
 
+@pytest.mark.parametrize('feedback_host',[None,'127.0.0.1'])
+def test_complete_access_units_decouple_packet_drain_from_decoder(feedback_host):
+    text=receiver_head(5002,20,feedback_host=feedback_host)
+    assert text.index('alignment=au') < text.index('queue name=return_access_units')
+    assert 'max-size-buffers=2 max-size-bytes=0 max-size-time=0' in text
+    assert 'latency=20' in text and 'drop-on-latency=true' in text
+    assert 'leaky' not in text  # Gst queue defaults to non-leaky; never drop reference AUs.
+
+
 @pytest.mark.parametrize('ports',[(5002,5002,5004),(0,5003,5004),(65536,5003,5004),(True,5003,5004)])
 def test_invalid_ports_rejected(ports):
     with pytest.raises(ValueError):validate_ports(*ports)

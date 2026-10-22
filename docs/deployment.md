@@ -4,15 +4,17 @@ This document replaces source-path claims in historical handovers. A release
 being present, a Git tag being fetched, and a process actually using it are
 different states. Repository synchronization is separate from deployment.
 
-## Current software checkpoint (2026-10-23, diagnostic resident-20261022-17)
+## Current software checkpoint (2026-10-23, restored deploy-111)
 
-`0ffd408` is installed on all three hosts as diagnostic release17. Its sealed
-Standby/config cutover passed; serial/real permission remain inactive. The
-installed trace study FAILED both source-receipt and return-video gates, then
-confirmed Camera restoration. This is not full video/consolidation acceptance.
-Source17's added pad receipts are diagnostic only. A generic clock-channel
-scheduling candidate is being tested, not yet deployed. Query manifests/actual
-owners during maintenance; scoped deploy-111 rollback remains available.
+Clock candidate18/`4e397bf` passed the sealed three-host software cutover and
+eight source/processing transitions, but FAILED installed decoded-video gates:
+PC29.03fps/max237ms; Pi28.04fps/max434ms. Its scoped rollback completed on all
+hosts. Manifests deliberately say `restored-unverified`; serial/real permission
+remain inactive. This is not full video/consolidation acceptance. A bounded
+receiver task-separation fix is now being tested after a CPU RTP experiment
+reproduced jitter-buffer latency drops from downstream backpressure. Query
+manifests/actual owners during maintenance. Evidence and limitations are in the
+2026-10-23 journal entries; all rejected candidates remain preserved.
 
 ### Earlier restoration after candidate16 (2026-10-22)
 

@@ -11,6 +11,14 @@ import time
 RTP_CAPS = ('application/x-rtp,media=video,encoding-name=H264,payload=97,'
             'clock-rate=90000,rtcp-fb-nack-pli=(boolean)true')
 
+# Complete compressed pictures must not be discarded like decoded display
+# frames: a missing reference can stall output until another keyframe. Give
+# parser/decoder work its own task so a brief downstream stall does not block
+# the jitterbuffer's packet drain. This queue adds no timed playout delay and
+# bounds waiting work to two AUs; sustained overload still backpressures.
+RETURN_AU_QUEUE = ('queue name=return_access_units max-size-buffers=2 '
+                   'max-size-bytes=0 max-size-time=0 ! ')
+
 
 def validate_ports(rtp_port: int, feedback_port: int, sender_report_port: int) -> None:
     if any(type(p) is not int or not 1 <= p <= 65535
@@ -80,7 +88,7 @@ def receiver_head(rtp_port: int, jitter_ms: int, *, feedback_host: str | None = 
     return prefix + (
         'rtph264depay name=return_depay wait-for-keyframe=true request-keyframe=true ! '
         'video/x-h264,stream-format=byte-stream,alignment=au ! '
-    )
+    ) + RETURN_AU_QUEUE
 
 
 class NativeReturnRoutes:

@@ -2571,3 +2571,33 @@ HIL target are inactive. No trial unit remains active.
   physical controller/bridge/serial/HIL units remained inactive. deploy-111,
   installed config and units unchanged. No push/deletion. Continue decoded
   loaded-native return measurements and remaining13-role migration after commit.
+
+### 2026-10-22 - Warm native decoded return across Camera/SIM/ROI
+
+- Added an optional persistent CPU return decoder to the native canary, actual
+  decode/marker/parser timestamps and jitter-event post times. Window boundaries
+  count toward maximum gap. No fabricated timestamps, pixel truth, service
+  mode switching or physical permission is introduced by this observer.
+- Runs01..03 failed PTS despite good cadence. Traces distinguish progressing
+  RTP keys from temporarily absent parser PTS and reconstructed/repeated CPU
+  decoder timestamps during startup. The controlled warm test now requires30
+  consecutive valid progressing timestamps at all three stages before warm
+  switches; cold acquisition is measured separately,6s deadline,not claimed fixed.
+- Native Camera console run04 passed five modes:29.473 decoded fps,max62.49ms
+  warm gap,one decoder,cold startup-to-stability3.931s. Whole-run18 jitter drops
+  are not omitted. Full native run01 passed Camera/YOLO -> SIM/YOLO -> SIM/ROI
+  -> Camera/ROI -> Camera/YOLO with one perception PID/decoder. Warm126 frames
+  over4.276s,29.466fps,max92.32ms gap,strict PTS,no warm drop events. Whole-run
+  one jitter drop/7 keyframe requests and4.049s cold acquisition retained.
+- Moving-texture ROI used one exact initial seed, then pixels only:35 visual
+  observations,max horizontal error0.4375px.41-42 qualified metadata frames in
+  each phase. Not learned-model effectiveness, physical tracking, actual Pi/
+  PC decoder/network or endurance acceptance. All short/failed receipts retained.
+- Windows resident221 passed/3 skipped in26.27s before final observability;
+  final focused PC56 in3.51s,Jetson56 in5.11s. Source61 SHA256
+  e0810c0395e1bc8737b2847e46511e3061b861b4ce116241376b7595b3746a98.
+  Evidence Jetson deployments/resident-decode-native-20261022-01..04 and
+  resident-decode-full-native-20261022-01, matching PC fixture/guard receipts.
+- Guards restored all previously active software; physical units inactive,
+  deploy-111 unchanged. Checkpoint only; continue composition/config/managed
+  migration and remaining software parity. No push, deletion or deployment.

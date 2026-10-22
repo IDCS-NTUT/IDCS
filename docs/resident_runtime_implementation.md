@@ -682,3 +682,45 @@ trial48 baseline. Source56 SHA256
 `3db28540c0397405efe40ee1a97f65825355fb4f50ff77c6c7513eb2b88d5dd8`.
 Both guards restored only previously active software units. Physical controller,
 bridge, serial and HIL remained inactive; deploy-111 is unchanged.
+
+### Loaded native decoded return, cold acquisition separated
+
+The native verifier now optionally owns one persistent loopback OpenH264 return
+decoder (`--decode-return`). It records RTP marker keys, depayloaded/parsed PTS,
+actual decoded receipts and event-post-time jitter drops. Frame-window endpoints
+are included in gap acceptance; short central bursts cannot hide edge stalls.
+This observer is never a control or physical input and does not replace a Pi
+or PC device/network acceptance test.
+
+Native decode runs01..03 had acceptable cadence/gaps but failed strict PTS.
+RTP frame timestamps progressed; parser PTS became temporarily unset and the
+CPU decoder reconstructed/repeated timestamps during acquisition. No source or
+receiver timestamps were rewritten to conceal this. The warm test now waits
+for30 actual consecutive valid progressing marker/parser/decode timestamps,
+with<=100ms gaps, before issuing ordinary warm switches. Cold acquisition is
+separately recorded and may fail its6s readiness deadline; thresholds unchanged.
+This does not claim the upstream parser's cold behavior has been fixed.
+
+Native camera console run04 passed five YOLO/ROI transitions: warm decoded
+29.473fps,max62.49ms gap,one decoder,no receiver ERROR. Startup-to-stable decode
+was3.931s including graph/model acquisition. Whole-run jitter drops18 remain
+reported; this is a short accepted warm window, not a clean endurance run.
+
+Full native run01 then passed Camera/YOLO -> SIM/YOLO -> SIM/ROI -> Camera/ROI
+-> Camera/YOLO, one perception PID and decoder. Warm126 decoded frames across
+4.276s:29.466fps,max92.32ms gap,strictly progressing PTS,no warm jitter-drop
+messages. Whole-run one jitter drop and7 keyframe requests are retained; cold
+startup-to-stability4.049s. All phases had41-42 qualified metadata frames; a
+single exact initial ROI seed on moving texture yielded35 visual observations,
+maximum horizontal error0.4375px. Truth was used only for evaluation after seed,
+not continuous tracking input. This is not learned detector or hardware proof.
+
+Windows resident221 passed/3 skipped in26.27s before final drop observability;
+final focused PC56 passed in3.51s,Jetson56 in5.11s. Source61 SHA256
+`e0810c0395e1bc8737b2847e46511e3061b861b4ce116241376b7595b3746a98`.
+Artifacts: Jetson deployments/resident-decode-native-20261022-01..04 and matching
+guards; resident-decode-full-native-20261022-01/result.json. PC matching
+resident-decode-full-pc-* recording/guard receipts. All restored previously
+active software only, no physical activation or deployment. Repeat/endurance,
+actual display devices, loaded routed return and remaining13-role acceptance
+remain open; do not infer completion from this four-second window.

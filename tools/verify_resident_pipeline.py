@@ -152,6 +152,8 @@ def main(argv=None):
         help='isolated fake-only controller/bridge with the separate pose-driven PC fixture')
     parser.add_argument('--camera-unavailable',action='store_true',
         help='controlled invalid camera index; shared SIM graph must still work (requires PC fixture)')
+    parser.add_argument('--decode-return',action='store_true',
+        help='persistent loopback CPU decoder; qualify warm window across actual native transitions')
     args=parser.parse_args(argv)
     if args.lock_texture and not args.with_pc_rtp:parser.error('texture lock requires PC fixture')
     if args.coordinated_menu and args.with_pc_rtp:parser.error('console canary is camera-only')
@@ -185,6 +187,10 @@ def main(argv=None):
         from common.config import load_config_bundle
         from tools.resident_pose_loop import SoftwareLoopOwners
         pose_owners=SoftwareLoopOwners(load_config_bundle(resolve_config_paths(root/'configs/base')).mutable_copy(),args.output)
+    decoder=None
+    if args.decode_return:
+        from tools.resident_return_decode import ReturnDecodeMonitor
+        decoder=ReturnDecodeMonitor()
     done=threading.Event()
     def exercise():
         import zmq
@@ -227,6 +233,7 @@ def main(argv=None):
                     time.sleep(.05)
                 except TimeoutError:
                     if time.monotonic()>=deadline:raise
+            if decoder is not None and not args.camera_unavailable:decoder.wait_warm()
             if args.coordinated_menu:
                 from common.config import load_config_bundle
                 config=load_config_bundle(resolve_config_paths(root/'configs/base')).mutable_copy()
@@ -256,6 +263,7 @@ def main(argv=None):
                 reply=rpc(OwnerCommand(request_id=request,phase='commit',token=token))
                 committed=time.monotonic_ns()
                 if reply.get('token')!=token.model_dump():raise AssertionError('wrong applied token')
+                if decoder is not None and args.camera_unavailable and revision==1:decoder.wait_warm()
                 report['transitions'].append(dict(source=source,mode=mode,token=token.model_dump(),
                     started_ns=started,committed_ns=committed,pid=reply['pid']))
                 count=0;last_id=-1;received=[];source_ages=[]
@@ -320,6 +328,7 @@ def main(argv=None):
         command[command.index('--header-bind')+1]='tcp://0.0.0.0:15991'
     if args.camera_unavailable:command+=['--argus-sensor-id','255']
     if args.pose_loop:command[command.index('--duration-s')+1]='28'
+    elif args.decode_return:command[command.index('--duration-s')+1]='20'
     if args.coordinated_menu:command+=['--resident-mode-connect','tcp://127.0.0.1:15989']
     try:
         if run(command)!=0:raise RuntimeError('pipeline returned failure')
@@ -329,6 +338,26 @@ def main(argv=None):
         if args.pose_loop:faulthandler.cancel_dump_traceback_later()
         thread.join(2)
         if pose_owners is not None:pose_owners.close()
+        if decoder is not None:
+            from tools.resident_return_decode import decode_window
+            decoded=decoder.close();report['decoded_return']=decoded
+            transitions=report['transitions']
+            if len(transitions)>1:
+                first=report['timing'].get('1',{})
+                delay=first.get('commit_to_first_qualified_ms',first.get('first_observed_after_completion_ms'))
+                if delay is not None:
+                    window=decode_window(decoded['samples'],
+                        start_ns=max(decoded['warm_ready_ns'] or 0,
+                            transitions[0]['committed_ns']+int(max(150,delay+100)*1e6)),
+                        end_ns=transitions[-1]['committed_ns']+500_000_000)
+                    report['decoded_return']['warm_window']=window
+                    report['decoded_return']['warm_drop_events']=[item for item in decoded['drop_events']
+                        if window['window_start_ns']<=item['posted_ns']<=window['window_end_ns']]
+                    if not window['passed']:report['errors'].append('decoded native return warm window failed')
+                else:report['errors'].append('decoded window lacks qualified first source result')
+            else:report['errors'].append('decoded window has no native transitions')
+            if decoded['errors'] or decoded['decoder_rebuilt']:report['errors'].append('native return decoder fault/rebuild')
+            if report['errors']:report['passed']=False
         if thread.is_alive():
             report['passed']=False;report['errors'].append('control fixture did not retire')
         (args.output/'result.json').write_text(json.dumps(report,indent=2)+'\n')

@@ -3796,3 +3796,33 @@ HIL target are inactive. No trial unit remains active.
   canary and installed qualification pending. Evidence study11 summaries on
   all hosts, wire05/stage-summary.json, cold06/07 and guards, managed26 rollback.
   No hardware activation or GitHub push.
+
+### 2026-10-23 - Exercise the complete return RTP path, including feedback
+
+- Candidate27/57183f3 tests64pass on each host; native canary15 passes62frames,
+  30.23fps/max96.24ms, strict PTS/native exit0 and guard restoration. Installed
+  study12 all eight source/processing phases pass, but full70s delivery FAILS:
+  PC2095frames/29.929fps/max208.644ms, Pi2048/29.257fps/max318.697ms. Strict PTS
+  and decoder error deltas0. Scoped rollback27 restores all previous owners;
+  manifests remain explicitly restored-unverified, no physical activation.
+- Wire06 retains456693 packets/0 observer drops. Sampled return1485 frames
+  per receiver,0 sequence gaps/missing markers; max complete-frame send68.109ms
+  and marker gap168.118ms; native encoder max108.250ms. SIM input has no gaps
+  over100ms (max68.951ms). Sender queue alone is not full delivery acceptance.
+- Expanded native reproduction finds another splitter: the production sender
+  RTP capsfilter flattens payloader lists BEFORE rtpbin, even with the new final
+  queue. The earlier focused queue test omitted this upstream filter, so its
+  batch preservation did not establish whole-production-path preservation.
+- Factor the complete real payloader/session/wire path into `sender_rtp_path`
+  and use that same function in the socket-free native test. Remove the
+  redundant sender capsfilter: H264 payloader already supplies media/PT/clock
+  caps; PLI capability remains on receiver RTP_CAPS. Verify the actual sender
+  still receives a compound RR+PLI through its native RTCP sink and emits the
+  upstream GstForceKeyUnit request, besides preserving batch boundaries and
+  every packet byte/PTS/DTS/duration/flag. No manual keyframe substitute.
+- Exact changed-module isolated test passes on PC and Jetson (artifact source
+  IDCS-trials/return-batches-20261023-01); initial Jetson test collection lacked
+  unchanged common package dependencies and is not counted. The rerun asserts
+  the imported changed module path before execution. Windows25pass/1native skip.
+  Candidate28 full native/cutover checks pending. No rate/jitter/watchdog gate
+  relaxation, lost evidence deletion or GitHub push.

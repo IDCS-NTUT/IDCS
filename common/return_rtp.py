@@ -47,6 +47,21 @@ def _host(host: str) -> str:
     return host
 
 
+def sender_rtp_path(*,pay_name: str) -> str:
+    """Actual post-encoder path, also used by socket-free native contract tests.
+
+    Native H264 payloader caps already describe this sender. A redundant RTP
+    capsfilter flattens its buffer lists before rtpbin. PLI capability is needed
+    in the RECEIVER caps (RTP_CAPS); the sender consumes incoming native RTCP
+    feedback without that filter. Preserve the final post-session identity.
+    """
+    return (
+        f'rtph264pay name={pay_name} pt=97 config-interval=1 ! '
+        'return_session.send_rtp_sink_0 '
+        'rtpbin name=return_session rtp-profile=avpf '
+        'return_session.send_rtp_src_0 ! '+RETURN_WIRE_QUEUE)
+
+
 def sender_tail(hosts, rtp_port: int, *, pay_name: str, feedback_port: int = 5003,
                 sender_report_port: int = 5004,allow_empty=False) -> str:
     """One encoder, mirrored RTP/SR, multiple receivers' native PLI feedback."""
@@ -57,10 +72,7 @@ def sender_tail(hosts, rtp_port: int, *, pay_name: str, feedback_port: int = 500
     def clients(port):
         return ','.join(f'[{h}]:{port}' if ':' in h else f'{h}:{port}' for h in hosts)
     return (
-        f'rtph264pay name={pay_name} pt=97 config-interval=1 ! '
-        f'{RTP_CAPS} ! return_session.send_rtp_sink_0 '
-        'rtpbin name=return_session rtp-profile=avpf '
-        'return_session.send_rtp_src_0 ! ' + RETURN_WIRE_QUEUE +
+        sender_rtp_path(pay_name=pay_name)+
         f'multiudpsink name=return_udp clients="{clients(rtp_port)}" sync=false async=false '
         f'udpsrc name=return_feedback port={feedback_port} caps="application/x-rtcp" ! '
         'return_session.recv_rtcp_sink_0 '

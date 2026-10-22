@@ -6,11 +6,11 @@ different states. Repository synchronization is separate from deployment.
 
 ## Current software checkpoint (2026-10-23, restored deploy-111)
 
-Candidate26/`d8fddad` passed cold SIM switching and all eight source/processing
-phases, but FAILED mixed-source70s delivery: PC29.83fps/max236ms,
-Pi29.21fps/max195ms. PTS were strict on both. Earlier candidate24 Camera-only
+Candidate27/`57183f3` passed cold SIM switching and all eight source/processing
+phases, but FAILED mixed-source70s delivery: PC29.93fps/max209ms,
+Pi29.26fps/max319ms. PTS were strict on both. Earlier candidate24 Camera-only
 delivery passed both receivers at30fps, max58ms PC/65ms Pi.
-Scoped rollback26 completed on all
+Scoped rollback27 completed on all
 hosts. The PC decoder change reduced measured median decode delay from33ms to
 4ms; it did not fix upstream delivery gaps.
 Manifests deliberately say `restored-unverified`; serial/real permission remain
@@ -23,7 +23,10 @@ small CPU fixtures do not reproduce it. Sender fragment-tail inspection fixes
 the measured cold case (two fresh component starts and installed cold switch),
 but return keyframe transmission remains stretched. Native CPU reproduction
 finds the final identity element splitting9 batch callbacks into1439 individual
-callbacks; a bounded batch-preserving return queue is under qualification.
+callbacks. Candidate27's queue alone was insufficient: the sender's redundant
+RTP capsfilter also flattens lists before rtpbin. Candidate28 removes it while
+retaining receiver PLI capability; native exact-packet and incoming RTCP PLI
+recovery tests pass on PC/Jetson. Installed qualification is pending.
 Readiness deadlines and jitter policies are unchanged. Query
 manifests/actual owners during maintenance. Evidence and limitations are in the
 2026-10-23 journal entries; all rejected candidates remain preserved.

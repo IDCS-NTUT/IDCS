@@ -3321,3 +3321,43 @@ HIL target are inactive. No trial unit remains active.
   managed/resident-20261022-14/<host>/post-video-owners.json. Current docs now
   identify the bounded installed checkpoint and distinguish legacy deploy.sh
   from sealed resident cutover. No GitHub push, deletion or real activation.
+
+### 2026-10-22 - Source15 raw return failure and single-policy pacing checkpoint
+
+- Source15/11eedc6 cutover and eight source/processing phases pass. Controller
+  diagnostics record300-301 ticks/6s; Camera observation subscriber60Hz and
+  SIM54-57Hz. These subscriber rates are NOT native inference throughput.
+- Strict70s actual decoded-return gate FAILS: PC2014frames/28.771fps/max256.002ms;
+  Pi1949frames/27.843fps/max462.188ms. Delta invalid/nonmonotonic PTS, local clock
+  regressions and decoder generations all0. Gaps occur throughout SIM, not just
+  mode transitions. Receiver jitter-buffer latency drops rise32PC/130Pi and
+  keyframe requests12PC/48Pi; zero reported lost/late packets does not erase
+  those drops. No claim of seamless installed return or full consolidation.
+- Device source15 tests: PC102pass5skip, Jetson106pass1skip. Full Pi suite has
+  1fail106pass: the private two-process controller/bridge benchmark misses its
+  unchanged100ms lease; isolated rerun also fails. Pi does NOT run those roles.
+  Explicit Pi-role qualification106pass1deselected retains both failed receipts
+  and scope.txt; this is not a claim that the full Pi suite passed. No watchdog
+  deadline or required operating-host qualification was relaxed.
+- Existing-process20s steady SIM diagnostic: actual renderer55.07Hz, native
+  pre-encode return counter27.39Hz, max recorded render38.38ms/write12.18ms;
+  PC raw decoded gap219.95ms. All2797 total uplink identities sent,0 drops,
+  discards or sender faults. Camera restoration command acknowledged. No new
+  GPU owner, panel injection, physical permission or motor command.
+- Found two independently phased limiters in series: wall-arrival fallback and
+  timestamp-based native drop-only videorate. Resident inputs now use continuous
+  running-time PTS; candidate removes ONLY their redundant timestamp limiter,
+  retaining the resynchronizing wall-arrival gate and nominal encoder caps.
+  Legacy/file policy unchanged. No image duplication, source PTS rewrite,
+  identity repair, queue growth, increased jitter allowance or motion change.
+  Add read-only native metadata/encoded counters for actual throughput diagnosis.
+  This addresses a demonstrated rate shortfall hypothesis, NOT yet the full
+  receiver-stall root cause; native/installed remeasurement remains required.
+- Windows73pass3optionalGI skips1.96s; new CPU Gst irregular-cadence identity
+  regression awaits Linux. Current installed source remains15. Archived the
+  complete legacy launch guide, replaced current guide with13-role resident
+  ownership/transactions, corrected stale uninstalled claims and acceptance
+  limits. General13-to13 updates/native-trial guard still pending qualification.
+- Evidence: all3 managed/resident-20261022-15; Jetson resident-installed-video-
+  20261022-06; PC/Pi resident-return-samples-20261022-01-{pc,pi}; PC resident-
+  video-diagnostic-20261022-01. No deletion, real activation or GitHub push.

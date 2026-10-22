@@ -367,9 +367,11 @@ def _require_bindings() -> tuple[Any, Any, Any]:
     return Gst, GLib, pyds
 
 
-def _return_rate_description(fps: int, *, file_replay: bool) -> str:
-    if file_replay:
+def _return_rate_description(fps: int, *, file_replay: bool, resident_sources: bool = False) -> str:
+    if file_replay or resident_sources:
         # A drop-only videorate cannot negotiate 60/1 from 60000/1001.
+        # Resident sources also use the single wall-arrival rate gate below:
+        # adding a separately phased PTS limiter drops extra real images.
         # The existing arrival-time gate still bounds the return rate. Set
         # nominal encoder caps without duplicating pictures or rewriting PTS.
         return ('identity name=return_rate ! '
@@ -486,7 +488,9 @@ def _pipeline_description(
             encoded_sink = sender_tail(hosts,return_udp_port,allow_empty=resident_return_register,
                 pay_name='rtp_pay',feedback_port=return_feedback_port,
                 sender_report_port=return_sender_report_port)
-        rate = _return_rate_description(return_fps,file_replay=not live_argus and rtp_input_port is None)
+        rate = _return_rate_description(return_fps,
+            file_replay=not live_argus and rtp_input_port is None,
+            resident_sources=resident_sources)
         tail = (
             f"{osd}! nvvideoconvert ! "
             f"video/x-raw(memory:NVMM),format=NV12,width={return_width},height={return_height} ! "
@@ -1164,6 +1168,26 @@ def _return_rate_probe(
     return gst.PadProbeReturn.OK
 
 
+def _attach_return_rate_probes(gst, pipeline, stats, *, fps):
+    """Enforce the wall-arrival rate without changing a source image or PTS.
+
+    The resident graph uses identity/capssetter, not a second timestamp limiter.
+    The single gate resynchronizes after stalls instead of catching up missed
+    output slots. Legacy graph selection remains unchanged.
+    """
+    rate = pipeline.get_by_name('return_rate')
+    if rate is None:
+        raise RuntimeError('return video rate element is unavailable')
+    sink = rate.get_static_pad('sink')
+    if sink is None:
+        raise RuntimeError('unable to attach the return-rate gate')
+    sink.add_probe(gst.PadProbeType.BUFFER, _return_gate_probe, (gst, ReturnRateGate(fps)))
+    src = rate.get_static_pad('src')
+    if src is None:
+        raise RuntimeError('unable to attach return-rate enforcement probe')
+    src.add_probe(gst.PadProbeType.BUFFER, _return_rate_probe, (gst, stats))
+
+
 def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only=False) -> int | dict:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, nargs="?", help="H.264 MP4 replay source")
@@ -1527,23 +1551,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         # reset and admission tokens fence async work independently of return fps.
         stats.resident_ingest.start(args.resident_owner_bind)
     if args.return_h264:
-        return_rate = pipeline.get_by_name("return_rate")
-        if return_rate is None:
-            raise RuntimeError("return video rate element is unavailable")
-        return_rate_sink_pad = return_rate.get_static_pad("sink")
-        if return_rate_sink_pad is None:
-            raise RuntimeError("unable to attach the return-rate gate")
-        return_rate_sink_pad.add_probe(
-            Gst.PadProbeType.BUFFER, _return_gate_probe, (Gst, ReturnRateGate(args.return_fps)),
-        )
-        return_rate_src_pad = return_rate.get_static_pad("src")
-        if return_rate_src_pad is None:
-            raise RuntimeError("unable to attach return-rate enforcement probe")
-        return_rate_src_pad.add_probe(
-            Gst.PadProbeType.BUFFER,
-            _return_rate_probe,
-            (Gst, stats),
-        )
+        _attach_return_rate_probes(Gst, pipeline, stats, fps=args.return_fps)
         h264parse = pipeline.get_by_name("h264parse")
         if h264parse is None:
             raise RuntimeError("H.264 return parser is unavailable")

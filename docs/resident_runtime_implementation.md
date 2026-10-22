@@ -1,11 +1,14 @@
 # Resident runtime implementation status
 
-Current checkpoint (2026-10-22): `resident-20261022-14` / `da89aa8` is installed
+Current checkpoint (2026-10-22): `resident-20261022-15` / `11eedc6` is installed
 on PC, Jetson and Pi. All13 service roles share that immutable release;12
 software processes run, serial is inactive, real permission absent. Bounded
-installed Camera/SIM, Single/Swarm and YOLO/ROI transitions pass with unchanged
-owner identities/restart counts. SIM verified input54-56Hz versus Camera60Hz;
-return-gap, sustained-performance and endurance qualification remain pending.
+installed Camera/SIM, Single/Swarm and YOLO/ROI transitions pass. Source14's
+post-trial owner audit found no restarts; source15's full audit remains pending.
+SIM observation-subscriber receipt54-57Hz versus Camera60Hz is not an inference
+throughput measurement. Raw return acceptance FAILS: PC28.77fps/max256ms and
+Pi27.84fps/max462ms over70s, without decoder rebuild or PTS regression in that
+window. Return pacing, sustained performance and endurance remain unqualified.
 This is NOT physical/hardware acceptance or full migration completion.
 Always query current manifests during subsequent maintenance/rollback; this
 dated checkpoint is not a live status service. Checkpoint evidence is in the
@@ -152,22 +155,24 @@ previous software services were restored, physical units stayed inactive.
 This fixes the isolated native camera/synthetic failure. It does not qualify
 PC RTP source identity, production YOLO/ROI reset, or the full resident topology.
 
-## Not yet complete / not deployed
+## Remaining acceptance and migration work
 
-1. Extend the controlled textured ROI/pose-loop proof below to installed panel,
-   source/display feature parity and long-run video/latency budgets. The
-   production launcher/menu still use deploy-111, not this candidate.
-2. Complete installed console/config and dynamic viewer/HUD integration. Agent
-   startup, coordinator mode requests and recording/score commands now have
-   opt-in replacements; full display/recording feature parity is not qualified.
-3. Real MKS backend extraction, coordinate alignment, source permit and serial
-   admission/wire-dispatch fencing. Physical validation remains excluded.
-4. Versioned managed migration from 26 units to the planned 13 roles, including
-   backups, explicit unit-removal policy, restoration and rollback verification.
+1. Fix and remeasure the installed steady-SIM decoded-return gap/rate failure.
+   Extend bounded source/processing checks to sustained performance, actual
+   panel/display/recording parity and controlled native acquisition acceptance.
+2. Qualify regular resident13-to13 updates and scoped native-test guards. The
+   current sealed26-to13 transaction and deploy-111 restoration have been
+   exercised repeatedly; that does not qualify arbitrary resident updates.
+3. Reconcile remaining operational documentation against actual resident units.
+   Historical evidence below records earlier opt-in/uninstalled stages and must
+   not override current manifests or the current launch guide.
+4. Real backend composition/coordinate alignment and physical validation remain
+   deferred and unauthorized. Installed fake-only owners do not qualify them.
 
-No old service/template is removed before its feature has a validated resident
-replacement. The deployed release remains deploy-111. The user requested this
-checkpoint be committed on 2026-10-22; this does not deploy it or push to GitHub.
+Legacy sources/templates and deploy-111 rollback evidence are preserved. Current
+resident software is installed, but video acceptance is incomplete. Read-only
+manifest/actual-owner checks decide current state during maintenance. No GitHub
+push or physical acceptance is implied by any checkpoint below.
 
 ### Resident production-graph canaries (2026-10-22)
 

@@ -4,24 +4,29 @@ This document replaces source-path claims in historical handovers. A release
 being present, a Git tag being fetched, and a process actually using it are
 different states. Repository synchronization is separate from deployment.
 
-## Current software checkpoint (2026-10-22, resident-20261022-14)
+## Current software checkpoint (2026-10-22, resident-20261022-15)
 
-Commit `da89aa8` is installed from
-`~/Desktop/project/IDCS-releases/resident-20261022-14` on all3 hosts.
+Commit `11eedc6` is installed from
+`~/Desktop/project/IDCS-releases/resident-20261022-15` on all3 hosts.
 Manifests `deployments/managed/{pc,jetson,pi}-current.json` qualify immutable
 source, actual owners, Standby/config and bounded health. Subsequent installed
-eight-phase Camera/SIM, Single/Swarm, YOLO/ROI smoke passes; all12 software PIDs
-and birth identities remain unchanged, NRestarts0, no unmanaged overrides.
+eight-phase Camera/SIM, Single/Swarm, YOLO/ROI smoke passes. Owner/restart
+continuity was audited on source14; source15's full post-trial audit is pending.
 Jetson6/PC5/Pi2 service fragments are installed with one software runtime target
 per host. Serial is inactive and real permission absent.
 
 Ordinary source/scene/tracking changes now use resident transactions, not
-systemctl. Source14 SIM verified input54-56Hz versus Camera60Hz; strict return
-cadence/gap, sustained-performance and endurance gates are still pending.
+systemctl. Source15's latest-only observation subscriber sees SIM54-57Hz versus
+Camera60Hz; these are subscriber receipt rates, not native inference counters.
+The 70s raw decoded-return gate FAILS: PC28.77fps/max256ms, Pi27.84fps/max462ms.
+PTS are ordered and neither decoder rebuilt during that window; SIM has gaps
+throughout steady operation, not just source changes. Sustained performance and
+endurance are unqualified. A return-rate policy fix is under test, not deployed.
 Do not call this full software or physical acceptance. Current maintenance may
 temporarily restore deploy-111: query manifests/actual PIDs rather than treating
-this dated checkpoint as live state. Evidence `managed/resident-20261022-14/`
-and Jetson `deployments/resident-installed-video-20261022-05/result.json`.
+this dated checkpoint as live state. Evidence `managed/resident-20261022-15/`,
+Jetson `deployments/resident-installed-video-20261022-06/result.json`, and PC/Pi
+`deployments/resident-return-samples-20261022-01-{pc,pi}/result.json`.
 
 `scripts/deploy.sh` below manages the LEGACY inventory and deliberately refuses
 26-to13 retirement. Resident maintenance uses `tools.resident_cutover` with an

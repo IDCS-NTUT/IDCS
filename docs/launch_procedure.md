@@ -1,142 +1,119 @@
-# Launch, status and deployment
+# Resident operation, status and recovery
 
-Use immutable managed releases and their host manifests:
-[deployment](deployment.md), [config stacks](../configs/README.md).
-A Git tag or synchronized development tree is not proof of running source.
-The resident-mode paths below match deploy-111, managed-verified on 2026-10-21.
-Host manifests remain authoritative for installed and active source paths.
+Use [deployment status](deployment.md) and each host's
+`~/Desktop/project/deployments/managed/{pc,jetson,pi}-current.json`.
+A source checkout, old `IDCS-runtime` alias, active target or stored manifest is
+not independently proof of a healthy live owner. Compare source, PID/birth,
+configuration receipt and current runtime state.
 
-**Hardware gate:** no motor/HIL, serial or bridge activation, homing or sweeps
-until the user confirms repaired wiring and every required RS485 motor answers.
-Ordinary camera/SIM source switching does not grant that authority.
+The installed checkpoint is software-only and return-video acceptance is still
+incomplete. Serial and real-bus permission must remain inactive. No physical
+activation, HIL, homing or motor test is part of this procedure.
 
-## Managed owners
+## Resident owners
 
-| Host / systemd scope | Units |
-|---|---|
-| Jetson / system | `idcs-operator-agent`, `idcs-deepstream-video`, `idcs-deepstream-camera`, `idcs-visual-lock-camera`, `idcs-visual-lock-sim`, `idcs-controller-camera`, `idcs-recorder`; hardware `idcs-serial`, `idcs-bridge`, `idcs-controller`; camera/HIL targets |
-| PC / user | `idcs-pc-mode-agent`, `idcs-hud-relay`, `idcs-camera-ui`; Single/Swarm streamers and controllers, shared sim panel/UI/recorder/session; separate HIL streamer/UI |
-| Pi / user | `idcs-manual` (`rpi.runtime_control`), `idcs-operator-display` |
+All units use the same immutable release per cohort. PC/Pi units are user
+systemd; Jetson units are system systemd. One `idcs-runtime.target` owns each
+host's software group. Serial is installed but excluded from software startup.
 
-PC identity need not be fixed for outbound mode-agent coordination, but configured
-video destinations still matter. Common bench addresses in config are Jetson
-192.168.0.5 and Pi 192.168.0.3; inspect effective config rather than assuming
-a PC IP. Do not infer enabled-at-boot state from the table: inspect installed
-units and manifests. Motor owners must not be enabled for unattended startup.
+| Host | Service | Responsibility |
+|---|---|---|
+| PC | `idcs-pc-mode-agent` | Outbound coordination, renderer commands and clock exchanges |
+| PC | `idcs-sim-runtime` | Resident OpenGL renderer, encoder and exact source identities |
+| PC | `idcs-ui` | Return decoding and local display/HUD |
+| PC | `idcs-hud-relay` | Display-only telemetry relay |
+| PC | `idcs-pc-recorder` | Revisioned software recording sessions |
+| Jetson | `idcs-operator-agent` | Menu/runtime coordinator and ordered transactions |
+| Jetson | `idcs-perception` | Shared Camera/SIM ingest, image processing and encoded return |
+| Jetson | `idcs-controller` | Software-only resident computation; no real backend |
+| Jetson | `idcs-bridge` | Fake-only substitute/disabled backend and lease enforcement |
+| Jetson | `idcs-recorder` | Resident telemetry recording |
+| Jetson | `idcs-serial` | Reserved physical role; inactive and not software-started |
+| Pi | `idcs-manual` | Physical panel sampling and operator input transport |
+| Pi | `idcs-operator-display` | Return decode, local HUD/menu and receiver recovery |
 
-## Ordinary source changes
+There are13 service fragments and12 active software processes, not13 active
+services. The target is grouping/lifecycle, not an ordinary mode-switch action.
 
-Use the Pi **Operations -> Source & scene** menu: Camera, Simulator ->
-Single/Swarm, or Standby. Managed Visual-lock source modes are maintenance
-fallbacks, not console choices since deploy-110.
-The Jetson operator agent and PC mode agent own the ordered stop/start,
-fresh-source readiness checks and rollback. Do not race their transaction by
-manually starting another source.
+## Ordinary source and processing changes
 
-- Camera starts local Argus DeepStream, a shadow controller and the corresponding
-  PC viewer. Shadow computes/records without publishing physical intents.
-- Single starts a software mount directly consuming Jetson visual perception,
-  as Swarm does; simulator truth stays scoring evidence. Before deploy-111,
-  Single used the simulator's truth/ROI relay instead.
-- Swarm starts the detection-fed software mount; simulator truth is separate
-  from visual identities and supplies scoring.
-- Normal Camera and both Simulator scenes expose **Targets -> Tracking mode:
-  YOLO / ROI**. In ROI, Select ROI / Release ROI / Box size are available;
-  release/loss keeps ROI selected until explicitly choosing YOLO. One static
-  video path and asynchronous worker preserve video during mode changes and
-  acquisition without a source transaction or service restart. Missing native
-  libraries disable ROI capability while YOLO stays up. Choosing ROI does not
-  itself select a target or grant motion authority.
-  The software units add evidence `StateDirectory` roots under
-  `/var/lib/idcs/visual-lock/seamless/{camera,sim}`. Review PC/Pi/Jetson V2
-  consumers together and review [resident ROI acceptance evidence](visual_lock.md#resident-processing-mode-rework-deploy-111-2026-10-21)
-  before claiming continuity or unchanged idle performance.
-- Camera / Visual lock replaces DeepStream with the exclusive Argus VPI
-  receiver, existing shadow controller and PC viewer. Simulator / Visual lock
-  uses the exclusive VPI RTP receiver and PC Swarm software session. Neither
-  visual-lock unit is enabled at boot. Targets -> Select box / Release / Box
-  size uses the normal display service; release/loss never changes source.
-  See [visual-lock reviewer checklist](visual_lock.md) for build, readiness,
-  retention, SIM follow and bounded camera qualification before acceptance.
-- PC Single/Swarm targets share a required session for panel/UI/recorder. Restarting
-  the viewer cycles that software session and invalidates old source-scoped locks.
-- Motor/HIL activity or unknown unit state blocks menu switching. Mode switching
-  does not qualify hardware zeroing, position alignment or physical handover.
+Use the Pi **Operations -> Source & scene** menu for Camera, Simulator ->
+Single/Swarm, or Standby. **Targets -> Tracking mode** chooses YOLO/ROI.
+The operator coordinator applies source/session/profile transactions to existing
+owners. These actions must not call systemctl, rebuild the shared encoder or
+restart the software group. Selecting a processing mode alone does not acquire
+a region or grant physical authority.
 
-Check the source stage and errors in the menu. A cold change can take seconds;
-the Pi keeps black fallback and alerts alive while video is unavailable.
-Physical joystick/menu acceptance remains separate from command-path tests.
+Camera currently uses a disabled/shadow backend; Simulator uses only the stable
+software substitute. Scene and processing revisions fence old asynchronous work.
+Standby keeps owners resident without asserting an active source. Incoming media
+must progress before source application completes. Check switching progress and
+errors, not just the requested menu value.
 
-## Read-only status checks
+PC identity is not assumed fixed by the outbound coordinator. Return destination
+registration and the Pi mirror remain explicit video-routing responsibilities.
+See [operator display](operator_display.md) for panel/menu semantics and
+[HUD design](hud_design.md) for drawing ownership. A software fixture is not
+physical switch/electrical acceptance.
 
-On PC/Pi add `--user`; Jetson services are system scoped.
+## Read-only checks
+
+PC:
 
 ```bash
-systemctl --user status idcs-pc-mode-agent idcs-sim-swarm.target
-systemctl --user cat idcs-sim-swarm-controller
-journalctl --user -u idcs-sim-swarm-streamer -n 80 --no-pager
-systemctl status idcs-deepstream-video idcs-controller-camera
-systemctl cat idcs-deepstream-video
+systemctl --user status idcs-runtime.target idcs-ui idcs-sim-runtime
+systemctl --user show idcs-ui idcs-sim-runtime -p MainPID -p NRestarts -p WorkingDirectory
+journalctl --user -u idcs-sim-runtime -n 80 --no-pager
 ```
 
-Inspect host `deployments/managed/<role>-current.json`, unit WorkingDirectory,
-actual process cwd/arguments and restart counts together. Check for duplicate
-owners before starting any bounded test.
+Jetson:
 
-Health files include Jetson `/run/idcs/deepstream-video-health.json`,
-managed ROI `/run/idcs/visual-lock-{camera,sim}-health.json`,
-HIL controller `/run/idcs-controller/controller-health.json`, and the PC user's
-runtime-directory `idcs-sim/controller-health.json`. A stale file is not a live
-owner; correlate timestamps and PID. Recordings are summarized with
-`python -m tools.flight_log summary RECORDING_DIRECTORY`.
+```bash
+systemctl status idcs-runtime.target idcs-perception idcs-operator-agent idcs-serial
+systemctl show idcs-perception idcs-serial -p MainPID -p NRestarts -p WorkingDirectory
+journalctl -u idcs-perception -n 80 --no-pager
+```
 
-Most video/controller units have configuration-only preflight checks plus
-process guards. Not every unit has `--check`. Bridge and serial preflights now
-reject missing overlays and duplicate keys; they still do not prove motor or
-timing readiness. See the [review](codebase_review_20261011.md).
+Pi:
 
-## Panel and HUD
+```bash
+systemctl --user status idcs-runtime.target idcs-manual idcs-operator-display
+journalctl --user -u idcs-operator-display -n 80 --no-pager
+```
 
-Jetson encodes one 720p30 return stream and mirrors it to configured receivers.
-PC/Pi add operational telemetry locally. E-stop, fire and authority indications
-remain visible with the menu open; stale/low-video-fps warnings are separate.
-Steady source and authority are not repeated as menu status rows.
-See [operator display](operator_display.md) and [HUD design](hud_design.md).
+Inspect each resolved unit with `systemctl cat` (add `--user` on PC/Pi), actual
+process cwd/arguments and boot links. Check existing owners before any test.
+Do not stack a native trial with installed perception/Argus/GPU owners.
 
-Only GPIO12/16 share lamp power. Their lamps are driven by the documented
-visual-target/applied-tracking policies, not permanently powered. Lamp-off means
-unreadable contact; GPIO5 manual mode and E-stop are independent.
-Do not use a screenshot or software-only GPIO fixture as electrical acceptance.
+PC `~/.local/state/idcs/pc-ui.json` and Pi
+`~/.local/state/idcs/operator-display.json` contain periodic decode receipts,
+PID and local monotonic time. Decode FPS/gaps are not screen presentation or
+optical end-to-end latency. Never subtract unrelated hosts' monotonic clocks.
+Use native frame counters rather than a latest-only subscriber's receipt rate
+to claim image-processing throughput. A stale health/report file is not proof
+that its recorded process remains live.
 
-## Hardware and variants
+## Maintenance and recovery
 
-The physical chain is serial -> bridge -> controller, with shutdown in reverse
-while serial remains available for bridge stop/release. Serial-service shutdown
-does not itself disable motors. Neither shutdown intent nor a stale screenshot
-proves all motors de-energized; actual replies/bench verification are required.
+Resident maintenance uses `python -m tools.resident_cutover --plan SEALED_PLAN
+--action check|activate|rollback` from the exact reviewed immutable source.
+Plans bind all three hosts, file/source/assets, approval and restore evidence;
+do not manufacture or reuse a stale plan after live state changes. Initial
+26-to13 migration is exercised; general13-to13 updating is not yet qualified.
+An existing activation journal cannot be replayed as a fresh forward update.
 
-Once hardware work is separately authorized, use the reviewed
-[tuning procedure](tuning_procedure.md), exact effective configs and a bounded
-test plan. Do not run old journal/trial wrappers as diagnostics. No motor-start
-recipe is part of ordinary Camera/Simulator switching.
+`scripts/deploy.sh` describes the retained LEGACY inventory; it must not be used
+to update resident units. Do not install ad-hoc overrides, point units at a
+mutable trial tree, or restore an old manifest as if its PIDs were current.
+Retain backups, useful trial fixes, binaries, recordings and failed evidence.
+Scoped rollback restores reviewed previous software state, not a Git reset.
 
-For software experiments, pause the corresponding owners first, use a bounded
-duration and artifact directory outside source, and restore the prior software
-mode. Do not install ad hoc overrides over managed units.
+Current approved failure recovery is the sealed cohort rollback to deploy-111.
+Preserve the failed candidate and receipts. The [historical deploy-111 guide](archive/launch_procedure_deploy111_20261021.md)
+applies only after actual restoration is verified. No rollback may activate a
+previously inactive physical role. Real hardware work requires separate bench
+authority and verification; this guide contains no motor-start recipe.
 
-## Deployment and recovery
-
-Use explicit stage -> validate -> activate one host -> verify -> audit phases
-from [deployment](deployment.md). Commit/tag and activation each require the
-appropriate user request. The automated drift gate now checks the union of
-old/new `.yaml` and `.yml` config files; separately inspect each resolved unit's
-ordered config arguments before activation.
-
-Rollback restores backed-up units and prior software state, not a Git reset of
-the development checkout. Retain trial sources, native libraries and evidence.
-
-If Argus fails, inspect its daemon and existing camera owners before any daemon
-restart; stopping the daemon disrupts camera users. Argus clients require access
-to `/tmp/argus_socket` and cannot use an isolated private copy of it.
-For HIL pose refusal, inspect measured feedback and timing; never enable a
-simulated fallback to make the readiness check pass.
+If Argus fails, inspect all camera clients and the daemon before considering a
+restart. Restarting it disrupts every camera user. Test artifacts belong outside
+source, and a bounded test must restore its prior software state on exit.

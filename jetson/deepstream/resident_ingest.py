@@ -151,6 +151,8 @@ class ResidentIngestOwner:
                             processing_mode=self.stats.roi.processing_mode,
                             processing_revision=self.stats.roi.mode_revision,
                             return_frames=self.stats.return_frames,input_epoch_rejected=self.native.epoch_rejected,
+                            video_counters=dict(metadata_frames=self.stats.frames,
+                                encoded_buffers=self.stats.encoded_buffers),
                             return_route=None if self.return_routes is None else self.return_routes.status(),
                             input_branches=None if self.branches is None else self.branches.status())
                         selected=self.session.selection

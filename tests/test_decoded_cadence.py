@@ -25,6 +25,27 @@ def test_decode_repair_and_invalid_stamps_are_visible_not_hidden_in_fps():
     assert value['generation_changes']==1
 
 
+def test_receiver_trace_observes_original_pts_and_ignores_retired_decoder(monkeypatch):
+    from types import SimpleNamespace as NS
+    from common.video_health import ReceiverBufferTrace
+    import common.video_health as health
+    monkeypatch.setattr(health.time,'monotonic_ns',lambda:1000)
+    trace=ReceiverBufferTrace(capacity=2);callbacks=[];active=[True]
+    gst=NS(PadProbeType=NS(BUFFER=1),PadProbeReturn=NS(OK='ok'))
+    pad=NS(add_probe=lambda kind,fn:callbacks.append(fn))
+    trace.attach(gst,NS(get_static_pad=lambda name:pad),'decoder_output',
+        generation=3,current=lambda:active[0])
+    info=NS(get_buffer=lambda:NS(pts=91))
+    assert callbacks[0](None,info)=='ok'
+    active[0]=False
+    assert callbacks[0](None,info)=='ok'
+    value=trace.snapshot()
+    assert set(value)=={'access_unit','decoder_output'}
+    assert value['decoder_output']['samples']==[dict(received_ns=1000,pts_ns=91,generation=3)]
+    assert value['access_unit']['count']==0
+    with pytest.raises(ValueError):trace.attach(gst,None,'access_unit')
+
+
 def test_video_trace_records_only_explicit_stages_and_owns_bounded_snapshots():
     trace=VideoBufferTrace(capacity=3)
     for index in range(5):trace.mark('return_input',100+index*33,200+index*33)

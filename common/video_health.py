@@ -2,6 +2,7 @@
 from collections import deque
 from dataclasses import dataclass, field
 from threading import Lock
+import time
 
 
 class DecodedCadence:
@@ -50,6 +51,26 @@ class VideoBufferTrace:
             value['scope']='local Gst pad receipts; not source identity, display time or atomic cross-stage state'
             result[name]=value
         return result
+
+
+class ReceiverBufferTrace(VideoBufferTrace):
+    """Separate complete H264 input and raw decoder output from UI delivery.
+
+    Diagnostic only: the historical delivery probe remains the acceptance
+    boundary. These callbacks do not change packets, timestamps or admission.
+    """
+    STAGES=('access_unit','decoder_output')
+
+    def attach(self,gst,element,stage,*,generation=0,current=lambda:True):
+        cadence=self.stages[stage]
+        pad=None if element is None else element.get_static_pad('src')
+        if pad is None:raise ValueError('receiver trace pad missing: '+stage)
+        def observe(_pad,info):
+            buffer=info.get_buffer()
+            if buffer is not None and current():
+                cadence.mark(time.monotonic_ns(),int(buffer.pts),generation)
+            return gst.PadProbeReturn.OK
+        return pad.add_probe(gst.PadProbeType.BUFFER,observe)
 
 
 @dataclass

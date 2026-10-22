@@ -30,7 +30,7 @@ from rpi.display.render import OverlayImage  # noqa: E402
 from common.return_frame_identity import ReturnFrameIdentity  # noqa: E402
 from common.rtp_identity import parse_rtp_identity  # noqa: E402
 from common.return_rtp import receiver_head, ReceiverRecovery  # noqa: E402
-from common.video_health import DecodedCadence  # noqa: E402
+from common.video_health import DecodedCadence,ReceiverBufferTrace  # noqa: E402
 
 REQUIRED_ELEMENTS = (
     "udpsrc", "rtpbin", "rtpjitterbuffer", "rtph264depay", "h264parse", "v4l2h264dec",
@@ -63,7 +63,7 @@ def receiver_description(*, port: int, jitter_ms: int, feedback_host: str | None
     tee = "tee name=return_tee allow-not-linked=true ! " if record_segment_s else ""
     return (receiver_head(port, jitter_ms, feedback_host=feedback_host,
                           feedback_port=feedback_port, sender_report_port=sender_report_port)
-            + f"h264parse ! {tee}v4l2h264dec ! video/x-raw,format=I420 ! "
+            + f"h264parse name=return_parse ! {tee}v4l2h264dec name=return_decoder ! video/x-raw,format=I420 ! "
             "queue leaky=downstream max-size-buffers=1 ! identity name=decoded")
 
 
@@ -106,6 +106,7 @@ class ReturnVideo:
         overlay.connect("caps-changed", self._on_caps)
         self._on_frame = on_frame
         self.decoded_cadence=DecodedCadence()
+        self.receiver_trace=ReceiverBufferTrace(capacity=512)
         self._last_rtp_sample = None
         self.receiver = self._new_receiver()
         self.receiver.set_name("return_receiver_0")
@@ -147,6 +148,9 @@ class ReturnVideo:
         receiver.get_by_name("decoded").get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, decoded)
         receiver.get_static_pad("src").add_probe(Gst.PadProbeType.EVENT_DOWNSTREAM, event)
         self.recovery = ReceiverRecovery(receiver, on_rtp_packet=packet, bus=self.pipeline.get_bus())
+        for name,stage in (('return_parse','access_unit'),('return_decoder','decoder_output')):
+            self.receiver_trace.attach(Gst,receiver.get_by_name(name),stage,
+                generation=generation,current=current)
         if self._recording_config:
             from rpi.display.recording import ReturnRecorder
             cfg = self._recording_config

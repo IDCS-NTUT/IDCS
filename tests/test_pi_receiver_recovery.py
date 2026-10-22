@@ -41,6 +41,7 @@ def recovery(monkeypatch):
     video._last_rtp_sample='old';video._on_receiver_lost=Mock()
     video._select=NS(set_property=Mock());video._live_pad=object();video._fallback_pad=object()
     video.recorder=None;video.recovery=NS(close=Mock())
+    video.receiver_trace=NS(attach=Mock())
     video.receiver=receiver();video.pipeline=NS(remove=Mock(),add=Mock(),set_state=Mock())
     video._wire_receiver=Mock();video._recording_config=None
     gst.parse_bin_from_description=Mock(side_effect=lambda *_:receiver())

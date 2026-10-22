@@ -57,7 +57,7 @@ from common.shutdown import install_signal_handlers
 from pc.v2_hud import V2HudRenderer, resolve_hud_fov
 from pc.ui_text import text as ui_text
 from common import ui_style as ui_theme
-from common.video_health import ReturnVideoHealth,DecodedCadence
+from common.video_health import ReturnVideoHealth,DecodedCadence,ReceiverBufferTrace
 from common.runtime_display import RuntimeDisplayState
 from common.runtime_status_reader import RuntimeStatusReader
 from common.runtime_ipc import tcp_endpoint
@@ -110,7 +110,7 @@ class GstReturnVideo:
             # the 212 KB kernel default and would lose packets.
             receiver_head(port,jitter_ms,bind_ip=bind_ip,feedback_host=feedback_host,
                           feedback_port=feedback_port,sender_report_port=sender_report_port) +
-            f"h264parse ! {decoder} ! "
+            f"h264parse name=return_parse ! {decoder} name=return_decoder ! "
             "videoconvert ! video/x-raw,format=BGR ! "
             f"queue leaky=downstream max-size-buffers={queue_buffers} ! "
             "appsink name=sink drop=true sync=false max-buffers=1"
@@ -126,6 +126,9 @@ class GstReturnVideo:
         self._appsink.set_property("drop", True)
         self._bus = self._pipeline.get_bus()
         self.decoded_cadence=DecodedCadence()
+        self.receiver_trace=ReceiverBufferTrace(capacity=512)
+        for name,stage in (('return_parse','access_unit'),('return_decoder','decoder_output')):
+            self.receiver_trace.attach(Gst,self._pipeline.get_by_name(name),stage)
         self._appsink.get_static_pad('sink').add_probe(Gst.PadProbeType.BUFFER,self._on_decoded_buffer)
         self._pipeline.set_state(Gst.State.PLAYING)
         self._eos = False
@@ -706,6 +709,7 @@ def main():
                     mono_ns=time.monotonic_ns(),decoded_video_frames=video_frames,metadata_messages=metadata_messages,
                     hud_elements=list(last_hud_elements),return_decoder=return_decoder,
                     decoded_cadence=None if cap is None else cap.decoded_cadence.snapshot(),
+                    receiver_trace=None if cap is None else cap.receiver_trace.snapshot(),
                     return_receiver=None if cap is None else cap.recovery.stats()))
             if okv and video_frames % 120 == 0:
                 print(
@@ -742,6 +746,7 @@ def main():
             "last_selected_track_id": last_selected_track_id,
             "return_decoder": return_decoder,
             "decoded_cadence": None if cap is None else cap.decoded_cadence.snapshot(),
+            "receiver_trace": None if cap is None else cap.receiver_trace.snapshot(),
             "hud_elements": list(last_hud_elements),
 
             "diagnostics_endpoint": diagnostics_endpoint,

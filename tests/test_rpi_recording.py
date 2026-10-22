@@ -31,7 +31,7 @@ def test_pipeline_has_recording_branch_only_when_configured():
     plain = receiver_description(port=5002, jitter_ms=20)
     assert "tee" not in plain and "splitmuxsink" not in plain
     rec = receiver_description(port=5002, jitter_ms=20, record_segment_s=60)
-    assert "h264parse ! tee name=return_tee allow-not-linked=true ! v4l2h264dec" in rec
+    assert "h264parse name=return_parse ! tee name=return_tee allow-not-linked=true ! v4l2h264dec name=return_decoder" in rec
 
 
 def test_display_config_recording_section():

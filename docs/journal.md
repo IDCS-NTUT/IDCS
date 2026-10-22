@@ -3553,3 +3553,40 @@ HIL target are inactive. No trial unit remains active.
   resident-return-packet-task-20261023-01.json; resident-return-rate-replay-
   20261023-02.json. Existing releases/helpers/evidence preserved. No physical
   activation, deletion or GitHub push.
+
+### 2026-10-23 - Candidate20 transitions pass; residual return stalls remain
+
+- Checkpoint42a0f01 / resident-20261023-20 passes135 tests on EACH PC/Jetson/Pi.
+  Native canary13 passes28.582fps/max79.782ms with native exit0 and previous
+  services restored. Sealed cutover accepts. Full study05 passes all8 source/
+  processing phases without perception restart; all12 process owners retain
+  NRestarts0. Camera~60Hz, SIM56-60Hz, native return~30Hz in each phase.
+- Complete70s return gate still FAILS: PC2089frames/29.843fps/max186.795ms;
+  Pi2047frames/29.243fps/max221.584ms. Strict PTS and invalid/nonmonotonic/
+  clock/generation counter deltas remain0. Pi latency-drop delta81 and keyframe
+  request delta15; PC deltas4 and7. Both have0 network lost/late/too-late. This
+  improves the prior run but is NOT a full fix or causal A/B qualification.
+- Native steady SIM stage gaps: selected decode<=65.5ms, pre-return<=78.4ms,
+  selected return up to105.6ms, encoded up to106.4ms. Camera encoded<=50.7ms.
+  PC max delivery gap186.8ms has only36.2ms PTS separation. Pi221.6ms delivery
+  gap has207.9ms PTS separation. Transport/recovery and decoded delivery must
+  be separated; the prior decoded_cadence probe is downstream of a leaky raw
+  queue (and PC conversion), not immediately on decoder output.
+- Cold first SIM commit250.0ms succeeds; first encoder packet24.8ms/marker58.0ms
+  after first actual input. This sample does not reproduce candidate19's cold
+  timeout. Renderer hold totals10 stale/future mapping ticks and2 initial
+  unavailable-pose ticks. Final renderer Camera departure is confirmed; it
+  need not track later Camera-only processing revisions. Scoped rollback20
+  verifies/publishes previous owners on all3 hosts: restored-unverified.
+- CPU producer-burst experiment injects75ms send stalls with no dropped or
+  modified datagrams. All20/40/60ms jitter cases decode300/300 frames with0
+  latency/network drops and1 initial keyframe request. The injected~109ms
+  delivery gap remains. Bursts alone do not justify increasing jitter; retain
+ 20ms. No receiver buffering/acceptance/freshness/permission limits are changed.
+- Candidate21 adds passive complete-H264-input and raw-decoder-output receipts
+  to existing PC/Pi reports, retaining the original delivery gate unchanged.
+  Generation fencing excludes retired receivers. Local diagnostic/display/
+  recovery regression71passed/10native-GI skips. Device checks pending.
+- Evidence: native13/guard13; managed/resident-20261023-20; all hosts'
+  resident-return-samples-20261023-05 and Jetson video-trace-summary; CPU result
+  resident-return-burst-20261023-01.json. No physical activation or GitHub push.

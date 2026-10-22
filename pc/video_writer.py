@@ -19,7 +19,7 @@ PIPELINE_TEMPLATE = (
     "{encoder_chain} ! "
     "h264parse ! "
     "queue leaky=downstream max-size-buffers=120 max-size-bytes=0 max-size-time=0 ! "  # <-- drop if downstream slow
-    "rtph264pay name=rtp_pay pt=96 config-interval=1 ! "
+    "rtph264pay name=rtp_pay pt=96 config-interval=1 aggregate-mode=none ! "
     "udpsink {udp_bind}host={host} port={port} sync=false async=false"
 )
 
@@ -144,6 +144,9 @@ class GstVideoWriter:
             payloader = self._pipeline.get_by_name("rtp_pay")
             if payloader is None:
                 raise RuntimeError("verified RTP headers require named payloader")
+            if (payloader.get_factory().get_name() != 'rtph264pay'
+                    or int(payloader.get_property('aggregate-mode')) != 0):
+                raise RuntimeError('verified RTP writer requires non-aggregating H264 payloader')
             payloader.get_static_pad("src").add_probe(
                 Gst.PadProbeType.BUFFER | Gst.PadProbeType.BUFFER_LIST, self._rtp_probe
             )
@@ -153,26 +156,30 @@ class GstVideoWriter:
     def _rtp_probe(self, _pad, info):
         if info.type & Gst.PadProbeType.BUFFER_LIST:
             buffer_list = info.get_buffer_list()
-            for index in range(buffer_list.length()):
-                self._inspect_rtp_buffer(buffer_list.get(index))
+            count = buffer_list.length()
+            if count:
+                # rtph264pay's non-aggregating list is one fragmented NAL.
+                # Only its final fragment can carry the AU marker. Walking and
+                # mapping every fragment here held the send task behind Python
+                # while newer pictures accumulated, stretching the first IDR.
+                # This contract is checked against native payloader output in
+                # tests; never use this optimization on an arbitrary RTP list.
+                self._inspect_rtp_buffer(buffer_list.get(count-1), packet_count=count)
         elif info.type & Gst.PadProbeType.BUFFER:
             buffer = info.get_buffer()
             if buffer is not None:
                 self._inspect_rtp_buffer(buffer)
         return Gst.PadProbeReturn.OK
 
-    def _inspect_rtp_buffer(self, buffer) -> None:
+    def _inspect_rtp_buffer(self, buffer, *, packet_count=1) -> None:
         if self._first_packet_ns is None:self._first_packet_ns=time.monotonic_ns()
-        self._rtp_packets += 1
-        ok, mapping = buffer.map(Gst.MapFlags.READ)
-        if not ok:
-            return
+        self._rtp_packets += packet_count
         try:
-            packet = parse_rtp_identity(bytes(mapping.data[:12]))
+            # Copy only the fixed header. Mapping the whole multi-memory packet
+            # merges/copies payload memory that identity inspection never uses.
+            packet = parse_rtp_identity(buffer.extract_dup(0,12))
         except ValueError:
             return
-        finally:
-            buffer.unmap(mapping)
         if not packet.marker:
             return
         self._rtp_markers += 1

@@ -3740,3 +3740,27 @@ HIL target are inactive. No trial unit remains active.
 - Evidence: study10, managed24 rollback, native-entrypoint14, cold-input01..04
   and matching guards/renderer logs under host deployments/. External helpers
   are retained outside source. No GitHub push.
+
+### 2026-10-23 - Confirm initial jitter discard; remove sender fragment-walk overhead
+
+- Candidate25/e140e5a tests pass75 on each of PC/Jetson/Pi, including bounded
+  native30/60Hz queue backpressure and exact packet bytes/PTS. It is NOT
+  installed. Cold05 actual-render test still starts decode1035.984ms after
+  first parsed AU. Jitter debug now explicitly records `Queue full, dropping
+  old packet` during the initial IDR, while network lost/late counters stay0.
+  Receiver task isolation alone is insufficient; do not claim it fixes startup.
+  PC/Jetson guarded subprocesses exit0 and previous owners restore.
+- Cold03 sender receipt span from first packet to first marker was83.258ms.
+  The normal writer mapped and parsed every fragment of a payloader buffer
+  list, synchronously in the outgoing task. Its metadata only needs the final
+  AU marker. rtph264pay creates each non-aggregating buffer list from one NAL's
+  FU-A fragments, with the marker possible only on its tail (upstream
+  gstrtph264pay.c `gst_rtp_h264_pay_payload_nal_fragment`). Require that factory
+  and aggregate-mode=none, count all packets, inspect only the list tail, and
+  copy only12 header bytes instead of mapping/coalescing each packet payload.
+  Single-packet NALs still use their actual header; frame IDs/timestamps remain
+  native reference metadata, never guessed. No bitrate/GOP/deadline changes.
+- Add a native CPU H264 contract test with fragmented random-texture frames
+  and an independent all-packet marker oracle, checking exact metadata and
+  packet counts. Windows7pass/3native skips; native and cold tests pending.
+  This is a specific sender-overhead candidate, not full video acceptance.

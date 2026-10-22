@@ -2243,3 +2243,19 @@ HIL target are inactive. No trial unit remains active.
  19bcf74c65a396042a55e1981147ccbe7775706f0f8816465f7b559fea595f12.
   No GPU, panel publisher, physical activity, production config/unit changes
   or push in these clock/startup checks.
+
+### 2026-10-22 — Resident consolidation continuation: recorder recovery
+
+- Found a recorder recovery trap: latched disk/write errors also set the status
+  query's `ok=false`, so console preflight could never obtain a usable revision
+  to explicitly stop/restart after storage recovered. Status/command admission
+  now stays acknowledged, with independent `healthy` and retained `error`.
+  Auxiliary receipts preserve those warnings without pretending an unknown
+  state is off. Failed session creation retains its fault and does not advance
+  the revision. New successful recording clears the writer fault, not history
+  or source/controller state.
+- Focused Windows recorder/auxiliary checks12 passed in2.22s, including injected
+  disk-full, explicit stop/restart, session-creation failure and partial-host
+  receipt tests. Combined fixture-geometry/recorder/auxiliary checks16 passed
+  in2.42s. These use temporary test storage only; no deployed recorder, retained
+  recording or physical service was touched. Checkpoint is not deployment.

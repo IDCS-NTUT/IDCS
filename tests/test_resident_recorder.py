@@ -39,3 +39,39 @@ def test_stale_recording_commands_cannot_modify_active_session(tmp_path):
         recorder.command(RecordingCommand(request_id='a',on=False,expected_revision=1))
     assert recorder.status()['recording']
     recorder.close()
+
+
+def test_disk_fault_does_not_hide_revision_or_prevent_explicit_recovery(tmp_path,monkeypatch):
+    recorder=owner(tmp_path)
+    recorder.command(RecordingCommand(request_id='a',on=True,expected_revision=0))
+    failed_session=recorder.session
+    def disk_full(*args,**kwargs):raise OSError('fixture disk full')
+    monkeypatch.setattr(recorder.writer,'write',disk_full)
+    assert not recorder.append('perception',None,{},now_ns=1,wall_ns=1)
+    status=recorder.command(RecordingCommand(request_id='query'))
+    assert status['ok'] and not status['healthy'] and status['revision']==1
+    assert not status['recording'] and 'disk full' in status['error']
+    stopped=recorder.command(RecordingCommand(request_id='stop',on=False,expected_revision=1))
+    assert stopped['ok'] and not stopped['healthy'] and not stopped['recording']
+    restarted=recorder.command(RecordingCommand(request_id='restart',on=True,expected_revision=2))
+    assert restarted['ok'] and restarted['healthy'] and restarted['recording']
+    assert recorder.session!=failed_session and restarted['error'] is None
+    assert recorder.append('perception',None,{},now_ns=2,wall_ns=2)
+    recorder.close()
+
+
+def test_failed_session_creation_remains_visible_and_does_not_advance_revision(tmp_path,monkeypatch):
+    recorder=owner(tmp_path)
+    from pathlib import Path
+    original=Path.mkdir
+    def fail_root(path,*args,**kwargs):
+        if path==recorder.config.root:raise OSError('fixture unavailable storage')
+        return original(path,*args,**kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path,'mkdir',fail_root)
+        with pytest.raises(OSError):
+            recorder.command(RecordingCommand(request_id='failed',on=True,expected_revision=0))
+    assert not recorder.status()['healthy'] and recorder.status()['revision']==0
+    assert not recorder.status()['recording']
+    assert recorder.command(RecordingCommand(request_id='retry',on=True,expected_revision=0))['healthy']
+    recorder.close()

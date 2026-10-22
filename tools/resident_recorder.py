@@ -29,7 +29,10 @@ class RecordingSessions:
         self.receipts=OrderedDict()
 
     def status(self):
-        return dict(ok=self.error is None,recording=self.writer is not None,
+        # Query/command acknowledgement is not writer health. A latched disk
+        # fault must remain visible without making its current revision/state
+        # unreadable and preventing an explicit stop/restart after recovery.
+        return dict(ok=True,healthy=self.error is None,recording=self.writer is not None,
             revision=self.revision,session=None if self.session is None else str(self.session),
             messages=dict(self.counts),error=self.error)
 
@@ -41,13 +44,17 @@ class RecordingSessions:
             return reply
         if request.expected_revision!=self.revision:raise ValueError('recording revision mismatch')
         if request.on and self.writer is None:
-            self.config.root.mkdir(parents=True,exist_ok=True)
-            session=self.config.root/(time.strftime('%Y%m%dT%H%M%S')+'-'+uuid.uuid4().hex)
-            session.mkdir()
-            (session/'session.json').write_text(json.dumps(dict(started_wall=time.time(),
-                host=socket.gethostname(),started_monotonic_ns=time.monotonic_ns(),
-                started_wall_ns=time.time_ns(),streams=[s.__dict__ for s in self.config.streams]),indent=2))
-            self.writer=SegmentWriter(session,self.config.segment_s)
+            try:
+                self.config.root.mkdir(parents=True,exist_ok=True)
+                session=self.config.root/(time.strftime('%Y%m%dT%H%M%S')+'-'+uuid.uuid4().hex)
+                session.mkdir()
+                (session/'session.json').write_text(json.dumps(dict(started_wall=time.time(),
+                    host=socket.gethostname(),started_monotonic_ns=time.monotonic_ns(),
+                    started_wall_ns=time.time_ns(),streams=[s.__dict__ for s in self.config.streams]),indent=2))
+                self.writer=SegmentWriter(session,self.config.segment_s)
+            except OSError as exc:
+                self.error=str(exc)
+                raise
             self.session=session
             self.error=None
         elif not request.on:self.close()

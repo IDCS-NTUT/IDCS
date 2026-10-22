@@ -59,13 +59,16 @@ class RuntimeAuxiliary:
                 if type(revision) is not int or revision<0:raise ValueError('invalid recorder revision')
                 reply=self.checked(call(RecordingCommand(request_id=uuid.uuid4().hex,on=on,expected_revision=revision)))
                 if reply.get('recording') is not on:raise RuntimeError('recorder state disagrees with request')
-                hosts[host]=dict(recording=reply['recording'],revision=reply['revision'],session=reply.get('session'))
+                hosts[host]=dict(recording=reply['recording'],revision=reply['revision'],session=reply.get('session'),
+                    healthy=reply.get('healthy'),error=reply.get('error'))
             except Exception as exc:
                 hosts[host]=dict(recording=None,error=str(exc));errors.append(host+': '+str(exc))
         with self.lock:
             self._state['hosts']=hosts
             self._state['recording']=on if not errors else None
-        return 'recording '+('on' if on else 'off') if not errors else 'recording partial/unconfirmed; '+'; '.join(errors)
+        if errors:return 'recording partial/unconfirmed; '+'; '.join(errors)
+        warnings=[host+': '+str(value['error']) for host,value in hosts.items() if value.get('error')]
+        return 'recording '+('on' if on else 'off')+('; retained writer fault: '+'; '.join(warnings) if warnings else '')
 
     def run(self):
         while not self.stop.is_set():

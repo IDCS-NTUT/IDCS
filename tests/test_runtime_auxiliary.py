@@ -66,6 +66,26 @@ def test_partial_recording_is_reported_as_unconfirmed_not_rolled_back(tmp_path):
     finally:aux.close();left.close()
 
 
+def test_console_can_stop_and_restart_a_faulted_recorder_without_guessing_state(tmp_path,monkeypatch):
+    runtime,transaction,owners,calls=runtime_fixture()
+    left,right=recorder(tmp_path/'jetson'),recorder(tmp_path/'pc')
+    aux=RuntimeAuxiliary(runtime,left.command,right.command)
+    try:
+        aux.recording(True)
+        def disk_full(*args,**kwargs):raise OSError('fixture disk full')
+        monkeypatch.setattr(left.writer,'write',disk_full)
+        assert not left.append('perception',None,{},now_ns=1,wall_ns=1)
+        message=aux.recording(False)
+        state=aux.status()
+        assert state['recording'] is False and state['hosts']['jetson']['healthy'] is False
+        assert 'disk full' in message and state['hosts']['jetson']['error']
+        assert aux.recording(True)=='recording on'
+        assert aux.status()['recording'] is True
+        assert aux.status()['hosts']['jetson']['healthy'] is True
+        assert left.status()['recording'] and right.status()['recording']
+    finally:aux.close();left.close();right.close()
+
+
 def test_renderer_clear_score_is_scene_scoped_and_idempotent():
     scene=renderer();token=commit(scene,1,scene='swarm')
     request=ScoreResetRequest(source_session=token.source_session,client_session='console',request_id=1)

@@ -279,6 +279,15 @@ parity or an installed13-role service topology.
 
 ### Recording and score integration
 
+Recovery amendment (2026-10-22): recorder query/command acknowledgement is now
+separate from writer health. A retained disk fault remains visible as
+`healthy=false`/`error`, but cannot hide the actual revision and stopped state
+or prevent an explicit new session after storage recovery. Console host receipts
+retain that fault even for a confirmed stop; partial/missing receipts still
+remain unknown. Failed session creation preserves the error without advancing
+the revision. Twelve deterministic recorder/auxiliary tests passed; no storage
+fault was injected into a deployed recorder or recording artifact.
+
 Resident console recording queries/toggles both persistent recorder owners;
 partial or missing receipts stay explicit rather than claiming atomic success.
 Swarm reset requires the current software scene/session and uses the renderer's

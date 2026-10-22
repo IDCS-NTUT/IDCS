@@ -6,19 +6,21 @@ different states. Repository synchronization is separate from deployment.
 
 ## Current software checkpoint (2026-10-23, restored deploy-111)
 
-Candidate23/`6b0180f` passed sealed cutover but its first SIM switch failed
-decoded-input readiness. Warm retry passed all eight source/processing phases,
-but FAILED mixed-source decoded-video gates: PC29.97fps/max153ms;
-Pi29.43fps/max151ms, with repeated local PTS. Scoped rollback23 completed on all
+Candidate24/`5cd3284` passed sealed cutover but its first SIM switch failed
+decoded-input readiness:50 parsed AUs and0 decoded frames before the deadline.
+The Camera-only70s delivery passed on both receivers at30fps, max58ms PC/65ms Pi.
+Earlier candidate23 warm retry passed all eight source/processing phases,
+but FAILED mixed-source decoded-video gates. Scoped rollback24 completed on all
 hosts. The PC decoder change reduced measured median decode delay from33ms to
 4ms; it did not fix upstream delivery gaps.
 Manifests deliberately say `restored-unverified`; serial/real permission remain
 inactive. This is not full video/consolidation acceptance. Receiver packet-task
 isolation and native PTS selection are retained, but residual latency drops
 remain. The three-frame packet-task burst bound fixes the controlled168-drop
-replay, not every installed drop. Candidate24 adds passive parsed-input versus
-decoder-output startup counters to localize the cold failure without changing
-the readiness deadline. Installed qualification remains pending. Query
+replay, not every installed drop. Cold actual-OpenGL component tracing finds
+initial fragmented-IDR loss and a~1s wait for a later IDR with codec headers;
+small CPU fixtures do not reproduce it. A queued SIM ingress candidate is under
+test; its readiness deadline and jitter policy are unchanged. Query
 manifests/actual owners during maintenance. Evidence and limitations are in the
 2026-10-23 journal entries; all rejected candidates remain preserved.
 

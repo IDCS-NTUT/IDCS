@@ -41,6 +41,7 @@ from jetson.deepstream.metadata_adapter import (
     TrackIdStitcher, perception_snapshot_from_metadata, pts_ns_to_ms,
 )
 from jetson.deepstream.snapshot_transport import SnapshotTransport
+from common.uplink_rtp import uplink_receiver_head
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -441,9 +442,7 @@ def _pipeline_description(
         )
     elif rtp_input_port is not None:
         source = (
-            f"udpsrc name=rtp_input port={rtp_input_port} "
-            "caps=application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000 ! "
-            "rtpjitterbuffer name=rtp_jitter latency=50 drop-on-latency=true ! rtph264depay ! h264parse ! "
+            uplink_receiver_head(rtp_input_port) + "h264parse ! "
             "nvv4l2decoder name=decoder enable-max-performance=1 ! "
             "queue name=source_queue max-size-buffers=2 leaky=downstream ! mux.sink_0 "
         )
@@ -1474,10 +1473,12 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
             runtime_export=args.runtime_snapshot_export,
         )
     if args.verified_rtp_headers:
-        jitter = pipeline.get_by_name("rtp_jitter")
-        if jitter is None or snapshot_transport is None:
-            raise RuntimeError("verified RTP identity requires jitterbuffer and snapshot transport")
-        jitter.get_static_pad("src").add_probe(
+        depay = pipeline.get_by_name("rtp_depay")
+        if depay is None or snapshot_transport is None:
+            raise RuntimeError("verified RTP identity requires queued depayloader and snapshot transport")
+        # Identical ordered RTP bytes/PTS after the native packet task boundary.
+        # Python/GIL waits must not stall the jitterbuffer's timed drain.
+        depay.get_static_pad("sink").add_probe(
             Gst.PadProbeType.BUFFER,
             _rtp_identity_probe,
             (Gst, snapshot_transport),

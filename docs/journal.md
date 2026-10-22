@@ -3707,3 +3707,36 @@ HIL target are inactive. No trial unit remains active.
 - Evidence: study08/09 (receiver summaries09 on PC/Pi), wire04, managed23
   rollback, resident-jitter-reorder-20261023-01.json and timing replays01/02.
   Native and installed candidate24 checks remain pending.
+
+### 2026-10-23 - Localize cold SIM failure to fragmented startup video
+
+- Candidate24/5cd3284 tests pass65 each on PC/Jetson/Pi. Native canary14 passes
+  29.56fps/max68.54ms,62 frames, strict PTS/native exit0 and guard restoration.
+  Sealed installation accepts; study10 cold first SIM switch fails:50 parsed
+  AUs but0 decoded frames within1s. Camera-only70s delivery passes both:2100
+  frames/30fps, max57.922ms PC/65.016ms Pi, strict PTS/error deltas0. This is not
+  mixed-source acceptance. Scoped rollback24 completes all hosts to explicitly
+  restored-unverified deploy-111. No hardware permission/serial activation.
+- Cold component01 (fresh encoder) and02 (encoder idle6s before first image)
+  use normal NVENC with deterministic CPU texture. Both decode promptly:
+  first parsed-to-decoded38.631/28.964ms. Both guards restore/native exit0.
+- Actual OpenGL producer, same native Camera-selected consumer, no pose/control
+  inputs, reproduces delay in cold03: first parsed-to-decoded1023.245ms. Native
+  depay starts fragmented first IDR, then waits for a new fragment start before
+  completing it. Parser receives SPS/PPS but no first IDR; next IDR~0.5s later
+  has no repeated headers; decoder starts on the~1s IDR with headers. Network
+  lost/late counters0 do NOT rule out native latency discards. Cold04 with
+  jitter logging does not reproduce (28.548ms, no discard log), demonstrating
+  timing sensitivity. Do not describe its broad20-buffer pass as a1s startup
+  gate pass. All PC/Jetson guards restore; no extra owners remain.
+- Candidate25 isolates the SIM jitter drain from per-packet Python identity
+  callbacks/depay/decoder using a native non-leaky512KiB/100ms-media-time queue.
+  Both resident and standalone uplink use the same head; callback moves to
+  depay sink with identical original RTP bytes/PTS. No timed wait, altered PTS,
+  enlarged jitter allowance, fake readiness, source deadline or authority
+  changes. Native queue contract covers30/60Hz bounds and exact bytes/PTS.
+  Windows focused regression69pass/4native skips before queue-contract extension;
+  native cold A/B and installed mixed-source qualification are pending.
+- Evidence: study10, managed24 rollback, native-entrypoint14, cold-input01..04
+  and matching guards/renderer logs under host deployments/. External helpers
+  are retained outside source. No GitHub push.

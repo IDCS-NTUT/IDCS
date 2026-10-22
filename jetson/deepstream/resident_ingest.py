@@ -12,6 +12,7 @@ from common.runtime_ipc import OwnerCommand,loopback_endpoint
 from jetson.deepstream.runtime_session import ResidentPerceptionSession
 from jetson.deepstream.metadata_adapter import MissedFrameCounter
 from common.runtime_return import ReturnRouteUpdate
+from common.uplink_rtp import uplink_receiver_head
 
 
 def resident_source_description(camera_source,*,width,height,port):
@@ -26,10 +27,8 @@ def resident_source_description(camera_source,*,width,height,port):
         'nvvideoconvert name=source_normalize disable-passthrough=true ! '
         'video/x-raw(memory:NVMM),format=NV12,width=1280,height=720 ! mux.sink_0 '
         +f'bin.( name=camera_ingest {camera} ) ! source_selector.sink_0 '
-        f'bin.( name=sim_ingest udpsrc name=rtp_input port={port} '
-        'caps=application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000 ! '
-        'rtpjitterbuffer name=rtp_jitter latency=50 drop-on-latency=true ! '
-        'rtph264depay ! h264parse name=sim_parse ! nvv4l2decoder name=decoder enable-max-performance=1 ! '
+        + 'bin.( name=sim_ingest ' + uplink_receiver_head(port) +
+        'h264parse name=sim_parse ! nvv4l2decoder name=decoder enable-max-performance=1 ! '
         'queue name=sim_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 '
         'leaky=downstream ) ! source_selector.sink_1 ')
 

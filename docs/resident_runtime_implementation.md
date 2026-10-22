@@ -724,3 +724,29 @@ resident-decode-full-pc-* recording/guard receipts. All restored previously
 active software only, no physical activation or deployment. Repeat/endurance,
 actual display devices, loaded routed return and remaining13-role acceptance
 remain open; do not infer completion from this four-second window.
+
+### Asynchronous serial application evidence (injected real side only)
+
+The bridge now distinguishes accepted/queued from applied. Stable software
+substitutes remain synchronous; a real-kind injected backend must supply a
+scoped pending submission, never legacy `None` or a queue ACK as application.
+Tracking/manual activity stays clear until actual completion for the matching
+full token and intent. Stop, new submission, source/epoch change or expired
+intent/permission prevents late completion from reactivating activity. A
+matching failure can explicitly inhibit/fault the bridge. Completion does not
+renew the command or coordinator watchdog.
+
+`SerialMotionApplication` aggregates typed current-service wire outcomes for
+every explicitly configured motor, with exact batch/bridge/token/CID scope.
+Partial, superseded, uncertain, mismatched or contradictory terminal evidence
+cannot create a full application receipt. The pure CID function is shared by
+the serial factory and aggregator. Firmware ACK is separate from wire completion;
+wire completion is not physical stop or measured mechanical-rate proof.
+
+No main/public RPC or service composes this into a real adapter. Real MKS
+initialization, feedback anchoring, independent per-axis sample provenance and
+production admission remain pending; all current entry points stay fake-only.
+Windows102 passed in6.59s,PC102 in3.66s,Jetson102 in4.88s with protocol fakes
+only. Source62 SHA256
+`c5c36b3494f2bc1cf40b48c3828e0476a93b14b16787d1223a1a580c7ae817a3`.
+No physical/serial/GPIO/service activation, deployment or push.

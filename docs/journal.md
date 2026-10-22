@@ -2601,3 +2601,22 @@ HIL target are inactive. No trial unit remains active.
 - Guards restored all previously active software; physical units inactive,
   deploy-111 unchanged. Checkpoint only; continue composition/config/managed
   migration and remaining software parity. No push, deletion or deployment.
+
+### 2026-10-22 - Separate serial queue admission from actual application
+
+- Added explicit pending submission and actual sink-completion receipts. A real
+  kind injected backend cannot claim applied by returning legacy None. Bridge
+  activity stays clear until full matching completion, and late/foreign/expired
+  or already-stopped work cannot reactivate it. A failed matching submission
+  can fault/inhibit; completion never renews the original watchdog/permission.
+- Added pure real-side serial aggregation across every configured motor using
+  typed current-service wire outcomes and exact bridge/token/batch/CID scope.
+  Queue ACK/F6 ACK/partial batch are not full application or stop proof. Shared
+  pure CID construction removes duplicate identity logic from the bus service.
+- Windows102 passed in6.59s; PC102 in3.66s,Jetson102 in4.88s,all protocol fakes.
+  Pure receipt import does not load serial/physical driver. Source62 SHA256
+  c5c36b3494f2bc1cf40b48c3828e0476a93b14b16787d1223a1a580c7ae817a3.
+- This is a component, not a new real backend or public permit endpoint. Current
+  entry points remain fake-only; real MKS composition/feedback provenance and
+  managed migration are still pending. No device or installed unit touched,
+  no deployment/deletion/push. Continue remaining software work after checkpoint.

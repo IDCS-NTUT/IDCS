@@ -13,7 +13,6 @@ import signal
 import socket
 import time
 import uuid
-import hashlib
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -100,8 +99,9 @@ def runtime_serial_commands(fence:SerialEpochFence,batch:SerialRuntimeBatch,*,no
     Queue admission is not application. The same immutable ticket is checked
     again in _process_command immediately before the sole bus write attempt.
     """
-    scope=hashlib.sha256(batch.model_dump_json().encode()).hexdigest()[:20]
-    return [SerialCommand(cmd_id=f'resident:{scope}:{ticket.write.address}',
+    from common.serial_io.runtime_fence import runtime_command_ids
+    identifiers=runtime_command_ids(batch)
+    return [SerialCommand(cmd_id=identifiers[ticket.write.address],
         func='F6',addr=ticket.write.address,payload=ticket.write.payload,expect_reply=expect_reply,
         expected_len=1 if expect_reply else None,priority='high',target=target,
         timeout_ms=None,retry=0,enqueued_monotonic_ns=now_ns,runtime_ticket=ticket)

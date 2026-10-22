@@ -28,10 +28,38 @@ class PoseSample:
             raise ValueError('invalid backend pose')
 
 
+@dataclass(frozen=True)
+class MotionSubmission:
+    """Pending backend work, never application/stop/physical motion proof."""
+    token: RuntimeToken
+    intent_sequence: int
+    submission_id: str
+
+    def __post_init__(self):
+        if (not isinstance(self.token,RuntimeToken) or type(self.intent_sequence) is not int or self.intent_sequence<0
+                or not isinstance(self.submission_id,str) or not 1<=len(self.submission_id)<=160):
+            raise ValueError('invalid backend submission')
+
+
+@dataclass(frozen=True)
+class MotionApplication:
+    """Actual sink completion supplied by a separately scoped backend adapter.
+
+    For serial this means all configured writes completed, not firmware ACK,
+    physical stop or confirmation that the requested mechanical rate occurred.
+    """
+    submission: MotionSubmission
+    completed_ns: int
+
+    def __post_init__(self):
+        if not isinstance(self.submission,MotionSubmission) or type(self.completed_ns) is not int or self.completed_ns<0:
+            raise ValueError('invalid backend application time')
+
+
 class MotionBackend(Protocol):
     kind: str
     def prepare(self, token: RuntimeToken, now_ns: int) -> None: ...
-    def apply(self, command: MotionIntent, now_ns: int) -> None: ...
+    def apply(self, command: MotionIntent, now_ns: int) -> MotionSubmission | None: ...
     def sample(self, now_ns: int) -> PoseSample | None: ...
     def stop(self, now_ns: int) -> StopEvidence: ...
 

@@ -6,6 +6,7 @@ Firmware-status evidence must be built by the serial owner from actual replies.
 No physical service currently constructs this fence or accepts its contracts.
 """
 from dataclasses import dataclass
+import hashlib
 from typing import Annotated,Literal
 
 from pydantic import Field,field_validator,model_validator
@@ -126,6 +127,12 @@ class SerialRuntimeOutcome(RuntimeModel):
 class SerialDispatchTicket:
     batch:SerialRuntimeBatch
     write:TimedSerialWrite
+
+
+def runtime_command_ids(batch):
+    """One pure CID construction shared by serial admission and real receipts."""
+    scope=hashlib.sha256(batch.model_dump_json().encode()).hexdigest()[:20]
+    return {write.address:f'resident:{scope}:{write.address}' for write in batch.writes}
 
 
 class SerialEpochFence:

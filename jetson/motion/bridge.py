@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from common.control_activity import IntentActivityMonitor
 from common.runtime_state import MotionIntent, MotionPose, RuntimeToken
 from common.schemas import CamState
-from jetson.motion.backends import DisabledBackend, MotionBackend
+from jetson.motion.backends import DisabledBackend, MotionBackend,MotionSubmission,MotionApplication
 from jetson.motion.gate import LiveIntentGate
 
 
@@ -13,6 +13,7 @@ from jetson.motion.gate import LiveIntentGate
 class ApplyReceipt:
     accepted: bool
     reason: str
+    applied: bool = False
 
 
 class ResidentMotionBridge:
@@ -25,6 +26,7 @@ class ResidentMotionBridge:
         self.fault = None
         self.last_now_ns = -1
         self.real_permit_until_ns = None
+        self.pending_application = None
 
     def _time(self, now_ns):
         if type(now_ns) is not int or now_ns < 0 or now_ns < self.last_now_ns:
@@ -34,6 +36,7 @@ class ResidentMotionBridge:
     def stop(self, now_ns):
         self._time(now_ns)
         self.activity.clear()
+        self.pending_application=None
         evidence = self.backend.stop(now_ns)
         if not evidence.confirmed:
             self.fault = evidence.reason
@@ -80,14 +83,55 @@ class ResidentMotionBridge:
             if verdict.stop_required: self.stop(now_ns)
             return ApplyReceipt(False, verdict.reason)
         try:
-            self.backend.apply(command, now_ns)
+            submission=self.backend.apply(command, now_ns)
+            if isinstance(submission,MotionSubmission):
+                if (self.backend.kind!='real' or submission.token!=command.token
+                        or submission.intent_sequence!=command.intent.sequence):
+                    raise ValueError('backend submission scope differs')
+                self.pending_application=(command,submission)
+                self.activity.clear()
+                return ApplyReceipt(True,'queued; awaiting actual backend completion')
+            if submission is not None or self.backend.kind=='real':
+                raise ValueError('real backend must return a scoped pending submission')
         except Exception as exc:
             self.stop(now_ns)
             self.fault = 'backend application failed: '+str(exc)
             return ApplyReceipt(False, self.fault)
         self.gate.mark_command_sent(command.intent)
         self.activity.mark_applied(command.intent)
-        return ApplyReceipt(True, 'applied')
+        return ApplyReceipt(True, 'applied',True)
+
+    def confirm_application(self,evidence:MotionApplication,*,now_ns:int)->ApplyReceipt:
+        """No public RPC calls this; real-side composition must verify receipts.
+
+        Late/foreign completion cannot relabel a new source, undo a stop, renew
+        permission or refresh the intent watchdog. Queue ACK is not this type.
+        """
+        self._time(now_ns)
+        pending=self.pending_application
+        if not isinstance(evidence,MotionApplication) or pending is None:
+            return ApplyReceipt(False,'no matching pending application')
+        command,submission=pending
+        if evidence.submission!=submission or command.token!=self.token or self.backend.kind!='real':
+            return ApplyReceipt(False,'application scope differs')
+        if (self.fault is not None or self.real_permit_until_ns is None
+                or now_ns>=min(command.intent.valid_until_monotonic_ns,self.real_permit_until_ns)
+                or not command.intent.issued_monotonic_ns<=evidence.completed_ns<=now_ns):
+            self.stop(now_ns)
+            return ApplyReceipt(False,'application late/future/inhibited')
+        self.pending_application=None
+        self.gate.mark_command_sent(command.intent)
+        self.activity.mark_applied(command.intent)
+        return ApplyReceipt(True,'actual backend completion',True)
+
+    def reject_application(self,submission:MotionSubmission,reason:str,*,now_ns:int)->ApplyReceipt:
+        self._time(now_ns)
+        pending=self.pending_application
+        if pending is None or pending[1]!=submission:
+            return ApplyReceipt(False,'no matching pending application')
+        self.stop(now_ns)
+        self.fault='backend completion failed: '+str(reason)
+        return ApplyReceipt(False,self.fault)
 
     def sample(self, *, now_ns: int) -> MotionPose | None:
         self._time(now_ns)

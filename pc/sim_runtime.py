@@ -20,6 +20,7 @@ from common.shutdown import install_signal_handlers
 from pc.clock_sync_service import ClockSyncResponder
 from pc.resident_sim import ResidentSimRenderer
 from pc.sim_camera import SimCamera
+from pc.runtime_header_sender import RuntimeHeaderSender
 
 
 def warm_renderer(camera,*,clock=time.perf_counter_ns):
@@ -75,7 +76,7 @@ def main(argv=None):
     owner.startup_warmup=warm_renderer(camera)
     print('[resident-sim] unpublished render warmup '+json.dumps(owner.startup_warmup),flush=True)
     frame_tags=CapturedFrameTags()
-    stop=install_signal_handlers();context=zmq.Context();sockets=[];writer=None;clock=None
+    stop=install_signal_handlers();context=zmq.Context();sockets=[];writer=None;clock=None;header_sender=None
     settings=resident_settings('pc.sim_runtime',paths,bundle)
     try:
         def socket(kind,endpoint,bind):
@@ -88,15 +89,17 @@ def main(argv=None):
         commands=socket(zmq.REP,args.commands,True)
         pose=socket(zmq.SUB,args.pose,False)
         feedback=None if args.feedback is None else socket(zmq.SUB,args.feedback,False)
-        headers=socket(zmq.PUSH,args.headers,False)
         scene=None if args.scene_bind is None else socket(zmq.PUB,args.scene_bind,True)
         clock=ClockSyncResponder(args.clock);clock.start()
         writer,_=create_video_writer_with_auto_encoder(w=width,h=height,fps=fps,
             br=int(video['bitrate_kbps']),host=args.host,port=args.port,verified_rtp_headers=True,
             continuous_clock=True)
+        header_sender=RuntimeHeaderSender(writer,frame_tags,args.headers);header_sender.start()
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_frame=time.monotonic_ns()
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
+            owner.header_sender_status=header_sender.status()
+            if owner.header_sender_status['error']:raise RuntimeError(owner.header_sender_status['error'])
             settings.tick(engaged=owner.selection is not None and owner.selection.source=='sim')
             if commands.poll(1):
                 try:
@@ -141,19 +144,17 @@ def main(argv=None):
                             try:scene.send_string(message.model_dump_json(),flags=zmq.NOBLOCK)
                             except zmq.Again:pass
                 next_frame=now+int(1e9/fps)
-            for _ in range(8):
-                header=writer.wait_identity_header(0)
-                if header is None:break
-                header=frame_tags.tag(header)
-                if header is None:continue
-                try:headers.send_json(header,flags=zmq.NOBLOCK)
-                except zmq.Again:pass # Missing identity must inhibit perception, never be invented.
     finally:
-        settings.close()
-        if writer is not None:writer.release()
-        if clock is not None:clock.close()
-        for sock in sockets:sock.close(0)
-        context.term()
+        errors=[]
+        cleanups=[('headers',None if header_sender is None else header_sender.close),('settings',settings.close),
+            ('writer',None if writer is None else writer.release),('clock',None if clock is None else clock.close)]
+        cleanups.extend(('socket',lambda sock=sock:sock.close(0)) for sock in sockets)
+        cleanups.append(('context',context.term))
+        for name,close in cleanups:
+            if close is None:continue
+            try:close()
+            except Exception as exc:errors.append(name+': '+str(exc))
+        if errors:raise RuntimeError('resident renderer cleanup failed: '+'; '.join(errors))
     return 0
 
 

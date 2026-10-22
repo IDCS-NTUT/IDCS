@@ -3260,3 +3260,32 @@ HIL target are inactive. No trial unit remains active.
   in renderer status for diagnosis; this is not yet measured as the root cause.
   No permit/watchdog extension. Windows69 tests pass4.61s; native device startup
   and installed source/lease gates remain pending next immutable checkpoint.
+
+### 2026-10-22 - Cold render measured; late uplink identities isolated
+
+- Candidate13/00f2f9e passes102 tests PC4.97s, Jetson8.29s, Pi13.42s.
+  Exclusive native PC startup canary measures FIRST render2369.41ms, no source
+  token/frames published, native exit0; installed startup measures2403.03ms.
+  This explains first-activation stalls beyond the1s incoming-input budget.
+  Warmup now finishes before renderer RPC readiness, without extending leases.
+- Actual all-host cutover13 PASSES. Installed check Camera363 observations at
+  60.229Hz,290 controller ticks/6s. FIRST SIM now admits227.58ms and keeps its
+  fake coordinator lease through6s, with292 ticks. But verified input only
+  41.292Hz/244observations, so cadence gate REFUSES; not full SIM acceptance.
+  PC renders346frames, render max27.50ms/write max13.10ms; Pi return29.56fps,
+  decoder recovery0. Camera recovers, then scoped all-host rollback succeeds.
+- Native shutdown identity report pins down92 losses: source_header_missing92,
+  accepted headers346/markers346, matches248, ambiguous late headers92,
+  invalid0. Resident sender drained encoded identities on its render/RPC loop,
+  unlike legacy's independent header sender. Video can outrun that loop.
+- Added independent RuntimeHeaderSender owning its ZMQ context/socket on its
+  worker, plus thread-safe captured epoch tags. It never retags an old frame
+  with current state, repairs identity, relaxes matching or retries actuation.
+  Sent/drop/discard/error counters exposed; all resources are attempted during
+  renderer cleanup even if one teardown fails. Windows41 tests pass3.00s,
+  including render-independent dispatch, old epoch, socket ownership, drop,
+  error, invalid/unbound identities and orderly worker exit.
+- Evidence PC resident-renderer-startup-20261022-01; Jetson resident-installed-
+  video-20261022-04/result.json; managed/resident-20261022-13 rollback receipts;
+  native idcs-perception journal shutdown report. New dispatch remains pending
+  device/native/installed cadence proof. No real activation, deletion or push.

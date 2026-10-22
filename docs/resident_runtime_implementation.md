@@ -603,3 +603,29 @@ Windows106 passed in2.73s; Linux PC106 in1.41s, Jetson106 in1.78s. Every bus was
 a test double; no service/port/device activation. Source45 SHA256
 `8c7ed552e49abfee67f9ed3908f64db8b2f2ffabe566e25cedabe9e416f5c800`;
 fresh isolated resident-serial-20261022-45 trials on PC/Jetson. No deployment or push.
+
+### Decoded CPU return-route continuity
+
+`tools.verify_return_route_video` exercises the real route owner and native
+RTP/RTCP sender/receiver with one persistent OpenH264 encoder and three persistent
+CPU decoders. A protected loopback mirror remains present while PC1 is replaced
+by PC2 and its lease expires. Acceptance uses actual decoded-buffer receipts,
+not encoded frame or packet counts; source/module digests and local timestamps
+are retained. The pure acceptance tests reject a high average rate hiding a gap,
+late delivery after withdrawal, duplicate receipts and an unexpired route.
+
+Windows transport/acceptance regression27 passed in1.93s. PC run03 decoded all
+210 mirror frames: warm29.999fps, maximum gap36.67ms, PC2 cold acquisition80.72ms.
+Jetson run03 decoded all210: warm29.999fps, maximum gap37.38ms, cold100.89ms.
+Both withdrew only the dynamic route and retained encoder/receiver objects.
+PC uses avdec_h264; Jetson uses its installed openh264dec. No packages installed.
+Run01 lacked PC x264enc; Jetson run02 lacked avdec_h264. Failed receipts retained;
+the explicit installed CPU codec selection fixes test portability. Jetson's
+OpenH264 printed EncodeFrame/cmInitParaError at end-of-stream despite all210
+frames decoded and no Gst ERROR; this warning is retained, not declared resolved.
+
+Evidence on each host: deployments/resident-return-route-video-20261022-03/
+result.json, source48 SHA256 recorded in the corresponding archive. No services,
+GPU, camera, GPIO or physical commands were exercised. These loopback CPU results
+do not qualify native NV/DeepStream load, source switches, real Pi decoders,
+optical latency, production network loss or endurance.

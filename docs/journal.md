@@ -2517,3 +2517,24 @@ HIL target are inactive. No trial unit remains active.
   port, GPIO, motor enable/parameter/home/calibration operation, installed unit
   change, deployment, deletion or push. Continue remaining resident software
   composition/qualification after this checkpoint, not completion of migration.
+
+### 2026-10-22 - Decoded return recipient handoff, CPU-only
+
+- Added a bounded live OpenH264/RTP/RTCP route canary with persistent encoder
+  and three CPU decoders. Actual decoded receipts qualify mirror cadence/gaps,
+  cold PC2 acquisition and old/expired destination withdrawal independently.
+  Source hashes, clock domain and raw local decode timestamps are retained.
+- Windows27 transport/acceptance checks passed in1.93s. Final PC run03 passed:
+  210/210 mirror frames,29.999fps warm,max36.67ms gap,80.72ms cold PC2. Jetson
+  run03 passed210/210,29.999fps,max37.38ms gap,100.89ms cold; no encoder or
+  decoder reconstruction. The fixed mirror here is loopback, not the Pi device.
+- Initial PC run01 lacked x264enc; Jetson run02 lacked avdec_h264. Switched to
+  installed OpenH264 encoder and explicit CPU decoder choice without installing
+  packages. Retained failures. Jetson printed an OpenH264 EncodeFrame/
+  cmInitParaError at EOS, despite all frames decoding and no Gst bus ERROR;
+  this warning is not claimed fixed or evidence of production encoder health.
+- Approved changed source/tests staged as fresh trials46/47/48. Evidence both
+  hosts deployments/resident-return-route-video-20261022-03/result.json.
+  No installed service/config changes, GPU/camera/physical activation or push.
+  Native loaded source switching/Pi/endurance gates remain pending; continue
+  source fault isolation and remaining migration work after this checkpoint.

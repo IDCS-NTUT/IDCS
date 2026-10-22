@@ -1,0 +1,81 @@
+"""Thread-safe bounded owner calls over a PC-initiated polling connection.
+
+No PC hostname/IP or inbound PC listener. Timeout sends cancellation until the
+peer acknowledges: a delayed old command cannot silently overtake a new one.
+Actual owner state must be reconciled after a timed-out in-flight native call.
+"""
+from collections import OrderedDict
+from dataclasses import dataclass
+import math
+import threading
+import time
+import uuid
+
+from common.runtime_pc import PcRuntimePoll,PcRuntimeTask
+
+
+@dataclass
+class Pending:
+    task:PcRuntimeTask
+    deadline:float
+
+
+class RuntimePcChannel:
+    def __init__(self,*,clock=time.monotonic):
+        self.clock=clock
+        self.condition=threading.Condition()
+        self.peer_session=None
+        self.last_seen=None
+        self.last_sequence=-1
+        self.ready=False
+        self.pending=None
+        self.results=OrderedDict()
+
+    def online(self):
+        return (self.ready and self.last_seen is not None
+            and 0<=self.clock()-self.last_seen<=1.)
+
+    def _result(self,task_id,reply):
+        self.results[task_id]=reply
+        while len(self.results)>128:self.results.popitem(last=False)
+
+    def poll(self,value):
+        poll=(value if isinstance(value,PcRuntimePoll) else PcRuntimePoll.model_validate_json(value))
+        with self.condition:
+            if poll.peer_session!=self.peer_session:
+                if self.last_seen is not None and 0<=self.clock()-self.last_seen<=1.:
+                    raise ValueError('another resident PC process is still connected')
+                if self.pending is not None:
+                    self._result(self.pending.task.task_id,dict(ok=False,error='PC process session changed'))
+                    self.pending=None
+                self.peer_session=poll.peer_session;self.last_sequence=-1
+            if poll.sequence<=self.last_sequence:raise ValueError('replayed PC poll')
+            self.last_sequence=poll.sequence;self.last_seen=self.clock()
+            self.ready=poll.renderer_capable and poll.config_ready
+            if not self.ready and self.pending is not None:
+                self.pending.deadline=min(self.pending.deadline,self.clock())
+            if (poll.receipt is not None and self.pending is not None
+                    and poll.receipt.task_id==self.pending.task.task_id):
+                self._result(poll.receipt.task_id,poll.receipt.reply)
+                self.pending=None
+            self.condition.notify_all()
+            if self.pending is None:return None
+            remaining=self.pending.deadline-self.clock()
+            return self.pending.task.model_copy(update=dict(cancel=remaining<=0,
+                ttl_ms=max(1,min(1500,math.ceil(remaining*1000)))))
+
+    def call(self,role,command=None,*,jetson_send_ns=None,timeout_s=.5):
+        if not 0<timeout_s<=1.5:raise ValueError('PC RPC timeout must be (0,1.5s]')
+        with self.condition:
+            if not self.online():raise RuntimeError('resident PC is offline/unready')
+            if self.pending is not None:raise RuntimeError('prior PC acknowledgement still pending')
+            task=PcRuntimeTask(task_id=uuid.uuid4().hex,peer_session=self.peer_session,
+                role=role,command=command,jetson_send_ns=jetson_send_ns,
+                ttl_ms=math.ceil(timeout_s*1000))
+            self.pending=Pending(task,self.clock()+timeout_s)
+            if not self.condition.wait_for(lambda:task.task_id in self.results,timeout_s):
+                # Retain the outstanding slot until cancel/completion/restart.
+                # Never retry its mutation in a different peer session.
+                self.pending.deadline=min(self.pending.deadline,self.clock())
+                raise TimeoutError('PC runtime acknowledgement deadline')
+            return self.results.pop(task.task_id)

@@ -2025,3 +2025,23 @@ HIL target are inactive. No trial unit remains active.
   operator active, physical controller/bridge/serial/HIL inactive, Argus active
   with NRestarts3 unchanged. No native canary remains running. No push,
   production deployment, service removal or physical qualification performed.
+
+## 2026-10-22 - continue consolidation; commit validated checkpoints
+
+- User clarified completion remains the objective and requested checkpoint
+  commits. No confirmed external blocker; prior stopping at a native test
+  checkpoint was premature. Continue implementation/verification, keeping
+  physical actuation excluded and obtaining separate managed-cutover authority
+  before changing startup policy under existing physical service names.
+- Added narrow outbound PC runtime contracts/channel/worker, independent of
+  service actions or the PC's address. Commands are renderer-owner IPC or
+  actual four-timestamp clock probes only; real backend, serial roles and
+  motion permission are not accepted. No new network listener/deployed service
+  is active at this checkpoint. The worker keeps local socket calls on its
+  executor; the poll loop remains responsive during owner work.
+- Bounded cancellation preserves the outstanding slot until a receipt/restart:
+  timed-out old work cannot silently overtake new work or replay into another
+  PC process. An already-executing call reports uncertain completion, not fake
+  rollback. Poll sequence replay, peer replacement, duplicate bodies and config
+  readiness are fenced. Pure/fake-owner tests plus coordinator/transaction
+  regression21 passed in2.95s; actual LAN transport integration remains next.

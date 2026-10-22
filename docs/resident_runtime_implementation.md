@@ -7,6 +7,11 @@ ownership/migration specification remains
 
 ## Implemented and software-verified
 
+The outbound-PC runtime protocol/channel/worker has now passed pure bounded
+tests (peer/process fences, cancellation, retries and actual clock timestamps).
+It is not yet wired into the operational agents or an active LAN listener;
+this is a control-plane implementation checkpoint, not deployed consolidation.
+
 - `common.runtime_state`: explicit desired selection and coordinator/source/
   processing/backend/profile fencing; unchanged V2 perception and CamState
   payloads inside strict envelopes. Simulated feedback cannot claim physical

@@ -1,10 +1,18 @@
 # Resident runtime implementation status
 
-Current checkpoint (2026-10-23): diagnostic source17/0ffd408 is installed on
-all3 hosts after successful sealed Standby/config cutover. Its installed trace
-study FAILS source-receipt and decoded-return gates; Camera restoration is
-confirmed. Serial/real permission remain inactive. This is NOT full software
-acceptance. Candidates15/16 had previously been restored to deploy-111 with
+Current checkpoint (2026-10-23): candidate19/1688ba6 has been rolled back to
+deploy-111 on all3 hosts with fresh, explicitly restored-unverified manifests.
+Its Camera-only return window passes (PC30.0fps/max61ms; Pi29.9fps/max85ms), but
+the mixed-source window FAILS (PC29.66fps/max206ms; Pi29.23fps/max750ms), including
+a software lease refusal. An initial cold Camera-to-SIM transition also failed;
+an explicit warm retry passed without restarting the native process. Do not
+promote Camera-only success to full software acceptance. Serial/real permission
+remain inactive. Candidate20 under test moves native receiver task separation
+ahead of packet callbacks, uses native PTS rate selection anchored at the first
+image, and reconciles a renderer after partially applied failed transitions.
+CPU experiments reproduce both packet-task backpressure and incorrect rate
+selection on nonzero initial PTS. Installed qualification is still pending.
+Candidates15/16 had previously been restored to deploy-111 with
 fresh, explicitly restored-unverified owner receipts. Candidate15 had
 all13 resident roles on one source,12 software processes, and passed bounded
 Camera/SIM, Single/Swarm and YOLO/ROI transitions. Its complete post-trial owner
@@ -17,8 +25,9 @@ Pi27.14fps/max705ms; the policy change is reverted, not promoted as a fix.
 Return pacing, sustained performance and endurance remain unqualified.
 Source17's local pad traces locate upstream SIM gaps before inference; retained
 renderer records also show missing/stale clock mappings withholding images.
-A clock-only transport scheduling candidate is under test, not a demonstrated
-fix. No timing/permission limit is relaxed. See the latest dated journal entry.
+Candidate18 measurably narrowed real-LAN clock exchange intervals, but did not
+pass installed return-video gates. No timing/permission limit is relaxed. See
+the latest dated journal entries for the separate measurements and limitations.
 This is NOT physical/hardware acceptance or full migration completion.
 Always query current manifests during subsequent maintenance/rollback; this
 dated checkpoint is not a live status service. Checkpoint evidence is in the

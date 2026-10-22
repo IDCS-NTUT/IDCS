@@ -97,7 +97,10 @@ class ResidentIngestOwner:
             prime=getattr(self.native,'prime_unbound',None)
             if prime is not None:prime(selection.source)
         while not self.native.ready(selection.source):
-            if time.monotonic()>=deadline:raise TimeoutError('incoming resident source not progressing')
+            if time.monotonic()>=deadline:
+                diagnostic=getattr(self.native,'input_diagnostics',None)
+                raise TimeoutError('incoming resident source not progressing; '+str(
+                    {} if diagnostic is None else diagnostic()))
             if self.stop_event.wait(.005):raise RuntimeError('resident ingest stopping')
         self.native.switch(selection.source,token,on_reset=reset,reset_tracker=retire)
 
@@ -128,10 +131,14 @@ class ResidentIngestOwner:
         if request!={'type':'ReturnVideoDiagnostics'}:
             raise ValueError('exact read-only video diagnostic request required')
         import os
-        before=self.clock();stages=self.stats.video_trace.snapshot();after=self.clock()
+        before=self.clock();stages=self.stats.video_trace.snapshot()
+        diagnostic=getattr(self.native,'input_diagnostics',None)
+        inputs=None if diagnostic is None else diagnostic()
+        after=self.clock()
         return dict(ok=True,type='ReturnVideoDiagnostics',pid=os.getpid(),
             clock='jetson-local monotonic_ns',snapshot_started_ns=before,
             snapshot_finished_ns=after,stages=stages,
+            inputs=inputs,
             scope='diagnostic only; no source identity, readiness, display or motion proof')
 
     def start(self,endpoint):

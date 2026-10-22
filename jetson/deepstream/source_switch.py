@@ -65,6 +65,7 @@ class NativeSourceSwitch:
         if any(pad is None for pad in self.pads.values()):raise ValueError('source selector pads missing')
         self.output=self.selector.get_static_pad('src')
         self.seen={}
+        self.first_seen={}
         self.reconfigure_blocked={source:0 for source in fixed_sources}
         if not set(fixed_sources)<=set(sources):raise ValueError('unknown fixed capture source')
         self.current=None
@@ -101,8 +102,23 @@ class NativeSourceSwitch:
 
     def _seen(self,pad,info,source):
         with self.lock:
-            if source not in self.input_faults:self.seen[source]=self.clock()
+            if source not in self.input_faults:
+                now=self.clock();self.seen[source]=now;self.first_seen.setdefault(source,now)
         return self.gst.PadProbeReturn.OK
+
+    def input_diagnostics(self):
+        """Actual local input/transport receipts; never a readiness substitute."""
+        with self.lock:
+            result=dict(clock='jetson-local monotonic_ns',first_decoded_ns=dict(self.first_seen),
+                last_decoded_ns=dict(self.seen))
+        jitter=self.pipeline.get_by_name('rtp_jitter')
+        if jitter is not None:
+            stats=jitter.get_property('stats')
+            result['sim_rtp']={key:int(stats.get_value(key)) for key in
+                ('num-pushed','num-lost','num-late','num-duplicates','avg-jitter') if stats.has_field(key)}
+        queue=self.pipeline.get_by_name('sim_queue')
+        if queue is not None:result['sim_decoded_queue_buffers']=int(queue.get_property('current-level-buffers'))
+        return result
 
     def input_failed(self,source,reason):
         if source not in self.pads:raise ValueError('unknown failed input')

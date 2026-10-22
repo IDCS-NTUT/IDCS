@@ -6,13 +6,14 @@ different states. Repository synchronization is separate from deployment.
 
 ## Current software checkpoint (2026-10-23, restored deploy-111)
 
-Clock candidate18/`4e397bf` passed the sealed three-host software cutover and
-eight source/processing transitions, but FAILED installed decoded-video gates:
-PC29.03fps/max237ms; Pi28.04fps/max434ms. Its scoped rollback completed on all
-hosts. Manifests deliberately say `restored-unverified`; serial/real permission
-remain inactive. This is not full video/consolidation acceptance. A bounded
-receiver task-separation fix is now being tested after a CPU RTP experiment
-reproduced jitter-buffer latency drops from downstream backpressure. Query
+Candidate19/`1688ba6` passed sealed cutover and Camera-only return gates, but
+FAILED mixed-source decoded-video gates: PC29.66fps/max206ms; Pi29.23fps/max750ms.
+A cold source-switch failure and a later software lease refusal are retained,
+not hidden by the Camera-only result. Scoped rollback completed on all hosts.
+Manifests deliberately say `restored-unverified`; serial/real permission remain
+inactive. This is not full video/consolidation acceptance. Candidate20 now tests
+packet-task isolation, native PTS rate selection and partial-switch recovery;
+it is not yet an accepted installed fix. Query
 manifests/actual owners during maintenance. Evidence and limitations are in the
 2026-10-23 journal entries; all rejected candidates remain preserved.
 

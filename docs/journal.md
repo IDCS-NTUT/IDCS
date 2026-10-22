@@ -3503,3 +3503,53 @@ HIL target are inactive. No trial unit remains active.
   20261023-01-{baseline,candidate}; resident-return-rate-replay-20261023-01.json;
   resident-return-backpressure-20261023-01.json. Diagnostic helpers are retained
   outside the repo. No physical activation, deletion or GitHub push.
+
+### 2026-10-23 - Separate packet task, correct media-time rate selection, reconcile failed source switch
+
+- Candidate19/1688ba6 passes40 focused tests on EACH host and native canary12
+  (29.407fps/max77.038ms/native exit0, old services restored). Sealed cutover
+  accepts. Study03 Camera-only return passes PC30.0fps/max61.496ms and
+  Pi29.9fps/max85.471ms, strict PTS and zero counter-error deltas. Its first
+  Camera-to-SIM command fails incoming-source readiness; therefore the full
+  mixed-source test does NOT pass. A later20s warm retry succeeds without
+  restarting native perception (~55Hz). Cold-start cause is not yet proven.
+- That failure exposes a lifecycle bug: renderer commit can apply before a
+  later participant refuses, while coordinator selection remains Camera. A
+  Camera retry then omitted the renderer. Record an unreconciled renderer
+  before dispatching its commit, require its receipt on subsequent recovery,
+  and inhibit the renderer on abort of its matching committed request. Late
+  unrelated aborts and replayed old commits cannot resume/stop the new epoch.
+  Tests cover lost commit receipts, downstream refusal and Camera/Standby retry.
+- Study04 includes native stage traces and actual clock receipts. Camera input
+  is60.16Hz/return30.00Hz; Single SIM57.32Hz/return27.99Hz. The software lease
+  check refuses after the SIM phase. Full70s raw return FAILS PC29.657fps/
+  max205.728ms, Pi29.229fps/max749.666ms; strict PTS and error deltas remain0.
+  Pi adds125 drop-on-latency,46 keyframe requests,0 network lost/late/too-late.
+  Native SIM input socket drops are0. Do not conflate receiver latency drops
+  with proven network loss. All-host scoped rollback19 to deploy-111 completes.
+- The earlier AU queue left Python packet-identity callbacks on the timed
+  jitter-buffer source task. CPU packet-callback stall experiment reproduces
+  2 latency drops/3 keyframe requests versus0/1 with the native task boundary
+  BEFORE callbacks/depay; network loss0 in both. Move the non-leaky queue there,
+  bounded by512KiB/one nominal30fps timestamp interval (plus crossing buffer).
+  Preserve actual ordered RTP bytes/PTS/identity; jitter remains20ms. Sustained
+  overload still backpressures. This is not a claim that every stall is fixed.
+- CPU replay finds resident nonzero starting PTS causes drop-only videorate
+  without skip-to-first to pass all inputs while catching up from time zero.
+  Wall-arrival gating alone therefore selects the same frames as the old pair,
+  losing extra frames when delivery is bursty. Native skip-to-first selection
+  alone gives29.92-29.96fps on retained SIM traces versus27.4-28.7fps previously,
+  with every selected original PTS/payload preserved. Genuine upstream gaps
+  remain. Apply this only to resident inputs; legacy/file policies unchanged.
+- Add read-only first encoder input/packet/marker timestamps and decoded-input/
+  RTP counters for cold-start diagnosis. No fabricated frames or identities,
+  longer deadline, drift assumption, permission or watchdog relaxation.
+- Windows regression128passed/5native-GI skips4.87s. One earlier collection
+  attempt included a Linux-only writer test and fails missing gi; native writer
+  and rate/queue tests must run on Linux, not be counted as Windows passes.
+  Candidate20 device/native/installed qualification remains pending.
+- Evidence: managed/resident-20261023-19 and rollback log; native12/guard12;
+  resident-return-samples-20261023-03/04; resident-video-diagnostic-20261023-02;
+  resident-return-packet-task-20261023-01.json; resident-return-rate-replay-
+  20261023-02.json. Existing releases/helpers/evidence preserved. No physical
+  activation, deletion or GitHub push.

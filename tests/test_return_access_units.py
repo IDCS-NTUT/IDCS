@@ -1,10 +1,10 @@
-"""Native CPU queue contract: bounded backpressure, original AU bytes and PTS."""
+"""Native CPU queue contract: bounded backpressure, original packet bytes/PTS."""
 import threading
 import time
 
 import pytest
 
-from common.return_rtp import RETURN_AU_QUEUE
+from common.return_rtp import RETURN_PACKET_QUEUE
 
 
 def test_decoder_stall_does_not_immediately_block_packet_drain_or_drop_aus():
@@ -13,10 +13,10 @@ def test_decoder_stall_does_not_immediately_block_packet_drain_or_drop_aus():
     except ValueError:pytest.skip('Gst typelib unavailable')
     from gi.repository import Gst
     Gst.init(None)
-    pipeline=Gst.parse_launch('appsrc name=source format=time ! '+RETURN_AU_QUEUE+
+    pipeline=Gst.parse_launch('appsrc name=source format=time ! '+RETURN_PACKET_QUEUE+
         'fakesink name=consumer sync=false async=false')
-    source=pipeline.get_by_name('source');queue=pipeline.get_by_name('return_access_units')
-    source.set_property('caps',Gst.Caps.from_string('video/x-h264,stream-format=byte-stream,alignment=au'))
+    source=pipeline.get_by_name('source');queue=pipeline.get_by_name('return_packets')
+    source.set_property('caps',Gst.Caps.from_string('application/x-rtp,media=video,encoding-name=H264,clock-rate=90000,payload=97'))
     entered=threading.Event();release=threading.Event();complete=threading.Event()
     input_seen=[];output=[];errors=[]
     originals=[(i*33_333_333,bytes([i])*8) for i in range(8)]
@@ -46,7 +46,7 @@ def test_decoder_stall_does_not_immediately_block_packet_drain_or_drop_aus():
         while queue.get_property('current-level-buffers')<2 and time.monotonic()<deadline:
             time.sleep(.001)
         assert queue.get_property('current-level-buffers')==2
-        assert len(input_seen)>=3  # Two AUs drained while the first consumer is blocked.
+        assert len(input_seen)>=3  # Two frame timestamps drained while first consumer is blocked.
         assert queue.get_property('leaky')==0
         time.sleep(.02)
         assert len(input_seen)<=4  # In-flight sink call plus the bounded queue, never all eight.

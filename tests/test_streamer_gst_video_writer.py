@@ -15,7 +15,11 @@ def test_appsrc_end_of_stream_uses_available_gobject_signal() -> None:
         fps=30,
     )
     try:
+        before=time.monotonic_ns()
         assert writer.write(np.zeros((2, 2, 3), dtype=np.uint8))
+        report=writer.identity_report()
+        assert before<=report['first_input_local_ns']<=time.monotonic_ns()
+        assert report['first_packet_local_ns'] is report['first_marker_local_ns'] is None
         writer.end_of_stream()
         message = writer._pipeline.get_bus().timed_pop_filtered(
             2 * Gst.SECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR

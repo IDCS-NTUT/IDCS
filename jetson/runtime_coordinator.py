@@ -70,7 +70,11 @@ class RuntimeCoordinator:
         required={'controller','bridge'} | ({'perception'}
             if selection.source!='none' or self.selection.source!='none' else set())
         if selection.source=='sim' or self.selection.source=='sim':required.add('renderer')
-        if not required<=owners or not owners<=required|{'pc_viewer','pi_display'}:
+        # A renderer may already hold a partially applied failed SIM commit
+        # even when our last complete selection is Camera/Standby. Requiring
+        # its receipt during explicit recovery only adds a participant; it
+        # never removes the normal incoming/outgoing SIM requirements.
+        if not required<=owners or not owners<=required|{'renderer','pc_viewer','pi_display'}:
             raise ValueError('required runtime participants missing or unknown')
         changed_source=(selection.source!=self.selection.source or
             selection.source=='sim' and selection.scene!=self.selection.scene)

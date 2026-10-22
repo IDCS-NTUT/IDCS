@@ -100,6 +100,7 @@ def main(argv=None):
         next_frame=time.monotonic_ns()
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
             owner.header_sender_status=header_sender.status()
+            owner.encoder_status=writer.identity_report()
             if owner.header_sender_status['error']:raise RuntimeError(owner.header_sender_status['error'])
             settings.tick(engaged=owner.selection is not None and owner.selection.source=='sim')
             if commands.poll(1):

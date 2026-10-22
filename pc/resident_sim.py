@@ -59,6 +59,8 @@ class ResidentSimRenderer:
         self.token=None
         self.selection=None
         self.prepared=None
+        self.committed_request=None
+        self.render_inhibited=True
         self.receipts=OrderedDict()
         self.frame_ids=SourceFrameIds()
         self.last_pose=None
@@ -70,6 +72,7 @@ class ResidentSimRenderer:
         self.video_holds=Counter()
         self.startup_warmup=None
         self.header_sender_status=None
+        self.encoder_status=None
         self.loop_timing=dict(render_count=0,last_render_ns=0,max_render_ns=0,last_write_ns=0,max_write_ns=0)
         self.score_handler=None
         self.score_frames=OrderedDict()
@@ -104,6 +107,8 @@ class ResidentSimRenderer:
                 self.score_handler=None
                 self.last_score_epoch=-1
             self.token=command.token
+            self.committed_request=command.request_id
+            self.render_inhibited=False
             self.prepared=None
             self.last_pose=None
             self.last_rendered_frame=None
@@ -115,7 +120,13 @@ class ResidentSimRenderer:
                 self.camera.apply_cam_state(pan=0.,tilt=0.,pan_rate=0.,tilt_rate=0.)
         elif command.phase=='abort':
             if self.prepared is not None and self.prepared[0].request_id==command.request_id:self.prepared=None
-        elif command.phase not in ('status','stop'):
+            if self.committed_request==command.request_id:
+                self.render_inhibited=True
+                self.pose_reason='committed render aborted'
+        elif command.phase=='stop':
+            self.render_inhibited=True
+            self.pose_reason='renderer stopped'
+        elif command.phase!='status':
             raise ValueError('renderer cannot grant motion permission')
         reply=dict(ok=True,owner='renderer',pid=os.getpid(),phase=command.phase,
             request_id=command.request_id,token=None if self.token is None else self.token.model_dump(),
@@ -123,6 +134,8 @@ class ResidentSimRenderer:
             prepared=None if self.prepared is None else self.prepared[0].token.model_dump(),
             frames=self.frame_ids.frames_sent,scene_generation=self.camera.scene_generation,
             pose_reason=self.pose_reason,local_plant=False,video_holds=dict(self.video_holds),
+            render_inhibited=self.render_inhibited,
+            uplink_encoder=None if self.encoder_status is None else dict(self.encoder_status),
             startup_warmup=self.startup_warmup,loop_timing=dict(self.loop_timing),
             uplink_headers=None if self.header_sender_status is None else dict(self.header_sender_status))
         if command.phase!='status':
@@ -170,7 +183,7 @@ class ResidentSimRenderer:
         return self.camera.apply_score_sample(envelope.snapshot,cached[1],reset_dwell=reset)
 
     def pose(self,pose,*,now_ns):
-        if pose.token!=self.token:return False
+        if self.render_inhibited or pose.token!=self.token:return False
         try:pose_age_bounds(pose,pc_now_ns=now_ns,received_pc_ns=now_ns)
         except ValueError as exc:
             self.pose_reason=str(exc)
@@ -187,7 +200,7 @@ class ResidentSimRenderer:
         return True
 
     def frame(self,*,now_ns):
-        if self.selection is None or self.selection.source!='sim':return None
+        if self.render_inhibited or self.selection is None or self.selection.source!='sim':return None
         if self.selection.backend!='disabled':
             if self.last_pose is None:
                 self.video_holds['pose unavailable']+=1

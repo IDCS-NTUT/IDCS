@@ -104,6 +104,37 @@ def test_partial_commit_failure_cannot_enable_motion_and_abort_clears_preparatio
     assert not start(transaction)['inhibited']
 
 
+@pytest.mark.parametrize('failed_owner',['renderer','perception'])
+@pytest.mark.parametrize('destination',['camera','none'])
+def test_failed_incoming_sim_renderer_is_reconciled_when_returning_to_previous_source(failed_owner,destination):
+    from tests.test_resident_sim import renderer
+    transaction,owners,now,calls=fixture();owners['renderer']=renderer()
+    camera=RuntimeSelection(source='camera')
+    transaction.transition(str(uuid.uuid4()),0,camera,ResidentControlProfile(),
+        expected_session=transaction.coordinator.session)
+    original=transaction.call
+    def fail(name,command):
+        reply=original(name,command)
+        if name==failed_owner and command.phase=='commit':raise TimeoutError('commit receipt lost')
+        return reply
+    transaction.call=fail;now[0]+=20_000_000
+    failed=transaction.transition(str(uuid.uuid4()),1,
+        RuntimeSelection(source='sim',backend='simulated',execution='active'),
+        ResidentControlProfile(source_clock='pc_monotonic'),expected_session=transaction.coordinator.session)
+    assert failed['error'] and failed['selection']['source']=='camera'
+    assert failed['unreconciled_renderer'] is not None
+    assert owners['renderer'].selection.source=='sim' and owners['renderer'].render_inhibited
+    transaction.call=original;now[0]+=20_000_000;calls.clear()
+    recovered=transaction.transition(str(uuid.uuid4()),1,RuntimeSelection(source=destination),
+        ResidentControlProfile(),expected_session=transaction.coordinator.session)
+    assert recovered['error'] is None and recovered['unreconciled_renderer'] is None
+    assert ('renderer','commit') in calls and ('bridge','permit') not in calls
+    assert owners['renderer'].selection.source==destination
+    assert owners['renderer'].token.model_dump()==recovered['token']
+    assert owners['renderer'].frame(now_ns=now[0]) is None
+    transaction.close()
+
+
 def test_role_restart_or_wrong_token_revokes_coordinator_lease():
     transaction,owners,now,calls=fixture()
     start(transaction)

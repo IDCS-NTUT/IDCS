@@ -6,7 +6,8 @@ import pytest
 from jetson.deepstream.pipeline import ReturnRateGate, _pipeline_description, _return_rate_description
 
 
-def test_return_rate_probe_wiring_keeps_one_arrival_gate_and_output_counter():
+@pytest.mark.parametrize('resident',[False,True])
+def test_return_rate_probe_wiring_keeps_only_the_selected_policy_and_output_counter(resident):
     from types import SimpleNamespace
     from jetson.deepstream.pipeline import (_attach_return_rate_probes,
         _return_gate_probe, _return_rate_probe)
@@ -18,10 +19,11 @@ def test_return_rate_probe_wiring_keeps_one_arrival_gate_and_output_counter():
     pipeline=SimpleNamespace(get_by_name=lambda name: rate if name=='return_rate' else None)
     gst=SimpleNamespace(PadProbeType=SimpleNamespace(BUFFER=1))
     stats=SimpleNamespace(return_frames=0)
-    _attach_return_rate_probes(gst,pipeline,stats,fps=30)
+    _attach_return_rate_probes(gst,pipeline,stats,fps=30,resident=resident)
     assert [p[1] for p in sink.probes]==[_return_gate_probe]
     assert len(src.probes)==1 and src.probes[0][1] is _return_rate_probe
     assert src.probes[0][2]==(gst,stats)
+    assert (sink.probes[0][2][1] is None)==resident
 
 
 def test_file_single_rate_preserves_frames_at_irregular_input_cadence():
@@ -81,12 +83,48 @@ def test_fractional_file_return_sets_nominal_caps_without_rate_negotiation(sourc
         assert 'identity name=return_rate' in text
         assert 'capssetter name=return_caps' in text
         assert 'videorate' not in text
+    elif source=='resident':
+        assert f'videorate name=return_rate drop-only=true skip-to-first=true max-rate={fps}' in text
+        assert 'capssetter' not in text
     else:
         assert f'videorate name=return_rate drop-only=true max-rate={fps}' in text
         assert 'capssetter' not in text
     assert f'framerate={fps}/1' in text
     assert 'copy-timestamp=true' in text
     assert text.count('nvv4l2h264enc') == 1
+
+
+def test_resident_native_rate_anchors_nonzero_pts_and_preserves_actual_images():
+    gi=pytest.importorskip('gi')
+    try:gi.require_version('Gst','1.0')
+    except ValueError:pytest.skip('Gst typelib unavailable')
+    from gi.repository import Gst
+    Gst.init(None)
+    pipeline=Gst.parse_launch('appsrc name=source format=time ! '+
+        _return_rate_description(30,file_replay=False,resident=True)+
+        'video/x-raw,format=GRAY8,width=1,height=1,framerate=30/1 ! appsink name=sink sync=false')
+    source=pipeline.get_by_name('source')
+    source.set_property('caps',Gst.Caps.from_string('video/x-raw,format=GRAY8,width=1,height=1,framerate=60/1'))
+    # 55.6Hz genuine images arrive as a burst in this CPU fixture. Selection
+    # must still be ~30Hz by media time and must not catch up from time zero.
+    originals={80_000_000_000+i*18_000_000+(i%3)*500_000:bytes([i%256]) for i in range(240)}
+    try:
+        pipeline.set_state(Gst.State.PLAYING)
+        for pts,payload in originals.items():
+            buffer=Gst.Buffer.new_wrapped(payload);buffer.pts=pts;buffer.duration=18_000_000
+            assert source.emit('push-buffer',buffer)==Gst.FlowReturn.OK
+        source.emit('end-of-stream');seen=[]
+        while True:
+            sample=pipeline.get_by_name('sink').emit('try-pull-sample',Gst.SECOND)
+            if sample is None:break
+            buffer=sample.get_buffer();pts=int(buffer.pts)
+            assert pts in originals and buffer.extract_dup(0,1)==originals[pts]
+            seen.append(pts)
+        assert 128<=len(seen)<=132
+        assert all(b>a for a,b in zip(seen,seen[1:]))
+        assert max(b-a for a,b in zip(seen,seen[1:]))<=55_000_000
+        assert pipeline.get_bus().pop_filtered(Gst.MessageType.ERROR) is None
+    finally:pipeline.set_state(Gst.State.NULL)
 
 
 @pytest.mark.parametrize('fps,expected',[(30,60),(60,120)])

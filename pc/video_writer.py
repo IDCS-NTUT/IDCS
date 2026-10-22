@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import queue
+import time
 from typing import Optional,Tuple
 import gi
 
@@ -136,6 +137,7 @@ class GstVideoWriter:
         self._rtp_markers = 0
         self._rtp_missing_meta = 0
         self._identity_queued = 0
+        self._first_input_ns = self._first_packet_ns = self._first_marker_ns = None
         self._frame_id_caps = Gst.Caps.from_string("timestamp/x-idcs-frame-counter")
         self._source_time_caps = Gst.Caps.from_string("timestamp/x-system-monotonic")
         if verified_rtp_headers:
@@ -160,6 +162,7 @@ class GstVideoWriter:
         return Gst.PadProbeReturn.OK
 
     def _inspect_rtp_buffer(self, buffer) -> None:
+        if self._first_packet_ns is None:self._first_packet_ns=time.monotonic_ns()
         self._rtp_packets += 1
         ok, mapping = buffer.map(Gst.MapFlags.READ)
         if not ok:
@@ -173,6 +176,7 @@ class GstVideoWriter:
         if not packet.marker:
             return
         self._rtp_markers += 1
+        if self._first_marker_ns is None:self._first_marker_ns=time.monotonic_ns()
         frame_meta = buffer.get_reference_timestamp_meta(self._frame_id_caps)
         time_meta = buffer.get_reference_timestamp_meta(self._source_time_caps)
         if frame_meta is None or time_meta is None:
@@ -190,12 +194,15 @@ class GstVideoWriter:
         })
         self._identity_queued += 1
 
-    def identity_report(self) -> dict[str, int]:
+    def identity_report(self) -> dict[str, int | None]:
         return {
             "rtp_packets": self._rtp_packets,
             "rtp_markers": self._rtp_markers,
             "rtp_missing_meta": self._rtp_missing_meta,
             "identity_queued": self._identity_queued,
+            "first_input_local_ns": self._first_input_ns,
+            "first_packet_local_ns": self._first_packet_ns,
+            "first_marker_local_ns": self._first_marker_ns,
         }
 
     def wait_identity_header(self, timeout_s: float) -> dict[str, int | str] | None:
@@ -210,6 +217,7 @@ class GstVideoWriter:
     def write(self, frame, *, frame_id: int | None = None, source_time_ns: int | None = None) -> bool:
         if not self._opened:
             return False
+        if self._first_input_ns is None:self._first_input_ns=time.monotonic_ns()
         data = frame.tobytes()
         buf = Gst.Buffer.new_allocate(None, len(data), None)
         buf.fill(0, data)

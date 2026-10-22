@@ -126,3 +126,32 @@ def test_invalid_scene_preparation_does_not_mutate_live_world():
     specs=owner.camera._billboard_specs;generation=owner.camera.scene_generation
     with pytest.raises(ValueError):owner.camera.prepare_scene(dict(targets='wrong'))
     assert owner.camera._billboard_specs is specs and owner.camera.scene_generation==generation
+
+
+def test_abort_after_applied_commit_stops_render_until_a_new_commit():
+    owner=renderer();token=commit(owner,1)
+    assert owner.pose(pose(token,1_000_000_000),now_ns=2_010_000_000)
+    assert owner.frame(now_ns=2_011_000_000) is not None
+    request=owner.committed_request
+    owner.handle(OwnerCommand(request_id=request,phase='abort'),now_ns=2_012_000_000)
+    before=owner.frame_ids.frames_sent
+    assert owner.render_inhibited and owner.frame(now_ns=2_013_000_000) is None
+    assert owner.frame_ids.frames_sent==before
+    assert not owner.pose(pose(token,1_020_000_000),now_ns=2_030_000_000)
+    # An idempotent replay of the old commit cannot resume its aborted output.
+    owner.handle(OwnerCommand(request_id=request,phase='commit',token=token),now_ns=2_031_000_000)
+    assert owner.render_inhibited
+    fresh=commit(owner,2)
+    owner.handle(OwnerCommand(request_id=request,phase='abort'),now_ns=2_032_000_000)
+    assert not owner.render_inhibited  # A late old abort cannot stop the new epoch.
+    assert owner.pose(pose(fresh,1_040_000_000),now_ns=2_050_000_000)
+    assert owner.frame(now_ns=2_051_000_000) is not None
+
+
+def test_aborting_only_a_preparation_preserves_the_committed_video():
+    owner=renderer();token=commit(owner,1)
+    request='next-scene'
+    owner.handle(OwnerCommand(request_id=request,phase='prepare',token=token,
+        selection=owner.selection),now_ns=2_000_000_000)
+    owner.handle(OwnerCommand(request_id=request,phase='abort'),now_ns=2_001_000_000)
+    assert owner.prepared is None and not owner.render_inhibited

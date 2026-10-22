@@ -11,13 +11,14 @@ import time
 RTP_CAPS = ('application/x-rtp,media=video,encoding-name=H264,payload=97,'
             'clock-rate=90000,rtcp-fb-nack-pli=(boolean)true')
 
-# Complete compressed pictures must not be discarded like decoded display
-# frames: a missing reference can stall output until another keyframe. Give
-# parser/decoder work its own task so a brief downstream stall does not block
-# the jitterbuffer's packet drain. This queue adds no timed playout delay and
-# bounds waiting work to two AUs; sustained overload still backpressures.
-RETURN_AU_QUEUE = ('queue name=return_access_units max-size-buffers=2 '
-                   'max-size-bytes=0 max-size-time=0 ! ')
+# Packet callbacks as well as depay/parser/decoder work must run downstream of
+# a native task boundary. Otherwise Python/GIL or decoder stalls block the
+# jitterbuffer's drain and trigger packet loss inside a complete frame. Bound
+# the non-leaky queue by one nominal 30fps timestamp interval and 512KiB; Gst
+# also retains the buffer crossing a limit. There is no timed playout delay.
+# Sustained overload still backpressures; reference packets are never leaked.
+RETURN_PACKET_QUEUE = ('queue name=return_packets max-size-buffers=0 '
+                       'max-size-bytes=524288 max-size-time=33333334 ! ')
 
 
 def validate_ports(rtp_port: int, feedback_port: int, sender_report_port: int) -> None:
@@ -85,10 +86,10 @@ def receiver_head(rtp_port: int, jitter_ms: int, *, feedback_host: str | None = 
             f'rtpjitterbuffer name=return_jitter latency={jitter_ms} drop-on-latency=true do-lost=true '
             'post-drop-messages=true drop-messages-interval=100 ! '
         )
-    return prefix + (
+    return prefix + RETURN_PACKET_QUEUE + (
         'rtph264depay name=return_depay wait-for-keyframe=true request-keyframe=true ! '
         'video/x-h264,stream-format=byte-stream,alignment=au ! '
-    ) + RETURN_AU_QUEUE
+    )
 
 
 class NativeReturnRoutes:
@@ -134,6 +135,12 @@ class ReceiverRecovery:
         self._closed = False
         self.drops = {'num-drop-on-latency': 0, 'num-too-late-drops': 0}
         self.keyframe_requests = 0
+        # Keep Python packet callbacks off the jitterbuffer's timed source
+        # task. This pad receives the same ordered, unmodified packets after
+        # return_packets; their PTS/SSRC/timestamp identity is unchanged.
+        if on_rtp_packet is not None:
+            pipeline.get_by_name('return_depay').get_static_pad('sink').add_probe(
+                Gst.PadProbeType.BUFFER,on_rtp_packet)
         session = pipeline.get_by_name('return_session')
         if session is not None:
             session.connect('new-jitterbuffer', self._new_jitter)
@@ -161,8 +168,6 @@ class ReceiverRecovery:
         jitter.set_property('do-lost', True)
         self._jitters.append(jitter)
         self._jitters = self._jitters[-2:]
-        if self._on_rtp_packet is not None:
-            jitter.get_static_pad('src').add_probe(self._Gst.PadProbeType.BUFFER, self._on_rtp_packet)
 
     def _on_upstream(self, _pad, info):
         event = info.get_event()

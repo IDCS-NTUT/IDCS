@@ -370,7 +370,13 @@ def _require_bindings() -> tuple[Any, Any, Any]:
     return Gst, GLib, pyds
 
 
-def _return_rate_description(fps: int, *, file_replay: bool) -> str:
+def _return_rate_description(fps: int, *, file_replay: bool, resident: bool = False) -> str:
+    if resident:
+        # Resident inputs use a continuous running-time PTS, including idle
+        # periods. Anchor the native drop-only selector at the first real PTS;
+        # otherwise it catches up from zero and initially admits every image.
+        # Selection must follow media time, not bursty GPU/network receipt time.
+        return f'videorate name=return_rate drop-only=true skip-to-first=true max-rate={fps} ! '
     if file_replay:
         # A drop-only videorate cannot negotiate 60/1 from 60000/1001.
         # The existing arrival-time gate still bounds the return rate. Set
@@ -489,7 +495,8 @@ def _pipeline_description(
             encoded_sink = sender_tail(hosts,return_udp_port,allow_empty=resident_return_register,
                 pay_name='rtp_pay',feedback_port=return_feedback_port,
                 sender_report_port=return_sender_report_port)
-        rate = _return_rate_description(return_fps,file_replay=not live_argus and rtp_input_port is None)
+        rate = _return_rate_description(return_fps,file_replay=not live_argus and rtp_input_port is None,
+            resident=resident_sources)
         tail = (
             f"{osd}! nvvideoconvert ! "
             f"video/x-raw(memory:NVMM),format=NV12,width={return_width},height={return_height} ! "
@@ -1155,7 +1162,7 @@ def _return_gate_probe(pad: Any, info: Any, user_data: tuple[Any, ReturnRateGate
     buffer=info.get_buffer()
     if buffer is not None and traces and traces[0] is not None:
         traces[0].mark('return_input',time.monotonic_ns(),int(buffer.pts))
-    if buffer is None or gate.admit(time.monotonic()):
+    if buffer is None or gate is None or gate.admit(time.monotonic()):
         return gst.PadProbeReturn.OK
     return gst.PadProbeReturn.DROP
 
@@ -1178,8 +1185,8 @@ def _return_rate_probe(
     return gst.PadProbeReturn.OK
 
 
-def _attach_return_rate_probes(gst, pipeline, stats, *, fps):
-    """Attach historical rate policy plus optional read-only resident tracing."""
+def _attach_return_rate_probes(gst, pipeline, stats, *, fps, resident=False):
+    """Resident native media-time selection; historical arrival policy elsewhere."""
     rate = pipeline.get_by_name('return_rate')
     if rate is None:
         raise RuntimeError('return video rate element is unavailable')
@@ -1187,7 +1194,7 @@ def _attach_return_rate_probes(gst, pipeline, stats, *, fps):
     if sink is None:
         raise RuntimeError('unable to attach the return-rate gate')
     sink.add_probe(gst.PadProbeType.BUFFER, _return_gate_probe,
-                   (gst, ReturnRateGate(fps),getattr(stats,'video_trace',None)))
+                   (gst, None if resident else ReturnRateGate(fps),getattr(stats,'video_trace',None)))
     src = rate.get_static_pad('src')
     if src is None:
         raise RuntimeError('unable to attach return-rate enforcement probe')
@@ -1557,7 +1564,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         # reset and admission tokens fence async work independently of return fps.
         stats.resident_ingest.start(args.resident_owner_bind)
     if args.return_h264:
-        _attach_return_rate_probes(Gst, pipeline, stats, fps=args.return_fps)
+        _attach_return_rate_probes(Gst, pipeline, stats, fps=args.return_fps,resident=args.resident_sources)
         h264parse = pipeline.get_by_name("h264parse")
         if h264parse is None:
             raise RuntimeError("H.264 return parser is unavailable")

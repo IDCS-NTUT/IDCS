@@ -30,10 +30,10 @@ def test_standalone_receiver_still_waits_for_keyframes_without_claiming_feedback
 
 
 @pytest.mark.parametrize('feedback_host',[None,'127.0.0.1'])
-def test_complete_access_units_decouple_packet_drain_from_decoder(feedback_host):
+def test_packet_drain_is_decoupled_before_callbacks_and_depay(feedback_host):
     text=receiver_head(5002,20,feedback_host=feedback_host)
-    assert text.index('alignment=au') < text.index('queue name=return_access_units')
-    assert 'max-size-buffers=2 max-size-bytes=0 max-size-time=0' in text
+    assert text.index('queue name=return_packets') < text.index('rtph264depay name=return_depay')
+    assert 'max-size-buffers=0 max-size-bytes=524288 max-size-time=33333334' in text
     assert 'latency=20' in text and 'drop-on-latency=true' in text
     assert 'leaky' not in text  # Gst queue defaults to non-leaky; never drop reference AUs.
 

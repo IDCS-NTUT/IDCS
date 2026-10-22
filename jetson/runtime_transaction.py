@@ -34,6 +34,7 @@ class RuntimeTransaction:
         self._shadow_health_ns=None
         self.recovery=None
         self.unconfirmed_departures={}
+        self.unreconciled_renderer=None
         self._health_pool=None
         self._timing_lock=threading.Lock()
         self.rpc_timing={}
@@ -130,7 +131,8 @@ class RuntimeTransaction:
         state=self.coordinator
         owners={'controller','bridge'}
         if selection.source!='none' or state.selection.source!='none':owners.add('perception')
-        if selection.source=='sim' or state.selection.source=='sim':owners.add('renderer')
+        if selection.source=='sim' or state.selection.source=='sim' or self.unreconciled_renderer is not None:
+            owners.add('renderer')
         operation=state.begin(request_id,expected_revision,selection,profile.digest,
             now_ns=self.clock(),expected_session=expected_session,owners=owners)
         if operation.phase in ('running','failed'):return self.status()
@@ -179,11 +181,19 @@ class RuntimeTransaction:
             # the controller commits last and the permit follows every receipt.
             for owner in ('bridge','renderer','perception','controller'):
                 if owner not in owners:continue
+                if owner=='renderer':
+                    # The remote commit can apply even if its receipt is lost,
+                    # or before a later owner refuses. Keep this participant
+                    # until a whole subsequent transition reconciles it; the
+                    # coordinator's previous selection alone is insufficient.
+                    self.unreconciled_renderer=dict(request_id=operation.request_id,
+                        token=operation.token.model_dump())
                 reply=self._call(owner,OwnerCommand(request_id=operation.request_id,phase='commit',token=operation.token))
                 if reply.get('token')!=operation.token.model_dump():
                     raise RuntimeError(f'{owner} did not commit the requested token')
                 state.applied(operation.request_id,owner,operation.token,now_ns=self.clock())
             self.error=None
+            self.unreconciled_renderer=None
             self.owners={name:self.owners[name] for name in owners}
             self.owner_sessions={name:value for name,value in self.owner_sessions.items() if name in owners}
             self.unconfirmed_departures={name:value for name,value in self.unconfirmed_departures.items()
@@ -232,6 +242,8 @@ class RuntimeTransaction:
                 if owner=='renderer' and state.selection.source!='sim':continue
                 if reply.get('token')!=state.token.model_dump() or reply.get('fault'):
                     raise RuntimeError(f'{owner} lost the applied runtime epoch')
+                if owner=='renderer' and reply.get('render_inhibited'):
+                    raise RuntimeError('renderer is inhibited')
                 if owner=='controller' and reply.get('inhibited'):
                     raise RuntimeError('controller is inhibited')
             now=self.clock()
@@ -251,6 +263,7 @@ class RuntimeTransaction:
         with self._timing_lock:timing={key:dict(row) for key,row in self.rpc_timing.items()}
         return dict(**self.coordinator.snapshot(),error=self.error,owners=dict(self.owners),
             owner_sessions=dict(self.owner_sessions),recovery=self.recovery,
+            unreconciled_renderer=self.unreconciled_renderer,
             unconfirmed_departures=dict(self.unconfirmed_departures),rpc_timing=timing)
 
     def close(self):

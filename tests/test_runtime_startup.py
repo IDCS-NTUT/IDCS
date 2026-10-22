@@ -26,6 +26,15 @@ def test_lan_telemetry_does_not_relax_private_owner_endpoints():
     with pytest.raises(ValueError,match='loopback'):loopback_endpoint('tcp://192.168.0.5:25560')
 
 
+def test_resident_pc_viewer_does_not_regress_to_fixed_pc_receive_identity():
+    from pathlib import Path
+    from common.live_config import unit_stacks,runtime_bundle
+    root=Path(__file__).resolve().parents[1]
+    stack=unit_stacks(root,'pc',topology='resident')['pc/idcs-ui.service']
+    assert root/'configs/pc/operator_local.yaml' in stack['paths']
+    assert runtime_bundle(stack['paths'],overlay={}).data['net']['pc_bind_ip'] is None
+
+
 def test_entry_checks_do_not_start_runtime_or_legacy_service_actions(monkeypatch,capsys):
     from jetson import resident_operator
     from jetson.runtime_pc_server import RuntimePcServer

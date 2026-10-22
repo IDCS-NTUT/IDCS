@@ -3002,3 +3002,14 @@ HIL target are inactive. No trial unit remains active.
   startup from still-prohibited real bridge/serial/HIL authority. No installed
   cohort invocation/cutover yet; proceed to fresh reviewed packages/preflight,
   activation/installed video checks and endurance. No deletion or GitHub push.
+
+### 2026-10-22 - Preflight configuration parity: PC receive binding
+
+- Final old/new stack review found the resident PC viewer template omitted
+  configs/pc/operator_local.yaml, which keeps receive binding independent of a
+  fixed PC IP. Restored that existing profile in the resident UI template; no
+  video/renderer/control settings changed. Added a unit-stack/digest regression
+  requiring net.pc_bind_ip=None for the actual resident viewer command.
+- Windows startup/topology/host-preflight/lifecycle67 tests passed5.74s. Actual
+  installed unit/source remains deploy-111; next immutable stage includes this
+  correction. No deployment, physical activation or GitHub push.

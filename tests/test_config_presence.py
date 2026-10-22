@@ -102,6 +102,34 @@ def test_unrelated_overlay_cannot_change_actual_resident_snapshot_or_call_prepar
     finally:settings.close()
 
 
+def test_panel_receipt_keeps_actual_startup_gpio_snapshot_and_requires_restart(tmp_path,monkeypatch):
+    from common.live_config import resident_settings
+    monkeypatch.setenv('IDCS_LIVE_CONFIG',str(tmp_path/'live.yaml'))
+    paths=resolve_config_paths(ROOT/'configs/base');bundle=runtime_bundle(paths)
+    settings=resident_settings('rpi.runtime_control',paths,bundle)
+    try:
+        assert settings.unit=='rpi/idcs-manual.service' and settings.bundle is bundle
+        overlay=dict(rpi=dict(runtime_control=dict(invert_pitch=False)))
+        ready=settings._prepare(overlay,'desired',bundle,1,False)
+        assert ready.bundle is bundle and 'rpi.runtime_control.invert_pitch' in ready.restart
+        assert not ready.pending
+    finally:settings.close()
+
+
+def test_status_worker_cannot_renew_owning_loop_progress(tmp_path,monkeypatch):
+    import common.live_config as live
+    monkeypatch.setenv('IDCS_LIVE_CONFIG',str(tmp_path/'live.yaml'))
+    monkeypatch.setattr(live.time,'monotonic_ns',lambda:NOW)
+    settings=LiveSettings(resolve_config_paths(ROOT/'configs/base'),unit='jetson/idcs-controller.service',
+        apply=Mock(),topology='resident')
+    try:
+        assert settings.status()['owner_tick_monotonic_ns'] is None
+        settings.tick(engaged=False)
+        monkeypatch.setattr(live.time,'monotonic_ns',lambda:NOW+4_000_000_000)
+        assert settings.status()['owner_tick_monotonic_ns']==NOW
+    finally:settings.close()
+
+
 @pytest.mark.parametrize('fault',[None,'unknown','missing_panel','enabled','unreadable','stale','future','wrong_pid','wrong_token','real_capable'])
 def test_resident_calibration_uses_current_controller_proof_not_empty_legacy_active_set(tmp_path,monkeypatch,fault):
     import common.live_config as live

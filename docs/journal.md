@@ -2860,3 +2860,53 @@ HIL target are inactive. No trial unit remains active.
   fake-only controller/bridge under existing names, serial/real permission off
   and scoped rollback to deploy-111. No installed cutover or GitHub push yet.
   Continue config/readiness/cohort composition; panel receipt gap identified.
+
+### 2026-10-22 - Applied-config, loop progress and concrete host composition
+
+- Added read-only ConfigProbe: complete current local software consumers, exact
+  startup config digests, requested overlay digest, no pending/restart/error,
+  current PID/birth/boot/source, fresh owning-loop tick and before/after OS/file
+  checks. PC/Jetson shared markers now carry their local publisher identity and
+  monotonic receipt; require current reconciliation, not saved ready=True.
+- Pi panel now reports its actual original immutable startup bundle through
+  resident settings. GPIO/inversion changes remain restart-required; no hot
+  wiring application. Settings teardown follows GPIO/socket cleanup. No GPIO
+  access was performed in these headless tests; existing deployed panel unchanged.
+- Owning-loop tick is separate from the background receipt writer: a blocked
+  controller/UI/native owner cannot appear healthy just because config I/O runs.
+  Added bounded repeated stability checks; replacement/config/applied changes,
+  lost inhibition/serial absence, slow observations and gaps refuse qualification.
+  This is not endurance/video proof.
+- Host adapter now composes lifecycle/files/current health/manifest operations
+  behind existing whole-cohort barriers and an across-barriers maintenance lock.
+  Publication recollects fresh health after the inter-host verification barrier.
+  Partial placement, restart, bad config/health/publication and changed-candidate
+  source tests restore the previous software set. Candidate integrity failure no
+  longer prevents scoped rollback stop/restore; all permission/identity/module/
+  fake-capability/foreign-owner checks remain. New startup still requires source
+  integrity. No installed CLI/SSH dispatcher or activation exercised yet.
+- Added concrete host health composition: Jetson local private Standby proof,
+  PC parked renderer and recorder PID/request identity, Pi local loop/config
+  receipts, fresh remote coordinator protocol on PC/Pi. Remote OS qualification
+  stays explicitly the separate Jetson cohort gate; no remote-clock subtraction.
+  Only Jetson may initialize explicit disabled Standby. No auto-rearm/restart.
+- Source87 config suite156 passed PC100.08s,Jetson132.66s; startup15 passed both.
+  Pi155 passed/1 failed365.28s: artificial two-agent warm mutation benchmark max
+  1.100s vs0.800s budget. Pi runs neither config agent; retained failure and
+  unchanged threshold, not relabelled a Pi operational-agent performance pass.
+- Source88 broader regressions: PC341 passed/2 skipped120.70s,Jetson341/2
+ 159.99s,Pi340/2/1 deselected422.80s (only the above non-Pi timing benchmark).
+  Actual six-process startup16 passed PC/Jetson, all exits0, fresh owning-loop
+  receipt stamps confirmed. Windows focused108/1skip20.68s; subsequent concrete
+  health/recorder/renderer readiness86/1skip2.91s; native-entry configuration and
+  service helper35 passed2.07s. GPU entrypoint trial still pending this checkpoint.
+- Artifacts deployments/resident-config-readiness-tests-20261022-87-{pc,jetson,pi},
+  resident-host-composition-tests-20261022-88-{pc,jetson,pi},
+  resident-startup15..16-20261022-{pc,jetson}. Source88 SHA256
+  612ac40515c1e2eee15c1caae618718340f6decd98ea78539a035a6dae2304c7.
+- Read-only staging inventory confirms unit/config/artifact directories share a
+  filesystem on each host (atomic rename prerequisite). Retain deploy-111 model/
+  native assets and rollback sources. Added actual native runtime entrypoint
+  canary with loopback return and six isolated CPU owners; to run under camera
+  maintenance guard, never a motor/panel publisher. No installed cutover,
+  real activation, source/evidence deletion or GitHub push at this checkpoint.

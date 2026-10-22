@@ -30,6 +30,16 @@ def test_session_changes_do_not_replace_owner_or_overwrite_within_same_second(tm
     assert [r['msg']['frame'] for r in iter_records(Path(second['session']))]==[3]
 
 
+def test_status_binds_actual_recorder_pid_and_current_query_without_starting(tmp_path):
+    import os
+    recorder=owner(tmp_path)
+    first=recorder.command(RecordingCommand(request_id='query1'))
+    second=recorder.command(RecordingCommand(request_id='query2'))
+    assert first['pid']==second['pid']==os.getpid()
+    assert first['request_id']=='query1' and second['request_id']=='query2'
+    assert not second['recording'] and not recorder.config.root.exists()
+
+
 def test_stale_recording_commands_cannot_modify_active_session(tmp_path):
     recorder=owner(tmp_path)
     recorder.command(RecordingCommand(request_id='a',on=True,expected_revision=0))

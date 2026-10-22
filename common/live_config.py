@@ -322,6 +322,7 @@ class LiveSettings:
         self._prepared = None
         self._worker_error = None
         self._notification_error = None
+        self._owner_tick_ns = None
         self._subscribe = False
         self._ctx = self._sub = None
         self._worker = threading.Thread(target=self._work, name="live-settings:" + unit, daemon=True)
@@ -343,9 +344,11 @@ class LiveSettings:
     def status(self) -> dict:
         return dict(config_digest=self.bundle.digest, requested_digest=self.requested_digest,
                     pending_config_keys=self.pending, restart_config_keys=self.restart,
-                    config_error=self.error,config_notification_error=self._notification_error, **self.extra_status())
+                    config_error=self.error,config_notification_error=self._notification_error,
+                    owner_tick_monotonic_ns=self._owner_tick_ns, **self.extra_status())
 
     def tick(self, *, engaged: bool, force: bool = False) -> bool:
+        self._owner_tick_ns = time.monotonic_ns()
         if engaged != self._engaged:
             self._engaged = engaged
             force = True
@@ -499,7 +502,8 @@ class LiveSettings:
                         with self._lock:
                             status = dict(config_digest=self.bundle.digest,
                                 requested_digest=self.requested_digest, pending_config_keys=self.pending,
-                                restart_config_keys=self.restart, config_error=self.error)
+                                restart_config_keys=self.restart, config_error=self.error,
+                                owner_tick_monotonic_ns=self._owner_tick_ns)
                         status['config_notification_error']=self._notification_error
                         status.update(self.extra_status())
                         if self.unit.startswith("pc/"):

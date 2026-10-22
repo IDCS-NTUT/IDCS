@@ -29,7 +29,8 @@ def video_owners(host, proc=Path("/proc")):
         "tools.resident_pose_fixture"} if host == "pc" else {
         "jetson.deepstream.runtime","jetson.visual_lock.live_trial","jetson.server",
         "tools.verify_visual_lock","tools.replay_visual_lock_capture","tools.verify_nvdcf_handoff",
-        "tools.review_roi_seeds","tools.verify_resident_ingest","tools.verify_resident_pipeline"}
+        "tools.review_roi_seeds","tools.verify_resident_ingest","tools.verify_resident_pipeline",
+        "tools.verify_resident_entrypoint"}
     found = []
     for entry in proc.iterdir():
         if not entry.name.isdigit() or int(entry.name) == os.getpid(): continue

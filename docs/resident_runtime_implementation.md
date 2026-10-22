@@ -1050,3 +1050,30 @@ remaining gates, including fake-only controller/bridge activation with serial
 and real permission inactive, and rollback to deploy-111 on failure. Installed
 cutover has not happened. Config proof, concrete host/cohort composition, reviewed
 immutable staging and installed/endurance gates remain; physical P7 is deferred.
+
+### Applied config and concrete whole-host composition
+
+ConfigProbe now requires every active local software consumer's actual startup
+digest, observed overlay revision, current PID/birth/boot/source and fresh owning
+safe-point tick, with no pending/restart/error state. The config receipt writer
+cannot renew that tick. Shared PC/Jetson markers carry local publisher identity/
+monotonic receipt and must be freshly reconciled. Pi panel now participates with
+its original startup bundle; GPIO/inversion remains cold, no hot wiring changes.
+
+`tools.resident_host` composes file/lifecycle/health/manifest operations behind
+whole-cohort barriers and a whole-session flock. It checks fresh health again at
+publication instead of reusing pre-barrier timestamps. Candidate integrity failure
+does not prohibit scoped stop/restoration of the previous software; new startup
+still requires integrity. `tools.resident_health` composes local config/OS/private
+protocol and bounded stable-owner checks. PC/Pi remote coordinator protocol is
+explicitly NOT remote OS/timing proof: Jetson's separate cohort gate supplies that
+qualification. Only Jetson can initialize explicit software Standby; serial/real
+and auto-rearm remain absent. Transport/CLI and installed activation remain pending.
+
+Source88 PC341/2skip120.70s,Jetson341/2skip159.99s,Pi340/2skip/1deselected422.80s.
+The deselected Pi two-config-agent timing benchmark is retained as a failure in
+source87 (1.100s max vs0.800s); Pi runs neither agent. PC/Jetson actual startup16
+and current loop receipts pass/all exits0. Windows concrete health/recorder/
+renderer suite86/1skip2.91s. Actual native-entrypoint canary is implemented and
+configuration-tested but not yet GPU-qualified at this checkpoint. Installed
+deploy-111 remains unchanged; no physical authority or GitHub push.

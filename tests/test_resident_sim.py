@@ -18,6 +18,15 @@ def renderer():
     return ResidentSimRenderer(camera,scenes)
 
 
+def test_status_exposes_applied_selection_for_read_only_parked_proof():
+    owner=renderer()
+    first=owner.handle(OwnerCommand(request_id='status1',phase='status'),now_ns=1)
+    assert first['selection'] is None and first['token'] is None
+    commit(owner,1)
+    second=owner.handle(OwnerCommand(request_id='status2',phase='status'),now_ns=1_000_000_002)
+    assert second['selection']['source']=='sim' and second['token']['backend']=='simulated'
+
+
 def commit(owner,epoch,scene='single',processing='yolo',source='sim'):
     profile=ResidentControlProfile(source_clock='pc_monotonic')
     token=RuntimeToken(coordinator_session='test',source_session='source'+str(epoch),source_generation=epoch,

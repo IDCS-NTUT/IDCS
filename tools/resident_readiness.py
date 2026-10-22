@@ -7,9 +7,33 @@ claim. It sends status only, never source/arming/service commands.
 import time
 import uuid
 
-from common.runtime_ipc import OwnerCommand,loopback_endpoint
+from common.runtime_ipc import OwnerCommand,loopback_endpoint,tcp_endpoint
 from common.runtime_state import RuntimeToken,RuntimeSelection
 from common.runtime_rpc import LocalOwnerRpc
+
+
+def operator_request(endpoint,command='status'):
+    """Bounded current RPC, no cross-clock timestamp subtraction.
+
+    The only mutation supported is the caller's explicit software-maintenance
+    Standby request. It cannot select SIM, Camera, real or recording authority.
+    """
+    import zmq
+    if command not in ('status','standby'):raise ValueError('status/explicit Standby only')
+    endpoint=tcp_endpoint(endpoint)
+    context=zmq.Context();socket=context.socket(zmq.REQ);socket.setsockopt(zmq.LINGER,0)
+    socket.setsockopt(zmq.SNDTIMEO,300);socket.setsockopt(zmq.MAXMSGSIZE,1_048_576)
+    try:
+        socket.connect(endpoint)
+        value=dict(type='OperatorCommand',command='status') if command=='status' else dict(
+            type='OperatorCommand',command='set_mode',mode='standby')
+        socket.send_json(value)
+        if not socket.poll(500):raise TimeoutError('operator RPC deadline')
+        reply=socket.recv_json()
+        if not isinstance(reply,dict) or reply.get('ok') is not True:raise RuntimeError('resident operator reply refused')
+        if command=='status' and not isinstance(reply.get('state'),dict):raise RuntimeError('resident status missing')
+        return reply
+    finally:socket.close(0);context.term()
 
 
 def coordinator_identity(state,expected):
@@ -66,17 +90,7 @@ class StandbyProbe:
         self.clock=clock
 
     def operator_status(self):
-        import zmq
-        context=zmq.Context();socket=context.socket(zmq.REQ);socket.setsockopt(zmq.LINGER,0)
-        socket.setsockopt(zmq.SNDTIMEO,300);socket.setsockopt(zmq.MAXMSGSIZE,1_048_576)
-        try:
-            socket.connect(self.operator);socket.send_json(dict(type='OperatorCommand',command='status'))
-            if not socket.poll(500):raise TimeoutError('private operator status deadline')
-            reply=socket.recv_json()
-            if not isinstance(reply,dict) or reply.get('ok') is not True or not isinstance(reply.get('state'),dict):
-                raise RuntimeError('resident status reply refused')
-            return reply['state']
-        finally:socket.close(0);context.term()
+        return operator_request(self.operator)['state']
 
     def collect(self,expected,*,check_current_os):
         """No cached endpoint identity/health is allowed to stand for current OS."""

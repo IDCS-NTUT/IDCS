@@ -17,6 +17,17 @@ ROOT = Path(__file__).resolve().parents[1]
 KEY = "laser.offset_m.x"
 
 
+@pytest.mark.parametrize('host,module',[('pc','pc.mode_agent'),('jetson','jetson.resident_operator')])
+def test_resident_shared_marker_binds_current_local_publisher(tmp_path,monkeypatch,host,module):
+    import common.config_presence as presence
+    owner=dict(pid=123,start_ticks=456,boot_id='fixture',module=module,source_root=str(ROOT))
+    monkeypatch.setattr(presence,'receipt_owner',lambda selected,root:dict(owner) if selected==module else None)
+    local=live.ConfigAgent(ROOT,host,run=Mock(),path=tmp_path/'live.yaml',topology='resident')
+    agent=SharedConfigAgent(local)
+    saved=json.loads(agent.state_path.read_text())
+    assert saved['process_owner']==owner and type(saved['updated_monotonic_ns']) is int
+
+
 class FakeLink:
     def __init__(self, target):
         self.target, self.connected = target, True

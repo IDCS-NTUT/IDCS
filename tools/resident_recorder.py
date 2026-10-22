@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter,OrderedDict
 import json
+import os
 import socket
 import time
 import uuid
@@ -32,12 +33,12 @@ class RecordingSessions:
         # Query/command acknowledgement is not writer health. A latched disk
         # fault must remain visible without making its current revision/state
         # unreadable and preventing an explicit stop/restart after recovery.
-        return dict(ok=True,healthy=self.error is None,recording=self.writer is not None,
+        return dict(ok=True,pid=os.getpid(),healthy=self.error is None,recording=self.writer is not None,
             revision=self.revision,session=None if self.session is None else str(self.session),
             messages=dict(self.counts),error=self.error)
 
     def command(self,request:RecordingCommand):
-        if request.on is None:return self.status()
+        if request.on is None:return dict(self.status(),request_id=request.request_id)
         if request.request_id in self.receipts:
             body,reply=self.receipts[request.request_id]
             if body!=request:raise ValueError('recording request ID/body mismatch')
@@ -59,7 +60,7 @@ class RecordingSessions:
             self.error=None
         elif not request.on:self.close()
         self.revision+=1
-        reply=self.status()
+        reply=dict(self.status(),request_id=request.request_id)
         self.receipts[request.request_id]=(request,reply)
         while len(self.receipts)>128:self.receipts.popitem(last=False)
         return reply

@@ -115,6 +115,7 @@ class ResidentSimRenderer:
             raise ValueError('renderer cannot grant motion permission')
         reply=dict(ok=True,owner='renderer',pid=os.getpid(),phase=command.phase,
             request_id=command.request_id,token=None if self.token is None else self.token.model_dump(),
+            selection=None if self.selection is None else self.selection.model_dump(),
             prepared=None if self.prepared is None else self.prepared[0].token.model_dump(),
             frames=self.frame_ids.frames_sent,scene_generation=self.camera.scene_generation,
             pose_reason=self.pose_reason,local_plant=False)

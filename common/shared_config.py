@@ -97,6 +97,11 @@ class SharedConfigAgent:
 
     def _save(self):
         self.state["updated_ns"] = time.time_ns()
+        if self.local.topology=='resident':
+            from common.config_presence import receipt_owner
+            module='pc.mode_agent' if self.local.host=='pc' else 'jetson.resident_operator'
+            self.state.update(updated_monotonic_ns=time.monotonic_ns(),
+                process_owner=receipt_owner(module,self.local.root))
         self.state["keys"] = sorted(self.keys)
         self.state['topology']=self.local.topology
         self.state["conflicts"] = self._conflicts()

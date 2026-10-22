@@ -160,6 +160,18 @@ def test_package_can_be_quiesced_before_binding_final_file_snapshot(tmp_path):
     assert owner.start_new()
 
 
+def test_candidate_integrity_failure_does_not_block_scoped_stop_and_previous_restore(tmp_path):
+    owner,files,system,active=fixture(tmp_path)
+    owner.quiesce_old();files.candidate=True;owner.start_new()
+    owner.source_check=lambda:False
+    with pytest.raises(RuntimeError,match='source proof'):owner.verify_new()
+    assert owner.quiesce_all() and owner.verify_quiesced()
+    files.candidate=False
+    assert owner.reload(candidate=False) and owner.start_previous() and owner.verify_previous()
+    assert system.rows[active]['ActiveState']=='active'
+    assert system.rows['idcs-serial.service']['ActiveState']=='inactive'
+
+
 def test_new_owner_ack_is_not_readiness_and_duplicates_or_restarts_refuse(tmp_path):
     owner,files,system,active=fixture(tmp_path)
     owner.quiesce_old();files.candidate=True;assert owner.start_new()

@@ -347,6 +347,23 @@ def main(argv=None):
         if state['error'] or not state['inhibited'] or state['selection']['backend']!='disabled':
             raise AssertionError('standby was not inhibited')
         report['standby_readiness']=exercise_standby(wire,children)
+        deadline=time.monotonic()+4
+        while time.monotonic()<deadline:
+            markers={}
+            for host,module,child in (('jetson','jetson.resident_operator','operator'),('pc','pc.mode_agent','pc')):
+                try:row=json.loads((scratch/host/'config-shared.json').read_text())
+                except (OSError,ValueError):break
+                stamp=row.get('updated_monotonic_ns');owner=row.get('process_owner')
+                if (row.get('ready') is not True or type(stamp) is not int
+                        or not 0<=time.monotonic_ns()-stamp<=3_000_000_000
+                        or not isinstance(owner,dict) or owner.get('pid')!=children[child].pid
+                        or not valid_owner(owner,module=module,root=root)):break
+                markers[host]=row
+            if len(markers)==2:break
+            if stop.is_set():raise InterruptedError('shared receipt fixture stopping')
+            time.sleep(.02)
+        else:raise TimeoutError('current shared config owner/reconciliation receipts unavailable')
+        report['shared_process_receipts']=markers
         report['config_presence']={}
         exercise_config_presence(context,scratch,children,stop,report['config_presence'])
         if bindings is not None:state=exercise_camera(context,wire,command,children,bindings,report,stop)

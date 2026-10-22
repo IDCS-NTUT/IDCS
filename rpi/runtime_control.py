@@ -28,7 +28,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from common.live_config import runtime_bundle, digest
+from common.live_config import runtime_bundle, resident_settings, runtime_topology
 from common.config import (  # noqa: E402
     ConfigError,
     resolve_config_paths,
@@ -236,9 +236,9 @@ def _coerce_publish_period_s(rate_hz: float) -> float:
     return max(1.0 / rate_hz, 0.01)
 
 
-def _load_local_config(
+def _load_local_bundle(
     config_paths: list[Path], *, log: logging.Logger
-) -> Mapping[str, Any]:
+):
     """Load one immutable local snapshot; no network synchronization occurs."""
 
     try:
@@ -246,7 +246,11 @@ def _load_local_config(
     except ConfigError as exc:
         raise SystemExit(f"invalid local configuration: {exc}") from exc
     log.info("loaded immutable local config digest %s", bundle.digest)
-    return bundle.mutable_copy()
+    return bundle
+
+
+def _load_local_config(config_paths: list[Path], *, log: logging.Logger) -> Mapping[str, Any]:
+    return _load_local_bundle(config_paths,log=log).mutable_copy()
 
 
 def _coerce_bool(name: str, raw: Any, *, default: bool) -> bool:
@@ -409,8 +413,9 @@ def main() -> int:
     stop_event = install_stop_event()
 
     config_paths = resolve_config_paths(args.config, args.config_extra)
-    cfg = _load_local_config(list(config_paths), log=log)
-    config_digest = digest(cfg)
+    bundle = _load_local_bundle(list(config_paths), log=log)
+    cfg = bundle.mutable_copy()
+    config_digest = bundle.digest
 
     net_cfg = cfg.get("net") if isinstance(cfg, Mapping) else None
     if not isinstance(net_cfg, Mapping):
@@ -489,6 +494,8 @@ def main() -> int:
 
     publish_period_s = _coerce_publish_period_s(float(args.publish_hz))
     adc_reader = _AdcReader(adc_bus, poll_period_s=min(0.05, publish_period_s), log=log)
+    settings = (resident_settings('rpi.runtime_control',config_paths,bundle)
+                if runtime_topology()=='resident' else None)
 
     try:
         adc_reader.start()
@@ -517,6 +524,9 @@ def main() -> int:
         last_effective_control_on = False
 
         while not stop_event.is_set():
+            # Receipt describes the original GPIO/ADC snapshot. No hot keys are
+            # supported here: changed wiring/inversion stays restart-required.
+            if settings is not None:settings.tick(engaged=True)
             now_loop = time.monotonic()
             if now_loop >= next_switch_tick:
                 _receive_indicator(perception_sub, indicators.on_perception, now_loop, log)
@@ -657,6 +667,7 @@ def main() -> int:
             push.close(0)
         except Exception:
             pass
+        if settings is not None:settings.close()
 
     return 0
 

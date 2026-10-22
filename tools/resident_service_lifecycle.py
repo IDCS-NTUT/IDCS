@@ -162,8 +162,8 @@ class ServiceLifecycle:
             raise RuntimeError('process identity unavailable/mismatched: '+name)
         return row
 
-    def safety(self,*,allow_fake):
-        self._source()
+    def safety(self,*,allow_fake,require_source=True):
+        if require_source:self._source()
         try:self.permission.lstat()
         except FileNotFoundError:pass
         else:raise RuntimeError('real permission exists; software maintenance refused')
@@ -178,7 +178,7 @@ class ServiceLifecycle:
             receipt=self.fake_probe(name)
             if (not isinstance(receipt,dict) or receipt.get('pid')!=row['pid']
                     or receipt.get('real_capable') is not False):raise RuntimeError('fake capability/PID proof differs: '+name)
-        if self.host=='jetson' and self.owner_scan(['tools.serial_io_service','jetson.gimbal_bridge']):
+        if self.owner_scan(['tools.serial_io_service','jetson.gimbal_bridge']):
             raise RuntimeError('unmanaged physical bus/bridge owner; software maintenance refused')
         return True
 
@@ -220,7 +220,11 @@ class ServiceLifecycle:
         return self._absent(self.old-PHYSICAL)
 
     def quiesce_all(self):
-        self.safety(allow_fake=True)
+        # A failed candidate asset/source check must not prevent stopping its
+        # exact reviewed owners for rollback. Permission, PID/module/source
+        # paths, fake capability, unit inventory and unmanaged owners still
+        # require current proof. This exception never authorizes new startup.
+        self.safety(allow_fake=True,require_source=False)
         names=(self.old|self.new)-PHYSICAL
         if self.host=='jetson':names|=set(FAKE_MODULES)
         active=[name for name in names if self.state(name)['ActiveState'] not in ('inactive','failed') or self.state(name)['pid']]
@@ -230,7 +234,7 @@ class ServiceLifecycle:
 
     def reload(self,*,candidate):
         self._require_files()
-        self.safety(allow_fake=False);self.files.verify(candidate=candidate)
+        self.safety(allow_fake=False,require_source=candidate);self.files.verify(candidate=candidate)
         self._absent((self.old|self.new)-PHYSICAL)
         self.run([*self.ctl,'daemon-reload']);return True
 
@@ -271,7 +275,7 @@ class ServiceLifecycle:
         active=[name for name,item in self.previous.items() if item['state']['ActiveState']=='active']
         if active and all(self.state(name)['ActiveState']=='active' for name in active):
             self.verify_previous();return True
-        self.safety(allow_fake=False);self.files.verify(candidate=False)
+        self.safety(allow_fake=False,require_source=False);self.files.verify(candidate=False)
         self._absent((self.old|self.new)-PHYSICAL)
         names=[name for name,item in self.previous.items() if item['state']['ActiveState']=='active']
         if set(names)&PHYSICAL:raise RuntimeError('rollback cannot restore physical permission')
@@ -279,7 +283,7 @@ class ServiceLifecycle:
         return True  # Not a readiness receipt; actual previous owners must be verified.
 
     def verify_previous(self):
-        self.safety(allow_fake=False);self._require_files()
+        self.safety(allow_fake=False,require_source=False);self._require_files()
         if self.files.units.capture()!=self.files.units.descriptor['before']:
             raise RuntimeError('rollback unit files changed')
         actual=self.files.config.capture();actual.pop('config-shared.json',None)
@@ -300,6 +304,10 @@ class ServiceLifecycle:
         if {row['pid'] for row in self.video_scan()}-{proc['pid'] for proc in owners.values()}:
             raise RuntimeError('unmanaged video fixture overlaps rollback')
         return owners
+
+    def verify_quiesced(self):
+        self.safety(allow_fake=False,require_source=False)
+        return self._absent((self.old|self.new)-PHYSICAL)
 
     def current_readiness_proof(self,expected):
         if self.host!='jetson':raise ValueError('private controller/bridge readiness is Jetson-local')

@@ -53,6 +53,77 @@ def validate_camera_recordings(output,token):
     return result
 
 
+def exercise_config_presence(context,scratch,children,stop,report):
+    """Actual consumers/IPC, private overlay only. Never restart or arm anything."""
+    import zmq
+    from common.config_presence import presence
+    from common.live_config import read_overlay,digest
+    root=Path(__file__).resolve().parents[1]
+    def request(value):
+        sock=context.socket(zmq.REQ);sock.setsockopt(zmq.LINGER,0)
+        sock.setsockopt(zmq.SNDTIMEO,300)
+        try:
+            sock.connect('ipc://'+str(scratch/'jetson/config-command.sock'))
+            sock.send_json(dict(actor='resident-startup-fixture',**value))
+            if not sock.poll(4000):raise TimeoutError('private config response missing')
+            return sock.recv_json()
+        finally:sock.close(0)
+    def receipt(unit,module,pid):
+        path=scratch/'jetson/config-status'/(unit.replace('/','--')+'.json')
+        try:row=json.loads(path.read_text())
+        except (OSError,ValueError):return None
+        if (presence(row,module=module,root=root,now_ns=time.monotonic_ns())!='active'
+                or row['process_owner']['pid']!=pid):return None
+        return row
+    controller='jetson/idcs-controller.service'
+    local_operator='local/jetson.resident_operator'
+    deadline=time.monotonic()+4
+    while time.monotonic()<deadline:
+        initial=request(dict(action='status'))
+        controller_before=receipt(controller,'jetson.control.resident_runtime',children['controller'].pid)
+        operator_before=receipt(local_operator,'jetson.resident_operator',children['operator'].pid)
+        if initial.get('ok') and controller_before and operator_before:break
+        if stop.is_set():raise InterruptedError('config fixture stopping')
+        time.sleep(.02)
+    else:raise AssertionError('fresh actual consumer receipts missing')
+    if initial['units'][controller].get('presence')!='active':raise AssertionError('known controller reported absent')
+    report.update(initial=initial,controller_before=controller_before,operator_before=operator_before)
+    hot=request(dict(action='set',key='operator.lock_lost_s',value=.91))
+    report['hot']=hot
+    if (not hot.get('ok') or hot['units']['jetson/idcs-operator-agent.service']['state']!='presence_unknown'):
+        raise AssertionError('custom operator stack falsely reported as installed/applied')
+    deadline=time.monotonic()+4;operator_after=None
+    while time.monotonic()<deadline:
+        operator_after=receipt(local_operator,'jetson.resident_operator',children['operator'].pid)
+        if (operator_after and operator_after['requested_digest']==hot['digest']
+                and operator_after['config_digest']!=operator_before['config_digest']
+                and not any(operator_after.get(key) for key in ('config_error','pending_config_keys','restart_config_keys'))):break
+        if stop.is_set():raise InterruptedError('config fixture stopping')
+        time.sleep(.02)
+    else:raise AssertionError('actual operator did not acknowledge harmless hot config')
+    report['operator_after']=operator_after
+    cold=request(dict(action='set',key='controller.rate_limit_rad_s',value=.7))
+    report['cold']=cold
+    if not cold.get('ok') or cold['units'][controller]['state']!='restart_required':
+        raise AssertionError('startup-only controller config falsely applied/inactive')
+    deadline=time.monotonic()+4;controller_after=None
+    while time.monotonic()<deadline:
+        controller_after=receipt(controller,'jetson.control.resident_runtime',children['controller'].pid)
+        if controller_after and controller_after['requested_digest']==cold['digest']:break
+        if stop.is_set():raise InterruptedError('config fixture stopping')
+        time.sleep(.02)
+    else:raise AssertionError('actual controller config staging receipt missing')
+    report['controller_after']=controller_after
+    if (controller_after['config_digest']!=controller_before['config_digest']
+            or 'controller.rate_limit_rad_s' not in controller_after['restart_config_keys']):
+        raise AssertionError('cold controller config partially applied')
+    before=digest(read_overlay(scratch/'jetson/live.yaml'))
+    rejected=request(dict(action='set',key='laser.offset_m.x',value=.01))
+    report.update(rejected=rejected,controller_after=controller_after)
+    if rejected.get('ok') is not False or digest(read_overlay(scratch/'jetson/live.yaml'))!=before:
+        raise AssertionError('missing panel proof allowed hazardous config publication')
+
+
 def exercise_camera(context,wire,command,children,bindings,report,stop):
     """Production RPC/process composition, no synthetic target or panel input."""
     import uuid
@@ -245,6 +316,8 @@ def main(argv=None):
         state=status['state']['runtime']
         if state['error'] or not state['inhibited'] or state['selection']['backend']!='disabled':
             raise AssertionError('standby was not inhibited')
+        report['config_presence']={}
+        exercise_config_presence(context,scratch,children,stop,report['config_presence'])
         if bindings is not None:state=exercise_camera(context,wire,command,children,bindings,report,stop)
         recording_revision=state['revision']
         recording=[]

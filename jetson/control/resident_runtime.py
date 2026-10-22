@@ -33,6 +33,20 @@ class SoftwareControllerOwner:
         self.inhibited=True
         self.counts=Counter()
         self.last_reason=None
+        self._panel_snapshot=None
+
+    def panel(self,panel,*,now_ns):
+        if self.session is None or self.inhibited:return False
+        self.session.panel(panel,now_ns=now_ns)
+        self._panel_snapshot=(self.session.token,now_ns,panel.control_cmd_valid,panel.control_cmd_enabled)
+        return True
+
+    def config_safety(self):
+        session=self.session;sample=self._panel_snapshot
+        panel=None
+        if sample is not None and session is not None and sample[0]==session.token:
+            panel=dict(received_ns=sample[1],valid=sample[2],enabled=sample[3])
+        return dict(token=None if session is None else session.token.model_dump(),panel=panel)
 
     def handle(self,command:OwnerCommand,*,now_ns):
         if command.phase=='permit':raise ValueError('only bridge accepts motion permits')
@@ -58,8 +72,10 @@ class SoftwareControllerOwner:
             if self.prepared is None or self.prepared[0].request_id!=command.request_id or self.prepared[0].token!=command.token:
                 raise ValueError('matching preparation required')
             self.session=self.prepared[1];self.prepared=None;self.inhibited=False
+            self._panel_snapshot=None
         elif command.phase in ('stop','abort'):
             self.inhibited=True
+            self._panel_snapshot=None
             if command.phase=='abort' and self.prepared is not None and self.prepared[0].request_id==command.request_id:
                 self.prepared=None
             if self.session:self.session.core.reset()
@@ -68,6 +84,7 @@ class SoftwareControllerOwner:
             token=None if self.session is None else self.session.token.model_dump(),inhibited=self.inhibited,
             prepared=None if self.prepared is None else self.prepared[0].token.model_dump(),real_capable=False,
             counts=dict(self.counts),last_reason=self.last_reason,
+            config_safety=self.config_safety(),
             telemetry_sample_ns=None if sample is None else sample.observation.created_monotonic_ns)
         if command.phase!='status':
             self.receipts[key]=(command,result)
@@ -145,8 +162,7 @@ def main(argv=None):
                                 owner.session.observe(observation.snapshot,now_ns=now))
                         elif kind=='pose':accepted=owner.session.pose(MotionPose.model_validate_json(payload),now_ns=now)
                         else:
-                            owner.session.panel(manual_control_state_from_json(payload),now_ns=now)
-                            accepted=True
+                            accepted=owner.panel(manual_control_state_from_json(payload),now_ns=now)
                         owner.counts[kind if accepted else 'rejected_'+kind]+=1
                     except (ValueError,TypeError):
                         owner.counts['invalid_'+kind]+=1

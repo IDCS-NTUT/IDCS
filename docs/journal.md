@@ -2682,3 +2682,30 @@ HIL target are inactive. No trial unit remains active.
   process audit found no fixture owners; guards restored previous software,
   physical controller/bridge/serial/HIL inactive. No deployment/deletion/push.
   Continue managed cohort/remaining software parity; Pi test permission pending.
+
+### 2026-10-22 - Resident config presence and actual snapshot safety
+
+- Replaced resident config's false inactive inference from legacy unit lists
+  with fresh Linux boot/PID-birth/module/cwd/monotonic receipt proof. Missing,
+  malformed or unmatched proof stays unknown. Custom stacks retain local
+  module contracts, not installed identities; no liveness signals or restarts.
+- Geometry/controller changes remain restart-required across resident owners.
+  Hazardous edits require current controller PID/token plus an original fresh
+  readable-OFF panel receipt. Status cannot renew receipt age; epoch changes,
+  stale/unreadable/missing panel or real-capable owner refuse publication.
+- Actual startup11 exposed unrelated overlay changes altering a resident's
+  reported applied digest; fixed by preserving unconsumed snapshot keys and
+  not calling its apply callback. Requested revision remains observable.
+- Windows focused48 passed/2 skips5.32s; legacy/config120 passed53.75s.
+  Final PC168 passed/2 historical skips32.32s,Jetson168/2 40.46s; unhandled
+  thread warnings are errors. Six-process startup12 passed on each host:
+  actual harmless hot ACK, honest custom-stack unknown, cold controller
+  restart-required and unchanged applied digest, calibration refused without
+  panel. All six exits0, final fixture-owner inventory empty.
+- Startup10 invalid fixture cap and startup11 digest failure are retained.
+  Evidence deployments/resident-config-startup-20261022-10..12-{pc,jetson},
+  resident-config-{tests,startup}-20261022-71-{pc,jetson}.log. Source71 SHA256
+  b3cc4f028dad0ac7aa7600899146bc02495426dd42829c3885a63e28c32a31f5.
+- No installed service/config change, GPIO/device/GPU activation, deletion or
+  push. Deploy-111 unchanged. Commit checkpoint then continue managed cutover;
+  actual activation/Pi qualification/endurance/physical acceptance still pending.

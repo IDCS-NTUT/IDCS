@@ -62,6 +62,19 @@ class ResidentOperatorAgent(OperatorAgent):
 
     def motors_live(self):return False  # This adapter cannot select a real backend.
 
+    def config_safety_proof(self):
+        from common.config import ConfigError
+        from common.runtime_ipc import OwnerCommand
+        import uuid
+        state=self.runtime.status()
+        if state['busy'] is not None:raise ConfigError('runtime transition in progress')
+        proof=self.runtime.transaction._call('controller',OwnerCommand(request_id=uuid.uuid4().hex,phase='status'))
+        current=self.runtime.status()
+        if (current['busy'] is not None or current['token']!=state['token']
+                or proof.get('token')!=current['token']):
+            raise ConfigError('controller safety epoch differs from applied runtime')
+        return proof
+
     @contextmanager
     def config_restart_guard(self):
         # Do not let old deployment inventory restart legacy mode owners.

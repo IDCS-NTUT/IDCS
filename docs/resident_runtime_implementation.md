@@ -834,3 +834,35 @@ Guard restoration completed; explicit final process inventory found no fixture
 owners. Physical controller/bridge/serial/HIL inactive, original camera active.
 Managed cohort activation, actual PC/Pi console/display, real backend, long
 endurance and remaining parity are not qualified by this composition canary.
+
+### Resident config presence and applied-snapshot provenance
+
+Resident config consumers no longer inherit the empty legacy active-unit set.
+Fresh receipts are bound read-only to actual Linux boot/PID birth, module argv,
+source cwd and local monotonic age. Missing/malformed/mismatched receipts are
+unknown, not inactive or applied. Custom stacks retain local module contracts
+without impersonating installed unit identities. No liveness signals are used.
+
+Structural geometry/controller settings remain restart-required, never partial
+perception-only hot changes or legacy try-restart actions. Unrelated overlay
+changes acknowledge observation without changing a consumer's actual snapshot,
+digest or callback. Hazardous Rules/Calibration edits require the current
+software controller PID/token and original fresh readable-OFF panel receipt;
+status queries cannot rejuvenate it. Busy/changed epochs, missing/unreadable/
+stale panel proof and real-capable owners refuse publication. This is config
+safety reporting, not new motor authority or a production real-adapter gate.
+
+Windows focused48 passed/2 platform skips in5.32s, legacy/config regression120
+passed in53.75s. Final PC168 passed/2 historical skips in32.32s,Jetson168/2 in
+40.46s with unhandled-thread warnings treated as errors. Actual six-process
+startup12 passed on both hosts: harmless hot operator ACK, honest custom-stack
+unknown identity, active controller restart-required, unchanged applied digest,
+and calibration refusal without panel input. All six exits0; final owners empty.
+Initial startup10 used an invalid fixture cap below idle-return rate; startup11
+exposed the unrelated-overlay digest defect fixed above. Both retained.
+
+Artifacts: deployments/resident-config-startup-20261022-10..12-{pc,jetson},
+resident-config-{tests,startup}-20261022-71-{pc,jetson}.log; source71 SHA256
+`b3cc4f028dad0ac7aa7600899146bc02495426dd42829c3885a63e28c32a31f5`.
+Isolated trial folders only; installed deploy-111 unchanged. No services,
+GPIO, GPU or physical devices activated; no push or evidence deletion.

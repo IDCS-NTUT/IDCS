@@ -295,8 +295,15 @@ class LiveSettings:
                  hot_prefixes=(), initial_bundle=None, topology=None):
         self.paths = tuple(paths)
         self.unit, self.apply, self.prepare = unit, apply, prepare
+        self.topology=runtime_topology(topology)
         self.hot_prefixes = tuple(hot_prefixes)
         self.module = unit_stacks(Path(__file__).resolve().parents[1],topology=topology).get(unit, {}).get("module")
+        # Explicit custom stacks retain local identity, never masquerade as an
+        # installed consumer. Still apply the known module's key/hot contract.
+        local_module=unit.removeprefix('local/') if unit.startswith('local/') else None
+        if self.module is None and local_module in CONSUMERS:self.module=local_module
+        from common.config_presence import receipt_owner
+        self.process_owner=receipt_owner(self.module,Path(__file__).resolve().parents[1])
         self.bundle = runtime_bundle(paths) if initial_bundle is None else initial_bundle
         # Do not reread here: the caller's startup snapshot may already be
         # running while a newer (possibly invalid) overlay arrives. The first
@@ -381,9 +388,15 @@ class LiveSettings:
         pending, restart = [], []
         for key in changed(old, new):
             if self.module is not None and not uses_key(self.module, key):
+                if self.topology=='resident':
+                    # An unrelated overlay is observed, not applied to this
+                    # owner. Preserve its actual snapshot/digest and callback.
+                    if key in left:put(new,key,left[key])
+                    else:remove(new,key)
                 continue
             kind = tier(key)
-            hot = any(key == p or key.startswith(p + ".") for p in self.hot_prefixes)
+            hot = (any(key == p or key.startswith(p + ".") for p in self.hot_prefixes)
+                and (self.topology!='resident' or supports_hot(self.module,key,topology='resident')))
             if kind == "restart" or not hot:
                 restart.append(key)
             elif kind == "idle" and engaged:
@@ -492,7 +505,8 @@ class LiveSettings:
                         if self.unit.startswith("pc/"):
                             status.update(shared_receipt_status())
                         atomic_write(receipt_path(self.unit), json.dumps(dict(unit=self.unit,
-                            updated_ns=time.time_ns(), **status), sort_keys=True) + "\n")
+                            updated_ns=time.time_ns(),updated_monotonic_ns=time.monotonic_ns(),
+                            process_owner=self.process_owner,**status), sort_keys=True) + "\n")
                         next_receipt = now + 1.0
                         receipt_due = False
                         self._worker_error = None
@@ -572,7 +586,7 @@ class ConfigAgent:
     """Revalidate all local unit stacks before any durable change or restart."""
     def __init__(self, root, host, *, run, publish=lambda event: None, active=lambda: set(),
                  stacks=None, result_wait_s=1.0, motors_live=None, controller_engaged=None,
-                 restart_guard=lambda: nullcontext(None), path=None, topology=None):
+                 restart_guard=lambda: nullcontext(None), path=None, topology=None,resident_guard=None):
         self.root, self.host = Path(root), host
         self.topology=runtime_topology(topology)
         self.path = Path(path) if path is not None else live_path()
@@ -580,6 +594,7 @@ class ConfigAgent:
         self.stacks = unit_stacks(self.root, host,topology=self.topology) if stacks is None else stacks
         self.result_wait_s = result_wait_s
         self.restart_guard = restart_guard
+        self.resident_guard=resident_guard
         self._bundle_cache = {}
         self._release_cache = {}
         self._value_cache = {}
@@ -609,6 +624,32 @@ class ConfigAgent:
         if not any(k.startswith(("threat_eval.zones.", "swarm_eval.", "laser.dir_cam.",
                                  "laser.offset_m.", "camera.known_size_ranging.class_sizes_m."))
                    for k in keys):
+            return None
+        if self.topology=='resident':
+            controller=f'{self.host}/idcs-controller.service'
+            if controller not in self.stacks:
+                # PC no longer owns any controller. Its config peer still
+                # checks the Jetson side before shared hazardous changes.
+                return 'controller authority is owned by the resident Jetson peer'
+            receipt=self.status().get(controller,{})
+            if receipt.get('presence')!='active':
+                raise ConfigError('resident controller presence unknown; cannot establish safe configuration change')
+            try:
+                if self.resident_guard is None:raise ValueError('no current controller safety proof')
+                proof=self.resident_guard()
+                if not isinstance(proof,dict):raise ValueError('controller proof is not an object')
+                guard=proof.get('config_safety') or {}
+                if not isinstance(guard,dict):raise ValueError('controller safety proof is not an object')
+                panel=guard.get('panel') or {};now=time.monotonic_ns()
+                if not isinstance(panel,dict):raise ValueError('panel proof is not an object')
+                if (proof.get('pid')!=receipt['process_owner']['pid'] or proof.get('real_capable') is not False
+                        or proof.get('token') is None or guard.get('token')!=proof.get('token')
+                        or type(panel.get('received_ns')) is not int
+                        or not 0<=now-panel['received_ns']<=350_000_000
+                        or panel.get('valid') is not True or panel.get('enabled') is not False):
+                    raise ValueError('controller/panel proof not fresh readable OFF')
+            except (OSError,ValueError,KeyError,TypeError,RuntimeError) as exc:
+                raise ConfigError('automatic control must be fresh, readable and off: '+str(exc)) from exc
             return None
         controllers = {"idcs-controller.service": Path("/run/idcs-controller"),
                        "idcs-controller-camera.service": Path("/run/idcs-controller-camera")}
@@ -872,13 +913,23 @@ class ConfigAgent:
         atomic_write(self.path, yaml.safe_dump(new, sort_keys=True))
         self.publish(dict(type="config_update", digest=resulting_digest, changed_keys=overlay_keys))
         active = set(self.active())
+        resident_receipts=self.status() if self.topology=='resident' else {}
         results = {}
         restart_units = []
         for unit, keys in affected.items():
             name = unit.split("/")[-1]
             module = self.stacks[unit]["module"]
-            restart = [k for k in keys if tier(k) == "restart" or not supports_hot(module, k)]
-            if name not in active:
+            restart = [k for k in keys if tier(k) == "restart" or not supports_hot(module,k,topology=self.topology)]
+            if self.topology=='resident':
+                proof=resident_receipts.get(unit,{})
+                if proof.get('presence')!='active':
+                    results[unit]=dict(state='presence_unknown',keys=keys,
+                        reason='no fresh matching resident process receipt; absence is not established')
+                elif restart:
+                    results[unit]=dict(state='restart_required',keys=keys,
+                        reason='resident cohort restart requires managed migration; no legacy restart dispatched')
+                else:results[unit]=dict(state='awaiting_service',keys=keys)
+            elif name not in active:
                 results[unit] = dict(state="inactive", keys=keys)
             elif restart:
                 # New/unknown units are denied even with NOPASSWD: ALL.
@@ -956,12 +1007,18 @@ class ConfigAgent:
             try:
                 data = json.loads((self.path.parent / "config-status" /
                                    (unit.replace("/", "--") + ".json")).read_text(encoding="utf-8"))
+                if not isinstance(data,dict):raise ValueError('config receipt is not an object')
                 data["stale"] = time.time_ns() - data["updated_ns"] > 3_000_000_000
+                if self.topology=='resident':
+                    from common.config_presence import presence
+                    data['presence']=presence(data,module=self.stacks[unit]['module'],root=self.root,now_ns=time.monotonic_ns())
+                    data['stale']=data['presence']!='active'
                 if self.host == "pc":
                     data.update(shared_receipt_status(self.path))
                 result[unit] = data
-            except (OSError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError,TypeError):
                 result[unit] = dict(state="no_receipt")
+                if self.topology=='resident':result[unit].update(presence='unknown',stale=True)
         return result
 
 
@@ -974,9 +1031,15 @@ HOT_PREFIXES = {
     "pc.streamer": ("laser", "threat_eval.zones"),
 }
 
+RESIDENT_HOT_PREFIXES={
+    'jetson.resident_operator':('operator.lock_lost_s',),
+    'jetson.deepstream.runtime':('deepstream.shadow_tracks','deepstream.id_stitching','swarm_eval','threat_eval.zones'),
+}
 
-def supports_hot(module, key):
-    return any(key == p or key.startswith(p + ".") for p in HOT_PREFIXES.get(module, ()))
+
+def supports_hot(module,key,*,topology=None):
+    prefixes=RESIDENT_HOT_PREFIXES if runtime_topology(topology)=='resident' else HOT_PREFIXES
+    return any(key==prefix or key.startswith(prefix+'.') for prefix in prefixes.get(module,()))
 SIM_DEPENDENCIES = {"idcs-sim-streamer.service", "idcs-sim-swarm-streamer.service", "idcs-sim-ui.service"}
 SIM_SESSION_UNITS = SIM_DEPENDENCIES | {"idcs-sim-controller.service", "idcs-sim-swarm-controller.service",
                                       "idcs-sim-panel.service", "idcs-sim-recorder.service"}

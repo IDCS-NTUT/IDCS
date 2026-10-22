@@ -876,7 +876,8 @@ def serve_agent(agent,bundle,args,*,resident_pose=None,resident_perception=None)
     config_agent = ConfigAgent(Path(__file__).resolve().parents[1], "jetson",
         run=agent.run, active=agent.config_active_units,
         motors_live=lambda: not agent.refresh_units() or agent.motors_live(),
-        restart_guard=agent.config_restart_guard,topology=topology)
+        restart_guard=agent.config_restart_guard,topology=topology,
+        resident_guard=agent.config_safety_proof if topology=='resident' else None)
     from common.shared_config import SharedConfigAgent, ConfigLink
     config_agent = SharedConfigAgent(config_agent)
     config_link = ConfigLink(ctx, _bind_address(str(bundle.data["net"]["zmq_config_link"])),

@@ -3197,3 +3197,19 @@ HIL target are inactive. No trial unit remains active.
   resident-installed-camera-20261022-01, resident-installed-selection-20261022-01,
   resident-installed-source-20261022-01; PC resident-installed-source-20261022-02.
   Useful old files/sources/recordings retained. No GitHub push or real authority.
+
+### 2026-10-22 - Native composition catches recording RPC regression
+
+- Candidate10/60975dd passes137 focused tests PC6.52s, Jetson11.82s,
+  Pi22.44s. Guarded registered-return native test REFUSES recording state:
+  shared LocalOwnerRpc's new default deadline selector assumed every message
+  had OwnerCommand.phase. RecordingCommand intentionally has no such field.
+  No installed cutover attempted. Native exits0; guard restores prior software.
+- Default deadline now treats phase-less auxiliary messages as ordinary0.5s
+  RPCs; only perception/commit uses its reviewed cold budget. Added transport-
+  stub regression that sends an actual RecordingCommand unchanged and proves
+  normal timeout and socket/context cleanup. Windows45 tests pass4.57s.
+- Evidence Jetson deployments/resident-entrypoint-native-20261022-06/services.log,
+  result.json and resident-entrypoint-guard-20261022-06/status.json. Candidate10
+  is retained failed validation, not deployed/qualified. Continue corrected
+  native composition and installed parity. Serial/real inactive; no push.

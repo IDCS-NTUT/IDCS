@@ -17,7 +17,7 @@ class LocalOwnerRpc:
     def __call__(self,role,command,*,timeout_s=None):
         import zmq
         if role not in self.endpoints:raise ValueError('owner role not configured')
-        if timeout_s is None:timeout_s=owner_rpc_timeout(role,command.phase)
+        if timeout_s is None:timeout_s=owner_rpc_timeout(role,getattr(command,'phase',None))
         if not 0<timeout_s<=1.5:raise ValueError('invalid owner RPC deadline')
         context=zmq.Context();socket=context.socket(zmq.REQ)
         socket.setsockopt(zmq.LINGER,0)

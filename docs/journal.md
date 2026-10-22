@@ -2181,3 +2181,10 @@ HIL target are inactive. No trial unit remains active.
   Evidence trial22/23 and deployments/resident-linux-tests-20261022-{07,08}.
   These are deterministic scoring/transport tests, not a live Swarm tracking
   acceptance, full software pose loop or installed service migration.
+- Filled the Pi recording tri-state presentation gap: a partial/missing
+  recording receipt no longer becomes a false "off" toggle or stops an
+  already-running return-video tap. Unconfirmed status opens explicit Start /
+  Stop choices plus per-host status; confirmed Boolean state keeps the normal
+  toggle. Deterministic console/workflow regression201 passed/1 skipped in
+ 10.66s; focused tri-state/menu checks7 passed in1.95s. No GPIO, native video,
+  recorder hardware or deployed Pi process was touched.

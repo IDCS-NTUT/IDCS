@@ -5,6 +5,7 @@ import time
 import pytest
 
 from common.recording import RecordingCommand
+from common.recording import apply_confirmed_recording
 from common.runtime_pc import PcRuntimeTask
 from common.sim_score import ScoreResetRequest
 from jetson.runtime_auxiliary import RuntimeAuxiliary
@@ -16,6 +17,7 @@ from tests.test_resident_recorder import owner as recorder
 from tests.test_resident_sim import renderer,commit
 from tests.test_runtime_menu import runtime_fixture,wait_for
 from tests.test_runtime_pc_transport import endpoint
+from tests.test_managed_visual_lock import display_module
 
 
 def test_recorder_commands_and_score_run_without_hiding_active_runtime(tmp_path):
@@ -112,3 +114,37 @@ def test_auxiliary_commands_cannot_enter_core_or_mismatched_role_lane():
     with pytest.raises(ValueError,match='matching'):
         PcRuntimeTask(task_id='a',peer_session='b',role='score',ttl_ms=500,
             auxiliary=RecordingCommand(request_id='a'))
+
+
+def test_unknown_recording_receipt_cannot_stop_existing_return_tap():
+    calls=[]
+    from types import SimpleNamespace
+    tap=SimpleNamespace(set_recording=calls.append)
+    assert apply_confirmed_recording(tap,True)
+    assert not apply_confirmed_recording(tap,None)
+    assert not apply_confirmed_recording(tap,'off')
+    assert not apply_confirmed_recording(tap,0)
+    assert calls==[True]
+    assert apply_confirmed_recording(tap,False) and calls==[True,False]
+
+
+def test_console_unknown_recording_offers_explicit_choices_not_a_false_off_toggle(display_module):
+    from types import SimpleNamespace
+    from rpi.display.status import SystemStatus
+    from rpi.display.menu import Settings,Page
+    from rpi.display.roi_editor import ROI_SETTINGS
+    status=SystemStatus();sent=[]
+    status.agent_state=dict(recording=None,auxiliary=dict(hosts={
+        'jetson':dict(recording=True),'pc':dict(recording=None)},message='PC receipt absent'))
+    menu=display_module.build_menu(status,Settings(ROI_SETTINGS,None),SimpleNamespace(),sent.append)
+    operations=menu.root.current_items()[1]
+    recording=operations.current_items()[1]
+    assert isinstance(recording,Page) and 'unconfirmed' in recording.title
+    choices=recording.current_items()
+    choices[0].run();choices[1].run()
+    assert [command.on for command in sent]==[True,False]
+    assert 'jetson: on' in choices[2].lines() and 'pc: unconfirmed' in choices[2].lines()
+    status.agent_state['recording']=True
+    toggle=operations.current_items()[1]
+    assert toggle.value=='on'
+    toggle.run();assert sent[-1].on is False

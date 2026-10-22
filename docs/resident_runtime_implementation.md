@@ -292,7 +292,10 @@ Expanded Windows checks508 passed/1 skipped; Linux targeted checks20 passed.
 Six-process isolated startup canary03 confirmed real console recording on/off
 through both recorder processes without changing the Standby epoch, then cleanly
 retired every child. This does not qualify video recording/retention throughput,
-physical control, HUD treatment of partial recording, or managed deployment.
+physical control or managed deployment. Pi partial recording now offers explicit
+Start/Stop/status instead of guessing off; unconfirmed replies hold the last
+return-tap state. Console/workflow checks201 passed/1 skipped; focused checks7
+passed. This candidate UI change has not been deployed to Pi.
 
 Resident Swarm scoring now consumes exact current-token RuntimePerception via
 an optional read-only publication export (`deepstream.resident.snapshot_export`

@@ -248,12 +248,25 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
                 for o in options]
 
     def operation_items() -> list[Page | Action]:
-        recording = bool(status.agent_state.get("recording"))
+        recording = status.agent_state.get("recording")
+        if recording is None:
+            def recorder_lines():
+                auxiliary=status.agent_state.get('auxiliary') or {}
+                hosts=auxiliary.get('hosts') or {}
+                return ['Recording state is unconfirmed.',
+                    *[f"{host}: "+('on' if value.get('recording') is True else
+                        'off' if value.get('recording') is False else 'unconfirmed') for host,value in hosts.items()],
+                    auxiliary.get('message') or 'Choose an explicit state; no toggle guess.']
+            recording_item=Page('Recording (unconfirmed)',items=(
+                Action('Start all recorders',lambda:send(OperatorCommand('recording',on=True)),confirm='Start recording?'),
+                Action('Stop all recorders',lambda:send(OperatorCommand('recording',on=False)),confirm='Stop recording?'),
+                Page('Recorder status',lines=recorder_lines)))
+        else:
+            recording_item=Action("Recording", lambda: send(OperatorCommand("recording", on=not recording)),
+                confirm="Stop recording?" if recording else "Start recording?",value="on" if recording else "off")
         items = [
             Page("Source & scene", items=mode_items),
-            Action("Recording", lambda: send(OperatorCommand("recording", on=not recording)),
-                   confirm="Stop recording?" if recording else "Start recording?",
-                   value="on" if recording else "off"),
+            recording_item,
         ]
         if video_recovery().get('state') == 'failed':
             items.append(Action('Reconnect video', video_retry))
@@ -576,7 +589,8 @@ class OperatorDisplay:
         self.video.show_live(self.status.video.live(now))
         if self.video.recorder is not None and self.status.agent_state:
             # Last known agent state: a briefly silent agent does not cut footage.
-            self.video.recorder.set_recording(bool(self.status.agent_state.get("recording")))
+            from common.recording import apply_confirmed_recording
+            apply_confirmed_recording(self.video.recorder,self.status.agent_state.get('recording'))
         self._draw(now)
         if now >= self._next_log_s:
             self._next_log_s = now + 10.0

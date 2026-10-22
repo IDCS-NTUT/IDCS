@@ -60,6 +60,16 @@ def test_fault_switches_to_fallback_invalidates_identity_and_notifies_only_once(
     assert not v._showing_live
 
 
+def test_decode_probe_records_pts_and_receiver_generation_not_fallback_frames(recovery,monkeypatch):
+    from common.video_health import DecodedCadence
+    v=recovery.video;v.decoded_cadence=DecodedCadence();v._on_frame=Mock()
+    v.frame_identity.push_decoded=Mock();v._generation=2
+    monkeypatch.setattr(recovery.module.time,'monotonic_ns',lambda:1000)
+    assert v._on_decoded_frame(None,NS(get_buffer=lambda:NS(pts=321)))=='ok'
+    assert v.decoded_cadence.snapshot()['samples']==[dict(received_ns=1000,pts_ns=321,generation=2)]
+    v.frame_identity.push_decoded.assert_called_once_with(321)
+
+
 def test_receiver_start_failure_does_not_stop_successful_fallback_output(recovery):
     v=recovery.video;v.receiver.sync_state_with_parent.return_value=False
     v.start()

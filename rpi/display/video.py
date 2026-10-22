@@ -30,6 +30,7 @@ from rpi.display.render import OverlayImage  # noqa: E402
 from common.return_frame_identity import ReturnFrameIdentity  # noqa: E402
 from common.rtp_identity import parse_rtp_identity  # noqa: E402
 from common.return_rtp import receiver_head, ReceiverRecovery  # noqa: E402
+from common.video_health import DecodedCadence  # noqa: E402
 
 REQUIRED_ELEMENTS = (
     "udpsrc", "rtpbin", "rtpjitterbuffer", "rtph264depay", "h264parse", "v4l2h264dec",
@@ -104,6 +105,7 @@ class ReturnVideo:
         overlay.connect("draw", self._on_draw)
         overlay.connect("caps-changed", self._on_caps)
         self._on_frame = on_frame
+        self.decoded_cadence=DecodedCadence()
         self._last_rtp_sample = None
         self.receiver = self._new_receiver()
         self.receiver.set_name("return_receiver_0")
@@ -297,6 +299,7 @@ class ReturnVideo:
 
     def _on_decoded_frame(self, _pad, info):
         buffer = info.get_buffer()
+        if buffer is not None:self.decoded_cadence.mark(time.monotonic_ns(),int(buffer.pts),self._generation)
         now = time.monotonic()
         self._state = "live"
         if self._live_since is None:

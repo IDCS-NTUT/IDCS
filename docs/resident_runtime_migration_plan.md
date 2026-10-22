@@ -1,8 +1,10 @@
 # Resident runtime service migration plan
 
-Status: proposed implementation plan, 2026-10-21. Baseline: deployed code
+Status: implementation and acceptance contract, created2026-10-21. Baseline code
 `d0e9502` / deploy-111; documentation receipt `b6b59a8`. This plan does not
-describe an already implemented replacement or authorize hardware activation.
+describe current deployment. See [implementation status](resident_runtime_implementation.md)
+for bounded installed resident checkpoints; full acceptance remains gated.
+This document never authorizes hardware activation.
 
 ## Outcome and scope
 

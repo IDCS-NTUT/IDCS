@@ -61,6 +61,23 @@ def test_report_write_failure_is_nonfatal(monkeypatch, capsys, tmp_path):
     assert "Disk quota exceeded" in capsys.readouterr().out
 
 
+def test_periodic_report_is_atomic_and_creates_only_its_parent(tmp_path):
+    import json
+    path=tmp_path/'state'/'pc-ui.json'
+    assert ui.write_ui_report(path,{'pid':12})
+    assert json.loads(path.read_text())=={'pid':12}
+    assert not path.with_name(path.name+'.tmp').exists()
+
+
+def test_decode_probe_records_actual_buffer_pts_without_waiting_for_ui_read(monkeypatch):
+    from common.video_health import DecodedCadence
+    monkeypatch.setattr(ui,'Gst',SimpleNamespace(PadProbeReturn=SimpleNamespace(OK='ok')))
+    monkeypatch.setattr(ui.time,'monotonic_ns',lambda:1000)
+    video=ui.GstReturnVideo.__new__(ui.GstReturnVideo);video.decoded_cadence=DecodedCadence()
+    assert video._on_decoded_buffer(None,SimpleNamespace(get_buffer=lambda:SimpleNamespace(pts=123)))=='ok'
+    assert video.decoded_cadence.snapshot()['samples']==[dict(received_ns=1000,pts_ns=123,generation=0)]
+
+
 def test_return_bus_drains_recovery_messages_without_treating_them_as_eos(monkeypatch):
     types=SimpleNamespace(EOS=1,ERROR=2,ELEMENT=4)
     monkeypatch.setattr(ui,'Gst',SimpleNamespace(MessageType=types))

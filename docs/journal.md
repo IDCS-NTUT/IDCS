@@ -3289,3 +3289,35 @@ HIL target are inactive. No trial unit remains active.
   video-20261022-04/result.json; managed/resident-20261022-13 rollback receipts;
   native idcs-perception journal shutdown report. New dispatch remains pending
   device/native/installed cadence proof. No real activation, deletion or push.
+
+### 2026-10-22 - Installed eight-phase continuity; fixed cadence/return receipts
+
+- Candidate14/da89aa8 passes86 tests PC5.25s, Jetson9.92s, Pi16.26s.
+  All-host cutover accepts; eight installed phases PASS: Camera YOLO, SIM
+  Single YOLO/ROI/YOLO, SIM Swarm YOLO/ROI, Camera ROI/YOLO. Camera60.22-60.67Hz,
+  SIM54.33-56.04Hz,289-292 controller ticks per6s. Source/mode commands58.47-
+  257.27ms (command completion, NOT decoded-video gaps). Fake leases remain
+  valid throughout. Steady Single/YOLO has0 epoch rejects; subsequent cumulative
+  rejects2/3/4/5 coincide with retired transition tokens, not steady missing
+  headers. Outbound sender1286 sent,0 dropped/discarded/errors at sample.
+- Fresh post-trial OS audit confirms ALL12 software PIDs/births/source/argv
+  unchanged, NRestarts0; exactly Jetson6/PC5/Pi2 service fragments, one software
+  boot link each, no drop-ins. SerialMainPID0/inactive, real permission absent.
+  Current source remains14/Camera-YOLO; bounded smoke does not establish full
+  performance, optical latency, target acquisition quality or physical tracking.
+- Remaining cadence shortfall: loops rebased each due time to now+period,
+  accumulating polling/IPC overshoot. Candidate uses fixed-phase deadlines
+  advanced AFTER work; missed periods are skipped without catch-up bursts.
+  No gains, TTLs, watchdogs, source timestamps or physical paths changed.
+- Add bounded512 raw Gst-buffer receipt/PTS/generation samples to PC/Pi
+  diagnostics, separate from UI redraw/source/optical timing. PC report is now
+  periodic/atomic and its resident unit declares the external state path. These
+  receipts are for actual return-gap qualification, not FPS-only inference.
+- Windows99pass8optionalGI skips/3subtests19.72s, including exact probe PTS,
+  receiver generation, bounded snapshots, drift/skip policy and atomic report.
+  UI Pillow dependency was isolated in evidence/windows-ui-test-deps-20261022-01;
+  no global/remote package change. Device pacing/gaps remain pending source15.
+- Evidence Jetson resident-installed-video-20261022-05/result.json; all3
+  managed/resident-20261022-14/<host>/post-video-owners.json. Current docs now
+  identify the bounded installed checkpoint and distinguish legacy deploy.sh
+  from sealed resident cutover. No GitHub push, deletion or real activation.

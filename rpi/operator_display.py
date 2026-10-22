@@ -623,6 +623,7 @@ class OperatorDisplay:
                         frame_id=frame.frame_id,source_time_ns=frame.source_time_ns,
                         source_clock_domain=frame.source_clock_domain))
                 report['return_receiver'] = self.video.receiver_stats()
+                report['decoded_cadence'] = self.video.decoded_cadence.snapshot()
                 report['receiver_recovery'] = self.video.recovery_status()
                 report['recording'] = None if self.video.recorder is None else self.video.recorder.report()
                 report['roi'] = dict(enabled=self.roi_tracking,active=self.roi_editor.active,

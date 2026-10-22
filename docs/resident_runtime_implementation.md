@@ -1,8 +1,15 @@
 # Resident runtime implementation status
 
-This is an **opt-in software candidate** on `work/resident-normal-camera`.
-It is not the deployed topology. Checkpoint commits/evidence are in the journal;
-the complete
+Current checkpoint (2026-10-22): `resident-20261022-14` / `da89aa8` is installed
+on PC, Jetson and Pi. All13 service roles share that immutable release;12
+software processes run, serial is inactive, real permission absent. Bounded
+installed Camera/SIM, Single/Swarm and YOLO/ROI transitions pass with unchanged
+owner identities/restart counts. SIM verified input54-56Hz versus Camera60Hz;
+return-gap, sustained-performance and endurance qualification remain pending.
+This is NOT physical/hardware acceptance or full migration completion.
+Always query current manifests during subsequent maintenance/rollback; this
+dated checkpoint is not a live status service. Checkpoint evidence is in the
+journal; the complete
 ownership/migration specification remains
 [the migration plan](resident_runtime_migration_plan.md).
 
@@ -11,8 +18,8 @@ ownership/migration specification remains
 The outbound-PC runtime protocol/channel/worker has passed bounded tests
 (peer/process fences, cancellation, retries and actual clock timestamps).
 Explicit resident Jetson/PC-agent entry points now compose these components;
-existing installed units still use the legacy entry points. This is not
-deployed consolidation or full feature parity.
+installed resident units now use these entry points. Historical component
+receipts below do not independently establish full feature parity.
 
 The embedded transport subsequently passed real PC->Jetson LAN tests: five
 software/shadow owner transactions in26-31ms with stable PIDs,20 actual clock
@@ -51,7 +58,7 @@ console integration or the complete13-role topology.
 New owner command/intent endpoints remain **private loopback interfaces**.
 Read-only pose PUB export and PC media/header transport can explicitly use LAN
 addresses; this never exposes a bridge command endpoint. No real backend is
-selectable through these CLIs. They are not installed services. `--check`
+selectable through these CLIs. Installed fake-only roles do not add real authority. `--check`
 validates without starting hardware or GPU work.
 
 ## Evidence and limits

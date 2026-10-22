@@ -12,6 +12,7 @@ import os
 import time
 import zmq
 from common.config import resolve_config_paths
+from common.cadence import advance_deadline
 from common.live_config import runtime_bundle,resident_settings
 from common.control import ControlConfig,LaserMountConfig
 from common.runtime_ipc import OwnerCommand,loopback_endpoint,tcp_endpoint
@@ -182,7 +183,7 @@ def main(argv=None):
                             if publisher is not None:
                                 try:publisher.send_string(message,flags=zmq.NOBLOCK)
                                 except zmq.Again:owner.counts['telemetry_dropped']+=1
-                next_tick=now+20_000_000
+                next_tick=advance_deadline(next_tick,time.monotonic_ns(),20_000_000)
     finally:
         settings.close()
         if clock is not None:clock.close()

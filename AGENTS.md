@@ -24,8 +24,9 @@
 - Operations: `docs/launch_procedure.md`; panel/menu:
   `docs/operator_display.md`; config: `docs/configuration_architecture.md`.
 - Controller: `docs/controller_architecture.md`, `docs/tuning_procedure.md`.
-- Proposed resident service migration: `docs/resident_runtime_migration_plan.md`;
-  this is a plan, not deployed behavior or hardware activation authority.
+- Resident migration contract: `docs/resident_runtime_migration_plan.md`;
+  implementation/acceptance: `docs/resident_runtime_implementation.md`.
+  A software cutover never grants physical activation authority.
 - Verification: read `docs/verification_strategy.md`; record results in
   `docs/journal.md` (newest entries at the end). The closed
   `docs/deepstream_migration_journal.md` holds entries up to 2026-10-19.
@@ -72,6 +73,8 @@
 - Units use `@RELEASE@` templates rendered by `tools/deployment.py`.
   `scripts/deploy.sh`: explicit stage/validate/activate/verify/rollback/audit;
   no bulk runtime checkout or implicit hardware activation.
+- That script manages legacy inventory only. Resident cutover uses the exact
+  sealed three-host plan with `tools.resident_cutover`; no ad-hoc unit overrides.
 - Back up units/overrides, explain config differences, validate before activation.
   PC viewer dependencies restart its software SIM session together.
 - Keep this file short. Current deployment goes in its manifest/document;

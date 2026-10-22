@@ -17,6 +17,7 @@ Expected message types:
 """
 import argparse
 import json
+import os
 import time
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -56,7 +57,7 @@ from common.shutdown import install_signal_handlers
 from pc.v2_hud import V2HudRenderer, resolve_hud_fov
 from pc.ui_text import text as ui_text
 from common import ui_style as ui_theme
-from common.video_health import ReturnVideoHealth
+from common.video_health import ReturnVideoHealth,DecodedCadence
 from common.runtime_display import RuntimeDisplayState
 from common.runtime_status_reader import RuntimeStatusReader
 from common.runtime_ipc import tcp_endpoint
@@ -124,9 +125,16 @@ class GstReturnVideo:
         self._appsink.set_property("max-buffers", 1)
         self._appsink.set_property("drop", True)
         self._bus = self._pipeline.get_bus()
+        self.decoded_cadence=DecodedCadence()
+        self._appsink.get_static_pad('sink').add_probe(Gst.PadProbeType.BUFFER,self._on_decoded_buffer)
         self._pipeline.set_state(Gst.State.PLAYING)
         self._eos = False
         self._pull_timeout_ns = pull_timeout_ns
+
+    def _on_decoded_buffer(self,_pad,info):
+        buffer=info.get_buffer()
+        if buffer is not None:self.decoded_cadence.mark(time.monotonic_ns(),int(buffer.pts))
+        return Gst.PadProbeReturn.OK
 
     @property
     def eos(self) -> bool:
@@ -277,10 +285,13 @@ def write_ui_report(path: Path, report: Dict[str, object]) -> bool:
     """Persist a diagnostic report without interrupting runtime cleanup."""
 
     try:
-        path.write_text(
+        path.parent.mkdir(parents=True,exist_ok=True)
+        temporary=path.with_name(path.name+'.tmp')
+        temporary.write_text(
             json.dumps(report, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
+        temporary.replace(path)
     except OSError as exc:
         print(f"[ui][WARN] failed to write report {path}: {exc}", flush=True)
         return False
@@ -315,7 +326,7 @@ def main():
     ap.add_argument("--no-hud", action="store_true", help="disable the operational V2 HUD")
     ap.add_argument("--authority-label", default="passive", help="short HUD authority/source label")
     ap.add_argument("--check", action="store_true", help="validate config without opening sockets or video")
-    ap.add_argument("--report", type=Path, help="write UI video/metadata counters on shutdown")
+    ap.add_argument("--report", type=Path, help="write periodic UI/decode diagnostics and final shutdown report")
     ap.add_argument('--resident', action='store_true', help='strict epoch-scoped telemetry; no legacy fallback')
     ap.add_argument('--resident-agent', type=tcp_endpoint, help='read-only coordinator status endpoint')
     ap.add_argument('--resident-scene-sub', type=tcp_endpoint, help='read-only resident scene/score publication')
@@ -509,6 +520,7 @@ def main():
     metadata_messages = 0
     return_decoder: Optional[str] = None
     deadline = None if args.duration_s is None else time.monotonic() + args.duration_s
+    next_report_s=time.monotonic()
 
     try:
         while not stop_event.is_set():
@@ -688,6 +700,13 @@ def main():
                         size=ui_theme.pixel_size(ui_theme.SMALL_TEXT_PX,h),background=True,
                         max_width=receiver.width-8*s)
             cv2.imshow("Detections", frame)
+            if args.report is not None and time.monotonic()>=next_report_s:
+                next_report_s=time.monotonic()+10
+                write_ui_report(args.report,dict(resident=args.resident,pid=os.getpid(),
+                    mono_ns=time.monotonic_ns(),decoded_video_frames=video_frames,metadata_messages=metadata_messages,
+                    hud_elements=list(last_hud_elements),return_decoder=return_decoder,
+                    decoded_cadence=None if cap is None else cap.decoded_cadence.snapshot(),
+                    return_receiver=None if cap is None else cap.recovery.stats()))
             if okv and video_frames % 120 == 0:
                 print(
                     "[ui] decoded=%d metadata=%d frame=%d objects=%d tracks=%d selected=%s fps=%.1f hud=%s"
@@ -722,6 +741,7 @@ def main():
             "last_track_count": last_track_count,
             "last_selected_track_id": last_selected_track_id,
             "return_decoder": return_decoder,
+            "decoded_cadence": None if cap is None else cap.decoded_cadence.snapshot(),
             "hud_elements": list(last_hud_elements),
 
             "diagnostics_endpoint": diagnostics_endpoint,

@@ -12,6 +12,7 @@ import time
 import zmq
 
 from common.config import resolve_config_paths,resolve_active_video_profile
+from common.cadence import advance_deadline
 from common.live_config import runtime_bundle,resident_settings
 from common.runtime_ipc import OwnerCommand,loopback_endpoint,tcp_endpoint,network_host
 from common.runtime_state import MotionPose,RuntimePerception
@@ -143,7 +144,7 @@ def main(argv=None):
                         if message is not None:
                             try:scene.send_string(message.model_dump_json(),flags=zmq.NOBLOCK)
                             except zmq.Again:pass
-                next_frame=now+int(1e9/fps)
+                next_frame=advance_deadline(next_frame,time.monotonic_ns(),int(1e9/fps))
     finally:
         errors=[]
         cleanups=[('headers',None if header_sender is None else header_sender.close),('settings',settings.close),

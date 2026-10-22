@@ -4,6 +4,33 @@ from dataclasses import dataclass, field
 from threading import Lock
 
 
+class DecodedCadence:
+    """Bounded raw LOCAL Gst-buffer receipts, never a source/display-time claim."""
+    def __init__(self,capacity=512):
+        if type(capacity) is not int or capacity<2:raise ValueError('bounded sample capacity required')
+        self.samples=deque(maxlen=capacity);self.lock=Lock();self.count=0
+        self.invalid_pts=self.nonmonotonic_pts=self.clock_regressions=self.generation_changes=0
+
+    def mark(self,received_ns,pts_ns,generation=0):
+        with self.lock:
+            self.count+=1
+            if type(pts_ns) is not int or not 0<=pts_ns<(1<<63)-1:self.invalid_pts+=1;return
+            if self.samples:
+                previous=self.samples[-1]
+                if received_ns<=previous[0]:self.clock_regressions+=1;return
+                if generation!=previous[2]:self.generation_changes+=1
+                elif pts_ns<=previous[1]:self.nonmonotonic_pts+=1
+            self.samples.append((received_ns,pts_ns,generation))
+
+    def snapshot(self):
+        with self.lock:
+            return dict(scope='decoded Gst buffer receipts; not optical/display latency or exact source join',
+                clock='local monotonic_ns',count=self.count,invalid_pts=self.invalid_pts,
+                nonmonotonic_pts=self.nonmonotonic_pts,clock_regressions=self.clock_regressions,
+                generation_changes=self.generation_changes,
+                samples=[dict(received_ns=t,pts_ns=p,generation=g) for t,p,g in self.samples])
+
+
 @dataclass
 class ReturnVideoHealth:
     threshold_fps: float = 20.0

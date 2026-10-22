@@ -11,6 +11,7 @@ import json
 import os
 import time
 import zmq
+from common.cadence import advance_deadline
 from common.runtime_ipc import OwnerCommand, loopback_endpoint,tcp_endpoint
 from common.runtime_state import MotionIntent
 from common.runtime_state import RuntimeClockMapping
@@ -168,7 +169,7 @@ def main(argv=None):
                             offset_min_ns=bounds.offset_min_ns,offset_max_ns=bounds.offset_max_ns,
                             observed_jetson_ns=bounds.observed_jetson_ns,max_drift_ppm=bounds.max_drift_ppm)})
                 if state is not None:pose.send_string(state.model_dump_json(),flags=zmq.NOBLOCK)
-                next_tick=now+20_000_000
+                next_tick=advance_deadline(next_tick,time.monotonic_ns(),20_000_000)
     finally:
         owner.bridge.stop(time.monotonic_ns())
         settings.close()

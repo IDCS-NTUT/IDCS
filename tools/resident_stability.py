@@ -30,18 +30,22 @@ def observe(read,*,duration_s=3.,interval_s=.2,clock=time.monotonic_ns,wait=time
     injected for deterministic tests, never for installed acceptance.
     """
     if not 2<=duration_s<=30 or not .05<=interval_s<=1:raise ValueError('bounded stability policy required')
-    duration=int(duration_s*1e9);started=clock();last=started;baseline=None;count=0
+    duration=int(duration_s*1e9);started=clock();last=started;baseline=None;count=0;spans=[]
     while True:
         before=clock()
         if before<last:raise RuntimeError('local stability clock regressed')
         if before-last>2_000_000_000:raise RuntimeError('stability observation gap unqualified')
         result=read();current=fingerprint(result);completed=clock()
         if not 0<=completed-before<=2_000_000_000:raise RuntimeError('single health observation exceeded deadline')
+        spans.append(completed-before)
         if baseline is None:baseline=current
         elif current!=baseline:raise RuntimeError('owner/config/applied state changed during stability window')
         count+=1;last=completed
-        if completed-started>=duration:
-            if count<3:raise RuntimeError('insufficient distinct stability observations')
+        # Duration is a minimum window, not a reason to refuse healthy but
+        # non-instantaneous inspections before the third sample. The per-read
+        # and gap deadlines above still bound every additional observation.
+        if completed-started>=duration and count>=3:
             return dict(scope='bounded-software-health-only',stable=True,samples=count,
-                observed_ns=completed-started,verified_monotonic_ns=completed,fingerprint=baseline,last=result)
+                observed_ns=completed-started,sample_spans_ns=spans,
+                verified_monotonic_ns=completed,fingerprint=baseline,last=result)
         wait(interval_s)

@@ -50,3 +50,19 @@ def test_slow_or_regressing_collection_is_not_stability():
     with pytest.raises(RuntimeError,match='regressed'):observe(read,clock=lambda:clock[0],wait=regressed)
     def suspended(delay):clock[0]+=3_000_000_000
     with pytest.raises(RuntimeError,match='gap'):observe(read,clock=lambda:clock[0],wait=suspended)
+
+
+def test_minimum_window_waits_for_three_bounded_samples_without_weakening_deadlines():
+    state,clock,samples,read,wait=fixture()
+    def bounded_read():clock[0]+=1_500_000_000;return read()
+    result=observe(bounded_read,duration_s=3,clock=lambda:clock[0],wait=wait)
+    assert result['samples']==3
+    assert result['observed_ns']==4_900_000_000
+    assert result['sample_spans_ns']==[1_500_000_000]*3
+    state,clock,samples,read,wait=fixture()
+    def fails_third():
+        clock[0]+=1_500_000_000
+        if len(samples)==2:state['serial_inactive']=False
+        return read()
+    with pytest.raises(RuntimeError):observe(fails_third,duration_s=3,clock=lambda:clock[0],wait=wait)
+    assert len(samples)==3

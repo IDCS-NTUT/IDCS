@@ -3141,3 +3141,22 @@ HIL target are inactive. No trial unit remains active.
   20261022-05 and resident-entrypoint-guard-20261022-05; failed cutover evidence
   deployments/managed/resident-20261022-07. Continue software rollout and
   installed parity gates. No deletion or GitHub push.
+
+### 2026-10-22 - Minimum stability sample-count correction
+
+- Candidate08/6f20ca5 passes134 focused tests on PC13.72s, Jetson21.78s,
+  Pi73.20s and all-host preflight. Actual startup passes the prior two-second
+  observation limit, then exposes a separate minimum-window bug: a3s window
+  ended after2 healthy non-instantaneous samples and refused instead of taking
+  the required third. Whole-cohort automatic rollback again completes; source
+  remains deploy-111, restored-unverified. No real/serial activation.
+- Stability now requires BOTH the full minimum duration AND at least3 fresh
+  samples. Every sample retains the2s deadline, gaps/clock/identity/config and
+  permission checks; no cached receipts or longer per-sample budget. Receipts
+  record sample spans. Deterministic1.5s/sample case takes3 samples over4.9s;
+  unhealthy third sample still refuses. Windows106pass16skip2.74s.
+- Read-only Jetson timings: full source integrity proof54.3ms; one systemctl
+  query79.8ms versus seven units batched87.6ms. These are inspection costs, not
+  control/video latency measurements. Preserve actual failed cutover receipts
+  under deployments/managed/resident-20261022-08/activation-failure-*.json.
+  Proceed to fresh candidate and installed gates; no push/deletion.

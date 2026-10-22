@@ -101,6 +101,14 @@ def previous_stability(lifecycle,owners,*,clock=time.monotonic_ns,wait=time.slee
         wait(.2)
 
 
+def configure_environment(plan):
+    # SSH/sudo may start in /home/idcs (or /root). Config consumers validate
+    # checkout-relative model profiles under their declared WorkingDirectory.
+    # This endpoint must establish that context itself, not inherit caller cwd.
+    os.chdir(plan['package']['release_path'])
+    os.environ['IDCS_LIVE_CONFIG']=str(Path(plan['config_dir'])/'live.yaml')
+
+
 def compose(plan,maintenance):
     artifact=safe_root(Path(plan['artifact']));events=artifact/'events';events.mkdir(mode=0o700,exist_ok=True)
     if events.is_symlink():raise ValueError('linked event journal refused')
@@ -140,11 +148,11 @@ def main(argv=None):
     if args.plan.is_symlink():parser.error('linked node plan refused')
     plan=checked_plan(json.loads(args.plan.read_text()),source=Path(__file__).resolve().parents[1])
     if args.plan.resolve()!=Path(plan['artifact'])/'node-plan.json':parser.error('plan must live in its exact retained host artifact')
+    configure_environment(plan)
     if args.check:
         source_check(plan)();reviewed=review_config(plan)
         print(json.dumps(dict(checked=True,commit=plan['commit'],host=plan['package']['host'],service_actions=False,**reviewed)))
         return 0
-    os.environ['IDCS_LIVE_CONFIG']=str(Path(plan['config_dir'])/'live.yaml')
     with Maintenance(Path(plan['manifest_dir'])/'resident-maintenance.lock') as maintenance:
         host=compose(plan,maintenance)
         print(json.dumps(dict(type='resident-host-ready',host=host.host,cohort_id=plan['grant']['cohort_id'],

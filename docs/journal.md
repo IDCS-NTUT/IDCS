@@ -3032,3 +3032,24 @@ HIL target are inactive. No trial unit remains active.
   and PC identity-independent receive-profile regressions. Need next clean
   candidate/package refresh for changed unit bytes before preflight/activation.
   No installed cutover, GPIO access, real activation, deletion or GitHub push.
+
+### 2026-10-22 - Read-only remote endpoint preflight correction
+
+- Clean candidate04 at3f8621025e4acd01aeaf129cd4c29c3e55e40d22 passes78 focused
+  tests PC5.67s,Jetson9.63s,Pi14.41s. Fresh package/unit/xattr/config ownership
+  review passes on all3; same filesystem confirmed. Sealed node/cohort plans
+  retain exact overlay bytes and original boot links; proposed runtime.target
+  boot links exclude serial. No drop-ins or physical owner activation.
+- Actual distributed --action check passed PC but refused Jetson/Pi BEFORE any
+  service operations. SSH launched endpoints in /home/idcs, while common config
+  validation resolves model profiles against process cwd. Immutable source/asset
+  checks succeeded; subsequent profile validation looked in wrong directory.
+- Endpoint now establishes its validated candidate WorkingDirectory and explicit
+  host config path before preflight/serving. No guessed base directory or relaxed
+  file check. Added remote-home-context regression; Windows45/2skip3.97s.
+- Evidence deployments/managed/resident-20261022-04/preflight-*.json,
+  check-launch.json and per-host packages/reviews. Bundle04 SHA256
+  1d881ede5e94efedd24e669817c231f5acaa9fd26c01bfcc7ba58dd453f69dea.
+- No installed cutover or cohort-state journal yet; deploy-111 services unchanged
+  by preflight. Keep failed plans/evidence, stage corrected immutable source and
+  rerun. No source deletion, GitHub push or serial/real authority.

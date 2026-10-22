@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from tools.resident_file_transaction import digest,sha
-from tools.resident_host_server import checked_plan,previous_stability,review_config
+from tools.resident_host_server import checked_plan,previous_stability,review_config,configure_environment
 from tests.test_resident_service_lifecycle import fixture as lifecycle_fixture
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -67,6 +67,15 @@ def test_bad_config_plan_cannot_wait_until_after_service_stop_to_fail():
     value=dict(package=dict(host='jetson',release_path=str(ROOT)),overlay_after=dict(
         kind='file',data=base64.b64encode(raw).decode(),sha256=sha(raw),mode=0o644,uid=1000,gid=1000))
     with pytest.raises(ValueError):review_config(value)
+
+
+def test_endpoint_establishes_source_context_instead_of_inheriting_ssh_home(tmp_path,monkeypatch):
+    import os
+    monkeypatch.chdir(tmp_path);monkeypatch.setenv('IDCS_LIVE_CONFIG','unrelated')
+    plan=dict(package=dict(release_path=str(ROOT),host='jetson'),config_dir=str(tmp_path/'config'),overlay_after=None)
+    configure_environment(plan)
+    assert Path.cwd()==ROOT and os.environ['IDCS_LIVE_CONFIG']==str(tmp_path/'config/live.yaml')
+    assert review_config(plan)['config_reviewed']
 
 
 def test_previous_pid_stability_never_claims_standby_video_or_restored_health():

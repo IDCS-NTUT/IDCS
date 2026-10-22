@@ -980,3 +980,47 @@ Source80 SHA256
 `056c26d922197c09362fa5d6b96b9d73806dfd0ba0755332fd6d4e8d35e7564c`.
 Concrete service lifecycle/provenance/manifest adapters and actual cohort
 activation remain pending, with separate maintenance/fake-unit approval required.
+
+### Concrete lifecycle and immutable-source components
+
+`tools.resident_service_lifecycle` now implements explicit scoped systemd
+stop/start/reload operations around package, source and file checks. No CLI/SSH
+deployment path invokes it. A package can be checked/quiesced before binding the
+final quiesced file snapshot. Stop refuses replaced/foreign processes or unit
+drift, fake controller/bridge need current local RPC PID/capability proof, real
+permission and unmanaged serial/physical bridge owners refuse maintenance.
+Standalone video fixtures are included in exclusivity checks, not only services.
+New startup uses the reviewed software runtime.target (serial excluded); rollback
+starts only the previously active software set. Duplicate startup cannot restart
+already verified owners. Actual PID/cwd/module/restart/duplicate-owner checks
+are separate from ACK; health, Standby, config peer and video readiness still
+need their own integration gate and stable observation window.
+
+`tools.resident_source_proof` rechecks the full clean immutable commit, actual
+rendered unit bytes, explicit reviewed external asset roles, resolved targets
+and streaming hashes. Jetson requires engine/parser/ROI/tracker integrity
+records. It refuses changed targets even with identical bytes, dirty source,
+wrong commit, changed units and missing roles. It does not qualify ABI, model
+effectiveness or performance. POSIX metadata stability remains strict. Windows
+tests exposed differing fstat/path legacy ctime meanings on Python3.14; Windows
+compares ctime on the same open descriptor and the remaining identity/write
+metadata across fd/path, without weakening the Linux gate.
+
+Final Windows95 passed/32 platform skips5.25s; PC127 passed27.75s,Jetson127
+39.77s,Pi127 73.14s. Service operations used injected OS responses exclusively;
+no installed lifecycle write was exercised. Actual read-only PID/source queries
+passed on all three hosts. The first Jetson diagnostic found real targets omit
+MainPID (the fake originally supplied it); parser/mocks corrected to explicit
+target-with-no-process semantics. Missing service PID remains a refusal.
+All observed active services still use deploy-111 with zero automatic restarts;
+Pi PIDs126878/127141 unchanged. Jetson physical controller/bridge/serial/HIL
+inactive. This is not installed resident acceptance or immutable-stage approval.
+
+Artifacts deployments/resident-lifecycle-tests-20261022-81..83-{pc,jetson,pi},
+resident-lifecycle-readonly-20261022-83-{pc,jetson,pi}.json; source83 SHA256
+`98fbc399dcef7dd92a1723f1250135a8103f0d21515376bf7239851214df9d40`.
+Remaining: concrete config/Standby/media readiness, durable manifest publication,
+host/cohort dispatch, reviewed immutable staging and installed/endurance gates.
+Software-only installed cutover approval was requested separately; none inferred
+from isolated transfer/test permission. No deployment, physical activation,
+GPIO access, deletion or push occurred.

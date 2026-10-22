@@ -2802,3 +2802,34 @@ HIL target are inactive. No trial unit remains active.
 - No installed service/config change, GPIO access, activation, deletion or push.
   Checkpoint then continue concrete lifecycle/provenance/manifest adapters;
   full managed activation still awaits implementation and explicit authority.
+
+### 2026-10-22 - Scoped service lifecycle and immutable source checks
+
+- Added concrete scoped stop/start/reload adapter, not invoked against installed
+  services. Requires exact package/grant/source/file review. Refuses unknown or
+  replaced process/source, unit drift, real permission, unmanaged serial/physical
+  bridge and standalone GPU fixture owners. Fake bridge/controller need actual
+  scoped status RPC PID/capability replies. Serial excluded from new target;
+  rollback only restores the previous software set, never physical permission.
+- Readiness is not systemctl ACK: actual PID/module/cwd/restarts/duplicate checks
+  are separate. Config/Standby/media/stability integration remains pending.
+  Duplicate startup preserves verified owners instead of restarting them.
+- Added read-only immutable commit/template/external-asset proof with explicit
+  reviewed roles, resolved targets and streaming hashes. Requires Jetson engine,
+  parser, ROI and tracker records; no ABI/model-quality/performance inference.
+  Windows fstat/path ctime mismatch exposed by tests was handled only on Windows;
+  production Linux metadata checks remain strict.
+- Final Windows95 passed/32 platform skips5.25s. PC127 passed27.75s,Jetson127
+ 39.77s,Pi127 73.14s, all service operations mocked. Actual read-only parser/PID
+  diagnostics passed on three hosts. Initial real Jetson target query omitted
+  MainPID unlike the fake; corrected both with explicit non-process target
+  semantics. Missing service PID still refuses. Failed diagnostics retained.
+- Active source remains deploy-111; observed automatic restarts0; Pi PIDs
+ 126878/127141 unchanged. Jetson physical controller/bridge/serial/HIL inactive.
+  No installed service writes, GPIO/device access, deletion, deployment or push.
+- Evidence deployments/resident-lifecycle-tests-20261022-81..83-{pc,jetson,pi},
+  resident-lifecycle-readonly-20261022-83-{pc,jetson,pi}.json. Source83 SHA256
+ 98fbc399dcef7dd92a1723f1250135a8103f0d21515376bf7239851214df9d40.
+- Checkpoint then continue readiness/manifest/host-cohort dispatch and staging.
+  Requested separate software-only installed cutover authority; isolated test
+  permissions do not imply approval. Installed/endurance/physical gates pending.

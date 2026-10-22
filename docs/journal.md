@@ -3115,3 +3115,29 @@ HIL target are inactive. No trial unit remains active.
   archived bytes/UID/GID/modes; old source/recordings never deleted. Continue
   registered-return native proof, then retry reviewed software rollout. No
   GitHub push or physical authority. Current installed topology is deploy-111.
+
+### 2026-10-22 - Registered-return proof and bounded inspection overhead
+
+- Clean candidate07/352b175 passes117 focused tests on PC8.59s, Jetson12.03s,
+  Pi21.00s. Registered-return actual native canary PASSES: matching native/agent
+  session-route receipts,61 decoded frames at28.949fps, maximum gap64.938ms,
+  native/helper exit0. Guard restores previous software; no leftover canary
+  owners. Scope is Camera/shadow plus loopback CPU decode, not installed Pi,
+  optical latency, motion, endurance or detector effectiveness.
+- Approved all-host cutover07 passes source/config/unit gates and actual owner
+  startup, then refuses Jetson's two-second single-health-observation deadline.
+  Automatic rollback completes every barrier; deploy-111 restored on all3,
+  with fresh restored-unverified manifests. Original refusal is retained in
+  activation-failure-*.json before rollback. No serial/real activation.
+- Inspection performed repeated sudo/systemctl subprocesses per unit across
+  nested fresh health proofs. Added exact-set batched OS queries, not a cache:
+  mandatory unique Id, complete blocks, live per-PID identity checks; malformed,
+  duplicate, missing and foreign replies fail closed. Candidate verification
+  needs2 systemctl queries instead of one per guarded/software unit. All
+  source hashes, permission checks and timing limits remain unchanged.
+- Windows lifecycle/health/host/config/stability132 pass,2skip20.98s. Installed
+  deadline/performance improvement is pending next immutable candidate, not
+  yet claimed. Native07 evidence deployments/resident-entrypoint-native-
+  20261022-05 and resident-entrypoint-guard-20261022-05; failed cutover evidence
+  deployments/managed/resident-20261022-07. Continue software rollout and
+  installed parity gates. No deletion or GitHub push.

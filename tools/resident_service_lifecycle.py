@@ -148,6 +148,34 @@ class ServiceLifecycle:
         if name not in self.old|self.new|PHYSICAL:raise ValueError('unit outside scoped inventory')
         raw=self.run([*self.ctl,'show',name,'-p','ActiveState','-p','MainPID','-p','NRestarts'])
         row=dict(line.split('=',1) for line in raw.splitlines() if '=' in line)
+        return self._state_row(name,row)
+
+    def states(self,names):
+        """One fresh OS query, not a cache, for an exact local unit set.
+
+        Repeated readiness proofs must not spawn sudo/systemctl once per unit.
+        Id is mandatory so reordered, missing or duplicate blocks fail closed.
+        Process identities are still read and verified for every nonzero PID.
+        """
+        names=set(names)
+        if not names<=self.old|self.new|PHYSICAL:raise ValueError('unit outside scoped inventory')
+        if not names:return {}
+        raw=self.run([*self.ctl,'show',*sorted(names),'-p','Id','-p','ActiveState','-p','MainPID','-p','NRestarts'])
+        rows={}
+        for block in raw.strip().split('\n\n'):
+            row={}
+            for line in block.splitlines():
+                if '=' not in line:raise RuntimeError('malformed OS unit property')
+                key,value=line.split('=',1)
+                if key in row:raise RuntimeError('duplicate OS unit property')
+                row[key]=value
+            name=row.pop('Id',None)
+            if name not in names or name in rows:raise RuntimeError('unexpected/duplicate OS unit identity')
+            rows[name]=self._state_row(name,row)
+        if set(rows)!=names:raise RuntimeError('incomplete OS unit query')
+        return rows
+
+    def _state_row(self,name,row):
         if row.get('ActiveState') not in ('inactive','active','failed','activating','deactivating'):
             raise RuntimeError('unqualified OS unit state: '+name)
         # Targets are grouping units, not processes: systemd legitimately omits
@@ -169,8 +197,7 @@ class ServiceLifecycle:
         except FileNotFoundError:pass
         else:raise RuntimeError('real permission exists; software maintenance refused')
         guards=PHYSICAL-{'idcs-hil-streamer.service'} if self.host=='jetson' else {'idcs-hil-streamer.service'} if self.host=='pc' else set()
-        for name in guards:
-            row=self.state(name)
+        for name,row in self.states(guards).items():
             if row['pid']==0 and row['ActiveState'] in ('inactive','failed'):continue
             if (not allow_fake or name not in FAKE_MODULES or not row['pid']
                     or row['process']['cwd']!=str(self.source)
@@ -266,8 +293,8 @@ class ServiceLifecycle:
         self.safety(allow_fake=True);self._candidate_static()
         expected=self.new-{'idcs-runtime.target','idcs-serial.service'}
         owners={}
-        for name in expected:
-            row=self.state(name);proc=row['process']
+        for name,row in self.states(expected).items():
+            proc=row['process']
             if (row['ActiveState']!='active' or not row['pid'] or row.get('NRestarts')!='0'
                     or proc['cwd']!=str(self.source) or module_of(proc['argv'])!=self.modules[name]):
                 raise RuntimeError('candidate owner/source/restart differs: '+name)

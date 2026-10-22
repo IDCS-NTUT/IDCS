@@ -64,8 +64,11 @@ class OS:
         self.calls.append(args)
         verb=next(value for value in args if value in ('show','stop','start','daemon-reload'))
         names=args[args.index(verb)+1:]
-        if verb=='show':return ''.join(key+'='+value+'\n' for key,value in self.rows.get(names[0],dict(ActiveState='inactive',MainPID='0',NRestarts='0')).items()
-            if not names[0].endswith('.target') or key not in ('MainPID','NRestarts'))
+        if verb=='show':
+            units=names[:names.index('-p')]
+            return '\n'.join(('Id='+name+'\n' if 'Id' in names else '')+''.join(key+'='+value+'\n'
+                for key,value in self.rows.get(name,dict(ActiveState='inactive',MainPID='0',NRestarts='0')).items()
+                if not name.endswith('.target') or key not in ('MainPID','NRestarts')) for name in units)
         if verb=='stop':
             if 'idcs-runtime.target' in names:
                 for name in self.modules:
@@ -201,6 +204,34 @@ def test_new_owner_ack_is_not_readiness_and_duplicates_or_restarts_refuse(tmp_pa
     system.rows['idcs-perception.service']['NRestarts']='0'
     system.procs[999]=dict(system.procs[pid],pid=999)
     with pytest.raises(RuntimeError,match='duplicate'):owner.verify_new()
+
+
+def test_fresh_batched_queries_preserve_all_owner_checks_without_per_unit_spawns(tmp_path):
+    owner,files,system,active=fixture(tmp_path)
+    owner.quiesce_old();files.candidate=True;owner.start_new()
+    system.calls.clear()
+    owners=owner.verify_new()
+    assert len(owners)==5
+    assert len([call for call in system.calls if 'show' in call])==2
+    system.rows['idcs-perception.service']['NRestarts']='1'
+    with pytest.raises(RuntimeError,match='restart'):owner.verify_new()
+
+
+@pytest.mark.parametrize('fault',['missing','duplicate','foreign','duplicate_property','missing_pid'])
+def test_batched_os_proof_rejects_ambiguous_or_incomplete_blocks(tmp_path,fault):
+    owner,files,system,active=fixture(tmp_path)
+    names={'idcs-controller.service','idcs-bridge.service'}
+    original=system.run
+    def run(args):
+        raw=original(args)
+        blocks=raw.strip().split('\n\n')
+        if fault=='missing':return blocks[0]+'\n'
+        if fault=='duplicate':return raw+'\n'+blocks[0]+'\n'
+        if fault=='foreign':return raw.replace('Id=idcs-bridge.service','Id=ssh.service')
+        if fault=='duplicate_property':return raw+'ActiveState=inactive\n'
+        return raw.replace('MainPID=0\n','')
+    owner.run=run
+    with pytest.raises(RuntimeError):owner.states(names)
 
 
 def test_scope_or_unbound_file_state_cannot_invoke_commands(tmp_path):

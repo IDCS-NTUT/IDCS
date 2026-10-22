@@ -5,15 +5,35 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 from typing import Iterable, Sequence
 
 
+def python_module(argv: Sequence[str]) -> str | None:
+    """Python's actual module, never a nested command in module arguments.
+
+    Project interpreters are python/python3/PyPy (including venv and Windows
+    names). Stop at script/-c/-- or the first -m; waiting guards and systemd-run
+    argv may describe a child but are not that child's owner.
+    """
+    if not argv:return None
+    executable=argv[0].replace('\\','/').rsplit('/',1)[-1].lower()
+    if not re.fullmatch(r'(?:pythonw?|pypy)(?:\d+(?:\.\d+)*)?(?:_d)?(?:\.exe)?',executable):return None
+    index=1
+    while index<len(argv):
+        value=argv[index]
+        if value=='-m':return argv[index+1] if index+1<len(argv) else None
+        if value in ('-c','--') or not value.startswith('-'):return None
+        if value in ('-W','-X','--check-hash-based-pycs'):index+=2;continue
+        if value.startswith(('-W','-X','--check-hash-based-pycs=')):index+=1;continue
+        if len(value)>1 and all(char in 'bBdEiIOPqRsSuvx' for char in value[1:]):index+=1;continue
+        return None
+    return None
+
+
 def command_runs_module(argv: Sequence[str], module: str) -> bool:
-    return any(
-        arg == "-m" and index + 1 < len(argv) and argv[index + 1] == module
-        for index, arg in enumerate(argv)
-    )
+    return python_module(argv)==module
 
 
 def iter_process_commands(proc_root: Path = Path("/proc")) -> Iterable[tuple[int, list[str]]]:

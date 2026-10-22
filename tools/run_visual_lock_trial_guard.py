@@ -24,6 +24,7 @@ JETSON_SOFTWARE_UNITS = (
 
 def video_owners(host, proc=Path("/proc")):
     """Only actual python -m video owners, not guards listing child arguments."""
+    from tools.runtime_process_guard import python_module
     modules = {"rpi.operator_display"} if host == "pi" else {
         "pc.streamer","pc.sim_runtime","tools.verify_resident_renderer","tools.resident_uplink_fixture",
         "tools.resident_pose_fixture"} if host == "pc" else {
@@ -40,8 +41,8 @@ def video_owners(host, proc=Path("/proc")):
         # Keep unrelated review runners visible to duplicate-owner checks.
         if int(entry.name) == os.getppid() and argv[1:3] == ["-m", "tools.review_roi_seeds"]:
             continue
-        if len(argv)>2 and argv[1] == "-m" and argv[2] in modules:
-            found.append(dict(pid=int(entry.name),module=argv[2]))
+        module=python_module(argv)
+        if module in modules:found.append(dict(pid=int(entry.name),module=module))
     return found
 
 

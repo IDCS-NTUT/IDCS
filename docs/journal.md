@@ -2910,3 +2910,29 @@ HIL target are inactive. No trial unit remains active.
   canary with loopback return and six isolated CPU owners; to run under camera
   maintenance guard, never a motor/panel publisher. No installed cutover,
   real activation, source/evidence deletion or GitHub push at this checkpoint.
+
+### 2026-10-22 - Native entrypoint preflight and module-owner guard correction
+
+- Source89 focused91 tests passed PC1.79s,Jetson2.35s,Pi6.75s. Copied only
+  reviewed deploy-111 ignored engine/parser/ROI libraries into a fresh isolated
+  Jetson trial with retained per-file hashes; native sources unchanged from111.
+- First camera-only guarded attempt refused before opening GPU: generic module
+  scan treated sudo/systemd-run and a waiting guard's child argv as actual native
+  owners. Corrected parser to identify Python's first actual -m after interpreter
+  flags, stop at script/-c/--, and never match nested launch arguments. Shared
+  lifecycle/video guards use that parser; actual -u/-X/-W invocations stay visible.
+- Source90 focused68 tests passed PC1.27s,Jetson2.00s,Pi9.10s; Windows66/2skip
+ 2.35s. Second guarded attempt passed exclusivity but stopped at provenance
+  preflight because historical isolated trial snapshots deliberately contain no
+  Git metadata. No GPU owner launched in either attempt. Do not invent a commit
+  for that snapshot: stage a clean immutable Git candidate before rerunning.
+- Both guards restored only their previously active deploy-111 DeepStream Camera,
+  passive Camera controller and operator (all restore ACKs0). Physical controller,
+  bridge/serial/HIL not activated. Reports retained at deployments/resident-
+  entrypoint-native-20261022-01..02, resident-entrypoint-guard-20261022-01..02,
+  resident-native-entrypoint-tests-20261022-89-{pc,jetson,pi} and resident-owner-
+  guard-tests-20261022-90-{pc,jetson,pi}. Not a native/video acceptance pass.
+- Source90 SHA256
+ 4ce0ff505fedb500b70b72ac06efea8985b49e3bbf881e2c753a4012c08cd58f.
+  Checkpoint then immutable source staging and actual native gate; installed
+  topology still deploy-111, no cleanup/deletion, push or real-motion authority.

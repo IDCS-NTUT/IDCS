@@ -41,8 +41,8 @@ def process(pid):
 
 
 def module_of(argv):
-    values=[argv[i+1] for i,item in enumerate(argv[:-1]) if item=='-m']
-    return values[0] if len(values)==1 else None
+    from tools.runtime_process_guard import python_module
+    return python_module(argv)
 
 
 def probe_fake(name):

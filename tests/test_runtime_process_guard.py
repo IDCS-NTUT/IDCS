@@ -1,4 +1,5 @@
 import json
+import pytest
 
 from tools.runtime_process_guard import (
     command_runs_module,
@@ -17,6 +18,28 @@ def test_command_module_match_is_structural_not_substring():
     assert command_runs_module(["python", "-u", "-m", "pc.streamer", "--config", "x"], "pc.streamer")
     assert not command_runs_module(["bash", "-c", "look for pc.streamer"], "pc.streamer")
     assert not command_runs_module(["python", "pc.streamer"], "pc.streamer")
+
+
+@pytest.mark.parametrize('argv',[
+    ['sudo','-n','systemd-run','python','-m','pc.streamer'],
+    ['systemd-run','python','-m','pc.streamer'],
+    ['python','-m','tools.run_visual_lock_trial_guard','--','python','-m','pc.streamer'],
+    ['python','script.py','-m','pc.streamer'],
+    ['python','-c','print(1)','-m','pc.streamer'],
+    ['python','--','-m','pc.streamer'],
+])
+def test_nested_launch_arguments_never_claim_child_module_ownership(argv):
+    assert not command_runs_module(argv,'pc.streamer')
+
+
+@pytest.mark.parametrize('argv',[
+    ['/venv/bin/python3','-u','-m','pc.streamer'],
+    ['python3.12','-X','dev','-Wignore','-m','pc.streamer'],
+    ['C:\\venv\\python.exe','-I','-B','-m','pc.streamer'],
+    ['pypy3','--check-hash-based-pycs','always','-m','pc.streamer'],
+])
+def test_interpreter_options_before_actual_module_remain_visible(argv):
+    assert command_runs_module(argv,'pc.streamer')
 
 
 def test_find_module_owners_reports_only_exact_python_module(tmp_path):

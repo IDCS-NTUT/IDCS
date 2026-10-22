@@ -314,6 +314,7 @@ class LiveSettings:
         self._epoch = 0
         self._prepared = None
         self._worker_error = None
+        self._notification_error = None
         self._subscribe = False
         self._ctx = self._sub = None
         self._worker = threading.Thread(target=self._work, name="live-settings:" + unit, daemon=True)
@@ -335,7 +336,7 @@ class LiveSettings:
     def status(self) -> dict:
         return dict(config_digest=self.bundle.digest, requested_digest=self.requested_digest,
                     pending_config_keys=self.pending, restart_config_keys=self.restart,
-                    config_error=self.error, **self.extra_status())
+                    config_error=self.error,config_notification_error=self._notification_error, **self.extra_status())
 
     def tick(self, *, engaged: bool, force: bool = False) -> bool:
         if engaged != self._engaged:
@@ -423,13 +424,7 @@ class LiveSettings:
                 notified = self._wake.wait(0.02)
                 self._wake.clear()
                 try:
-                    if self._subscribe and self._sub is None:
-                        import zmq
-                        self._ctx = zmq.Context()
-                        self._sub = self._ctx.socket(zmq.SUB)
-                        self._sub.setsockopt(zmq.LINGER, 0)
-                        self._sub.setsockopt_string(zmq.SUBSCRIBE, "")
-                        self._sub.connect(update_endpoint())
+                    if self._subscribe and self._sub is None:self._connect_notifications()
                     if self._sub is not None:
                         import zmq
                         updated = False
@@ -441,6 +436,9 @@ class LiveSettings:
                                 notified = True
                                 updated = True
                             except zmq.Again:
+                                break
+                            except zmq.ZMQError as exc:
+                                self._notification_failed(exc)
                                 break
                         if updated:
                             with self._lock:
@@ -489,6 +487,7 @@ class LiveSettings:
                             status = dict(config_digest=self.bundle.digest,
                                 requested_digest=self.requested_digest, pending_config_keys=self.pending,
                                 restart_config_keys=self.restart, config_error=self.error)
+                        status['config_notification_error']=self._notification_error
                         status.update(self.extra_status())
                         if self.unit.startswith("pc/"):
                             status.update(shared_receipt_status())
@@ -512,13 +511,46 @@ class LiveSettings:
             if self._ctx is not None:
                 self._ctx.term()
 
+    def _notification_failed(self,error):
+        # Only the worker creates/receives/closes these sockets. Notification
+        # loss cannot kill durable overlay polling or claim a config swap.
+        self._notification_error=str(error);self._subscribe=False
+        logging.getLogger(__name__).warning('%s config notifications unavailable; durable polling continues: %s',
+            self.unit,error)
+        if self._sub is not None:self._sub.close(0)
+        if self._ctx is not None:self._ctx.term()
+        self._sub=self._ctx=None
+
+    def _connect_notifications(self):
+        import zmq
+        try:
+            self._ctx=zmq.Context();self._sub=self._ctx.socket(zmq.SUB)
+            self._sub.setsockopt(zmq.LINGER,0);self._sub.setsockopt_string(zmq.SUBSCRIBE,'')
+            self._sub.connect(update_endpoint());self._notification_error=None
+        except (zmq.ZMQError,OSError,ValueError) as exc:self._notification_failed(exc)
+
+
+def _config_ipc_path(name):
+    parent=live_path().parent;path=parent/name
+    if os.name!='posix' or len(os.fsencode(str(path)))<=100:return path
+    # Linux sockaddr_un is bounded independently of normal filesystem paths.
+    # Hash the canonical config namespace, not contents; all local peers derive
+    # the same private endpoint. No public TCP listener or shared /tmp socket.
+    import stat
+    short=Path('/tmp')/f'idcs-config-{os.getuid()}-{hashlib.sha256(os.fsencode(str(parent))).hexdigest()[:24]}'
+    short.mkdir(mode=0o700,exist_ok=True)
+    info=short.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)&0o077):
+        raise ConfigError('config IPC directory is not private/current-user owned: '+str(short))
+    return short/name
+
 
 def update_endpoint() -> str:
-    return "ipc://" + str(live_path().parent / "config-update.sock")
+    return 'ipc://'+str(_config_ipc_path('config-update.sock'))
 
 
 def command_endpoint() -> str:
-    return "ipc://" + str(live_path().parent / "config-command.sock")
+    return 'ipc://'+str(_config_ipc_path('config-command.sock'))
 
 
 @contextmanager

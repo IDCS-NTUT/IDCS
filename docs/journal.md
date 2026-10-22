@@ -2620,3 +2620,36 @@ HIL target are inactive. No trial unit remains active.
   entry points remain fake-only; real MKS composition/feedback provenance and
   managed migration are still pending. No device or installed unit touched,
   no deployment/deletion/push. Continue remaining software work after checkpoint.
+
+### 2026-10-22 - Cutover preservation/rehearsal and long config IPC paths
+
+- Added read-only resident migration packages: exact fragment/drop-in bytes,
+  file modes, dependency-link targets, full inventory, explicit live-overlay
+  and shared-marker backups. Unknown units, masks/aliases and unreviewed
+  overrides refuse implicit changes. No boot enablement/config-ready state is
+  silently inferred. No actual install/start/stop/enable API in this tool.
+- Fresh isolated POSIX rehearsal archives/replaces/restores candidate trees;
+  tests inject failure after each completed file action and retain artifacts.
+  It is not crash-durable OS rollout or ACL/ownership/boot acceptance. Initial
+  Windows mode roundtrips failed (Windows cannot represent Unix modes); Windows
+  rehearsal now refuses before writes, package preparation remains supported.
+- Captured actual PC/Jetson inventories read-only,20/14 filesystem objects;
+ 23/16 candidate changes successfully rehearsed/restored in new artifact
+  folders. Packages deployments/resident-{pc,jetson}-migration-package-20261022-01.json,
+  matching rehearsal folders and managed/resident-capture-20261022-01 inventories.
+  Pi capture/test transfer permission requested separately; Pi untouched.
+- Linux tests exposed and fixed a real worker crash from overlong Unix socket
+  paths. Long config namespaces now use deterministic current-user0700 short
+  IPC directories; short normal paths unchanged. ZMQ/path notification failures
+  are visible in config_notification_error and durable polling continues.
+  No TCP listener, guessed config application or permission relaxation added.
+- Final Windows167 passed/7 POSIX skips in37.92s. PC172 passed/2 historical
+  baseline skips in18.29s; Jetson172/2 in25.48s, unhandled-thread warnings are
+  errors. One injected-fault fixture initially checked before asynchronous
+  cleanup completed; fixed readiness wait and final polling/application passed.
+  Isolated six-process startup08 also passed on both hosts, all children exited.
+- Source65 SHA256
+  8c09c0fd5340681e400c9d73199a062b7193e886e727e8b5f3f74c8173c1eb51.
+  Installed units/config/source remain deploy-111; no physical activation,
+  deployment, push or deletion. Continue actual normal-Camera composition and
+  remaining managed migration/qualified device work after this checkpoint.

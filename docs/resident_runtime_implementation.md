@@ -750,3 +750,49 @@ Windows102 passed in6.59s,PC102 in3.66s,Jetson102 in4.88s with protocol fakes
 only. Source62 SHA256
 `c5c36b3494f2bc1cf40b48c3828e0476a93b14b16787d1223a1a580c7ae817a3`.
 No physical/serial/GPIO/service activation, deployment or push.
+
+### Read-only cutover packages and filesystem rehearsal
+
+`tools.resident_migration` captures exact unit/drop-in bytes and file modes,
+dependency-link targets (including dangling links), the installed inventory,
+and explicit live-overlay/shared-marker backups. Unknown fragments, masks/
+aliases, unreviewed drop-ins and unsafe archive paths refuse implicit migration.
+Candidate source paths are explicit future immutable-release paths; no old boot
+enablement is silently carried into the new topology. Both config peers must
+still reconcile fresh resident state; an archived legacy ready marker is not a
+resident readiness receipt.
+
+Its only mutation mode creates a fresh isolated POSIX sandbox, archives old
+objects, applies the candidate tree and restores the exact captured baseline.
+Tests inject failure after every completed file action. Package/candidate/failed
+artifacts are retained. No install/start/stop/enable/systemctl path exists.
+This is not crash-durable managed activation, ACL/ownership restoration or an
+OS boot-policy/rollback acceptance claim. Windows can prepare packages but
+cannot qualify Unix mode/link rehearsal and now refuses before partial writes.
+
+Read-only actual inventories were captured on PC/Jetson and successfully
+rehearsed:20/14 installed objects,23/16 changes. Packages:
+deployments/resident-{pc,jetson}-migration-package-20261022-01.json;
+matching migration-rehearsal folders and managed/resident-capture-20261022-01/
+inventories. Activation remains false; installed state/config did not change.
+Pi capture awaits permission for isolated changed-source transfer/tests.
+
+The Linux test path exposed a config-worker defect: long state directories
+overflowed Unix socket paths and an uncaught ZMQError killed the notification
+thread. Long namespaces now derive stable short sockets in a current-user-owned
+0700 directory; normal short endpoints are unchanged. Notification setup/receive
+faults close owned sockets, report `config_notification_error` and continue
+existing durable overlay polling without false apply receipts. A new TCP
+listener or hidden filesystem permission change is not used as a workaround.
+
+Final Windows167 passed/7 POSIX skips in37.92s; Linux PC172 passed/2 historical
+baseline skips in18.29s,Jetson172/2 in25.48s, with unhandled-thread warnings
+treated as errors. Initial tests exposed a fixture observing asynchronous
+socket cleanup too early; it now waits for completed cleanup before checking
+polling/application. Six-process startup08 passed on both hosts after the fix
+(private Standby/REC/config/clock only; no video or panel qualification).
+Source65 SHA256
+`8c09c0fd5340681e400c9d73199a062b7193e886e727e8b5f3f74c8173c1eb51`.
+Managed installation/retirement/config reconciliation and Pi/device/endurance
+acceptance still require implementation/qualification and explicit activation
+authority. No deployment, push, physical activation or source/evidence deletion.

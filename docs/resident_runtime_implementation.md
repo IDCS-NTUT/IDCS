@@ -866,3 +866,36 @@ resident-config-{tests,startup}-20261022-71-{pc,jetson}.log; source71 SHA256
 `b3cc4f028dad0ac7aa7600899146bc02495426dd42829c3885a63e28c32a31f5`.
 Isolated trial folders only; installed deploy-111 unchanged. No services,
 GPIO, GPU or physical devices activated; no push or evidence deletion.
+
+### Pi headless qualification and read-only migration capture
+
+With explicit isolated-Pi permission, changed source/tests were staged over the
+clean deploy-111 tracked baseline. No live GPIO/runtime FIFO was copied or
+opened. The initial whole-tree copy refused its active `.lgd-*` named pipe;
+that partial trial is retained, and the final source copy uses tracked files.
+Pytest and its pure dependencies were supplied in a separate artifact directory
+(initial incomplete dependency archives retained); no runtime package install,
+service restart, GPIO/device access or deployment occurred.
+
+Pi headless213 passed in34.85s: resident cohorts/age, menus, panel-ROI workflow,
+HUD layout/rendering, topology and filesystem migration contracts. A120-frame
+1280x720 resident study on the actual Pi measured adapter p95 3.185ms and Cairo
+HUD drawing p95 5.241ms (max12.265ms). OpenCV/PC-renderer code on that Pi was
+p95 13.889ms/max39.178ms; this is not a PC performance claim. Both PNGs were
+visually inspected: matching sparse tapes/reticle/error/status/FF, no second
+target decorations. It is HUD-only CPU proof, not decoded output, Gst blending,
+network/transit latency, operational mandatory-strip or physical-panel proof.
+
+Read-only actual Pi capture:4 fragment/boot-link objects,5 candidate changes;
+sandbox application/rollback passed with exact baseline restoration. Package
+SHA256 `19d11b7512b9790b7fa024c48770fcbf00099be52df0a2c9bd4e61f9d90de1f5`.
+The two deployed PIDs126878/127141 stayed active from deploy-111 with zero
+automatic restarts and no overrides. Actual installed fragments/config unchanged.
+
+Artifacts on Pi: deployments/resident-pi-headless-20261022-74/pytest.log,
+resident-pi-hud-20261022-75/{result.json,pi-hud.png,pc-hud.png},
+resident-pi-migration-20261022-75/{package.json,audit.json,rehearsal/},
+managed/resident-capture-20261022-75/pi/inventory.json.
+Changed-source72 SHA256
+`723f8de34b68dcc27e9fbfabb07b47c4f3036784d63622c430106ed8ee97db94`.
+No installed resident cutover, boot or physical acceptance is inferred.

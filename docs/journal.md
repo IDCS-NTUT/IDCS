@@ -2709,3 +2709,33 @@ HIL target are inactive. No trial unit remains active.
 - No installed service/config change, GPIO/device/GPU activation, deletion or
   push. Deploy-111 unchanged. Commit checkpoint then continue managed cutover;
   actual activation/Pi qualification/endurance/physical acceptance still pending.
+
+### 2026-10-22 - Authorized isolated Pi HUD/menu and rollback checks
+
+- User authorized changed-source transfer, headless checks and read-only
+  inventory/rehearsal only. Staged clean deploy-111 tracked files plus changed
+  source72 in fresh Pi trial73; no installed checkout or service changes.
+  Initial whole-tree copy correctly refused an active .lgd named pipe; partial
+  trial72 retained. Final copy excludes untracked runtime files entirely.
+- Pi project Python had no pytest. Supplied existing PC pure test-runner code
+  in isolated artifact deps, not the operational environment. Incomplete
+  dependency attempts retained; final standalone import validated before use.
+- Pi213 tests passed34.85s: resident HUD cohorts/ages, menus, ROI workflow,
+  rendering/layout, topology and migration. No GPIO or real panel qualification.
+-120 synthetic resident frames at1280x720: adapter p95 3.185ms; Pi Cairo p95
+ 5.241ms/max12.265ms. PC-renderer code executed on Pi p95 13.889ms/max39.178ms,
+  not PC hardware evidence. Inspected both PNGs: matching sparse HUD, no added
+  target boxes. Excludes decoded cadence, blending, network/optical delay and
+  complete operational foreground-strip integration.
+- Actual Pi read-only capture4 objects/5 changes, isolated application/rollback
+  passed exact restoration. Package SHA256
+ 19d11b7512b9790b7fa024c48770fcbf00099be52df0a2c9bd4e61f9d90de1f5.
+  PIDs126878/127141 unchanged active deploy-111,zero restarts/no overrides.
+- Artifacts: Pi deployments/resident-pi-headless-20261022-74/pytest.log,
+  resident-pi-hud-20261022-75 PNGs/result, resident-pi-migration-20261022-75
+  package/audit/rehearsal, managed/resident-capture-20261022-75/pi/inventory.json.
+  Source72 SHA256
+ 723f8de34b68dcc27e9fbfabb07b47c4f3036784d63622c430106ed8ee97db94.
+- No deployment, GPIO/device access, restart, source/evidence deletion or push.
+  Commit evidence checkpoint, then continue managed cutover implementation;
+  fake physical-named unit activation still requires separate approval.

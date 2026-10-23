@@ -28,8 +28,11 @@ def resident_source_description(camera_source,*,width,height,port):
         'video/x-raw(memory:NVMM),format=NV12,width=1280,height=720 ! mux.sink_0 '
         +f'bin.( name=camera_ingest {camera} ) ! source_selector.sink_0 '
         + 'bin.( name=sim_ingest ' + uplink_receiver_head(port) +
-        'h264parse name=sim_parse ! nvv4l2decoder name=decoder enable-max-performance=1 ! '
-        'queue name=sim_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 '
+        'h264parse name=sim_parse ! nvv4l2decoder name=decoder enable-max-performance=1 '
+        # Extra surfaces cover frames held by the SIM playout pacer (sim_playout.py)
+        # on sim_queue's src; 4 buffers there keep up to 2 held frames plus arrivals.
+        'num-extra-surfaces=4 ! '
+        'queue name=sim_queue max-size-buffers=4 max-size-bytes=0 max-size-time=0 '
         'leaky=downstream ) ! source_selector.sink_1 ')
 
 
@@ -138,6 +141,8 @@ class ResidentIngestOwner:
             clock='jetson-local monotonic_ns',snapshot_started_ns=before,
             snapshot_finished_ns=after,stages=stages,
             inputs=inputs,
+            sim_playout=(None if getattr(self.stats,'sim_playout',None) is None
+                         else self.stats.sim_playout.diagnostics()),
             scope='diagnostic only; no source identity, readiness, display or motion proof')
 
     def start(self,endpoint):

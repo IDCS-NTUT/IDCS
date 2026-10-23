@@ -1525,6 +1525,10 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
             header_source=snapshot_transport.next_header)
         for element,stage in (('sim_parse','sim_parsed'),('decoder','sim_decoded')):
             native.observe_input_stage(stage,pipeline.get_by_name(element).get_static_pad('src'))
+        from jetson.deepstream.sim_playout import SimPlayoutPacer
+        stats.sim_playout=SimPlayoutPacer()
+        pipeline.get_by_name('sim_queue').get_static_pad('src').add_probe(
+            Gst.PadProbeType.BUFFER,stats.sim_playout.probe(Gst))
         return_routes=None
         if args.resident_return_register:
             from common.runtime_return import ReturnRouteOwner
@@ -1628,13 +1632,14 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         loop.run()
     finally:
         try:
-            if stats.resident_ingest is not None:
-                stats.resident_ingest.close()
-            if stats.roi_pipeline is not None:
-                stats.roi_pipeline.close()
-        except Exception as exc:
-            outcome['error']=f'resident/ROI teardown fault: {exc}'
-            if stats.roi is not None:stats.roi.fault(outcome['error'])
+            # Each owner closes independently: a slow ingest RPC stop must not
+            # leave the ROI pipeline open.
+            for owner in (stats.resident_ingest,stats.roi_pipeline):
+                if owner is None:continue
+                try:owner.close()
+                except Exception as exc:
+                    outcome['error']=outcome.get('error') or f'resident/ROI teardown fault: {exc}'
+                    if stats.roi is not None:stats.roi.fault(f'resident/ROI teardown fault: {exc}')
         finally:
             pipeline.set_state(Gst.State.NULL)
             if stats.resident_ingest is not None:stats.resident_ingest.branches.close()

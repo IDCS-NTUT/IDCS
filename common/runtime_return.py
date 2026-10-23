@@ -1,4 +1,5 @@
 """Session-scoped read-only return routes. No video/control payload or authority."""
+from collections import OrderedDict
 import ipaddress
 from typing import Literal
 from pydantic import Field,field_validator,model_validator
@@ -54,7 +55,9 @@ class ReturnRouteOwner:
         self.apply=apply
         self.command=None
         self.receiver=None
-        self.retired=set()
+        # Most recent retired owners only: stale commands already fail the
+        # issued/expires window, so evicting the oldest cannot admit a replay.
+        self.retired=OrderedDict()
         self.fault=None
 
     def poll(self,now_ns):
@@ -78,8 +81,8 @@ class ReturnRouteOwner:
                     return self.status()
             else:
                 if now_ns<old.expires_ns:raise ValueError('prior return route owner lease remains active')
-                if len(self.retired)>=64:raise ValueError('return route retirement limit')
-                self.retired.add(old.owner_session)
+                self.retired[old.owner_session]=None
+                while len(self.retired)>64:self.retired.popitem(last=False)
         try:
             if command.receiver!=self.receiver:self.apply(command.receiver)
         except Exception as exc:

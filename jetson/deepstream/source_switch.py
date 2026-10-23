@@ -181,8 +181,9 @@ class NativeSourceSwitch:
                 except Exception as exc:
                     with self.lock:self.fault='resident input header: '+str(exc)
                     return self.gst.PadProbeReturn.DROP
-                if (header is None or header.runtime_token!=current[1]
-                        or header.source_clock_domain!='pc_monotonic'):
+                # A malformed header counts as a rejected epoch, not a probe fault.
+                if (header is None or getattr(header,'runtime_token',None)!=current[1]
+                        or getattr(header,'source_clock_domain',None)!='pc_monotonic'):
                     with self.lock:self.epoch_rejected+=1
                     return self.gst.PadProbeReturn.DROP
             with self.lock:

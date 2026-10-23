@@ -98,20 +98,26 @@ def main(argv=None):
         header_sender=RuntimeHeaderSender(writer,frame_tags,args.headers);header_sender.start()
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_frame=time.monotonic_ns()
+        def serve(timeout_ms):
+            # The coordinator's 100 ms motion permit is renewed only after every
+            # owner's status reply. Answer between render and encode as well, so
+            # a status request never waits for both (renderer status reached
+            # 85 ms; a lapsed permit latches the bridge off, endurance01 9/41).
+            if not commands.poll(timeout_ms):return
+            try:
+                payload=commands.recv()
+                message=json.loads(payload)
+                if not isinstance(message,dict):raise ValueError('renderer command must be an object')
+                if message.get('type')=='SimScoreReset':reply=owner.clear_score(payload)
+                else:reply=owner.handle(OwnerCommand.model_validate_json(payload),now_ns=time.monotonic_ns())
+            except (ValueError,RuntimeError,TypeError) as exc:reply=dict(ok=False,error=str(exc))
+            commands.send_json(reply)
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
             owner.header_sender_status=header_sender.status()
             owner.encoder_status=writer.identity_report()
             if owner.header_sender_status['error']:raise RuntimeError(owner.header_sender_status['error'])
             settings.tick(engaged=owner.selection is not None and owner.selection.source=='sim')
-            if commands.poll(1):
-                try:
-                    payload=commands.recv()
-                    message=json.loads(payload)
-                    if not isinstance(message,dict):raise ValueError('renderer command must be an object')
-                    if message.get('type')=='SimScoreReset':reply=owner.clear_score(payload)
-                    else:reply=owner.handle(OwnerCommand.model_validate_json(payload),now_ns=time.monotonic_ns())
-                except (ValueError,RuntimeError,TypeError) as exc:reply=dict(ok=False,error=str(exc))
-                commands.send_json(reply)
+            serve(1)
             for _ in range(8):
                 try:payload=pose.recv(zmq.NOBLOCK)
                 except zmq.Again:break
@@ -134,12 +140,14 @@ def main(argv=None):
                     owner.loop_timing['max_render_ns']=max(owner.loop_timing['max_render_ns'],render_elapsed)
                     frame_id,source_ns,image=frame
                     frame_tags.remember(frame_id,source_ns,owner.token)
+                    serve(0)
                     write_started=time.perf_counter_ns()
                     if not writer.write(image,frame_id=frame_id,source_time_ns=source_ns):
                         raise RuntimeError('resident encoder stopped')
                     write_elapsed=time.perf_counter_ns()-write_started
                     owner.loop_timing['last_write_ns']=write_elapsed
                     owner.loop_timing['max_write_ns']=max(owner.loop_timing['max_write_ns'],write_elapsed)
+                    serve(0)
                     if scene is not None:
                         message=owner.scene_telemetry(frame_id,source_ns)
                         if message is not None:

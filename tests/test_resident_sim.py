@@ -155,3 +155,34 @@ def test_aborting_only_a_preparation_preserves_the_committed_video():
         selection=owner.selection),now_ns=2_000_000_000)
     owner.handle(OwnerCommand(request_id=request,phase='abort'),now_ns=2_001_000_000)
     assert owner.prepared is None and not owner.render_inhibited
+
+
+def _commit_session(owner,epoch,session,processing):
+    profile=ResidentControlProfile(source_clock='pc_monotonic')
+    token=RuntimeToken(coordinator_session='test',source_session=session,source_generation=1,
+        tracking_revision=epoch,backend_epoch=1,backend='simulated',profile_digest=profile.digest)
+    request=str(uuid.uuid4())
+    owner.handle(OwnerCommand(request_id=request,phase='prepare',token=token,
+        selection=RuntimeSelection(source='sim',scene='single',processing=processing,
+            backend='simulated',execution='active')),now_ns=1_000_000_000)
+    owner.handle(OwnerCommand(request_id=request,phase='commit',token=token),now_ns=1_000_000_001)
+    return token
+
+
+def test_processing_only_switch_keeps_rendering_with_the_retained_fresh_pose():
+    owner=renderer()
+    token=_commit_session(owner,1,'same','yolo')
+    assert owner.pose(pose(token,1_000_000_000),now_ns=2_010_000_000)
+    first=owner.frame(now_ns=2_011_000_000)
+    _commit_session(owner,2,'same','roi')          # same SIM session/scene/backend
+    second=owner.frame(now_ns=2_012_000_000)        # no wait for a new-epoch pose
+    assert second is not None and second[0]==first[0]+1
+
+
+def test_session_change_still_waits_for_a_current_epoch_pose():
+    owner=renderer()
+    token=_commit_session(owner,1,'a','yolo')
+    assert owner.pose(pose(token,1_000_000_000),now_ns=2_010_000_000)
+    owner.frame(now_ns=2_011_000_000)
+    _commit_session(owner,2,'b','roi')
+    assert owner.frame(now_ns=2_012_000_000) is None

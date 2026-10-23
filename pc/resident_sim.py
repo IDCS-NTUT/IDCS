@@ -102,6 +102,16 @@ class ResidentSimRenderer:
                 raise ValueError('matching renderer preparation required')
             proposal,scene=self.prepared
             if scene is not None:self.camera.apply_scene(scene)
+            old,new=self.selection,proposal.selection
+            # A YOLO<->ROI change on the same SIM session, scene and motion
+            # backend does not move the camera: keep the last qualified pose
+            # (its freshness bound still applies) instead of withholding video
+            # until a new-epoch pose arrives (~100 ms gap at every processing
+            # switch, study18/19). Any other change resets as before.
+            keep_pose=(old is not None and self.token is not None and self.last_pose is not None
+                and self.token.source_session==command.token.source_session and scene is None
+                and old.source==new.source=='sim'
+                and (old.scene,old.backend,old.execution)==(new.scene,new.backend,new.execution))
             self.selection=proposal.selection
             if self.token is None or self.token.source_session!=command.token.source_session:
                 self.score_handler=None
@@ -110,11 +120,14 @@ class ResidentSimRenderer:
             self.committed_request=command.request_id
             self.render_inhibited=False
             self.prepared=None
-            self.last_pose=None
             self.last_rendered_frame=None
-            self.last_pose_ns=-1
-            self.last_pose_received_ns=None
-            self.pose_reason='waiting for current-epoch pose'
+            if keep_pose:
+                self.pose_reason='processing change; previous pose retained'
+            else:
+                self.last_pose=None
+                self.last_pose_ns=-1
+                self.last_pose_received_ns=None
+                self.pose_reason='waiting for current-epoch pose'
             self.score_frames.clear();self.last_feedback_frame=-1;self.last_feedback_ns=None
             if self.selection.backend=='disabled':
                 self.camera.apply_cam_state(pan=0.,tilt=0.,pan_rate=0.,tilt_rate=0.)

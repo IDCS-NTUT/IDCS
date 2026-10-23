@@ -294,7 +294,7 @@ def test_display_pipeline_description():
     assert "waylandsink fullscreen=true" in text
     assert text.index('v4l2convert') < text.index('overlaycomposition')  # blend RGB, not repeated YUV conversion
     assert 'post-drop-messages=true drop-messages-interval=100' in text
-    assert 'latency=20 drop-on-latency=true' in text  # no larger playout delay
+    assert 'latency=20 drop-on-latency=false' in text  # no larger playout delay
 
 
 def test_return_receiver_reports_application_loss_not_only_frame_rate():

@@ -101,13 +101,17 @@ def receiver_head(rtp_port: int, jitter_ms: int, *, feedback_host: str | None = 
             'return_session.send_rtcp_src_0 ! '
             f'udpsink name=return_feedback host="{_host(feedback_host)}" port={feedback_port} sync=false async=false '
             f'rtpbin name=return_session rtp-profile=avpf latency={jitter_ms} '
-            'drop-on-latency=true do-lost=true autoremove=true '
+            # Late (not lost) packets are delivered, not discarded: on the Pi a
+            # >20 ms receive-thread delay discarded packets with zero network
+            # loss and each drop froze the picture ~300 ms until a keyframe
+            # (study17: 10 drops, 19 PLIs, 369 ms gap). Real loss still recovers.
+            'drop-on-latency=false do-lost=true autoremove=true '
             'return_session. ! application/x-rtp,media=video,encoding-name=H264,payload=97 ! '
         )
     else:
         prefix = (
             f'udpsrc name=return_input {bind}port={rtp_port} buffer-size=4000000 caps="{RTP_CAPS}" ! '
-            f'rtpjitterbuffer name=return_jitter latency={jitter_ms} drop-on-latency=true do-lost=true '
+            f'rtpjitterbuffer name=return_jitter latency={jitter_ms} drop-on-latency=false do-lost=true '
             'post-drop-messages=true drop-messages-interval=100 ! '
         )
     return prefix + RETURN_PACKET_QUEUE + (

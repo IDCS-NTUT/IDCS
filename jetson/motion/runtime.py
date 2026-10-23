@@ -72,10 +72,15 @@ class SoftwareMotionOwner:
             self.permit_until_ns=None
             self.last_permit_ns=-1
         elif command.phase=='permit':
-            if (not self.permit_allowed or command.token!=self.bridge.token
-                    or not command.issued_ns<=now_ns<command.expires_ns
-                    or command.issued_ns<=self.last_permit_ns):
-                raise ValueError('stale, uncommitted or inhibited coordinator permit')
+            # Same refusal policy; the reason is named so a lapse can be diagnosed.
+            reason=('permit not allowed for this selection' if not self.permit_allowed else
+                'permit token differs from the committed token' if command.token!=self.bridge.token else
+                'permit issued in the future' if now_ns<command.issued_ns else
+                'permit expired before arrival (age %.1f ms)'%((now_ns-command.issued_ns)/1e6)
+                    if now_ns>=command.expires_ns else
+                'permit not newer than the last one' if command.issued_ns<=self.last_permit_ns else None)
+            if reason is not None:
+                raise ValueError('stale, uncommitted or inhibited coordinator permit: '+reason)
             self.last_permit_ns=command.issued_ns
             self.permit_until_ns=command.expires_ns
             self.inhibited=False

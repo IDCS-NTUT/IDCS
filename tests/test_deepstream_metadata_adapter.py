@@ -257,7 +257,7 @@ def test_gpu_osd_h264_udp_tail_uses_idcs_return_payload_type(tmp_path):
 
     assert "rtph264pay name=rtp_pay pt=97 config-interval=1" in pipeline
     assert 'multiudpsink name=return_udp clients="127.0.0.1:5601"' in pipeline
-    assert 'return_session.send_rtp_src_0 ! identity name=return_wire' in pipeline
+    assert 'return_session.send_rtp_src_0 ! queue name=return_wire' in pipeline
     assert 'rtpbin name=return_session rtp-profile=avpf' in pipeline
     assert 'udpsrc name=return_feedback port=5003' in pipeline
     assert 'return_session.recv_rtcp_sink_0' in pipeline

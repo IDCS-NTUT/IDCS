@@ -372,13 +372,12 @@ def _require_bindings() -> tuple[Any, Any, Any]:
 
 
 def _return_rate_description(fps: int, *, file_replay: bool, resident: bool = False) -> str:
-    if resident:
-        # Resident inputs use a continuous running-time PTS, including idle
-        # periods. Anchor the native drop-only selector at the first real PTS;
-        # otherwise it catches up from zero and initially admits every image.
-        # Selection must follow media time, not bursty GPU/network receipt time.
-        return f'videorate name=return_rate drop-only=true skip-to-first=true max-rate={fps} ! '
-    if file_replay:
+    if file_replay or resident:
+        # Resident: buffers carry mux-arrival running time, so media-time
+        # videorate saw post-switch catch-up bursts as dense media time and
+        # dropped frames on both sides (study20: return input 80 ms -> encoded
+        # 110-123 ms). The SIM input is paced (sim_playout.py); the arrival
+        # gate below (resync after a gap) selects for even display delivery.
         # A drop-only videorate cannot negotiate 60/1 from 60000/1001.
         # The existing arrival-time gate still bounds the return rate. Set
         # nominal encoder caps without duplicating pictures or rewriting PTS.
@@ -1141,14 +1140,17 @@ class ReturnRateGate:
     keeping the long-run rate at ``fps`` with a quarter-period tolerance.
     """
 
-    def __init__(self, fps: float) -> None:
+    def __init__(self, fps: float, tolerance: float = 0.25) -> None:
         if fps <= 0:
             raise ValueError("return fps must be positive")
+        if not 0 < tolerance < 1:
+            raise ValueError("return gate tolerance must be a fraction of the period")
         self._period_s = 1.0 / float(fps)
+        self._tolerance = float(tolerance)
         self._next_s: float | None = None
 
     def admit(self, now_s: float) -> bool:
-        if self._next_s is not None and now_s < self._next_s - 0.25 * self._period_s:
+        if self._next_s is not None and now_s < self._next_s - self._tolerance * self._period_s:
             return False
         # Schedule from the ideal slot; resync after a stall instead of bursting.
         base = now_s if self._next_s is None or now_s - self._next_s > self._period_s else self._next_s
@@ -1185,7 +1187,7 @@ def _return_rate_probe(
 
 
 def _attach_return_rate_probes(gst, pipeline, stats, *, fps, resident=False):
-    """Resident native media-time selection; historical arrival policy elsewhere."""
+    """Arrival-time return selection (resident inputs use a wider tolerance)."""
     rate = pipeline.get_by_name('return_rate')
     if rate is None:
         raise RuntimeError('return video rate element is unavailable')
@@ -1193,7 +1195,8 @@ def _attach_return_rate_probes(gst, pipeline, stats, *, fps, resident=False):
     if sink is None:
         raise RuntimeError('unable to attach the return-rate gate')
     sink.add_probe(gst.PadProbeType.BUFFER, _return_gate_probe,
-                   (gst, None if resident else ReturnRateGate(fps),getattr(stats,'video_trace',None)))
+                   (gst, ReturnRateGate(fps, 0.4) if resident else ReturnRateGate(fps),
+                    getattr(stats,'video_trace',None)))
     src = rate.get_static_pad('src')
     if src is None:
         raise RuntimeError('unable to attach return-rate enforcement probe')

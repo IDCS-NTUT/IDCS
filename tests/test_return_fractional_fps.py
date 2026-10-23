@@ -23,7 +23,8 @@ def test_return_rate_probe_wiring_keeps_only_the_selected_policy_and_output_coun
     assert [p[1] for p in sink.probes]==[_return_gate_probe]
     assert len(src.probes)==1 and src.probes[0][1] is _return_rate_probe
     assert src.probes[0][2]==(gst,stats)
-    assert (sink.probes[0][2][1] is None)==resident
+    gate=sink.probes[0][2][1]
+    assert isinstance(gate,ReturnRateGate) and gate._tolerance==(0.4 if resident else 0.25)
 
 
 def test_file_single_rate_preserves_frames_at_irregular_input_cadence():
@@ -79,13 +80,10 @@ def test_fractional_file_return_sets_nominal_caps_without_rate_negotiation(sourc
         argus_sensor_id=0,argus_sensor_mode=4,argus_width=1280,argus_height=720,argus_fps=60,
         nvinfer_config=Path('fixture.txt'),paced=True,tracker='none',gpu_osd=True,
         return_h264=True,return_udp_host=None,return_udp_port=None,return_h264_file=None,return_fps=fps)
-    if source == 'file':
+    if source in ('file','resident'):
         assert 'identity name=return_rate' in text
         assert 'capssetter name=return_caps' in text
         assert 'videorate' not in text
-    elif source=='resident':
-        assert f'videorate name=return_rate drop-only=true skip-to-first=true max-rate={fps}' in text
-        assert 'capssetter' not in text
     else:
         assert f'videorate name=return_rate drop-only=true max-rate={fps}' in text
         assert 'capssetter' not in text
@@ -94,38 +92,14 @@ def test_fractional_file_return_sets_nominal_caps_without_rate_negotiation(sourc
     assert text.count('nvv4l2h264enc') == 1
 
 
-def test_resident_native_rate_anchors_nonzero_pts_and_preserves_actual_images():
-    gi=pytest.importorskip('gi')
-    try:gi.require_version('Gst','1.0')
-    except ValueError:pytest.skip('Gst typelib unavailable')
-    from gi.repository import Gst
-    Gst.init(None)
-    pipeline=Gst.parse_launch('appsrc name=source format=time ! '+
-        _return_rate_description(30,file_replay=False,resident=True)+
-        'video/x-raw,format=GRAY8,width=1,height=1,framerate=30/1 ! appsink name=sink sync=false')
-    source=pipeline.get_by_name('source')
-    source.set_property('caps',Gst.Caps.from_string('video/x-raw,format=GRAY8,width=1,height=1,framerate=60/1'))
-    # 55.6Hz genuine images arrive as a burst in this CPU fixture. Selection
-    # must still be ~30Hz by media time and must not catch up from time zero.
-    originals={80_000_000_000+i*18_000_000+(i%3)*500_000:bytes([i%256]) for i in range(240)}
-    try:
-        pipeline.set_state(Gst.State.PLAYING)
-        for pts,payload in originals.items():
-            buffer=Gst.Buffer.new_wrapped(payload);buffer.pts=pts;buffer.duration=18_000_000
-            assert source.emit('push-buffer',buffer)==Gst.FlowReturn.OK
-        source.emit('end-of-stream');seen=[]
-        while True:
-            sample=pipeline.get_by_name('sink').emit('try-pull-sample',Gst.SECOND)
-            if sample is None:break
-            buffer=sample.get_buffer();pts=int(buffer.pts)
-            assert pts in originals and buffer.extract_dup(0,1)==originals[pts]
-            seen.append(pts)
-        assert 128<=len(seen)<=132
-        assert all(b>a for a,b in zip(seen,seen[1:]))
-        assert max(b-a for a,b in zip(seen,seen[1:]))<=55_000_000
-        assert pipeline.get_bus().pop_filtered(Gst.MessageType.ERROR) is None
-    finally:pipeline.set_state(Gst.State.NULL)
-
+def test_resident_arrival_gate_resyncs_after_a_switch_gap_without_skipping():
+    gate=ReturnRateGate(30,0.4)
+    # Paced ~57 Hz arrivals, an 80 ms switch gap, then a short catch-up burst.
+    times=[i*0.0175 for i in range(30)]+[0.5075+0.08+i*0.006 for i in range(4)]+[0.62+i*0.0175 for i in range(30)]
+    kept=[t for t in times if gate.admit(t)]
+    gaps=[b-a for a,b in zip(kept,kept[1:])]
+    assert max(gaps)<=0.098                     # input gap plus at most one input frame
+    assert 28<=len(kept)/(times[-1]-times[0])<=31
 
 @pytest.mark.parametrize('fps,expected',[(30,60),(60,120)])
 def test_fractional_input_arrival_gate_remains_bounded(fps,expected):

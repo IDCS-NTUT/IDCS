@@ -21,6 +21,12 @@ import time
 SIM_PLAYOUT_DELAY_NS = 30_000_000
 _WINDOW = 120            # ~2 s at the SIM render rate
 _DISCONTINUITY_NS = 1_000_000_000
+# A source switch restarts the SIM stream: frames resume after a pause and
+# arrive in a start-up burst. Recalibrate then, and hold nothing until the
+# base has seen a few frames (holding during the burst made the small leaky
+# sim_queue drop frames: study15 SIM-switch gaps grew from <80 to 104-115 ms).
+_RESTART_GAP_NS = 150_000_000
+_WARMUP_FRAMES = 12
 
 
 class SimPlayoutPacer:
@@ -30,6 +36,8 @@ class SimPlayoutPacer:
         self.delay_ns, self.clock, self.sleep = int(delay_ns), clock, sleep
         self._offsets = deque(maxlen=_WINDOW)
         self._last_pts = None
+        self._last_arrival = None
+        self._warmup = _WARMUP_FRAMES
         self.lock = threading.Lock()
         self.frames = self.held = self.resets = 0
         self.held_ns = self.max_hold_ns = 0
@@ -39,16 +47,26 @@ class SimPlayoutPacer:
         with self.lock:
             self.frames += 1
             if (self._last_pts is not None and (pts_ns <= self._last_pts
-                    or pts_ns - self._last_pts > _DISCONTINUITY_NS)):
-                self._offsets.clear(); self.resets += 1
-            self._last_pts = pts_ns
+                    or pts_ns - self._last_pts > _DISCONTINUITY_NS
+                    or now_ns - self._last_arrival > _RESTART_GAP_NS)):
+                self._offsets.clear(); self.resets += 1; self._warmup = _WARMUP_FRAMES
+            self._last_pts, self._last_arrival = pts_ns, now_ns
             self._offsets.append(now_ns - pts_ns)
+            if self._warmup:
+                self._warmup -= 1
+                return 0
             hold = pts_ns + min(self._offsets) + self.delay_ns - now_ns
             hold = max(0, min(hold, self.delay_ns))
             if hold:
                 self.held += 1; self.held_ns += hold
                 self.max_hold_ns = max(self.max_hold_ns, hold)
             return hold
+
+    def restart(self):
+        """A source/processing switch is draining in-flight frames: stop holding
+        now (a held frame lengthens the drain) and recalibrate afterwards."""
+        with self.lock:
+            self._offsets.clear(); self._warmup = _WARMUP_FRAMES; self.resets += 1
 
     def probe(self, gst):
         def pace(_pad, info):

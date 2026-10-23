@@ -63,6 +63,8 @@ class ResidentIngestOwner:
         return selection
 
     def apply(self,selection,token):
+        pacer=getattr(self.stats,'sim_playout',None)
+        if pacer is not None:pacer.restart()
         previous=self.session.token
         old_selection=self.session.selection
         retire=(previous is None or previous.source_session!=token.source_session

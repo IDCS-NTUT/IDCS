@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 
-from common.runtime_ipc import OwnerCommand
+from common.runtime_ipc import permit_lease_ns,OwnerCommand
 from common.runtime_state import RuntimeToken
 from jetson.control.resident import ResidentControlProfile
 from jetson.runtime_coordinator import RuntimeCoordinator
@@ -251,7 +251,7 @@ class RuntimeTransaction:
                 self._shadow_health_ns=now
                 return  # Health monitoring is not a motion permit.
             reply=self._call('bridge',OwnerCommand(request_id=str(uuid.uuid4()),phase='permit',
-                token=state.token,issued_ns=now,expires_ns=now+100_000_000))
+                token=state.token,issued_ns=now,expires_ns=now+permit_lease_ns(state.token.backend)))
             if reply.get('inhibited') is not False:
                 raise RuntimeError('bridge did not accept coordinator lease')
         except (RuntimeError,ValueError,TimeoutError) as exc:

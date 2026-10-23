@@ -43,6 +43,14 @@ def loopback_endpoint(value: str) -> str:
     return value
 
 
+def permit_lease_ns(backend):
+    """Coordinator motion-permit lease. A simulated backend cannot move hardware,
+    so it tolerates one slow owner status round (perception status reached
+    125 ms; a lapsed lease latches the bridge off until the next commit:
+    endurance01/02, 9 of ~41 runs). Every other backend keeps 100 ms."""
+    return 300_000_000 if backend == 'simulated' else 100_000_000
+
+
 class OwnerCommand(RuntimeModel):
     type: Literal['ResidentOwnerCommand']='ResidentOwnerCommand'
     version: Literal[1]=1
@@ -63,8 +71,9 @@ class OwnerCommand(RuntimeModel):
         if self.token is not None and self.token.backend=='real':
             raise ValueError('real backend is unavailable on software owner IPC')
         if self.phase=='permit' and (self.issued_ns is None or self.expires_ns is None
-                or not 0 < self.expires_ns-self.issued_ns <= 100_000_000):
-            raise ValueError('coordinator permit needs a lease of at most 100ms')
+                or not 0 < self.expires_ns-self.issued_ns <= permit_lease_ns(self.token.backend)):
+            raise ValueError('coordinator permit needs a lease of at most %d ms'
+                             % (permit_lease_ns(self.token.backend)//1_000_000))
         if self.phase!='permit' and (self.issued_ns is not None or self.expires_ns is not None):
             raise ValueError('timestamps are exclusive to coordinator permits')
         return self

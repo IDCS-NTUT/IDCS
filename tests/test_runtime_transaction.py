@@ -39,7 +39,8 @@ def test_all_commits_precede_permit_and_expiry_requires_new_transition():
     assert not result['inhibited'] and not owners['bridge'].inhibited
     permit=calls.index(('bridge','permit'))
     assert all(calls.index((name,'commit'))<permit for name in owners)
-    now[0]+=100_000_000
+    from common.runtime_ipc import permit_lease_ns
+    now[0]+=permit_lease_ns(transaction.coordinator.token.backend)
     owners['bridge'].poll(now[0])
     assert owners['bridge'].inhibited
     transaction.maintain()
@@ -62,9 +63,11 @@ def test_health_status_queries_run_concurrently_before_unchanged_short_permit():
     try:
         now[0]+=20_000_000;transaction.maintain()
         assert transaction.error is None and sorted(entered)==sorted(owners)
-        assert owners['bridge'].permit_until_ns==now[0]+100_000_000
+        from common.runtime_ipc import permit_lease_ns
+        lease=permit_lease_ns(transaction.coordinator.token.backend)
+        assert owners['bridge'].permit_until_ns==now[0]+lease
         assert transaction.status()['rpc_timing']['bridge/permit']['count']==2
-        now[0]+=100_000_000;owners['bridge'].poll(now[0])
+        now[0]+=lease;owners['bridge'].poll(now[0])
         assert owners['bridge'].inhibited and not owners['bridge'].permit_allowed
     finally:transaction.close()
 
@@ -429,3 +432,9 @@ def test_failed_native_application_withholds_old_source_until_explicit_recovery(
     now[0]+=20_000_000
     assert not start(transaction,processing='roi')['inhibited']
     assert session.fault is None
+
+
+def test_permit_lease_is_longer_only_for_the_simulated_backend():
+    from common.runtime_ipc import permit_lease_ns
+    assert permit_lease_ns('simulated')==300_000_000
+    assert permit_lease_ns('disabled')==permit_lease_ns('real')==100_000_000

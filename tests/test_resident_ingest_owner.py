@@ -135,3 +135,14 @@ def test_video_diagnostics_cannot_apply_or_refresh_source_or_permission():
     native.switch.assert_not_called();selector.reset_source.assert_not_called()
     for request in ({'type':'ReturnVideoDiagnostics','phase':'commit'}, {'type':'OwnerCommand'}):
         with pytest.raises(ValueError,match='exact read-only'):owner.video_diagnostics(request)
+
+
+def test_entering_roi_skips_tracker_reset_and_leaving_roi_resets():
+    owner,native,stats,selector=setup()
+    stats.roi_pipeline=NS(roi=NS(capable=True),rebind_source=lambda *a,**k:None,mode_applied=lambda *a:None)
+    tok=token()
+    commit(owner,RuntimeSelection(source='camera'),tok)
+    commit(owner,RuntimeSelection(source='camera',processing='roi'),tok,'2')
+    assert native.switch.call_args.kwargs['reset_tracker'] is False
+    commit(owner,RuntimeSelection(source='camera'),tok,'3')
+    assert native.switch.call_args.kwargs['reset_tracker'] is True

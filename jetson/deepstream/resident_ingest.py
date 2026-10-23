@@ -106,7 +106,12 @@ class ResidentIngestOwner:
                 raise TimeoutError('incoming resident source not progressing; '+str(
                     {} if diagnostic is None else diagnostic()))
             if self.stop_event.wait(.005):raise RuntimeError('resident ingest stopping')
-        self.native.switch(selection.source,token,on_reset=reset,reset_tracker=retire)
+        # ROI frames bypass nvinfer and the tracker, so entering ROI on the same
+        # source needs no tracker reset; leaving ROI (or any session change)
+        # still resets before YOLO tracks resume.
+        entering_roi=(previous is not None and previous.source_session==token.source_session
+                      and selection.processing=='roi')
+        self.native.switch(selection.source,token,on_reset=reset,reset_tracker=retire and not entering_roi)
 
     def stamp(self,pts_ns):
         if pts_ns is None:return None

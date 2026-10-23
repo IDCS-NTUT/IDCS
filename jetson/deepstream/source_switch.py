@@ -67,6 +67,7 @@ class NativeSourceSwitch:
         self.seen={}
         self.first_seen={}
         self.input_stages={}
+        self.switch_timings=[]
         self.reconfigure_blocked={source:0 for source in fixed_sources}
         if not set(fixed_sources)<=set(sources):raise ValueError('unknown fixed capture source')
         self.current=None
@@ -112,7 +113,8 @@ class NativeSourceSwitch:
         with self.lock:
             result=dict(clock='jetson-local monotonic_ns',first_decoded_ns=dict(self.first_seen),
                 last_decoded_ns=dict(self.seen),
-                stages={name:dict(value) for name,value in self.input_stages.items()})
+                stages={name:dict(value) for name,value in self.input_stages.items()},
+                switch_timings=[dict(row) for row in self.switch_timings])
         jitter=self.pipeline.get_by_name('rtp_jitter')
         if jitter is not None:
             stats=jitter.get_property('stats')
@@ -271,6 +273,7 @@ class NativeSourceSwitch:
             if self.switching:raise RuntimeError('source switch already pending')
             self.switching=True
         blocked=threading.Event()
+        steps=[('start',time.monotonic_ns())]
         def idle(pad,info):
             blocked.set()
             return self.gst.PadProbeReturn.OK
@@ -278,6 +281,7 @@ class NativeSourceSwitch:
         try:
             probe=self.output.add_probe(self.gst.PadProbeType.IDLE,idle)
             if not blocked.wait(timeout_s):raise TimeoutError('selected input did not reach idle barrier')
+            steps.append(('idle',time.monotonic_ns()))
             if not self.ready(source):raise ValueError('incoming source went stale at barrier')
             with self.drained:
                 if self.fault:raise RuntimeError(self.fault)
@@ -291,16 +295,24 @@ class NativeSourceSwitch:
                     raise TimeoutError('outgoing source images did not reach the mux: '
                         +str(sorted(self.inflight)[:8])+'; mux keys='+str(self.batch_keys))
                 if self.fault:raise RuntimeError(self.fault)
+            steps.append(('drained',time.monotonic_ns()))
             # Official native reset event, dispatched by the injected sender.
             # NativeResetSender releases the GIL without wrapping a C pointer
             # as a fabricated GI event. The reset serializes source-0 removal.
             if reset_tracker and not self.reset_sender(hash(self.tracker),0):
                 raise RuntimeError('NvDCF did not accept stream-reset event')
+            steps.append(('tracker_reset' if reset_tracker else 'no_tracker_reset',time.monotonic_ns()))
             on_reset(token)
+            steps.append(('on_reset',time.monotonic_ns()))
             self.selector.set_property('active-pad',self.pads[source])
+            steps.append(('active_pad',time.monotonic_ns()))
             with self.lock:
                 self.current=(source,token)
                 self.reset_count+=int(reset_tracker)
+                # Read-only step timing of recent switches (diagnostics only).
+                self.switch_timings.append(dict(source=source,
+                    steps={name:round((t-steps[0][1])/1e6,3) for name,t in steps[1:]}))
+                del self.switch_timings[:-16]
         finally:
             if probe is not None:self.output.remove_probe(probe)
             with self.lock:self.switching=False

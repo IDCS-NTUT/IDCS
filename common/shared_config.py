@@ -733,7 +733,13 @@ class ConfigLink:
                                 waiter.put_nowait(packet["response"])
                         else:
                             if self.handlers.acquire(blocking=False):
-                                self.pool.submit(self._respond, packet["id"], packet["request"])
+                                try:
+                                    self.pool.submit(self._respond, packet["id"], packet["request"])
+                                except RuntimeError:
+                                    # Pool already shut down: the link is closing. Drop the
+                                    # request; the peer times out as for any lost reply.
+                                    self.handlers.release()
+                                    break
                             else:
                                 self.out.put_nowait(dict(reply_to=packet["id"], response=dict(
                                     type="ConfigReply", ok=False, error="config link worker busy")))

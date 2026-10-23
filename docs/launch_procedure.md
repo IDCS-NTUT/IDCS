@@ -113,6 +113,39 @@ Retain backups, useful trial fixes, binaries, recordings and failed evidence.
 Scoped rollback restores reviewed previous software state, not a Git reset.
 
 Current approved failure recovery is the sealed cohort rollback to deploy-111.
+
+### Update procedure in use (2026-10-24)
+
+Resident-to-resident (13-to-13) updating is not implemented: the service
+lifecycle refuses to stop units named like physical owners, and the resident
+software bridge/controller reuse those names. Each new release therefore goes
+through the deploy-111 baseline, as in every candidate since 2026-10-22:
+
+1. `python -m tools.resident_cutover --plan <current cohort-plan.json> --action rollback`
+   from the installed release (restores deploy-111, receipts under
+   `deployments/managed/<cohort>/`).
+2. `git bundle` the new tag into `deployments/<release>.bundle`; stage on all
+   hosts with the stage helper (clones the previous release, copies the native
+   build and model assets with hash checks, runs isolated tests per host).
+3. Capture and seal plans: `deployments/resident-maintenance-capture-claude-20261024.py
+   <release> <previous>` (read-only capture, ends with `--action check`).
+4. `python -m tools.resident_cutover --plan <new cohort-plan.json> --action activate`
+   from the new release; any failed verification rolls the cohort back.
+5. Video study (`deployments/resident-video-study-20261023-01.py <release> <label>
+   --video-trace`) and endurance (`deployments/resident-endurance-claude-20261024.py
+   <release> <label> 30`).
+
+Each staged release keeps a ~550 MB tree per host; the Pi's SD card has room for
+only a few. Remove superseded candidate trees (never deploy-111 or the installed
+release) before staging when space is short.
+
+### Return-video acceptance (2026-10-24)
+
+Steady phases: decoded return >=28 fps and no gap >100 ms on PC and Pi. A single
+gap of up to ~150 ms within 0.3 s after a source or YOLO/ROI commit is accepted
+(project lead's decision): it is the new processing path's first frames, not a
+continuous delay. Codex's original 70 s collector applies 100 ms to the whole
+window including seven commits and therefore reports those switches as failures.
 Preserve the failed candidate and receipts. The [historical deploy-111 guide](archive/launch_procedure_deploy111_20261021.md)
 applies only after actual restoration is verified. No rollback may activate a
 previously inactive physical role. Real hardware work requires separate bench

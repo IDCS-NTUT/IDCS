@@ -3861,3 +3861,36 @@ HIL target are inactive. No trial unit remains active.
   Scoped rollback28 completed all hosts, restored-unverified deploy-111.
   Evidence study13 receiver/stage summaries, wire07/stage-summary.json,
   native-entrypoint16, managed28 rollback; all retained. No GitHub push.
+
+### 2026-10-24 - Return-video gaps traced and reduced (Claude, candidates 30-35)
+
+- Took over from Codex at d649fcc (candidate 29: 70 s gate PC 141 ms / Pi 202 ms).
+  Same procedure as Codex (sealed rollback -> stage -> capture -> cutover ->
+  study); helper copies in deployments/resident-maintenance-capture-claude-20261024.py.
+- Root causes found from the Jetson stage traces:
+  1. SIM frames are rendered evenly (decode PTS gaps <=50 ms) but arrive in
+     bursts; the resident mux stamps arrival, so the media-time return
+     selector skipped pairs (candidate 29: 17 encoded gaps >80 ms, max 118).
+     Fix: SIM playout pacer (jetson/deepstream/sim_playout.py), 30 ms
+     self-calibrated hold, steps aside during switches (candidates 30-31).
+  2. Pi jitterbuffer discarded on-time packets when its receive thread ran late
+     (0 network loss, 10 drop-on-latency, 19 PLIs, 369 ms freeze). Fix:
+     drop-on-latency=false on return receivers (candidate 33).
+  3. Renderer withheld frames ~100 ms after every commit waiting for a
+     new-epoch pose. Fix: keep the pose for processing-only switches (34).
+  4. Media-time videorate magnified post-switch catch-up bursts. Fix: resident
+     return selection by arrival with resync (0.4-period tolerance) (35).
+  Also: bounded retired return-route FIFO, independent teardown, malformed
+  header = epoch reject, no tracker reset entering ROI, switch step timings
+  (native switch itself takes 1-14 ms), stale return_wire test fixed.
+- Candidate 35 (04de42d), three 70 s studies: PC 152/103/117 ms, Pi 152/104/118
+  ms, fps 29.6-30.0, strict PTS. Steady SIM/Camera now within gate; every
+  remaining >100 ms gap is 0.07-0.27 s after a source/processing commit
+  (Camera->SIM ~115 ms, YOLO<->ROI ~100 ms at return input). Gate still FAILS.
+- Study 25: bridge refused one fake-coordinator permit renewal ("stale,
+  uncommitted or inhibited coordinator permit"); coordinator inhibited (safe),
+  source check failed at SIM ROI. Same class as Codex's candidate 19 lease
+  refusal. Not yet diagnosed. Camera/YOLO restored afterwards.
+- Pi disk was full (206 MB free; ~40 resident candidate trees x 550 MB). Removed
+  only Claude's rolled-back trees 30-33 on the Pi (rebuildable from tags);
+  2.3 GB free. Candidate 35 remains installed (Camera/YOLO, backend disabled).

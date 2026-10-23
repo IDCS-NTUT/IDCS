@@ -4,6 +4,17 @@ This document replaces source-path claims in historical handovers. A release
 being present, a Git tag being fetched, and a process actually using it are
 different states. Repository synchronization is separate from deployment.
 
+## Current installed state (2026-10-24, resident-20261024-38)
+
+Commit `8ade8ed` / tag `resident-20261024-38` is installed on PC, Jetson and Pi
+through the sealed resident cutover (`deployments/managed/resident-20261024-38/`):
+13 software roles, serial inactive behind its guard, no real permission. Two
+30-minute endurance runs passed 72/72 bounded Camera/SIM, YOLO/ROI check cycles
+with unchanged owners and flat memory. Return video: steady phases within
+28 fps / 100 ms; one <=~150 ms gap is accepted right after a source or
+processing commit. Rollback target remains deploy-111 (sealed cohort rollback).
+Hardware/HIL qualification (plan P7) is not done.
+
 ## Current software checkpoint (2026-10-23, restored deploy-111)
 
 Candidate28/`f4b57a2` passed cold SIM switching and all eight source/processing

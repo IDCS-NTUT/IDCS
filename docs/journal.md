@@ -3894,3 +3894,28 @@ HIL target are inactive. No trial unit remains active.
 - Pi disk was full (206 MB free; ~40 resident candidate trees x 550 MB). Removed
   only Claude's rolled-back trees 30-33 on the Pi (rebuildable from tags);
   2.3 GB free. Candidate 35 remains installed (Camera/YOLO, backend disabled).
+
+### 2026-10-24 - Permit lapse fixed; endurance passes (Claude, candidates 36-38)
+
+- Endurance01 (candidate 36, 30.3 min, 41 runs of the installed 8-phase check):
+  32 passed; all 9 failures 'permit not allowed for this selection'. A 100 ms
+  coordinator permit that expires once latches the software bridge off until
+  the next commit (intended, jetson/motion/runtime.py poll()); renewal waits for
+  a fresh status from every owner and those reached 85-125 ms.
+- Candidate 37: renderer answers commands between render and encode. Endurance02:
+  still 9/42 (perception status 125 ms, controller 85 ms, renderer 88 ms).
+- Candidate 38 (8ade8ed): simulated-backend permit lease 300 ms
+  (common.runtime_ipc.permit_lease_ns); disabled/real stay 100 ms; latch and
+  fresh-health rule unchanged. Real motion (P7) will need faster owner status.
+- Endurance03 + 04 on candidate 38, same processes, 61 min: 72/72 runs passed;
+  288 YOLO/ROI flips, 144 source switches, 72 scene changes; no PID change or
+  restart on any host. Memory: first 30 min perception +68 MB (warm-up), second
+  30 min flat (1599 -> 1596 MB); all other owners flat. Idle 10 min flat.
+- Also: config link exits cleanly when its pool closes first (shutdown traceback
+  during rollback); 82 failed transient trial-unit records cleared (lists in
+  deployments/resident-failed-transient-records-20261024/; evidence untouched).
+- Installed units are exactly the 13 resident roles (Jetson 6 + guarded serial,
+  PC 5, Pi 2); legacy units were archived/removed by the cutover. Legacy
+  templates stay in the repository: updates go through the deploy-111 baseline
+  (13-to-13 update not implemented; see launch_procedure.md).
+- Candidate 38 remains installed: Camera/YOLO, backend disabled, motors off.

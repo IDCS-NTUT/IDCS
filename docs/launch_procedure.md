@@ -125,8 +125,10 @@ through the deploy-111 baseline, as in every candidate since 2026-10-22:
    from the installed release (restores deploy-111, receipts under
    `deployments/managed/<cohort>/`).
 2. `git bundle` the new tag into `deployments/<release>.bundle`; stage on all
-   hosts with the stage helper (clones the previous release, copies the native
-   build and model assets with hash checks, runs isolated tests per host).
+   hosts with `deployments/resident-maintenance-stage-20261024.py <release>
+   <previous> <commit> <tests>` (Pi only: `resident-maintenance-stage-pi-20261024.py`);
+   it clones the previous release, copies the native build and model assets with
+   hash checks, and runs isolated tests per host.
 3. Capture and seal plans: `deployments/resident-maintenance-capture-claude-20261024.py
    <release> <previous>` (read-only capture, ends with `--action check`).
 4. `python -m tools.resident_cutover --plan <new cohort-plan.json> --action activate`
@@ -137,7 +139,12 @@ through the deploy-111 baseline, as in every candidate since 2026-10-22:
 
 Each staged release keeps a ~550 MB tree per host; the Pi's SD card has room for
 only a few. Remove superseded candidate trees (never deploy-111 or the installed
-release) before staging when space is short.
+release) before staging when space is short. Also keep, on each host,
+`deployments/managed/`; on the Jetson, `deployments/native-assets/` and
+`IDCS-runtime/` (deploy-111 links into both); on the Pi,
+`deployments/resident-pi-headless-20261022-74/test-deps` (the stage helper's test
+dependencies). Older trials, deployment evidence and Jetson flight sessions were
+moved to the PC under `~/archive/<host>-20261024/` on 2026-10-24.
 
 ### Return-video acceptance (2026-10-24)
 

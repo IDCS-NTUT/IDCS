@@ -60,11 +60,7 @@ def render(frame_w: int, frame_h: int, *, bar: StatusBar | None, alerts: list[st
            notice: str | None = None, fire_state: str | None = None,
            safety_state: str | None = None) -> list[OverlayImage]:
     scale = theme.scale_for(frame_h)
-    images = [_target_box(box, frame_w, frame_h, scale) for box in boxes]
-    if menu is not None:
-        images.append(_menu(menu, frame_w, frame_h, scale))
-    if notice:
-        images.append(_notice(notice, frame_w, frame_h, scale))
+    images = menu_overlay(frame_w, frame_h, menu=menu, boxes=boxes, notice=notice)
     # Safety state is mandatory and cannot be hidden behind a menu/notice.
     if safety_state and bar is None:
         bar = StatusBar('',())
@@ -81,6 +77,21 @@ def render(frame_w: int, frame_h: int, *, bar: StatusBar | None, alerts: list[st
         images.append(_alert(alerts, frame_w, scale))
     if fire_state and bar is None and fire_state not in alerts:
         images.append(_fire_status(fire_state, frame_w, frame_h, scale))
+    return [_clip(image, frame_w, frame_h) for image in images]
+
+
+def menu_overlay(frame_w: int, frame_h: int, *, menu: MenuView | None, boxes=(),
+                 notice: str | None = None) -> list[OverlayImage]:
+    """Preview boxes, menu and notice: the part of the overlay the PC copies.
+
+    ``boxes`` are TargetBox-like (normalized ``box``, ``label``, ``style``).
+    """
+    scale = theme.scale_for(frame_h)
+    images = [_target_box(box, frame_w, frame_h, scale) for box in boxes]
+    if menu is not None:
+        images.append(_menu(menu, frame_w, frame_h, scale))
+    if notice:
+        images.append(_notice(notice, frame_w, frame_h, scale))
     return [_clip(image, frame_w, frame_h) for image in images]
 
 

@@ -346,6 +346,8 @@ def main():
     ap.add_argument('--resident', action='store_true', help='strict epoch-scoped telemetry; no legacy fallback')
     ap.add_argument('--resident-agent', type=tcp_endpoint, help='read-only coordinator status endpoint')
     ap.add_argument('--resident-scene-sub', type=tcp_endpoint, help='read-only resident scene/score publication')
+    ap.add_argument('--no-menu-link', action='store_true',
+                    help='do not send keys to / copy the Pi operator menu (net.zmq_menu_keys/view)')
     args = ap.parse_args()
 
     if args.duration_s is not None and args.duration_s <= 0:
@@ -404,6 +406,10 @@ def main():
     camstate_endpoint = args.camstate_sub or (net_cfg.get('zmq_gimbal_state') if args.resident else None)
     resident_agent = args.resident_agent or (net_cfg.get('zmq_operator_command') if args.resident else None)
     if args.resident and not resident_agent:ap.error('resident HUD needs an operator status endpoint')
+    menu_keys_endpoint = None if args.no_menu_link else (str(net_cfg.get('zmq_menu_keys') or '') or None)
+    menu_view_endpoint = None if args.no_menu_link else (str(net_cfg.get('zmq_menu_view') or '') or None)
+    if bool(menu_keys_endpoint) != bool(menu_view_endpoint):
+        raise SystemExit('net.zmq_menu_keys and net.zmq_menu_view go together')
 
     if args.check:
         print(json.dumps({
@@ -418,6 +424,8 @@ def main():
             "diagnostics_endpoint": diagnostics_endpoint,
             "operational_hud": not args.no_hud,
             "resident_agent": resident_agent,
+            "menu_keys_endpoint": menu_keys_endpoint,
+            "menu_view_endpoint": menu_view_endpoint,
 
             **bundle.provenance(),
         }, sort_keys=True))
@@ -459,6 +467,15 @@ def main():
         scene_sub=ctx.socket(zmq.SUB)
         scene_sub.setsockopt(zmq.CONFLATE,1);scene_sub.setsockopt(zmq.LINGER,0)
         scene_sub.setsockopt_string(zmq.SUBSCRIBE,'');scene_sub.connect(args.resident_scene_sub)
+    # The Pi display owns the operator menu. This window forwards its keys
+    # there and draws the Pi's published copy of the menu over the video.
+    menu_link = None
+    if menu_keys_endpoint:
+        from rpi.display.menu_link import MenuLinkClient, blend_overlay, cv_key_name
+        from rpi.display.render import BOX_COLOURS, menu_overlay
+        menu_link = MenuLinkClient(ctx, menu_keys_endpoint, menu_view_endpoint)
+        print(f"[ui] operator menu link: keys -> {menu_keys_endpoint}, view <- {menu_view_endpoint}")
+    menu_drawn = (None, None, [])
     sub = ctx.socket(zmq.SUB)
     sub.setsockopt(zmq.CONFLATE, 1)
     sub.setsockopt(zmq.RCVHWM, 1)
@@ -715,6 +732,21 @@ def main():
                 ui_text(frame,status,(receiver.x,receiver.y+15*s),ui_theme.bgr(ui_theme.AMBER),
                         size=ui_theme.pixel_size(ui_theme.SMALL_TEXT_PX,h),background=True,
                         max_width=receiver.width-8*s)
+            if menu_link is not None:
+                now_mono = time.monotonic()
+                menu_link.poll(now_mono)
+                remote = menu_link.visible(now_mono)
+                if remote is not None:
+                    if remote != menu_drawn[0] or (w, h) != menu_drawn[1]:
+                        boxes = tuple(box for box in remote.boxes if box.style in BOX_COLOURS)
+                        menu_drawn = (remote, (w, h), menu_overlay(w, h, menu=remote.view, boxes=boxes,
+                                                                   notice=remote.notice))
+                    blend_overlay(frame, menu_drawn[2])
+                link_warning = menu_link.warning(now_mono)
+                if link_warning:
+                    ui_text(frame,link_warning,(receiver.x,receiver.y+(35 if status else 15)*s),
+                            ui_theme.bgr(ui_theme.AMBER),size=ui_theme.pixel_size(ui_theme.SMALL_TEXT_PX,h),
+                            background=True,max_width=receiver.width-8*s)
             cv2.imshow("Detections", frame)
             if args.report is not None and time.monotonic()>=next_report_s:
                 next_report_s=time.monotonic()+10
@@ -724,7 +756,8 @@ def main():
                     decoded_cadence=None if cap is None else cap.decoded_cadence.snapshot(),
                     receiver_trace=None if cap is None else cap.receiver_trace.snapshot(),
                     return_drop_events=[] if cap is None else list(cap.recovery.drop_events),
-                    return_receiver=None if cap is None else cap.recovery.stats()))
+                    return_receiver=None if cap is None else cap.recovery.stats(),
+                    menu_link=None if menu_link is None else menu_link.stats()))
             if okv and video_frames % 120 == 0:
                 print(
                     "[ui] decoded=%d metadata=%d frame=%d objects=%d tracks=%d selected=%s fps=%.1f hud=%s"
@@ -741,7 +774,13 @@ def main():
                     ),
                     flush=True,
                 )
-            if cv2.waitKey(1) == 27:  # ESC
+            key_code = cv2.waitKeyEx(1)
+            if menu_link is not None:
+                # Esc is the menu's Back key here; close the window to quit.
+                key_name = cv_key_name(key_code)
+                if key_name is not None:
+                    menu_link.send(key_name, time.monotonic())
+            elif key_code == 27:  # ESC
                 break
 
     except KeyboardInterrupt:
@@ -762,6 +801,7 @@ def main():
             "decoded_cadence": None if cap is None else cap.decoded_cadence.snapshot(),
             "receiver_trace": None if cap is None else cap.receiver_trace.snapshot(),
             "hud_elements": list(last_hud_elements),
+            "menu_link": None if menu_link is None else menu_link.stats(),
 
             "diagnostics_endpoint": diagnostics_endpoint,
             "feedforward": {
@@ -798,6 +838,7 @@ def main():
             except Exception:
                 pass
         if status_reader is not None:status_reader.close()
+        if menu_link is not None:menu_link.close()
         if scene_sub is not None:scene_sub.close(0)
         if settings is not None:settings.close()
         try:

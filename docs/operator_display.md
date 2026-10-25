@@ -366,6 +366,37 @@ Reports and old unit backups are retained in the journal's dated evidence paths.
   and the E-stop/fire indicators remain visible above the menu.
   **Display** remains removed because its old controls hid required HUD data.
 
+### PC keyboard and menu copy (2026-10-24)
+
+The PC UI window (`pc.ui`, "Detections") also drives this menu, and shows a
+copy of it over the PC's return video. The Pi display stays the only menu:
+the PC sends key names, and the display applies each exactly like a keyboard
+plugged into the Pi, so confirm pages, ROI/E-stop gates and command authority
+are unchanged. Keys only work while the PC window has focus.
+
+| PC key | Menu |
+|---|---|
+| Arrows | navigate (Up/Down cursor, Right enter/change, Left back/close) |
+| Enter / Space | select |
+| Esc / Backspace | back (Backspace deletes while typing a Settings value) |
+| M | open/close the menu |
+| 0-9 . - | type a Settings value |
+
+Esc no longer closes the PC window when the link is configured; close the
+window or stop `idcs-ui` instead. `--no-menu-link` restores the old behaviour.
+
+Wire (`rpi.display.menu_link`): PC PUSH `menu_key_v1` (session, increasing
+sequence, key name) to `rpi.operator_display.menu_keys_bind` (`net.zmq_menu_keys`,
+port 5583); the display accepts keys only from `menu_key_peers` (the PC,
+192.168.0.1), once and in order. The display publishes `menu_view_v1` (drawn
+menu page, notice, preview boxes, last accepted key) on change and every 0.5 s
+on `menu_view_bind` (`net.zmq_menu_view`, port 5584); the PC draws it with the
+Pi's renderer (`rpi.display.render.menu_overlay`) and drops it after 1.5 s of
+silence. After a key press, the PC window says `MENU: PANEL DISPLAY NOT
+REACHABLE` when no view arrives, or `MENU: PANEL REFUSED PC KEYS` when the
+view does not acknowledge its keys (for example, the PC's address changed;
+the display's report counts refusals under `menu_link`).
+
 ## Command path
 
 ```

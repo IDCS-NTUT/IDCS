@@ -1,0 +1,376 @@
+"""PC keyboard -> the Pi operator menu, and the menu's picture back to the PC.
+
+The Pi display owns the one operator menu. The PC UI sends key names
+(``menu_key_v1``); the display applies each exactly like a keyboard plugged
+into the Pi, so confirm pages, gates and command authority stay on the Pi.
+The display publishes what it draws (``menu_view_v1``: menu page, notice,
+preview boxes) so the PC can draw the same menu over its copy of the return
+video. Keys are accepted only from the configured peer addresses, in order,
+once; the published view carries no authority.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import uuid
+from collections import Counter, OrderedDict
+from dataclasses import asdict, dataclass
+from typing import Any, Iterable, Mapping
+
+import zmq
+
+from rpi.display.menu import MenuRow, MenuView, NavEvent
+
+KEY_TYPE = "menu_key_v1"
+VIEW_TYPE = "menu_view_v1"
+
+# Key names on the wire, and what each means on the Pi. Text keys (digits,
+# '.', '-', backspace) type into the Settings value editor, as on the Pi's
+# own keyboard (rpi.display.inputs.TEXT_KEYS); otherwise they navigate.
+NAV_KEYS: dict[str, NavEvent] = {
+    "up": NavEvent.UP, "down": NavEvent.DOWN, "left": NavEvent.LEFT, "right": NavEvent.RIGHT,
+    "enter": NavEvent.SELECT, "space": NavEvent.SELECT,
+    "esc": NavEvent.BACK, "backspace": NavEvent.BACK,
+    "m": NavEvent.MENU, "menu": NavEvent.MENU,
+}
+TEXT_KEYS: dict[str, str] = {**{digit: digit for digit in "0123456789"}, ".": ".", "-": "-", "backspace": "\b"}
+KEYS = frozenset(NAV_KEYS) | frozenset(TEXT_KEYS)
+
+# cv2.waitKeyEx codes (Qt highgui: X11 keysyms for arrows, Qt key codes on
+# other platforms, ASCII for text keys) -> key names.
+CV_KEYS: dict[int, str] = {
+    65361: "left", 65362: "up", 65363: "right", 65364: "down",
+    0x1000012: "left", 0x1000013: "up", 0x1000014: "right", 0x1000015: "down",
+    13: "enter", 10: "enter", 65293: "enter", 65421: "enter", 0x1000004: "enter", 0x1000005: "enter",
+    32: "space", 27: "esc", 8: "backspace", 65288: "backspace", 0x1000003: "backspace",
+    ord("m"): "m", ord("M"): "m", 65383: "menu", 0x1000055: "menu",
+    **{ord(c): c for c in "0123456789.-"},
+    **{65456 + n: str(n) for n in range(10)}, 65454: ".", 65453: "-",
+}
+
+MAX_KEY_BYTES = 512
+MAX_VIEW_BYTES = 256 * 1024
+MAX_ROWS = 200
+MAX_LINES = 500
+MAX_TEXT = 300
+MAX_BOXES = 16
+
+
+def key_event(name: str, *, text_entry: bool) -> NavEvent | str | None:
+    """What a received key does on the Pi (None for an unknown name)."""
+    if text_entry and name in TEXT_KEYS:
+        return TEXT_KEYS[name]
+    return NAV_KEYS.get(name)
+
+
+def cv_key_name(code: int) -> str | None:
+    """Key name for a cv2.waitKeyEx code, or None for keys the menu ignores."""
+    return None if code is None or code < 0 else CV_KEYS.get(int(code))
+
+
+def view_payload(view: MenuView | None, *, notice: str | None, boxes: Iterable[Any] = (),
+                 text_entry: bool = False) -> dict:
+    """The display's drawn menu as JSON-ready data (boxes: TargetBox-like)."""
+    def text(value: Any) -> str:
+        return str(value)[:MAX_TEXT]
+
+    menu = None
+    if view is not None:
+        menu = asdict(view)
+        menu["title"] = text(view.title)
+        menu["rows"] = [dict(label=text(row.label), value=None if row.value is None else text(row.value),
+                             kind=text(row.kind)) for row in view.rows[:MAX_ROWS]]
+        menu["lines"] = [text(line) for line in view.lines[:MAX_LINES]]
+        if view.cursor is not None:
+            menu["cursor"] = min(view.cursor, len(menu["rows"]) - 1) if menu["rows"] else None
+        menu["scroll"] = min(max(int(view.scroll), 0), MAX_LINES)
+    return dict(menu=menu, notice=None if not notice else text(notice),
+                boxes=[dict(box=[float(v) for v in box.box], label=text(box.label), style=text(box.style))
+                       for box in tuple(boxes)[:MAX_BOXES]],
+                text_entry=bool(text_entry))
+
+
+@dataclass(frozen=True)
+class RemoteBox:
+    box: tuple[float, float, float, float]
+    label: str
+    style: str
+
+
+@dataclass(frozen=True)
+class RemoteMenu:
+    view: MenuView | None
+    notice: str | None
+    boxes: tuple[RemoteBox, ...]
+    text_entry: bool
+    last_key: tuple[str, int] | None
+
+
+def _text(value: Any, name: str, *, optional: bool = False) -> str | None:
+    if value is None and optional:
+        return None
+    if not isinstance(value, str) or len(value) > MAX_TEXT:
+        raise ValueError(f"menu view {name} must be text")
+    return value
+
+
+def _int(value: Any, name: str, low: int = 0, high: int = 10_000, *, optional: bool = False) -> int | None:
+    if value is None and optional:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise ValueError(f"menu view {name} out of range")
+    return value
+
+
+def parse_view(message: Mapping) -> RemoteMenu:
+    """Validate a published ``menu_view_v1`` message (raises ValueError)."""
+    if not isinstance(message, Mapping) or message.get("type") != VIEW_TYPE:
+        raise ValueError("not a menu view")
+    raw = message.get("menu")
+    view = None
+    if raw is not None:
+        if not isinstance(raw, Mapping):
+            raise ValueError("menu view must be an object")
+        rows, lines = raw.get("rows"), raw.get("lines")
+        if not isinstance(rows, list) or len(rows) > MAX_ROWS:
+            raise ValueError("menu view rows invalid")
+        if not isinstance(lines, list) or len(lines) > MAX_LINES:
+            raise ValueError("menu view lines invalid")
+        parsed_rows = []
+        for row in rows:
+            if not isinstance(row, Mapping):
+                raise ValueError("menu row must be an object")
+            parsed_rows.append(MenuRow(_text(row.get("label"), "row label"),
+                                       _text(row.get("value"), "row value", optional=True),
+                                       _text(row.get("kind"), "row kind")))
+        cursor = _int(raw.get("cursor"), "cursor", 0, MAX_ROWS - 1, optional=True)
+        if cursor is not None and cursor >= len(parsed_rows):
+            raise ValueError("menu view cursor outside rows")
+        view = MenuView(title=_text(raw.get("title"), "title"), rows=tuple(parsed_rows), cursor=cursor,
+                        lines=tuple(_text(line, "line") for line in lines),
+                        depth=_int(raw.get("depth"), "depth", 0, 64),
+                        kind=_text(raw.get("kind"), "kind"),
+                        scroll=_int(raw.get("scroll"), "scroll", 0, MAX_LINES),
+                        columns=_int(raw.get("columns"), "columns", 1, 4))
+    boxes = message.get("boxes")
+    if not isinstance(boxes, list) or len(boxes) > MAX_BOXES:
+        raise ValueError("menu view boxes invalid")
+    parsed_boxes = []
+    for item in boxes:
+        box = item.get("box") if isinstance(item, Mapping) else None
+        if (not isinstance(box, list) or len(box) != 4
+                or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in box)):
+            raise ValueError("menu view box invalid")
+        parsed_boxes.append(RemoteBox(tuple(float(v) for v in box), _text(item.get("label"), "box label"),
+                                      _text(item.get("style"), "box style")))
+    last = message.get("last_key")
+    last_key = None
+    if last is not None:
+        if not isinstance(last, Mapping):
+            raise ValueError("menu view last_key invalid")
+        last_key = (_text(last.get("session"), "key session"), _int(last.get("seq"), "key seq", 0, 2**62))
+    text_entry = message.get("text_entry")
+    if not isinstance(text_entry, bool):
+        raise ValueError("menu view text_entry invalid")
+    return RemoteMenu(view, _text(message.get("notice"), "notice", optional=True),
+                      tuple(parsed_boxes), text_entry, last_key)
+
+
+class MenuLinkServer:
+    """Pi side: receives PC keys (PULL) and publishes the drawn menu (PUB)."""
+
+    MAX_KEYS_PER_POLL = 32
+    MAX_SESSIONS = 8
+
+    def __init__(self, ctx: zmq.Context, keys_bind: str, view_bind: str, peers: Iterable[str],
+                 *, heartbeat_s: float = 0.5) -> None:
+        self.peers = frozenset(str(peer) for peer in peers)
+        if not self.peers:
+            raise ValueError("menu link needs at least one allowed key peer")
+        self.heartbeat_s = heartbeat_s
+        self.keys = ctx.socket(zmq.PULL)
+        self.keys.setsockopt(zmq.LINGER, 0)
+        self.keys.setsockopt(zmq.RCVHWM, 64)
+        self.keys.setsockopt(zmq.MAXMSGSIZE, MAX_KEY_BYTES)
+        self.view = ctx.socket(zmq.PUB)
+        self.view.setsockopt(zmq.LINGER, 0)
+        self.view.setsockopt(zmq.SNDHWM, 4)
+        try:
+            self.keys.bind(keys_bind)
+            self.view.bind(view_bind)
+        except zmq.ZMQError:
+            self.close()
+            raise
+        self._sessions: OrderedDict[str, int] = OrderedDict()
+        self.last_key: tuple[str, int] | None = None
+        self.accepted = 0
+        self.refused: Counter[str] = Counter()
+        self.published = 0
+        self._sent: dict | None = None
+        self._sent_s = -math.inf
+
+    def poll(self, *, text_entry: bool) -> list[NavEvent | str]:
+        events: list[NavEvent | str] = []
+        for _ in range(self.MAX_KEYS_PER_POLL):
+            try:
+                frame = self.keys.recv(zmq.NOBLOCK, copy=False)
+            except zmq.Again:
+                break
+            name, reason = self._check(frame)
+            if reason is not None:
+                self.refused[reason] += 1
+                continue
+            event = key_event(name, text_entry=text_entry)
+            if event is not None:
+                events.append(event)
+        return events
+
+    def _check(self, frame: zmq.Frame) -> tuple[str | None, str | None]:
+        try:
+            peer = frame.get("Peer-Address")
+        except (zmq.ZMQError, AttributeError, KeyError):
+            peer = None
+        if peer not in self.peers:
+            return None, "peer"
+        try:
+            message = json.loads(bytes(frame.buffer))
+        except (ValueError, UnicodeDecodeError):
+            return None, "malformed"
+        if not isinstance(message, dict) or message.get("type") != KEY_TYPE:
+            return None, "malformed"
+        session, seq, name = message.get("session"), message.get("seq"), message.get("key")
+        if (not isinstance(session, str) or not 0 < len(session) <= 64
+                or isinstance(seq, bool) or not isinstance(seq, int) or not 0 < seq < 2**62):
+            return None, "malformed"
+        if name not in KEYS:
+            return None, "unknown key"
+        previous = self._sessions.get(session)
+        if previous is not None and seq <= previous:
+            return None, "replay"
+        self._sessions[session] = seq
+        self._sessions.move_to_end(session)
+        while len(self._sessions) > self.MAX_SESSIONS:
+            self._sessions.popitem(last=False)
+        self.last_key = (session, seq)
+        self.accepted += 1
+        return name, None
+
+    def publish(self, payload: dict, now_s: float) -> bool:
+        """Send on change, and every ``heartbeat_s`` so the PC sees the link alive."""
+        message = dict(payload, type=VIEW_TYPE,
+                       last_key=None if self.last_key is None else dict(session=self.last_key[0], seq=self.last_key[1]))
+        if message == self._sent and now_s - self._sent_s < self.heartbeat_s:
+            return False
+        try:
+            self.view.send(json.dumps(message, separators=(",", ":")).encode(), zmq.NOBLOCK)
+        except zmq.Again:
+            return False
+        self._sent, self._sent_s = message, now_s
+        self.published += 1
+        return True
+
+    def stats(self) -> dict:
+        return dict(accepted=self.accepted, refused=dict(self.refused), published=self.published,
+                    peers=sorted(self.peers))
+
+    def close(self) -> None:
+        self.keys.close(0)
+        self.view.close(0)
+
+
+class MenuLinkClient:
+    """PC side: sends key names (PUSH) and keeps the latest menu view (SUB)."""
+
+    def __init__(self, ctx: zmq.Context, keys_endpoint: str, view_endpoint: str,
+                 *, stale_s: float = 1.5, ack_s: float = 1.0) -> None:
+        self.session = uuid.uuid4().hex
+        self.seq = 0
+        self.stale_s, self.ack_s = stale_s, ack_s
+        self.keys = ctx.socket(zmq.PUSH)
+        self.keys.setsockopt(zmq.LINGER, 0)
+        self.keys.setsockopt(zmq.SNDHWM, 16)
+        self.keys.setsockopt(zmq.IMMEDIATE, 1)  # no key burst replayed on reconnect
+        self.keys.connect(keys_endpoint)
+        self.view = ctx.socket(zmq.SUB)
+        self.view.setsockopt(zmq.LINGER, 0)
+        self.view.setsockopt(zmq.CONFLATE, 1)
+        self.view.setsockopt(zmq.MAXMSGSIZE, MAX_VIEW_BYTES)
+        self.view.setsockopt_string(zmq.SUBSCRIBE, "")
+        self.view.connect(view_endpoint)
+        self.current: RemoteMenu | None = None
+        self.received_s: float | None = None
+        self.sent = 0
+        self.dropped = 0
+        self.invalid = 0
+        self._pressed_s: float | None = None
+
+    def send(self, name: str, now_s: float) -> bool:
+        if name not in KEYS:
+            return False
+        self._pressed_s = now_s
+        self.seq += 1
+        message = dict(type=KEY_TYPE, session=self.session, seq=self.seq, key=name)
+        try:
+            self.keys.send(json.dumps(message).encode(), zmq.NOBLOCK)
+        except zmq.Again:
+            self.dropped += 1
+            return False
+        self.sent += 1
+        return True
+
+    def poll(self, now_s: float) -> None:
+        while True:
+            try:
+                raw = self.view.recv(zmq.NOBLOCK)
+            except zmq.Again:
+                return
+            try:
+                self.current = parse_view(json.loads(raw))
+            except (ValueError, TypeError, UnicodeDecodeError):
+                self.invalid += 1
+                continue
+            self.received_s = now_s
+
+    def visible(self, now_s: float) -> RemoteMenu | None:
+        """The Pi's menu while its publication is fresh; None otherwise."""
+        if self.received_s is None or now_s - self.received_s > self.stale_s:
+            return None
+        return self.current
+
+    def warning(self, now_s: float) -> str | None:
+        """Shown only after a key press, so an idle PC never nags."""
+        if self._pressed_s is None or now_s - self._pressed_s > 5.0:
+            return None
+        if self.visible(now_s) is None:
+            return "MENU: PANEL DISPLAY NOT REACHABLE"
+        acked = self.current.last_key
+        if (now_s - self._pressed_s > self.ack_s and self.sent
+                and (acked is None or acked[0] != self.session or acked[1] < self.seq)):
+            return "MENU: PANEL REFUSED PC KEYS"
+        return None
+
+    def stats(self) -> dict:
+        return dict(session=self.session, sent=self.sent, dropped=self.dropped, invalid=self.invalid,
+                    view_fresh=self.received_s is not None)
+
+    def close(self) -> None:
+        self.keys.close(0)
+        self.view.close(0)
+
+
+def blend_overlay(frame, images) -> None:
+    """Alpha-blend premultiplied BGRA rectangles (rpi.display.render) onto a BGR frame."""
+    import numpy as np
+
+    frame_h, frame_w = frame.shape[:2]
+    for image in images:
+        w = min(image.width, frame_w - image.x)
+        h = min(image.height, frame_h - image.y)
+        if w <= 0 or h <= 0 or image.x < 0 or image.y < 0:
+            continue
+        pixels = np.frombuffer(image.data, np.uint8).reshape(image.height, image.stride)
+        bgra = pixels[:h, :w * 4].reshape(h, w, 4).astype(np.uint16)
+        region = frame[image.y:image.y + h, image.x:image.x + w]
+        alpha = bgra[..., 3:4]
+        region[:] = ((region.astype(np.uint16) * (255 - alpha) + 127) // 255 + bgra[..., :3]).clip(0, 255).astype(np.uint8)

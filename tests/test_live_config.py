@@ -148,6 +148,13 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
         display = (after.get("rpi") or {}).get("operator_display") or {}
         if "recording" in display:
             assert display.pop("recording")["dir"] == "/home/idcs/idcs-recordings/video"
+        # PC keyboard -> Pi operator menu link and its menu copy (2026-10-24), restart tier.
+        if "net" in after:
+            assert after["net"].pop("zmq_menu_keys") == "tcp://192.168.0.3:5583"
+            assert after["net"].pop("zmq_menu_view") == "tcp://192.168.0.3:5584"
+        if "menu_keys_bind" in display:
+            assert (display.pop("menu_keys_bind"), display.pop("menu_view_bind"), display.pop("menu_key_peers")) == (
+                "tcp://0.0.0.0:5583", "tcp://0.0.0.0:5584", ["192.168.0.1"])
         # Visual-lock modes are the reviewed source alternatives added after
         # this historical baseline. Existing stacks keep their prior values;
         # only their stop lists gain both mutually exclusive new video owners.

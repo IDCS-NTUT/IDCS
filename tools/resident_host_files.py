@@ -122,7 +122,8 @@ class HostFiles:
         # record hash under confirmed quiescence; archive it transactionally.
         if self.config.state()['phase']=='restored':
             # A previous source may have restarted before the cohort's final
-            # publication, then advanced only transient legacy peer status.
+            # publication, then advanced only transient peer status (legacy or
+            # a previous resident release; the topology must not change).
             # Repeated whole-cohort rollback must archive those actual bytes,
             # not reject harmless progress or silently discard a user edit.
             actual_all=self.config.capture();baseline_all=self.config.descriptor['before']
@@ -145,9 +146,9 @@ class HostFiles:
                 current=marker_data(actual);original=marker_data(baseline)
                 if (actual is None or runtime_marker_sha256!=digest(actual)
                         or marker_unresolved(current) or marker_unresolved(original)
-                        or current.get('topology','legacy')!='legacy' or original.get('topology','legacy')!='legacy'
+                        or current.get('topology','legacy')!=original.get('topology','legacy')
                         or current.get('shared',{})!=original.get('shared',{})):
-                    raise ValueError('restored marker change needs exact quiesced review and unchanged legacy values')
+                    raise ValueError('restored marker change needs exact quiesced review and unchanged previous values')
                 path=self.artifact/('retired-restored-marker-'+digest(actual))
                 if path.exists():transaction=FileTransaction(path)
                 else:transaction=FileTransaction.create(self.config.root,path,{'config-shared.json':actual},

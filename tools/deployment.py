@@ -170,8 +170,12 @@ def review_config_files(previous, candidate, reviews):
     return {key: value for key, value in changes.items() if value}
 
 
-def require_safe_states(states):
-    unsafe = {n:s for n,s in states.items() if n in PHYSICAL and s.get('ActiveState') != 'inactive'}
+def require_safe_states(states, resident_fake=False):
+    # resident_fake: an installed resident release may run its software
+    # controller/bridge under the physical names; serial/HIL stay inactive.
+    from tools.resident_topology import resident_fake_owner
+    unsafe = {n:s for n,s in states.items() if n in PHYSICAL and s.get('ActiveState') != 'inactive'
+              and not (resident_fake and resident_fake_owner(n, s))}
     if unsafe:
         raise RuntimeError('physical/HIL stack is not inactive: ' + repr(unsafe))
 
@@ -250,13 +254,15 @@ class Deployment:
     def states(self):
         return {n:self.state(n) for n in self.names()}
 
-    def safety(self):
+    def safety(self, resident_fake=False):
         names = PHYSICAL if self.role == 'jetson' else ('idcs-hil-streamer.service',) if self.role=='pc' else ()
         states = {n:self.state(n) for n in names}
-        require_safe_states(states)
+        if resident_fake and Path('/run/idcs/real-bus-authorized').exists():
+            raise RuntimeError('real permission exists; resident software capture refused')
+        require_safe_states(states, resident_fake)
         return states
 
-    def inventory(self):
+    def inventory(self, resident_fake=False):
         units = {}
         # Include ALL installed IDCS fragments, not just currently running ones.
         for path in sorted(self.unitdir.glob('idcs-*')):
@@ -265,7 +271,7 @@ class Deployment:
             state = self.state(path.name)
             drops = {p:Path(p).read_text() for p in state.get('DropInPaths','').split()}
             units[path.name] = dict(state=state, main_path=str(path), main_text=path.read_text(), dropins=drops)
-        inventory = dict(role=self.role, units=units, safety=self.safety(), captured_ns=time.time_ns())
+        inventory = dict(role=self.role, units=units, safety=self.safety(resident_fake), captured_ns=time.time_ns())
         self.save('inventory.json', inventory)
         return inventory
 

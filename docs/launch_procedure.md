@@ -102,8 +102,9 @@ that its recorded process remains live.
 Resident maintenance uses `python -m tools.resident_cutover --plan SEALED_PLAN
 --action check|activate|rollback` from the exact reviewed immutable source.
 Plans bind all three hosts, file/source/assets, approval and restore evidence;
-do not manufacture or reuse a stale plan after live state changes. Initial
-26-to13 migration is exercised; general13-to13 updating is not yet qualified.
+do not manufacture or reuse a stale plan after live state changes. The previous
+state is either legacy deploy-111 (26-to-13, exercised) or an installed resident
+release (13-to-13 update in place, implemented 2026-10-25; first live use pending).
 An existing activation journal cannot be replayed as a fresh forward update.
 
 `scripts/deploy.sh` describes the retained LEGACY inventory; it must not be used
@@ -112,34 +113,40 @@ mutable trial tree, or restore an old manifest as if its PIDs were current.
 Retain backups, useful trial fixes, binaries, recordings and failed evidence.
 Scoped rollback restores reviewed previous software state, not a Git reset.
 
-Current approved failure recovery is the sealed cohort rollback to deploy-111.
+A failed or rolled-back update restores the release that was installed before
+it. Deploy-111 remains the emergency fallback: roll back each resident cohort in
+reverse order (newest first) until the deploy-111 cohort's rollback has run.
 
-### Update procedure in use (2026-10-24)
+### Update procedure (13-to-13, 2026-10-25)
 
-Resident-to-resident (13-to-13) updating is not implemented: the service
-lifecycle refuses to stop units named like physical owners, and the resident
-software bridge/controller reuse those names. Each new release therefore goes
-through the deploy-111 baseline, as in every candidate since 2026-10-22:
+The resident software controller and bridge run under the physical unit names
+(`idcs-controller`, `idcs-bridge`). An update stops and, on rollback, restarts
+them only when each is the resident software module running from the installed
+release's recorded folder, reports `real_capable=false`, and
+`/run/idcs/real-bus-authorized` is absent. `idcs-serial` and the HIL units are
+never stopped or started. Anything else (real bridge, serial running, an unknown
+process) refuses before the first service command.
 
-1. `python -m tools.resident_cutover --plan <current cohort-plan.json> --action rollback`
-   from the installed release (restores deploy-111, receipts under
-   `deployments/managed/<cohort>/`).
-2. `git bundle` the new tag into `deployments/<release>.bundle`; stage on all
+1. `git bundle` the new tag into `deployments/<release>.bundle`; stage on all
    hosts with `deployments/resident-maintenance-stage-20261024.py <release>
    <previous> <commit> <tests>` (Pi only: `resident-maintenance-stage-pi-20261024.py`);
    it clones the previous release, copies the native build and model assets with
    hash checks, and runs isolated tests per host.
-3. Capture and seal plans: `deployments/resident-maintenance-capture-claude-20261024.py
-   <release> <previous>` (read-only capture, ends with `--action check`).
-4. `python -m tools.resident_cutover --plan <new cohort-plan.json> --action activate`
-   from the new release; any failed verification rolls the cohort back.
-5. Video study (`deployments/resident-video-study-20261023-01.py <release> <label>
+2. Capture and seal plans: `deployments/resident-maintenance-capture-claude-20261025.py
+   <release> <previous>` (read-only capture, accepts the installed resident
+   release as the previous state, ends with `--action check`).
+3. `python -m tools.resident_cutover --plan <new cohort-plan.json> --action activate`
+   from the new release; any failed verification rolls back to `<previous>`.
+4. Video study (`deployments/resident-video-study-20261023-01.py <release> <label>
    --video-trace`) and endurance (`deployments/resident-endurance-claude-20261024.py
    <release> <label> 30`).
 
 Each staged release keeps a ~550 MB tree per host; the Pi's SD card has room for
-only a few. Remove superseded candidate trees (never deploy-111 or the installed
-release) before staging when space is short. Also keep, on each host,
+only a few. Remove superseded candidate trees before staging when space is short,
+but never deploy-111, the installed release, or a release a rollback would
+restart: each cohort's rollback restarts its previous release from its own tree,
+so the deploy-111 fallback needs every release in the chain back to the last
+cohort activated from deploy-111 (resident-20261024-38). Also keep, on each host,
 `deployments/managed/`; on the Jetson, `deployments/native-assets/` and
 `IDCS-runtime/` (deploy-111 links into both); on the Pi,
 `deployments/resident-pi-headless-20261022-74/test-deps` (the stage helper's test

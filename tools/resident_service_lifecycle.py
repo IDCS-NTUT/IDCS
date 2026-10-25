@@ -5,6 +5,12 @@ exact cohort/package grant and immutable-source verifier. The grant represents
 external approval; creating a string locally is not approval to use this module.
 Serial/real activation is never supported. Every operation rechecks actual OS
 state; process or systemctl ACKs alone do not prove readiness.
+
+The previous inventory is legacy (physical names inactive) or an installed
+resident release, whose software controller/bridge run under the physical names.
+Those previous owners are stopped/restarted only with the same proof required of
+candidate fakes: exact recorded source/module, real permission absent and the
+owner's own real_capable=False receipt. Serial/HIL are never stopped or started.
 """
 from pathlib import Path
 import re
@@ -14,13 +20,13 @@ import uuid
 
 from common.config_presence import process_identity
 from tools.resident_cohort import checked_grant
-from tools.resident_topology import ROLES
+from tools.resident_topology import FAKE_OWNERS,ROLES,resident_fake_owner
 from tools.resident_migration import capture_tree
 from tools.resident_file_transaction import digest
 
 
 PHYSICAL={'idcs-controller.service','idcs-bridge.service','idcs-serial.service','idcs-hil.target','idcs-hil-streamer.service'}
-FAKE_MODULES={'idcs-controller.service':'jetson.control.resident_runtime','idcs-bridge.service':'jetson.motion.runtime'}
+FAKE_MODULES=dict(FAKE_OWNERS)
 
 
 def command(argv):
@@ -105,6 +111,15 @@ class ServiceLifecycle:
         if self.owner_scan is None:
             from tools.runtime_process_guard import find_module_owners
             self.owner_scan=find_module_owners
+        # Previous resident software owners under physical names (13-to-13).
+        self.previous_fake=set()
+        for name,item in self.previous.items():
+            if name not in PHYSICAL or item['state'].get('ActiveState')=='inactive':continue
+            if (self.package['topology'].get('previous_topology')!='resident' or not resident_fake_owner(name,item['state'])
+                    or item['state']['process_cwd']==str(self.source)):
+                raise ValueError('previous physical-named owner is not a prior resident software owner: '+name)
+            self.previous_fake.add(name)
+        self.held=PHYSICAL-self.previous_fake  # never stopped or started here
         self.old_modules=set()
         for item in self.previous.values():
             self.old_modules.update(re.findall(r'^ExecStart=.*? -m ([\w.]+)(?: |$)',item['main_text'],re.M))
@@ -191,23 +206,25 @@ class ServiceLifecycle:
             raise RuntimeError('process identity unavailable/mismatched: '+name)
         return row
 
-    def safety(self,*,allow_fake,require_source=True):
+    def safety(self,*,allow_fake,allow_previous=False,require_source=True):
         if require_source:self._source()
-        return self._safety_rows(self.states(self._physical_guards()),allow_fake=allow_fake)
+        return self._safety_rows(self.states(self._physical_guards()),allow_fake=allow_fake,allow_previous=allow_previous)
 
     def _physical_guards(self):
         return (PHYSICAL-{'idcs-hil-streamer.service'} if self.host=='jetson' else
             {'idcs-hil-streamer.service'} if self.host=='pc' else set())
 
-    def _safety_rows(self,rows,*,allow_fake):
+    def _safety_rows(self,rows,*,allow_fake,allow_previous=False):
         if set(rows)!=self._physical_guards():raise ValueError('complete fresh physical guard set required')
         try:self.permission.lstat()
         except FileNotFoundError:pass
         else:raise RuntimeError('real permission exists; software maintenance refused')
         for name,row in rows.items():
             if row['pid']==0 and row['ActiveState'] in ('inactive','failed'):continue
-            if (not allow_fake or name not in FAKE_MODULES or not row['pid']
-                    or row['process']['cwd']!=str(self.source)
+            sources=set()
+            if allow_fake:sources.add(str(self.source))
+            if allow_previous and name in self.previous_fake:sources.add(self.previous[name]['state']['process_cwd'])
+            if (name not in FAKE_MODULES or not row['pid'] or row['process']['cwd'] not in sources
                     or module_of(row['process']['argv'])!=FAKE_MODULES[name]):
                 raise RuntimeError('physical/unknown owner active; do not touch '+name)
             receipt=self.fake_probe(name)
@@ -218,7 +235,7 @@ class ServiceLifecycle:
         return True
 
     def baseline(self):
-        self.safety(allow_fake=False)
+        self.safety(allow_fake=False,allow_previous=True)
         if self.unit_tree()!=self.package['baseline_tree']:raise RuntimeError('baseline unit files changed')
         for name,item in self.previous.items():
             current=self.state(name);old=item['state']
@@ -242,24 +259,24 @@ class ServiceLifecycle:
         return True
 
     def quiesce_old(self):
-        self.safety(allow_fake=False)
-        scoped=self.old-PHYSICAL
+        self.safety(allow_fake=False,allow_previous=True)
+        scoped=self.old-self.held
         if all(self.state(name)['pid']==0 and self.state(name)['ActiveState'] in ('inactive','failed') for name in scoped):
             return self._absent(scoped)
         names=[name for name,item in self.previous.items() if item['state']['ActiveState']=='active']
-        if set(names)&PHYSICAL:raise RuntimeError('previous set would touch physical owners')
+        if set(names)&self.held:raise RuntimeError('previous set would touch physical owners')
         # Refuse to stop a different replacement after the baseline barrier.
         self.baseline()
         self._stop_reviewed(names)
         if names:self.run([*self.ctl,'stop',*sorted(names)])
-        return self._absent(self.old-PHYSICAL)
+        return self._absent(scoped)
 
     def quiesce_all(self):
         # A failed candidate asset/source check must not prevent stopping its
         # exact reviewed owners for rollback. Permission, PID/module/source
         # paths, fake capability, unit inventory and unmanaged owners still
         # require current proof. This exception never authorizes new startup.
-        self.safety(allow_fake=True,require_source=False)
+        self.safety(allow_fake=True,allow_previous=True,require_source=False)
         names=(self.old|self.new)-PHYSICAL
         if self.host=='jetson':names|=set(FAKE_MODULES)
         active=[name for name in names if self.state(name)['ActiveState'] not in ('inactive','failed') or self.state(name)['pid']]
@@ -282,7 +299,7 @@ class ServiceLifecycle:
         self.run([*self.ctl,'start','idcs-runtime.target'])
         return True  # ACK only; verify_new must prove actual ownership/readiness.
 
-    def confirm_fake_startup(self,*,clock=time.monotonic,wait=time.sleep):
+    def confirm_fake_startup(self,*,previous=False,clock=time.monotonic,wait=time.sleep):
         """Bounded RPC bind grace, not config/Standby/native readiness.
 
         Type=simple startup ACK may precede the private REP socket bind. Only
@@ -291,7 +308,9 @@ class ServiceLifecycle:
         """
         deadline=clock()+3
         while True:
-            try:return self.safety(allow_fake=True)
+            try:
+                if previous:return self.safety(allow_fake=False,allow_previous=True,require_source=False)
+                return self.safety(allow_fake=True)
             except TimeoutError:
                 if clock()>=deadline:raise
                 wait(.05)
@@ -331,12 +350,12 @@ class ServiceLifecycle:
         self.safety(allow_fake=False,require_source=False);self.files.verify(candidate=False)
         self._absent((self.old|self.new)-PHYSICAL)
         names=[name for name,item in self.previous.items() if item['state']['ActiveState']=='active']
-        if set(names)&PHYSICAL:raise RuntimeError('rollback cannot restore physical permission')
+        if set(names)&self.held:raise RuntimeError('rollback cannot restore physical permission')
         if names:self.run([*self.ctl,'start',*sorted(names)])
         return True  # Not a readiness receipt; actual previous owners must be verified.
 
     def verify_previous(self):
-        self.safety(allow_fake=False,require_source=False);self._require_files()
+        self.safety(allow_fake=False,allow_previous=True,require_source=False);self._require_files()
         if self.files.units.capture()!=self.files.units.descriptor['before']:
             raise RuntimeError('rollback unit files changed')
         actual=self.files.config.capture();actual.pop('config-shared.json',None)

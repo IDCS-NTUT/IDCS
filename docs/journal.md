@@ -3919,3 +3919,21 @@ HIL target are inactive. No trial unit remains active.
   templates stay in the repository: updates go through the deploy-111 baseline
   (13-to-13 update not implemented; see launch_procedure.md).
 - Candidate 38 remains installed: Camera/YOLO, backend disabled, motors off.
+
+### 2026-10-25 - PC keyboard menu; in-place resident updates (Claude, not deployed)
+
+- 4d6acd6: the PC video window forwards menu keys to the Pi panel display
+  (5583, PC address only, ordered/replay-checked) and shows a copy of what the
+  Pi draws (5584). Pi stays the only menu owner. See operator_display.md.
+- Updates no longer go through deploy-111. The plan builder accepts an installed
+  resident release as the previous state; the lifecycle stops (and on rollback
+  restarts) its software controller/bridge only with the candidate-fake proofs:
+  recorded release folder and module, real permission absent, real_capable=false
+  receipt. Serial/HIL never stopped or started. Rollback returns to the previous
+  release; deploy-111 is reached by rolling cohorts back newest-first.
+- Read-only snapshot of all three hosts' installed units (resident-38) plans as
+  13-to-13 (Jetson: only controller/bridge recognised as fakes, serial inactive).
+  New capture helper deployments/resident-maintenance-capture-claude-20261025.py.
+- Tests: tests/test_resident_update_in_place.py (28). Full suite 2375 passed;
+  the same 6 earlier failures and 1 collection error as on ea8d6ce.
+- Not yet used live; resident-38 remains installed.

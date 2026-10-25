@@ -158,7 +158,7 @@ class Host:
                 proof.update(baseline_files_match=True,baseline_config_match=True,baseline_boot_links_match=True,
                     old_owners_absent=True,new_owners_absent=True)
             elif phase=='start_previous':
-                life.start_previous();life.safety(allow_fake=False,require_source=False)
+                life.start_previous();life.confirm_fake_startup(previous=True)
                 proof.update(only_previous_software=True,serial_inactive=True)
             elif phase=='verify_previous':
                 self._previous();proof.update(previous_sources_match=True,stable=True)
@@ -172,7 +172,10 @@ class Host:
                     candidate_record=None if current==baseline else current)
                 if publication.get('published') is not True:raise RuntimeError('restored manifest publication unconfirmed')
                 proof.update(restored_manifest_matches=True,publication=publication)
+            # A resident previous release runs its software controller/bridge
+            # until quiesce_old and again once restored; never serial/HIL.
             life.safety(allow_fake=phase in ('start_new','verify_new','publish'),
+                allow_previous=phase in ('baseline','start_previous','verify_previous','publish_restored'),
                 require_source=phase in dict(FORWARD))
             reply={key:value for key,value in request.items() if key!='kind'}
             reply.update(ok=True,proof=proof)

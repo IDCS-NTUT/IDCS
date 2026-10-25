@@ -182,9 +182,10 @@ PC RTP source identity, production YOLO/ROI reset, or the full resident topology
 1. Fix and remeasure the installed steady-SIM decoded-return gap/rate failure.
    Extend bounded source/processing checks to sustained performance, actual
    panel/display/recording parity and controlled native acquisition acceptance.
-2. Qualify regular resident13-to13 updates and scoped native-test guards. The
-   current sealed26-to13 transaction and deploy-111 restoration have been
-   exercised repeatedly; that does not qualify arbitrary resident updates.
+2. Qualify regular resident 13-to-13 updates and scoped native-test guards. The
+   sealed 26-to-13 transaction and deploy-111 restoration have been exercised
+   repeatedly. In-place 13-to-13 update/rollback is implemented (2026-10-25,
+   tests/test_resident_update_in_place.py); its first live use is pending.
 3. Reconcile remaining operational documentation against actual resident units.
    Historical evidence below records earlier opt-in/uninstalled stages and must
    not override current manifests or the current launch guide.

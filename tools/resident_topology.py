@@ -1,13 +1,15 @@
 """Offline resident topology validation and migration receipts; never systemctl.
 
 Plans exact fragment replacements/retirements and preserves the complete prior
-inventory for rollback. This tool does not install, start, stop, enable, delete
-or authorize hardware. Template planning is not an installed-state audit.
+inventory for rollback. The prior inventory is either the legacy 26-unit set or
+an installed resident release (13-to-13 update in place). This tool does not
+install, start, stop, enable, delete or authorize hardware. Template planning is not an installed-state audit.
 """
 import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path,PurePosixPath
+import re
 
 ROLES = {
     'jetson': {
@@ -78,24 +80,52 @@ def validate_topology(root):
     return dict(counts=counts,mappings=mappings,physical_activation=False)
 
 
+FAKE_OWNERS={'idcs-controller.service':'jetson.control.resident_runtime','idcs-bridge.service':'jetson.motion.runtime'}
+HELD_OFF=('idcs-serial.service','idcs-hil.target','idcs-hil-streamer.service')
+
+
+def resident_fake_owner(name,state):
+    """An installed resident release's software controller/bridge row, from inventory only.
+
+    Physical-named units may be running only as the resident software module
+    from an immutable release checkout. This is a capture-time shape check; the
+    service lifecycle still proves real permission absence and the owner's own
+    real_capable=False receipt before it stops or restarts one.
+    """
+    if name not in FAKE_OWNERS or not isinstance(state,dict) or state.get('ActiveState')!='active':return False
+    cwd=state.get('process_cwd');cmdline=state.get('process_cmdline')
+    if not isinstance(cwd,str) or not isinstance(cmdline,str):return False
+    match=re.search(r'(?:^| )-m ([\w.]+)(?: |$)',cmdline)
+    path=PurePosixPath(cwd)
+    return (match is not None and match[1]==FAKE_OWNERS[name] and path.is_absolute()
+        and path.parent.name=='IDCS-releases' and state.get('WorkingDirectory',cwd)==cwd)
+
+
 def migration_plan(root,host,inventory=None):
     host='rpi' if host=='pi' else host
     if host not in ROLES:raise ValueError('unknown topology host')
-    coverage=validate_topology(root);old=unit_files(root,host,resident=False);new=unit_files(root,host,resident=True)
+    coverage=validate_topology(root);legacy=unit_files(root,host,resident=False);new=unit_files(root,host,resident=True)
+    old=legacy;previous='legacy'
     installed=None if inventory is None else inventory.get('units')
     if installed is not None:
         if inventory.get('role') not in (host,'pi' if host=='rpi' else host) or not isinstance(installed,dict):
             raise ValueError('inventory host/units differ')
-        if set(installed)!=set(old):raise ValueError('installed inventory differs; reconcile unknown/missing units first')
+        # An installed resident release updates in place (13-to-13); anything
+        # else must be exactly the legacy inventory (26-to-13).
+        if set(installed)==set(new):old={name:item['main_text'] for name,item in installed.items()};previous='resident'
+        elif set(installed)!=set(legacy):raise ValueError('installed inventory differs; reconcile unknown/missing units first')
         for name,item in installed.items():
             # Inactive physical names remain inactive. Neither apparent fake
             # capability nor this plan authorizes the names to be started.
-            if name in ('idcs-controller.service','idcs-bridge.service','idcs-serial.service',
-                    'idcs-hil.target','idcs-hil-streamer.service') and item['state'].get('ActiveState')!='inactive':
+            # Only a resident release's software controller/bridge may run.
+            if name in (*FAKE_OWNERS,*HELD_OFF):
+                if item['state'].get('ActiveState')=='inactive':continue
+                if previous=='resident' and resident_fake_owner(name,item['state']):continue
                 raise ValueError('physical/HIL owner is not inactive: '+name)
     def sha(text):return hashlib.sha256(text.encode()).hexdigest()
     return dict(version=1,host=host,scope='installed inventory plan' if inventory is not None else 'template-only plan',
-        coverage=coverage['counts'][host],legacy_to_resident=coverage['mappings'][host],
+        coverage=coverage['counts'][host],previous_topology=previous,
+        legacy_to_resident=coverage['mappings'][host] if previous=='legacy' else {},
         add=sorted(new.keys()-old.keys()),replace=sorted(new.keys()&old.keys()),retire=sorted(old.keys()-new.keys()),
         desired={name:dict(text=text,sha256=sha(text)) for name,text in new.items()},
         rollback_inventory=inventory,baseline_template_sha256={name:sha(text) for name,text in old.items()},

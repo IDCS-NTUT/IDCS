@@ -4104,3 +4104,29 @@ HIL target are inactive. No trial unit remains active.
   decisions and lock state (arrays byte-equal), 20,000 random
   `robust_similarity` inputs identical. Recorded-call time 1.60 -> 1.09 ms.
   New PC/Jetson test compares the helpers with plain NumPy forms.
+- Resident-20261026-47 (6c8e097d): staged (512 tests; PC and Jetson pass, Pi
+  510/512 on two seamless ROI timing tests under load, files pass 180/180 on
+  three reruns), captured, checked, activated in place from 46 by Claude:
+  accepted; owners from 47, serial inactive, Standby, recording off.
+- LK bench repeat in Standby was contaminated: GPU 45% busy (detector appears
+  to run on the camera in Standby; ~7% during ROI). Repeat during a ROI lock.
+
+## 2026-10-26 - visual lock: reference chain on its own stream (identical results)
+
+- `tracker.cpp`: the reference chain has its own VPI stream and LK payload, so
+  reference forward runs beside adjacent backward; every stream is flushed
+  before another is waited on (VPI starts queued work only on sync or flush;
+  without the flush the two passes ran one after the other, 3.8 + 3.8 ms).
+- Fixture replays on the Jetson (six scenarios, 1191 native outputs and
+  decisions, host input, profile on, two alternating runs): bit-identical to
+  the unchanged source; propose stages 14.8/14.7 -> 13.4/13.2 ms.
+- Trial switch `IDCS_VPI_REFERENCE_START=previous|velocity` (default `dcf`,
+  unchanged): reference forward starts from the last committed box or its
+  constant-velocity extrapolation, so DCF, adjacent forward and reference
+  forward run together and a frame needs two waits. Fixtures: propose 12.2-12.4
+  ms, outcomes identical, boxes within 0.0013 px of `dcf`. Not enabled: needs a
+  live SIM truth-scored comparison first.
+- The unchanged source rebuilds to the installed library byte for byte
+  (sha256 c0b7c0c8...). Native tests: the two hand loose-vs-tight seed cases
+  fail identically with the old and new library (pre-existing; release 44 code
+  also fails the refinement probe case, fixed by tightening in 45).

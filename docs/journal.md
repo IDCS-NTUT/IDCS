@@ -3992,3 +3992,20 @@ HIL target are inactive. No trial unit remains active.
   test_recording_indicator.py (8) and 2 new in test_runtime_auxiliary.py. Full
   suite 2401 passed; the usual 6 failures plus 2 timing tests that failed
   under load and pass alone (gimbal plot, GStreamer queue).
+- Resident-20261026-42 (ec7d329d): staged (232 tests per host), captured,
+  checked and activated in place from 41 by Claude: accepted. Right after it
+  the coordinator reported "recording confirmed off" from both recorders with
+  no command; owners from 42, serial inactive.
+- 2026-10-26, project lead: "roi failed in sim", "frame identity unavailable,
+  but i have not waited 15 second, besides such a limit should not exist".
+  Jetson log: lease admitted 15:03:59.66, "ROI lease expired" 15:04:14.66
+  (the 15 s absolute selection deadline); the Pi received 449 identity headers
+  (15 s at 30 fps) and none after, then refused the lock with "displayed frame
+  identity unavailable"; the Pi kept renewing the dead lease (~260 refusals),
+  so nothing told the operator. The 15 s count starts when the editor opens
+  with Manual on and AUTO off, not when the box is moved. Not new (roi_runtime
+  unchanged since 38). Fixes: no absolute deadline (500 ms heartbeat only);
+  the Pi opens a new selection ID when its current one is refused/ended
+  (once a second at most, notice "ROI selection restarted (...)"); the Single
+  aim readout "ERR --" (seen as an error, top left) is now "AIM no track" /
+  "AIM ERR x / y".

@@ -105,8 +105,11 @@ selection. Missing release-native libraries leave normal YOLO working and hide
 the unavailable box action.
 
 Opening Select box starts a session-scoped selecting cache, renewed on the
-existing seed socket. Closing it, loss/release, a missing heartbeat (500 ms) or
-15 s without confirmation stops caching. Reopen Select box after timeout.
+existing seed socket. Closing it, loss/release or a missing heartbeat (500 ms)
+stops caching; there is no time limit while it stays open (the 15 s limit was
+removed 2026-10-26). If the Jetson ends or refuses the selection anyway, the Pi
+opens a fresh one at once (at most once a second) and shows
+`ROI selection restarted (<reason>)`.
 An uncached displayed frame is refused explicitly; no other image is seeded.
 
 All Manual/GPIO12, freshness, E-stop, exact displayed-frame identity, presets,

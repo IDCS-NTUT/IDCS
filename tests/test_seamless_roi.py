@@ -648,7 +648,23 @@ def test_idle_and_restored_graph_have_only_the_ordinary_metadata_callback(pipeli
     wire.fail.assert_not_called()
 
 
-@pytest.mark.parametrize("expiry", ("heartbeat", "absolute", "cancel"))
+def test_a_renewed_selection_has_no_absolute_deadline(pipeline_wire, adapter):
+    wire, elements, _ = pipeline_wire
+    roi, _, _, clock = adapter
+    lease = start_wire(wire)
+    for _ in range(130):  # 65 s of 500 ms steps, renewed each step
+        clock.t += .5
+        roi.selection_seen_s = clock.t
+        roi.begin_frame()
+    assert roi.lease_live and roi.cache_enabled and roi.selecting == lease.selection_id
+    wire.receive(VisualRoiSelect(lease.selection_id, lease.tracker_session, False).as_message())
+    roi.begin_frame()
+    stop_wire(wire)
+    wire.close()
+    wire.fail.assert_not_called()
+
+
+@pytest.mark.parametrize("expiry", ("heartbeat", "cancel"))
 def test_attached_lease_expiry_without_video_releases_owner_and_all_probes(pipeline_wire, adapter, expiry):
     wire, elements, _ = pipeline_wire
     roi, _, _, clock = adapter
@@ -658,9 +674,6 @@ def test_attached_lease_expiry_without_video_releases_owner_and_all_probes(pipel
     owner = wire.owner
     if expiry == "heartbeat":
         clock.t += .51
-    elif expiry == "absolute":
-        clock.t += 15.01
-        roi.selection_seen_s = clock.t
     else:
         wire.receive(VisualRoiSelect(lease.selection_id, lease.tracker_session, False).as_message())
         roi.begin_frame()
@@ -1627,26 +1640,18 @@ def test_selection_lease_expiry_and_cancel_stop_copies_and_cannot_restart_same_l
     roi.close()
 
 
-def test_selecting_has_absolute_deadline_even_with_fresh_heartbeats(adapter):
+def test_selecting_stays_open_while_renewed_and_the_current_frame_seeds(adapter):
     roi, borrower, _, clock = adapter
     lease = select(roi)
-    for i in range(61):
+    for i in range(241):  # 60 s of renewed selecting: no absolute deadline
         clock.t = 100.+i*.25
         roi.enqueue(lease.as_message())
         roi.begin_frame()
         roi.process(image_frame(i), object())
-    assert roi.cache_enabled
-    clock.t += .25
-    roi.enqueue(lease.as_message())
+    assert roi.cache_enabled and roi.cache._frames
+    roi.enqueue(seed(image_frame(240)).as_message())
     roi.begin_frame()
-    roi.process(image_frame(61), object())
-    assert not roi.cache_enabled and not roi.cache._frames
-    copies = borrower.clone.call_count
-    roi.enqueue(seed(image_frame(61)).as_message())
-    assert not roi.begin_frame()
-    roi.process(image_frame(62), object())
-    assert borrower.clone.call_count == copies
-    assert "not selecting" in roi.terminal["reason"]
+    assert "not selecting" not in str(roi.terminal.get("reason"))
     roi.close()
 
 
@@ -1880,6 +1885,38 @@ def test_display_sends_select_lease_only_for_normal_mode_editor(display_module, 
     display.roi_editor.active = False
     display._publish_roi_select(2.6)
     assert display.roi_seed.send_json.call_args.args[0]["enabled"] is False
+
+
+def test_display_restarts_a_selection_the_jetson_ended(display_module):
+    display = display_module.OperatorDisplay.__new__(display_module.OperatorDisplay)
+    display.visual_roi_trial = False
+    display.roi_seed = Mock()
+    display.roi_source = NS(session="session")
+    display._roi_select, display._roi_select_sent_s = None, 0.
+    display._roi_open_cache = True
+    display.roi_workflow = NS(active=True, state="selecting")
+    display.roi_editor = NS(active=True)
+    display.video = NS(frame_identity=NS(latest=lambda: None), set_identity_enabled=Mock())
+    notices = []
+    display.status = NS(agent_state=dict(mode="sim"), video=NS(live=lambda _: True),
+                        panel=NS(live=lambda _: True), panel_state=dict(emergency=False),
+                        show_notice=lambda text, _now: notices.append(text))
+    display._sim_roi_source_available = lambda _: True
+    display._publish_roi_select(1.)
+    first = display.roi_seed.send_json.call_args.args[0]["selection_id"]
+    ended = dict(lease_accepted=False, lease_selection_id=first, lease_reason="ROI lease retired; open Select box again")
+    display._roi_select_refused(dict(ended, lease_selection_id="someone else"), 1.05)
+    display._roi_select_refused(dict(ended, lease_accepted=True), 1.05)
+    assert display._roi_select[0] == first and not notices
+    display._roi_select_refused(ended, 1.1)
+    display._publish_roi_select(1.2)
+    second = display.roi_seed.send_json.call_args.args[0]["selection_id"]
+    assert second != first and notices == ["ROI selection restarted (ROI lease retired; open Select box again)"]
+    display._roi_select_refused(dict(ended, lease_selection_id=second), 1.5)  # within 1 s: kept, no loop
+    assert display._roi_select[0] == second and len(notices) == 1
+    display.roi_workflow.state = "pending"  # a submitted lock ends through its own terminal
+    display._roi_select_refused(dict(ended, lease_selection_id=second), 3.0)
+    assert display._roi_select[0] == second
 
 
 @pytest.mark.parametrize("mode", ("camera", "sim", "sim_visual_lock"))

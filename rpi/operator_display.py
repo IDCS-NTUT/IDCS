@@ -516,6 +516,23 @@ class OperatorDisplay:
             except zmq.Again:
                 pass  # Receiver's 500ms lease also bounds lost cancellation.
 
+    def _roi_select_refused(self, status: dict, now: float) -> None:
+        """The Jetson ended or refused our selection: start a fresh one, never renew a dead one.
+
+        Only while still choosing a box (a pending/tracking lock ends through
+        its own terminal). At most once a second, so a persistent refusal
+        (wrong mode, source change) shows its reason instead of looping.
+        """
+        current = getattr(self, '_roi_select', None)
+        if (current is None or status.get('lease_accepted') is not False
+                or status.get('lease_selection_id') != current[0] or self.roi_workflow.state != 'selecting'):
+            return
+        if now - getattr(self, '_roi_select_restarted_s', -1e9) < 1.0:
+            return
+        self._roi_select_restarted_s = now
+        self._roi_select = None  # the next renewal opens a new selection ID
+        self.status.show_notice(f"ROI selection restarted ({status.get('lease_reason') or 'ended'})", now)
+
     def _publish_roi_select(self, now: float) -> None:
         """Renew workflow liveness; only selecting permits cache copies."""
         if self.roi_seed is None:
@@ -685,6 +702,7 @@ class OperatorDisplay:
                         mode = self.status.agent_state.get('mode') if not self.visual_roi_trial else None
                         if not self.visual_roi_trial and not self.status._agent_recent(now):
                             mode = None
+                        self._roi_select_refused(identity, now)
                         if self.roi_source.observe(identity, received_s, managed_mode=mode):
                             if (identity.get('terminal_request_id') == self.roi_workflow.request_id
                                     and self.roi_workflow.request_id is not None):

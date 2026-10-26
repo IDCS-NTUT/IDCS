@@ -141,17 +141,17 @@ class ScoreTests(unittest.TestCase):
         diag['yaw'].update(raw_error_rad=math.radians(1.25), estimated_error_rad=9.)
         diag['pitch'].update(raw_error_rad=math.radians(-.5), estimated_error_rad=9.)
         self.assertEqual(simulation_metric({'sim_scene': 'single'}, diag, .01),
-                         ('tracking_error', 'ERR +1.25\u00b0 / -0.50\u00b0'))
+                         ('tracking_error', 'AIM ERR +1.25\u00b0 / -0.50\u00b0'))
         for age in (None, -.1, .26):
-            self.assertEqual(simulation_metric({'sim_scene': 'single'}, diag, age)[1], 'ERR --')
+            self.assertEqual(simulation_metric({'sim_scene': 'single'}, diag, age)[1], 'AIM no track')
         for reason in ('coasting', 'target_invalid', 'manual', 'clock_unavailable'):
-            self.assertEqual(simulation_metric({'sim_scene': 'single'}, dict(diag, reason=reason), .01)[1], 'ERR --')
+            self.assertEqual(simulation_metric({'sim_scene': 'single'}, dict(diag, reason=reason), .01)[1], 'AIM no track')
         for capture_age in (None, -1., float('nan'), 245.):
             old = copy.deepcopy(diag)
             old['timing']['source_frame_age_ms'] = capture_age
-            self.assertEqual(simulation_metric({'sim_scene': 'single'}, old, .01)[1], 'ERR --')
+            self.assertEqual(simulation_metric({'sim_scene': 'single'}, old, .01)[1], 'AIM no track')
         diag['yaw']['raw_error_rad'] = float('nan')
-        self.assertEqual(simulation_metric({'sim_scene': 'single'}, diag, .01)[1], 'ERR --')
+        self.assertEqual(simulation_metric({'sim_scene': 'single'}, diag, .01)[1], 'AIM no track')
         self.assertIsNone(simulation_metric({}, diag, .01))
         self.assertEqual(simulation_metric({'sim_scene': 'swarm', 'swarm_score': score()}, diag, .01)[0], 'swarm_score')
 

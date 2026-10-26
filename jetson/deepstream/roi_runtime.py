@@ -132,9 +132,9 @@ class RoiRuntime:
     def lease_live(self):
         if self.selecting is None:
             return False
-        now = self.clock()
-        return (0 <= now-self.selection_seen_s <= .5
-                and (self.owns_selection or 0 <= now-self.selection_started_s <= 15.))
+        # Only the Pi's 100 ms renewal bounds a selection (500 ms heartbeat):
+        # no absolute deadline; the operator takes as long as needed.
+        return 0 <= self.clock()-self.selection_seen_s <= .5
 
     def start_native_owner(self):
         # No worker exists on the idle path. Buffer callbacks wait for their

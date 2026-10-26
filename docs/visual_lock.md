@@ -146,13 +146,14 @@ frames / 400 ms) **only while selecting**. Pi sends `visual_roi_select_v1`
 (`selection_id` UUID, `tracker_session`, Boolean `enabled`) on the existing
 5596 PUSH/PULL socket when Select box opens, renewing every 100 ms. This intent
 grants cache use only, never lock/control authority. A 500 ms heartbeat timeout
-or 15 s absolute deadline ends an unconfirmed selection; the same lease ID
+ends an unconfirmed selection (no absolute deadline since 2026-10-26); the same lease ID
 cannot restart it after expiry/cancel/loss. An explicit matching seed release
 allows that selection ID to reopen a cache window; it still needs a new exact
 seed and never resumes the old tracker. Close/release/loss/refusal clears the cache. A serialized
 native-owner task also frees cached images without another video frame. The
 same lease now renews through pending/tracking; a vanished client ends its lock
-after 500 ms without renewal. The 15 s deadline applies only before seeding.
+after 500 ms without renewal. The Pi answers a refused/ended selection with a
+new selection ID (at most once a second) instead of renewing the dead one.
 Cache copies and return-identity probes remain off throughout a lock. Cancel
 matches the original lease; a different lease/session cannot cancel or renew it.
 Reopen Select box for a new deadline. Managed fallback/trial protocols do not

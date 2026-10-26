@@ -79,5 +79,5 @@ def simulation_metric(pose, diagnostics, diagnostics_age_s):
              and capture_age_ms / 1000 + diagnostics_age_s <= .25)
     errors = [] if not valid else [(diagnostics.get(axis) or {}).get('raw_error_rad') for axis in ('yaw', 'pitch')]
     if len(errors) != 2 or not all(isinstance(e, (int, float)) and not isinstance(e, bool) and math.isfinite(e) for e in errors):
-        return 'tracking_error', 'ERR --'
-    return 'tracking_error', f'ERR {math.degrees(errors[0]):+.2f}\u00b0 / {math.degrees(errors[1]):+.2f}\u00b0'
+        return 'tracking_error', 'AIM no track'
+    return 'tracking_error', f'AIM ERR {math.degrees(errors[0]):+.2f}\u00b0 / {math.degrees(errors[1]):+.2f}\u00b0'

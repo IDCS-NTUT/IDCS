@@ -155,9 +155,28 @@ def test_request_notifies_waiting_clock_poll_but_still_requires_actual_peer_rece
 
 
 @pytest.mark.parametrize('roles,wait_s', [({'clock'},.021),({'clock'},-1),({'clock'},True),
-    ({'clock'},float('nan')),({'renderer'},.02),({'renderer','clock'},.02)])
-def test_parked_poll_is_bounded_and_cannot_delay_other_owner_lanes(roles,wait_s):
+    ({'clock'},float('nan')),({'renderer'},.021),({'renderer','clock'},-.001)])
+def test_parked_poll_is_bounded(roles,wait_s):
     channel=RuntimePcChannel(allowed_roles=roles)
-    with pytest.raises(ValueError,match='clock-lane only'):
+    with pytest.raises(ValueError,match='empty-poll wait'):
         channel.poll(PcRuntimePoll(peer_session='pc-A',sequence=1),wait_s=wait_s)
     assert channel.peer_session is None and channel.last_seen is None
+
+
+def test_renderer_poll_parks_only_while_nothing_is_outstanding():
+    from jetson.runtime_pc_channel import Pending
+    channel=RuntimePcChannel(allowed_roles={'renderer'},clock=lambda:10.)
+    waits=[]
+    class Condition:
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def notify_all(self):pass
+        def wait_for(self,predicate,timeout):waits.append(timeout);return predicate()
+    channel.condition=Condition()
+    assert channel.poll(PcRuntimePoll(peer_session='pc-A',sequence=1),wait_s=.02) is None
+    assert waits==[.02]
+    task=PcRuntimeTask(task_id='r-1',peer_session='pc-A',role='renderer',ttl_ms=500,
+        command=OwnerCommand(request_id='r-1',phase='status'))
+    channel.pending=Pending(task,11.)
+    channel.poll(PcRuntimePoll(peer_session='pc-A',sequence=2),wait_s=.02)
+    assert waits==[.02]          # outstanding task: answered at once, receipt stays prompt

@@ -48,9 +48,8 @@ class RuntimePcChannel:
         while len(self.results)>128:self.results.popitem(last=False)
 
     def poll(self,value,*,peer_host=None,wait_s=0.):
-        if (type(wait_s) not in (int,float) or not 0<=wait_s<=.02
-                or wait_s and self.allowed_roles!=frozenset({'clock'})):
-            raise ValueError('bounded empty-poll waiting is clock-lane only')
+        if type(wait_s) not in (int,float) or not 0<=wait_s<=.02:
+            raise ValueError('empty-poll wait must be within [0,20] ms')
         poll=(value if isinstance(value,PcRuntimePoll) else PcRuntimePoll.model_validate_json(value))
         with self.condition:
             if poll.peer_session in self.retired_peers:raise ValueError('retired resident PC process')
@@ -80,13 +79,14 @@ class RuntimePcChannel:
                 self.pending=None
             self.condition.notify_all()
             if self.pending is None and self.ready and wait_s:
-                # A dedicated clock client can leave its outbound poll parked
-                # briefly. A new request wakes it immediately, rather than
-                # waiting for an independently phased next polling tick.
+                # With nothing outstanding the PC's poll is parked briefly. A new
+                # request wakes it immediately, rather than waiting for an
+                # independently phased next polling tick. While a task is
+                # outstanding polls return at once, so its receipt is prompt.
                 # Existing receipts have already notified their real waiter.
                 self.condition.wait_for(lambda:self.pending is not None,wait_s)
                 if self.peer_session!=poll.peer_session:
-                    raise ValueError('PC process changed during parked clock poll')
+                    raise ValueError('PC process changed during parked poll')
             if self.pending is None:return None
             remaining=self.pending.deadline-self.clock()
             return self.pending.task.model_copy(update=dict(cancel=remaining<=0,

@@ -45,8 +45,9 @@ class RuntimePcServer:
 
     def start(self):
         def poll(payload,*,peer_host=None):
-            wait_s=.02 if self.channel.allowed_roles==frozenset({'clock'}) else 0.
-            task=self.channel.poll(payload,peer_host=peer_host,wait_s=wait_s)
+            # Park an empty poll up to 20 ms (woken by a new request): every
+            # lane used to answer at once and the PC re-polled every 5 ms.
+            task=self.channel.poll(payload,peer_host=peer_host,wait_s=.02)
             return dict(ok=True,task=None if task is None else task.model_dump(mode='json'))
         self._start(self.endpoint,poll)
         if self.clock_endpoint:

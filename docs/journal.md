@@ -4050,3 +4050,31 @@ HIL target are inactive. No trial unit remains active.
   estimate and leaves a textured pattern unchanged (offline, seed crops only).
 - Evidence followed the start source: SIM locks were written under `camera`.
   Now the folder follows `rebind_source`.
+- Resident-20261026-45 (7fbe7fc0): staged (461 tests; PC and Jetson pass, Pi
+  460/461 on the known flaky GStreamer queue test, 2 of 3 reruns pass),
+  captured, checked, activated in place from 44 by Claude: accepted; owners
+  from 45, serial inactive, coordinator in Standby, recording off.
+- Release 45 SIM lock (session-88c07f89, user-run, ~154 s, profile on): tracked
+  48.4 Hz (was 46), per frame p50 18.4 / p95 26.4 ms (was 19.6 / 31-32), wrapper
+  0.01 ms (cache hits), every-16th-frame spike gone, 13% coalesced (was 16%).
+  Seed 96x72 operator box refined to 43x25 on the drone.
+- Native 14.1 ms p50: three LK waits 10.9 ms (~3.8 ms each, 1.4 standalone),
+  pyramid+convert 2.2, learn/Harris/other ~1.5. Python around native ~4.3 ms.
+  Jetson load ~7 on 6 cores, 25% system CPU; besides perception (180%):
+  resident_operator 54%, nvargus 25% (camera keeps capturing in SIM),
+  control runtime 22%, motion runtime 17%.
+
+## 2026-10-26 - coordinator CPU: renderer/recording lanes park empty polls
+
+- Coordinator (`jetson.resident_operator`) used ~40% of one core: per-connection
+  counts showed the PC renderer lane at ~264 and the recording/score lane at
+  ~135 round trips/s (PC agent re-polls every 5 ms, Jetson answered empty polls
+  at once); main loop ~8% (pose 55/s, perception 47/s, activity to Pi ~91/s);
+  the rest spread over ~15 threads.
+- Every lane now parks an empty poll up to 20 ms, woken by a new request (the
+  clock lane did this since 2026-10-23). While a PC call is outstanding the
+  server answers at once and the PC keeps its 5 ms interval, so receipts stay
+  prompt. Bench on the Jetson (one lane, loopback): server 5.4% -> 1.9% of a
+  core, client 5.4% -> 1.5%.
+- Not the tracker's main cost: the CPU had ~38% idle; LK waits of ~3.8 ms match
+  the 2026-10-19 "~4 ms with DeepStream running" (1.4 ms alone).

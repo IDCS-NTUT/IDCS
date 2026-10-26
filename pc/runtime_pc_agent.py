@@ -49,10 +49,12 @@ class RuntimePcAgent:
                     self.worker.accept(task)
                     self.error=None;self.last_reply_ns=time.monotonic_ns()
                     if (task is not None and task.get('role')=='clock'
-                            or self.worker.allowed_roles==frozenset({'clock'})
-                            and self.config_ready and self.renderer_capable):
-                        # The dedicated server bounds empty long-polls to20ms.
-                        # Reissue immediately: no blind5ms gap between polls.
+                            or self.config_ready and self.renderer_capable
+                            and (self.worker.allowed_roles==frozenset({'clock'}) or self.worker.active is None)):
+                        # The server parks an empty poll up to 20 ms. Reissue
+                        # immediately: no blind 5 ms gap between polls. While a
+                        # local call runs (worker.active) the server answers at
+                        # once, so keep the 5 ms interval for its receipt.
                         # Unready/error paths retain their existing backoff.
                         continue
                 except (ValueError,RuntimeError,TimeoutError,zmq.ZMQError) as exc:

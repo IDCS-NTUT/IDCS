@@ -4130,3 +4130,10 @@ HIL target are inactive. No trial unit remains active.
   (sha256 c0b7c0c8...). Native tests: the two hand loose-vs-tight seed cases
   fail identically with the old and new library (pre-existing; release 44 code
   also fails the refinement probe case, fixed by tightening in 45).
+- 2026-10-27: release resident-20261026-48 (6b822861) staged with the native
+  helper: the Jetson built `libidcs_visual_lock.so` from the release sources
+  (sha256 41322871...), equal to the reviewed build; live_surface unchanged.
+  Tests PC 512/512, Jetson 512/512, Pi 511/512 (known GStreamer queue flake).
+  Capture CHECK 0. Activated: all owners run from 48, the perception process
+  maps the new library, idcs-serial stays inactive. Live timing still to be
+  measured with a SIM ROI lock against 47 (median 16.5-17.3 ms, p95 ~23).

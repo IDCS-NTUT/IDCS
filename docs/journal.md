@@ -3937,3 +3937,38 @@ HIL target are inactive. No trial unit remains active.
 - Tests: tests/test_resident_update_in_place.py (28). Full suite 2375 passed;
   the same 6 earlier failures and 1 collection error as on ea8d6ce.
 - Not yet used live; resident-38 remains installed.
+
+### 2026-10-25 - Resident-39 installed in place; PC panel window (Claude)
+
+- Resident-39 (827a14d, PC keyboard menu + in-place update): staged (196 tests
+  per host), captured with the new helper, activated by the project lead from
+  resident-38 directly: accepted first try, no deploy-111 step. 13 owners from
+  39, NRestarts 0, serial inactive. Pi listens on 5583/5584; menu copy fresh.
+- Study02: PC 162 / Pi 163 ms max (one post-switch gap), study03: PC 113 / Pi
+  123 ms, ~29.7-29.9 fps, strict PTS, source check passed. The ~1 Hz 60-100 ms
+  SIM-phase gaps also appear in resident-38's study 26 (39 vs 44 such gaps,
+  3 >100 ms in both): not new. Study01 did not start: the Pi collector script
+  had been archived on 2026-10-24; restored (same SHA-256) and added to the
+  cleanup keep-list.
+- Endurance05 stopped by Claude after 15 runs: runs 1-11 passed; 12-15 failed
+  because the project lead was switching modes from the panel at the same time
+  (the endurance cycles source/processing). Full 30 min still to be run.
+- PC panel window (not deployed): switches, fire, E-stop and joystick in pc.ui,
+  gated on the Pi (rpi.remote_panel): PC E-stop always counts and latches until
+  a connected release; switches/joystick only with PC CONTROL on, PC fresh,
+  applied backend disabled/simulated and no live motor feedback. Merged in
+  rpi.runtime_control (one panel owner); state and lamps returned to the PC.
+  New loopback rpi.operator_display.remote_panel_endpoint (5585).
+  tests/test_remote_panel.py (14, including the real runtime process with a
+  stub I2C module). Full suite 2389 passed; the same 6 earlier failures and
+  1 collection error.
+- 2026-10-26, from the project lead ("sim or not the two have different
+  states for the same control"): PC control is now a handoff in
+  RemotePanelMerge. Take only when the PC switches equal the Pi's current
+  values, FIRE released and PC stick centred (the window follows the Pi while
+  PC CONTROL is off, so this is normally immediate). Give back holds each
+  control at the PC's last value until its physical switch matches; off
+  counts at once for AUTO TRACK/FIRE SAFETY/FIRE, so a switch left on never
+  turns its control on; the stick holds until centred. Pending switches show
+  on the Pi (`TAKE BACK: ...`) and the PC window. Tests now 18; full suite
+  2393 passed, the same 6 earlier failures.

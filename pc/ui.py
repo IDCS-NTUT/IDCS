@@ -348,6 +348,8 @@ def main():
     ap.add_argument('--resident-scene-sub', type=tcp_endpoint, help='read-only resident scene/score publication')
     ap.add_argument('--no-menu-link', action='store_true',
                     help='do not send keys to / copy the Pi operator menu (net.zmq_menu_keys/view)')
+    ap.add_argument('--no-panel', action='store_true',
+                    help='no PC operator panel window (switches/E-stop/joystick sent to the Pi panel)')
     args = ap.parse_args()
 
     if args.duration_s is not None and args.duration_s <= 0:
@@ -475,6 +477,22 @@ def main():
         from rpi.display.render import BOX_COLOURS, menu_overlay
         menu_link = MenuLinkClient(ctx, menu_keys_endpoint, menu_view_endpoint)
         print(f"[ui] operator menu link: keys -> {menu_keys_endpoint}, view <- {menu_view_endpoint}")
+    # PC operator panel: requests only; the Pi decides whether it counts.
+    panel = panel_sent = None
+    panel_drawn_s = -1.0
+    if menu_link is not None and not args.no_panel:
+        from pc import panel_window
+        panel = panel_window.PanelModel()
+        cv2.namedWindow(panel_window.NAME, cv2.WINDOW_AUTOSIZE)
+        mouse_events = {cv2.EVENT_LBUTTONDOWN: 'down', cv2.EVENT_LBUTTONUP: 'up'}
+        def on_panel_mouse(event, x, y, flags, _param):
+            name = mouse_events.get(event)
+            if name is None and event == cv2.EVENT_MOUSEMOVE and flags & cv2.EVENT_FLAG_LBUTTON:
+                name = 'move'
+            if name is not None:
+                panel.mouse(name, x, y, time.monotonic())
+        cv2.imshow(panel_window.NAME, panel_window.render(panel, None, time.monotonic(), link_ok=False))
+        cv2.setMouseCallback(panel_window.NAME, on_panel_mouse)
     menu_drawn = (None, None, [])
     sub = ctx.socket(zmq.SUB)
     sub.setsockopt(zmq.CONFLATE, 1)
@@ -748,6 +766,18 @@ def main():
                             ui_theme.bgr(ui_theme.AMBER),size=ui_theme.pixel_size(ui_theme.SMALL_TEXT_PX,h),
                             background=True,max_width=receiver.width-8*s)
             cv2.imshow("Detections", frame)
+            if panel is not None:
+                now_mono = time.monotonic()
+                remote_view = menu_link.visible(now_mono)
+                panel.follow(None if remote_view is None else remote_view.panel)  # bumpless take
+                if panel.due(now_mono, panel_sent):
+                    panel_sent = panel.state(now_mono)
+                    menu_link.send_panel(panel_sent)
+                if now_mono - panel_drawn_s >= .05:
+                    panel_drawn_s = now_mono
+                    cv2.imshow(panel_window.NAME, panel_window.render(
+                        panel, None if remote_view is None else remote_view.panel, now_mono,
+                        link_ok=remote_view is not None))
             if args.report is not None and time.monotonic()>=next_report_s:
                 next_report_s=time.monotonic()+10
                 write_ui_report(args.report,dict(resident=args.resident,pid=os.getpid(),
@@ -775,7 +805,9 @@ def main():
                     flush=True,
                 )
             key_code = cv2.waitKeyEx(1)
-            if menu_link is not None:
+            if panel is not None and key_code >= 0 and panel.key(key_code, time.monotonic()):
+                pass  # panel key (F1-F4, F12, F, WASD); never a menu key
+            elif menu_link is not None:
                 # Esc is the menu's Back key here; close the window to quit.
                 key_name = cv_key_name(key_code)
                 if key_name is not None:

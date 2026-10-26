@@ -37,6 +37,7 @@ from common.schemas import ManualControlState  # noqa: E402
 from rpi.manual_control import ManualSwitchIO, map_value_to_rate, read_adc, resolve_gpio_config  # noqa: E402
 from rpi.panel_indicators import (PanelIndicators, RoiLampLease, RoiManualCapture,
                                   RoiAutoBlock)  # noqa: E402
+from rpi.remote_panel import RemotePanelMerge  # noqa: E402
 
 
 def _pid_is_running(pid: int) -> bool:
@@ -347,7 +348,8 @@ def panel_state_message(state: ManualControlState, role_states: Mapping[str, boo
                         safety_reason: str | None = None,
                         joystick_rates: tuple[float, float] | None = None,
                         physical_manual_active: bool | None = None,
-                        config_digest: str | None = None) -> dict[str, Any]:
+                        config_digest: str | None = None,
+                        remote_panel: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """PanelState for the display: normalized yaw/pitch rates in [-1, 1].
 
     The rate command already carries the deadzone and configured motion
@@ -375,6 +377,7 @@ def panel_state_message(state: ManualControlState, role_states: Mapping[str, boo
         "inputs_valid": dict(input_validity or {}),
         "indicators": dict(indicators or {}),
         "safety_reason": safety_reason,
+        "remote_panel": dict(remote_panel or {}),
     }
 
 
@@ -464,6 +467,10 @@ def main() -> int:
     roi_lamp_sub = (_indicator_subscriber(ctx, str(roi_lamp_endpoint))
                     if roi_lamp_endpoint else None)
     roi_lamp = RoiLampLease()
+    # PC panel, gated by the display (rpi.remote_panel); PC E-stop always counts.
+    remote_endpoint = display_cfg.get("remote_panel_endpoint") if isinstance(display_cfg, Mapping) else None
+    remote_sub = _indicator_subscriber(ctx, str(remote_endpoint)) if remote_endpoint else None
+    remote = RemotePanelMerge()
     roi_capture = RoiManualCapture()
     roi_auto_block = RoiAutoBlock()
     push = ctx.socket(zmq.PUSH)
@@ -522,6 +529,8 @@ def main() -> int:
         last_log = 0.0
         last_effective_manual_active = False
         last_effective_control_on = False
+        last_emergency = False
+        merged_manual = merged_emergency = False
 
         while not stop_event.is_set():
             # Receipt describes the original GPIO/ADC snapshot. No hot keys are
@@ -534,8 +543,12 @@ def main() -> int:
                 _receive_indicator(sim_activity_sub, indicators.on_sim_activity, now_loop, log)
                 if roi_lamp_sub is not None:
                     _receive_indicator(roi_lamp_sub, roi_lamp.observe, now_loop, log)
+                if remote_sub is not None:
+                    _receive_indicator(remote_sub, lambda raw, _now: remote.observe(raw, time.monotonic_ns()),
+                                       now_loop, log)
                 switch_io.set_indicators(indicators.state(now_loop,
-                    manual_active=switch_io.active, emergency=switch_io.emergency,
+                    manual_active=merged_manual,  # last merged value (20 Hz)
+                    emergency=switch_io.emergency or merged_emergency,
                     roi_available=roi_lamp.live(now_loop)))
                 switch_state = switch_io.update()
                 next_switch_tick = now_loop + switch_io.poll_dt
@@ -559,14 +572,37 @@ def main() -> int:
             if invert_pitch:
                 pitch_rate *= -1.0
 
+            merged = remote.merge(
+                time.monotonic_ns(),
+                manual=bool(switch_io.ready and switch_state.get("active", False)),
+                emergency=bool(switch_state.get("emergency", False)),
+                auto=bool(switch_state.get("control_cmd_enabled", False)),
+                auto_valid=bool(switch_io.input_validity.get("fire_control", False)),
+                safety=bool(switch_io.role_states.get("safety", False)),
+                safety_valid=bool(switch_io.input_validity.get("safety", False)),
+                fire=bool(switch_io.role_states.get("fire", False)),
+                joystick=(float(yaw_rate), float(pitch_rate)),
+                max_rate_rad_s=args.max_rate_rad_s,
+                hardware_live=bool(switch_io.indicators.yellow_light),
+            )
+            merged_manual, merged_emergency = merged.manual, merged.emergency
+            yaw_rate, pitch_rate = merged.joystick
             sampled_rates = (float(yaw_rate), float(pitch_rate))
-            manual_active = bool(switch_io.ready and switch_state.get("active", False))
+            manual_active = merged.manual
+            emergency_entered = merged.emergency and not last_emergency
+            emergency_exited = last_emergency and not merged.emergency
+            last_emergency = merged.emergency
+            role_states = dict(switch_io.role_states, control_switch=merged.manual, emergency=merged.emergency,
+                               fire_control=merged.auto, safety=merged.safety, fire=merged.fire)
+            input_validity = dict(switch_io.input_validity)
+            if merged.status["in_control"]:
+                input_validity.update(fire_control=True, safety=True)
             roi_active = roi_lamp.roi_active_live(now_loop)
             capturing_joystick = roi_capture.suppress(
                 roi_active=roi_active,
                 manual_active=manual_active,
-                fire_control_valid=bool(switch_io.input_validity.get("fire_control", False)),
-                fire_control_on=bool(switch_state.get("control_cmd_enabled", False)),
+                fire_control_valid=merged.auto_valid,
+                fire_control_on=merged.auto,
                 joystick_rates=sampled_rates,
             )
             if capturing_joystick:
@@ -577,10 +613,10 @@ def main() -> int:
             auto_blocked = roi_auto_block.suppress(
                 roi_active=roi_active,
                 resident_control=roi_lamp.resident_control_live(now_loop),
-                fire_control_valid=bool(switch_io.input_validity.get("fire_control", False)),
-                fire_control_on=bool(switch_state.get("control_cmd_enabled", False)),
+                fire_control_valid=merged.auto_valid,
+                fire_control_on=merged.auto,
             )
-            effective_control_on = bool(switch_state.get("control_cmd_enabled", False)) and not auto_blocked
+            effective_control_on = merged.auto and not auto_blocked
             effective_control_changed = effective_control_on != last_effective_control_on
             last_effective_control_on = effective_control_on
 
@@ -588,15 +624,15 @@ def main() -> int:
                 src_ts_ms=int(time.time() * 1000),
                 source="rpi.runtime_control",
                 active=effective_manual_active,
-                emergency=bool(switch_state.get("emergency", False)),
+                emergency=merged.emergency,
                 active_changed=effective_manual_changed,
-                emergency_entered=bool(switch_state.get("emergency_entered", False)),
-                emergency_exited=bool(switch_state.get("emergency_exited", False)),
+                emergency_entered=emergency_entered,
+                emergency_exited=emergency_exited,
                 control_cmd_enabled=effective_control_on,
                 control_cmd_changed=effective_control_changed,
-                control_cmd_valid=bool(switch_io.input_validity.get("fire_control", False)),
-                fire_arm=bool(switch_io.role_states.get("safety", False)),
-                fire=bool(switch_io.role_states.get("fire", False)),
+                control_cmd_valid=merged.auto_valid,
+                fire_arm=merged.safety,
+                fire=merged.fire,
                 joystick_raw=(int(joy_x), int(joy_y)),
                 joystick_rate_cmd=(float(yaw_rate), float(pitch_rate)),
                 serial_local_mode=False,
@@ -614,12 +650,13 @@ def main() -> int:
                     pass
             if panel_pub is not None:
                 panel_pub.send_string(json.dumps(panel_state_message(
-                    payload, switch_io.role_states, max_rate_rad_s=args.max_rate_rad_s,
-                    input_validity=switch_io.input_validity,
+                    payload, role_states, max_rate_rad_s=args.max_rate_rad_s,
+                    input_validity=input_validity,
                     indicators=asdict(switch_io.indicators), safety_reason=indicators.safety_reason,
                     joystick_rates=sampled_rates,
                     physical_manual_active=manual_active,
-                    config_digest=config_digest)))
+                    config_digest=config_digest,
+                    remote_panel=merged.status)))
 
             now = time.monotonic()
             if (
@@ -658,6 +695,8 @@ def main() -> int:
         sim_activity_sub.close(0)
         if roi_lamp_sub is not None:
             roi_lamp_sub.close(0)
+        if remote_sub is not None:
+            remote_sub.close(0)
         if panel_pub is not None:
             panel_pub.close(0)
         if sim_panel_pub is not None:

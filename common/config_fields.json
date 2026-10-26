@@ -563,6 +563,7 @@
   "rpi.operator_display.menu_key_peers[]": {"tier": "restart", "types": ["str"]},
   "rpi.operator_display.menu_keys_bind": {"tier": "restart", "types": ["str"]},
   "rpi.operator_display.menu_view_bind": {"tier": "restart", "types": ["str"]},
+  "rpi.operator_display.remote_panel_endpoint": {"tier": "restart", "types": ["str"]},
   "rpi.operator_display.panel_state_endpoint": {"tier": "restart", "types": ["str"]},
   "rpi.operator_display.recording": {"tier": "restart", "types": ["map"]},
   "rpi.operator_display.recording.dir": {"tier": "restart", "types": ["str"]},

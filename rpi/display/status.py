@@ -207,8 +207,9 @@ class SystemStatus:
         """Conditions the operator must see without opening the menu."""
         alerts = []
         video_warning = self.video_health.warning(now_s)
+        remote = (self.panel_state.get("remote_panel") or {}) if self.panel.live(now_s) else {}
         if self.panel.live(now_s) and self.panel_state.get("emergency"):
-            alerts.append("EMERGENCY STOP")
+            alerts.append("EMERGENCY STOP" if not remote.get("estop") else "PC EMERGENCY STOP")
         elif (self.panel.live(now_s) and self.panel_state.get("fire_arm")
               and self.panel_state.get("fire")):
             alerts.append("FIRE BUTTON")
@@ -219,6 +220,10 @@ class SystemStatus:
                 alerts.append(video_warning)
         if self.engaged_track_id is not None and now_s < self.engaged_until_s:
             alerts.append("ENGAGE")
+        if remote.get("in_control"):
+            alerts.append("PC PANEL IN CONTROL")  # the physical switches are not in use
+        elif remote.get("pending"):  # given back by the PC: these switches must match first
+            alerts.append("TAKE BACK: " + ", ".join(str(item) for item in remote["pending"]))
         return alerts
 
     def targets_text(self, now_s: float) -> str:
@@ -276,6 +281,18 @@ class SystemStatus:
             f"{'Agent':<12}{agent}",
         ]
 
+    @staticmethod
+    def _remote_text(remote: Mapping) -> str:
+        if remote.get("in_control"):
+            text = "in control"
+        elif remote.get("connected"):
+            text = f"connected, not in control ({remote.get('reason') or '?'})"
+        else:
+            text = "off"
+        if remote.get("pending"):
+            text += "; take back: " + ", ".join(str(item) for item in remote["pending"])
+        return text + (", E-STOP" if remote.get("estop") else "")
+
     def panel_lines(self, now_s: float) -> list[str]:
         if not self.panel.live(now_s):
             return ["Panel silent."]
@@ -298,6 +315,7 @@ class SystemStatus:
             *([f"Safety lamp {panel['safety_reason']}"] if panel.get("safety_reason") else []),
             f"Manual      {on(panel.get('manual_active'))}",
             f"E-stop      {on(panel.get('emergency'))}",
+            f"PC panel    {self._remote_text(panel.get('remote_panel') or {})}",
             f"Fire button {on(panel.get('fire'))}",
             *([f"Lamps auto:{on(indicators.get('fire_control_lamp'))} "
                f"safety:{on(indicators.get('safety_lamp'))} hw:{on(indicators.get('yellow_light'))}"]

@@ -397,6 +397,57 @@ REACHABLE` when no view arrives, or `MENU: PANEL REFUSED PC KEYS` when the
 view does not acknowledge its keys (for example, the PC's address changed;
 the display's report counts refusals under `menu_link`).
 
+### PC panel window (2026-10-25)
+
+`pc.ui` also opens a **Panel** window: the physical panel's switches, fire
+button, E-stop and joystick, plus the Pi panel's actual lamps and state. It only
+requests; the Pi decides what counts (`rpi.remote_panel`):
+
+- **PC E-stop always counts.** It latches in `rpi.runtime_control` and clears
+  only when a connected PC releases it; PC, display or link silence never
+  clears it. The physical E-stop is unchanged. Screen: `PC EMERGENCY STOP`.
+- **Switches and joystick count only while all hold:** PC CONTROL is on (it
+  starts off, so a running PC UI never takes the physical switches by itself),
+  the PC sent within 0.35 s, the coordinator's applied backend (fresh within
+  5 s) is `disabled` or `simulated`, and no physical bridge reports live motor
+  feedback (yellow lamp). Then they replace the physical auto-tracking,
+  manual, fire-safety and fire inputs; a centred PC stick leaves the physical
+  stick in use. Otherwise the physical panel applies unchanged. The Pi screen
+  shows `PC PANEL IN CONTROL`; Information > Panel shows the reason when not.
+- **Control is a handoff.** The two panels have separate switches for the same
+  controls, so control never jumps between their positions:
+  - *Take:* the PC gets control only when its AUTO TRACK, MANUAL and FIRE
+    SAFETY equal the Pi's current values, FIRE is released and the PC stick is
+    centred. While PC CONTROL is off the window's switches follow the Pi, so
+    F4 normally takes over at once; otherwise the reason names what differs.
+  - *Give back* (PC CONTROL off, PC silent, real backend or live motors): each
+    control keeps the PC's last value until its physical switch is set to
+    match. Turning AUTO TRACK, FIRE SAFETY or FIRE off at the panel counts at
+    once; a switch left on never turns its control on until it was first seen
+    off. FIRE releases, and the stick holds still until the physical stick is
+    centred. The Pi screen shows `TAKE BACK: MANUAL ON, centre joystick` (the
+    switches still to set); the PC window shows the same list.
+  - A link blip gives control back; the PC takes it again by itself once fresh,
+    because the panel kept the PC's values.
+
+| PC | Panel |
+|---|---|
+| F4 / click PC CONTROL | take or give back control |
+| F1 / AUTO TRACK | auto tracking (GPIO12) |
+| F2 / MANUAL | manual (GPIO5) |
+| F3 / FIRE SAFETY | fire safety (GPIO16) |
+| F (held) / hold FIRE | fire button |
+| F12 / click E-STOP | E-stop on/off |
+| W A S D (held) / drag | joystick: manual slew, otherwise target picker and menu |
+
+Keys work in either PC window. Path: PC `panel_input_v1` at 10 Hz and on
+change over the menu key socket (5583, same peer check, own sequence) ->
+display gate -> loopback `remote_panel_v1` on `remote_panel_endpoint` (5585)
+-> `rpi.runtime_control` merge -> PanelState (`remote_panel` field),
+ManualControlState and SIM mirror. The menu view carries the merged panel state
+back (`panel`). `--no-panel` removes the window. Before a real-motor backend
+exists (P7), revisit whether the PC may control it at all.
+
 ## Command path
 
 ```

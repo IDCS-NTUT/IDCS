@@ -14,6 +14,7 @@ rpi:
     menu_keys_bind: "tcp://0.0.0.0:5583"        # PC UI keyboard PUSH -> this menu, as a keyboard on the Pi
     menu_view_bind: "tcp://0.0.0.0:5584"        # PUB of the drawn menu; the PC UI shows a copy
     menu_key_peers: [192.168.0.1]               # menu keys accepted only from these addresses (the PC)
+    remote_panel_endpoint: "tcp://127.0.0.1:5585"  # gated PC panel window -> rpi.runtime_control (rpi.remote_panel)
     recording:                                  # return video saved while the menu's Recording is on
       dir: "/home/idcs/idcs-recordings/video"   # Matroska segments, *-return.mkv, named by start time
       segment_s: 60

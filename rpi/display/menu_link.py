@@ -7,6 +7,10 @@ The display publishes what it draws (``menu_view_v1``: menu page, notice,
 preview boxes) so the PC can draw the same menu over its copy of the return
 video. Keys are accepted only from the configured peer addresses, in order,
 once; the published view carries no authority.
+
+The same socket carries the PC panel window's state (``panel_input_v1``,
+rpi.remote_panel); the display gates it. The view carries the Pi panel's
+actual state and lamps back for the PC panel window.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from typing import Any, Iterable, Mapping
 import zmq
 
 from rpi.display.menu import MenuRow, MenuView, NavEvent
+from rpi.remote_panel import INPUT_TYPE, PanelInput, input_message, parse_input
 
 KEY_TYPE = "menu_key_v1"
 VIEW_TYPE = "menu_view_v1"
@@ -69,8 +74,27 @@ def cv_key_name(code: int) -> str | None:
     return None if code is None or code < 0 else CV_KEYS.get(int(code))
 
 
+PANEL_FLAGS = ("estop", "manual", "auto", "safety", "fire")
+PANEL_LAMPS = ("fire_control_lamp", "safety_lamp", "yellow_light")
+
+
+def panel_feedback(mode: str, panel: Mapping) -> dict:
+    """The Pi panel's merged state (PanelState) for the PC panel window."""
+    remote = panel.get("remote_panel") or {}
+    lamps = panel.get("indicators") or {}
+    reason = remote.get("reason")
+    return dict(mode=str(mode)[:MAX_TEXT], estop=panel.get("emergency") is True,
+                manual=panel.get("manual_active") is True, auto=panel.get("control_cmd_enabled") is True,
+                safety=panel.get("fire_arm") is True, fire=panel.get("fire") is True,
+                lamps={name: lamps.get(name) is True for name in PANEL_LAMPS},
+                remote=dict(connected=remote.get("connected") is True, in_control=remote.get("in_control") is True,
+                            reason=None if reason is None else str(reason)[:MAX_TEXT],
+                            estop=remote.get("estop") is True,
+                            pending=[str(item)[:MAX_TEXT] for item in (remote.get("pending") or [])][:8]))
+
+
 def view_payload(view: MenuView | None, *, notice: str | None, boxes: Iterable[Any] = (),
-                 text_entry: bool = False) -> dict:
+                 text_entry: bool = False, panel: Mapping | None = None) -> dict:
     """The display's drawn menu as JSON-ready data (boxes: TargetBox-like)."""
     def text(value: Any) -> str:
         return str(value)[:MAX_TEXT]
@@ -88,7 +112,7 @@ def view_payload(view: MenuView | None, *, notice: str | None, boxes: Iterable[A
     return dict(menu=menu, notice=None if not notice else text(notice),
                 boxes=[dict(box=[float(v) for v in box.box], label=text(box.label), style=text(box.style))
                        for box in tuple(boxes)[:MAX_BOXES]],
-                text_entry=bool(text_entry))
+                text_entry=bool(text_entry), panel=None if panel is None else dict(panel))
 
 
 @dataclass(frozen=True)
@@ -105,6 +129,7 @@ class RemoteMenu:
     boxes: tuple[RemoteBox, ...]
     text_entry: bool
     last_key: tuple[str, int] | None
+    panel: dict | None = None
 
 
 def _text(value: Any, name: str, *, optional: bool = False) -> str | None:
@@ -174,7 +199,27 @@ def parse_view(message: Mapping) -> RemoteMenu:
     if not isinstance(text_entry, bool):
         raise ValueError("menu view text_entry invalid")
     return RemoteMenu(view, _text(message.get("notice"), "notice", optional=True),
-                      tuple(parsed_boxes), text_entry, last_key)
+                      tuple(parsed_boxes), text_entry, last_key, _parse_panel(message.get("panel")))
+
+
+def _parse_panel(value: Any) -> dict | None:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise ValueError("menu view panel invalid")
+    lamps, remote = value.get("lamps"), value.get("remote")
+    if (not all(isinstance(value.get(name), bool) for name in PANEL_FLAGS)
+            or not isinstance(lamps, Mapping) or set(lamps) != set(PANEL_LAMPS)
+            or not all(isinstance(lamps[name], bool) for name in PANEL_LAMPS)
+            or not isinstance(remote, Mapping)
+            or not all(isinstance(remote.get(name), bool) for name in ("connected", "in_control", "estop"))
+            or not isinstance(remote.get("pending"), list) or len(remote["pending"]) > 8):
+        raise ValueError("menu view panel invalid")
+    return dict(mode=_text(value.get("mode"), "panel mode"), **{name: value[name] for name in PANEL_FLAGS},
+                lamps=dict(lamps), remote=dict(connected=remote["connected"], in_control=remote["in_control"],
+                                               reason=_text(remote.get("reason"), "panel reason", optional=True),
+                                               estop=remote["estop"],
+                                               pending=[_text(item, "panel pending") for item in remote["pending"]]))
 
 
 class MenuLinkServer:
@@ -203,6 +248,10 @@ class MenuLinkServer:
             self.close()
             raise
         self._sessions: OrderedDict[str, int] = OrderedDict()
+        self._panel_sessions: OrderedDict[str, int] = OrderedDict()
+        self.panel_input: PanelInput | None = None
+        self.panel_received_s: float | None = None
+        self.panel_accepted = 0
         self.last_key: tuple[str, int] | None = None
         self.accepted = 0
         self.refused: Counter[str] = Counter()
@@ -210,23 +259,41 @@ class MenuLinkServer:
         self._sent: dict | None = None
         self._sent_s = -math.inf
 
-    def poll(self, *, text_entry: bool) -> list[NavEvent | str]:
+    def poll(self, *, text_entry: bool, now_s: float | None = None) -> list[NavEvent | str]:
+        """Menu events, in order; the latest PC panel state is kept in ``panel_input``."""
         events: list[NavEvent | str] = []
         for _ in range(self.MAX_KEYS_PER_POLL):
             try:
                 frame = self.keys.recv(zmq.NOBLOCK, copy=False)
             except zmq.Again:
                 break
-            name, reason = self._check(frame)
+            name, reason = self._check(frame, now_s)
             if reason is not None:
                 self.refused[reason] += 1
+                continue
+            if name is None:
                 continue
             event = key_event(name, text_entry=text_entry)
             if event is not None:
                 events.append(event)
         return events
 
-    def _check(self, frame: zmq.Frame) -> tuple[str | None, str | None]:
+    @staticmethod
+    def _sequenced(sessions: OrderedDict[str, int], message: Mapping, limit: int) -> str | None:
+        session, seq = message.get("session"), message.get("seq")
+        if (not isinstance(session, str) or not 0 < len(session) <= 64
+                or isinstance(seq, bool) or not isinstance(seq, int) or not 0 < seq < 2**62):
+            return "malformed"
+        previous = sessions.get(session)
+        if previous is not None and seq <= previous:
+            return "replay"
+        sessions[session] = seq
+        sessions.move_to_end(session)
+        while len(sessions) > limit:
+            sessions.popitem(last=False)
+        return None
+
+    def _check(self, frame: zmq.Frame, now_s: float | None = None) -> tuple[str | None, str | None]:
         try:
             peer = frame.get("Peer-Address")
         except (zmq.ZMQError, AttributeError, KeyError):
@@ -237,22 +304,29 @@ class MenuLinkServer:
             message = json.loads(bytes(frame.buffer))
         except (ValueError, UnicodeDecodeError):
             return None, "malformed"
+        if isinstance(message, dict) and message.get("type") == INPUT_TYPE:
+            try:
+                state = parse_input(message)
+            except ValueError:
+                return None, "malformed"
+            reason = self._sequenced(self._panel_sessions, message, self.MAX_SESSIONS)
+            if reason is not None:
+                return None, "panel " + reason
+            if now_s is not None:
+                self.panel_input, self.panel_received_s = state, now_s
+                self.panel_accepted += 1
+            return None, None
         if not isinstance(message, dict) or message.get("type") != KEY_TYPE:
             return None, "malformed"
-        session, seq, name = message.get("session"), message.get("seq"), message.get("key")
-        if (not isinstance(session, str) or not 0 < len(session) <= 64
-                or isinstance(seq, bool) or not isinstance(seq, int) or not 0 < seq < 2**62):
+        name = message.get("key")
+        if not isinstance(message.get("session"), str) or name is None:
             return None, "malformed"
         if name not in KEYS:
             return None, "unknown key"
-        previous = self._sessions.get(session)
-        if previous is not None and seq <= previous:
-            return None, "replay"
-        self._sessions[session] = seq
-        self._sessions.move_to_end(session)
-        while len(self._sessions) > self.MAX_SESSIONS:
-            self._sessions.popitem(last=False)
-        self.last_key = (session, seq)
+        reason = self._sequenced(self._sessions, message, self.MAX_SESSIONS)
+        if reason is not None:
+            return None, reason
+        self.last_key = (message["session"], message["seq"])
         self.accepted += 1
         return name, None
 
@@ -272,7 +346,7 @@ class MenuLinkServer:
 
     def stats(self) -> dict:
         return dict(accepted=self.accepted, refused=dict(self.refused), published=self.published,
-                    peers=sorted(self.peers))
+                    peers=sorted(self.peers), panel_accepted=self.panel_accepted)
 
     def close(self) -> None:
         self.keys.close(0)
@@ -300,6 +374,9 @@ class MenuLinkClient:
         self.view.connect(view_endpoint)
         self.current: RemoteMenu | None = None
         self.received_s: float | None = None
+        self.panel_session = uuid.uuid4().hex
+        self.panel_seq = 0
+        self.panel_sent = 0
         self.sent = 0
         self.dropped = 0
         self.invalid = 0
@@ -317,6 +394,16 @@ class MenuLinkClient:
             self.dropped += 1
             return False
         self.sent += 1
+        return True
+
+    def send_panel(self, state: PanelInput) -> bool:
+        """Whole PC panel state; sent periodically, so a dropped sample is harmless."""
+        self.panel_seq += 1
+        try:
+            self.keys.send(json.dumps(input_message(self.panel_session, self.panel_seq, state)).encode(), zmq.NOBLOCK)
+        except zmq.Again:
+            return False
+        self.panel_sent += 1
         return True
 
     def poll(self, now_s: float) -> None:
@@ -352,7 +439,7 @@ class MenuLinkClient:
 
     def stats(self) -> dict:
         return dict(session=self.session, sent=self.sent, dropped=self.dropped, invalid=self.invalid,
-                    view_fresh=self.received_s is not None)
+                    view_fresh=self.received_s is not None, panel_sent=self.panel_sent)
 
     def close(self) -> None:
         self.keys.close(0)

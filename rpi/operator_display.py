@@ -41,7 +41,8 @@ from rpi.display.config_menu import ConfigMenu, fire_control_enabled
 from rpi.display.commands import CommandClient  # noqa: E402
 from rpi.display.inputs import KeyboardInput, PanelNavigator  # noqa: E402
 from rpi.display.menu import Action, Choice, Menu, NavEvent, Page, Settings  # noqa: E402
-from rpi.display.menu_link import MenuLinkServer, view_payload  # noqa: E402
+from rpi.display.menu_link import MenuLinkServer, panel_feedback, view_payload  # noqa: E402
+from rpi.remote_panel import gate as remote_panel_gate  # noqa: E402
 from rpi.display.roi_editor import RoiEditor, ROI_SETTINGS  # noqa: E402
 from rpi.display.roi_panel import RoiPanelWorkflow  # noqa: E402
 from rpi.display.render import StatusBar, TargetBox, render  # noqa: E402
@@ -117,6 +118,9 @@ class DisplayConfig:
             raise ConfigError("rpi.operator_display.menu_keys_bind and menu_view_bind go together")
         if self.menu_keys_bind and not self.menu_key_peers:
             raise ConfigError("rpi.operator_display.menu_key_peers is required with menu_keys_bind")
+        self.remote_panel_endpoint = str(display.get("remote_panel_endpoint") or "")
+        if self.remote_panel_endpoint and not self.menu_keys_bind:
+            raise ConfigError("rpi.operator_display.remote_panel_endpoint needs menu_keys_bind (the PC link)")
         if not self.panel:
             raise ConfigError("rpi.operator_display.panel_state_endpoint is required")
         # Return-video recording follows the operator agent's Recording switch.
@@ -351,6 +355,7 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
 
 class OperatorDisplay:
     menu_link: MenuLinkServer | None = None  # PC keyboard link, when configured
+    remote_panel_pub = None  # gated PC panel -> rpi.runtime_control (loopback), when configured
 
     def __init__(self, config: DisplayConfig, settings_path: Path, report_path: Path | None = None,
                  visual_roi_trial: bool = False, *, resident=False) -> None:
@@ -387,6 +392,11 @@ class OperatorDisplay:
         self.keyboard = KeyboardInput()
         self.menu_link = (MenuLinkServer(self.ctx, config.menu_keys_bind, config.menu_view_bind,
                                          config.menu_key_peers) if config.menu_keys_bind else None)
+        if config.remote_panel_endpoint:
+            self.remote_panel_pub = self.ctx.socket(zmq.PUB)
+            self.remote_panel_pub.setsockopt(zmq.LINGER, 0)
+            self.remote_panel_pub.setsockopt(zmq.SNDHWM, 1)
+            self.remote_panel_pub.bind(config.remote_panel_endpoint)
         self._agent_message: str | None = None
         self.perception = _subscriber(self.ctx, config.perception)
         self.roi_perception = (_subscriber(self.ctx, config.visual_roi_perception)
@@ -883,10 +893,24 @@ class OperatorDisplay:
                 and not state.get('busy'))
 
     def _remote_menu_keys(self) -> None:
-        """PC UI keys: the same navigation as a keyboard on the Pi."""
+        """PC UI keys: the same navigation as a keyboard on the Pi; PC panel state gated on."""
         if self.menu_link is not None:
-            for event in self.menu_link.poll(text_entry=self._text_entry()):
+            now = time.monotonic()
+            for event in self.menu_link.poll(text_entry=self._text_entry(), now_s=now):
                 self._handle_navigation(event)
+            self._forward_remote_panel(now)
+
+    def _forward_remote_panel(self, now: float) -> None:
+        if self.remote_panel_pub is None:
+            return
+        scope = getattr(self.hud_state, 'resident', None)
+        message = remote_panel_gate(self.menu_link.panel_input, self.menu_link.panel_received_s, now,
+                                    selection=None if scope is None else scope.selection,
+                                    status_received_s=None if scope is None else scope.status_received_s)
+        try:
+            self.remote_panel_pub.send_json(message, flags=zmq.NOBLOCK)
+        except zmq.Again:
+            pass
 
     def _text_entry(self) -> bool:
         return bool(self.config_menu.active and self.config_menu.screen == "edit")
@@ -1003,8 +1027,10 @@ class OperatorDisplay:
         boxes = self._boxes()
         notice = self.status.current_notice(now)
         if self.menu_link is not None:
+            panel = (panel_feedback(self.status.panel_mode(now), self.status.panel_state)
+                     if self.status.panel.live(now) else None)
             self.menu_link.publish(view_payload(view, notice=notice, boxes=boxes,
-                                                text_entry=self._text_entry()), now)
+                                                text_entry=self._text_entry(), panel=panel), now)
         key = (self.video.frame_size, bar, tuple(alerts), fire_state, view, boxes, notice,
                None if information_open or roi_return else hud_view, roi_return)
         if key == self._drawn_key:
@@ -1047,6 +1073,8 @@ class OperatorDisplay:
         self.keyboard.close()
         if self.menu_link is not None:
             self.menu_link.close()
+        if self.remote_panel_pub is not None:
+            self.remote_panel_pub.close(0)
         if self.commands is not None:
             self.commands.close()
         self.ctx.destroy(linger=0)

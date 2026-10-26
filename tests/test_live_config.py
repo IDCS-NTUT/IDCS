@@ -155,6 +155,9 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
         if "menu_keys_bind" in display:
             assert (display.pop("menu_keys_bind"), display.pop("menu_view_bind"), display.pop("menu_key_peers")) == (
                 "tcp://0.0.0.0:5583", "tcp://0.0.0.0:5584", ["192.168.0.1"])
+        # Gated PC panel window -> Pi panel runtime, loopback (2026-10-25), restart tier.
+        if "remote_panel_endpoint" in display:
+            assert display.pop("remote_panel_endpoint") == "tcp://127.0.0.1:5585"
         # Visual-lock modes are the reviewed source alternatives added after
         # this historical baseline. Existing stacks keep their prior values;
         # only their stop lists gain both mutually exclusive new video owners.

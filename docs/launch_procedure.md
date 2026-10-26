@@ -150,7 +150,8 @@ cohort activated from deploy-111 (resident-20261024-38). Also keep, on each host
 `deployments/managed/`; on the Jetson, `deployments/native-assets/` and
 `IDCS-runtime/` (deploy-111 links into both); on the Pi,
 `deployments/resident-pi-headless-20261022-74/test-deps` (the stage helper's test
-dependencies). Older trials, deployment evidence and Jetson flight sessions were
+dependencies) and `deployments/resident-return-collector-20261022-01.py` (the video
+study's Pi collector; restored from the archive 2026-10-25). Older trials, deployment evidence and Jetson flight sessions were
 moved to the PC under `~/archive/<host>-20261024/` on 2026-10-24.
 
 ### Return-video acceptance (2026-10-24)

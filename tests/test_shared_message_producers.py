@@ -36,7 +36,9 @@ def test_each_explicit_producer_constructs_a_strict_message(path, node):
                                pan_rad=.1, tilt_rad=.1, pan_rate_rad_s=.1, tilt_rate_rad_s=.1),
         effective_manual_active=False, effective_manual_changed=False, effective_control_on=False,
         effective_control_changed=False, switch_state={}, joy_x=128, joy_y=128, yaw_rate=0., pitch_rate=0.,
-        switch_io=SimpleNamespace(input_validity={"fire_control": True}, role_states={}))
+        switch_io=SimpleNamespace(input_validity={"fire_control": True}, role_states={}),
+        merged=SimpleNamespace(emergency=False, auto_valid=True, safety=False, fire=False),
+        emergency_entered=False, emergency_exited=False)
     message = eval(compile(ast.Expression(node), str(path), "eval"), env)
     assert message.model_config["extra"] == "forbid"
     payload = message.model_dump(mode="json")

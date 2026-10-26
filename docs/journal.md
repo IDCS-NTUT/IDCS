@@ -3972,3 +3972,23 @@ HIL target are inactive. No trial unit remains active.
   turns its control on; the stick holds until centred. Pending switches show
   on the Pi (`TAKE BACK: ...`) and the PC window. Tests now 18; full suite
   2393 passed, the same 6 earlier failures.
+- 2026-10-26, committed 1a370bf4 and installed in place from resident-39 by
+  Claude on the project lead's request. resident-20261026-40: all hosts
+  started and verified, then publish/pi refused ("coordinator not confirmed in
+  applied Standby": a SIM source was selected at 14:31:50 while the activation
+  was still running) and it restored 39 by itself. Its journal forbids a
+  forward replay, so the same commit was staged as resident-20261026-41
+  (214 tests per host), captured, checked and activated: accepted, 13 owners
+  from 41, serial inactive. Activation needs ~2 min with the menu, panel and
+  PC windows untouched. Video study and the PC panel bench check still to do.
+- 2026-10-26, project lead: "recorder still unconfirmed? i have no indication
+  of a started recording". Recording had worked (14:45, Jetson/PC/Pi files
+  growing); the menu said unconfirmed because the coordinator only learned the
+  recorders' state from a command, and the only sign was a dim `REC` on the Pi.
+  Now RuntimeAuxiliary queries both recorders (status only) at start and every
+  5 s (1 s while unconfirmed); `● REC` / `REC OFF` / `REC ?` / `REC FAULT` /
+  `REC PARTIAL` as its own coloured field on the Pi, faults as alerts, and the
+  same indicator copied to the PC video window via the menu view. Tests:
+  test_recording_indicator.py (8) and 2 new in test_runtime_auxiliary.py. Full
+  suite 2401 passed; the usual 6 failures plus 2 timing tests that failed
+  under load and pass alone (gimbal plot, GStreamer queue).

@@ -30,6 +30,7 @@ def test_recorder_commands_and_score_run_without_hiding_active_runtime(tmp_path)
         entered.set();assert release.wait(1)
         return right.command(command)
     aux=RuntimeAuxiliary(runtime,left.command,remote)
+    aux.next_check=float('inf')  # no background status query: remote() is held on purpose
     try:
         runtime.start();assert runtime.request('sim','swarm')[0]
         wait_for(lambda:runtime.status()['revision']==1)
@@ -48,6 +49,42 @@ def test_recorder_commands_and_score_run_without_hiding_active_runtime(tmp_path)
         wait_for(lambda:aux.status()['busy'] is None)
         assert aux.status()['recording'] is False
     finally:release.set();aux.close();runtime.close();left.close();right.close()
+
+
+def test_recorder_state_is_confirmed_at_start_and_rechecked_without_commands(tmp_path):
+    runtime,transaction,owners,calls=runtime_fixture()
+    left,right=recorder(tmp_path/'jetson'),recorder(tmp_path/'pc')
+    aux=RuntimeAuxiliary(runtime,left.command,right.command)
+    aux.CHECK_S=aux.UNCONFIRMED_CHECK_S=.05
+    try:
+        revisions=left.status()['revision'],right.status()['revision']
+        aux.start()
+        wait_for(lambda:aux.status()['recording'] is False)  # off, confirmed by both, no command
+        assert (left.status()['revision'],right.status()['revision'])==revisions  # status only
+        assert aux.status()['message']=='recording confirmed off'
+        assert aux.request('recording',on=True)[0]
+        wait_for(lambda:aux.status()['recording'] is True)
+        revision=right.status()['revision']  # the PC recorder stops by itself (e.g. restarted)
+        assert right.command(RecordingCommand(request_id='x',on=False,expected_revision=revision))['ok']
+        wait_for(lambda:aux.status()['recording'] is None)
+        state=aux.status()
+        assert state['hosts']['jetson']['recording'] is True and state['hosts']['pc']['recording'] is False
+        assert state['message']=='recorders disagree/unconfirmed: jetson on, pc off'
+    finally:aux.close();left.close();right.close()
+
+
+def test_an_offline_pc_leaves_recording_unconfirmed(tmp_path):
+    runtime,transaction,owners,calls=runtime_fixture()
+    left=recorder(tmp_path)
+    def never(command):raise AssertionError('offline PC must not be called')
+    aux=RuntimeAuxiliary(runtime,left.command,never,remote_ready=lambda:False)
+    aux.UNCONFIRMED_CHECK_S=.05
+    try:
+        aux.start();wait_for(lambda:'pc' in aux.status()['hosts'])
+        state=aux.status()
+        assert state['recording'] is None and state['hosts']['jetson']['recording'] is False
+        assert state['hosts']['pc']['error']=='PC offline'
+    finally:aux.close();left.close()
 
 
 def test_partial_recording_is_reported_as_unconfirmed_not_rolled_back(tmp_path):

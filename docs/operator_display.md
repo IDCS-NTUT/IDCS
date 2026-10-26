@@ -564,6 +564,26 @@ lines up with the flight-recorder data by wall-clock time. The display report
 (`~/.local/state/idcs/operator-display.json`) shows `recording` state and the
 current file. The Pi records even when the PC is absent.
 
+### Recording state and indicator (2026-10-26)
+
+The Jetson coordinator asks both flight recorders (Jetson, PC) for their state
+at start and every 5 s (every 1 s while unconfirmed). This is a status request
+only; it never starts or stops one. So after a restart or install the menu
+shows a confirmed on/off without an operator command, and a recorder that
+stopped or restarted by itself is noticed.
+
+| Shown | Meaning |
+|---|---|
+| `● REC` (red, bold) | both recorders confirmed on and healthy |
+| `REC OFF` (dim) | both confirmed off |
+| `REC ?` / `REC ...` (amber) | not confirmed yet (PC offline, agent silent) / start or stop in progress |
+| `REC FAULT: pc` (amber + alert) | recording, but that host's recorder reports a write fault |
+| `REC PARTIAL: jetson on` (amber + alert) | the recorders disagree: some are writing, the set is not confirmed |
+
+The Pi shows it as its own field in the status bar and raises the faults as
+alerts. The menu view carries the same `(text, level)` to the PC, which draws
+it at the right end of the bottom row of its video window (nothing when off).
+
 ## Pieces
 
 | Module | Role |

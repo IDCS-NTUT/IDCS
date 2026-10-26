@@ -1013,7 +1013,9 @@ class OperatorDisplay:
         # authority, recording, fire and E-stop in the foreground receiver
         # layer, even if the diagnostic panel occupies much of the frame.
         bar = StatusBar(self.status.panel_mode(now),
-                        (None if roi_return and self.visual_roi_trial else self.status.agent_text(now, include_source=information_open),
+                        (None if roi_return and self.visual_roi_trial else self.status.agent_text(
+                             now, include_source=information_open, include_recording=False),
+                         self.status.recording_indicator(now)[0],  # own field: coloured by state
                          *([f'ROI {self.roi_workflow.state.upper()}']
                            if self.roi_tracking and self.roi_editor.active
                            and self.roi_workflow.state in ('selecting','pending') else [])))
@@ -1030,7 +1032,8 @@ class OperatorDisplay:
             panel = (panel_feedback(self.status.panel_mode(now), self.status.panel_state)
                      if self.status.panel.live(now) else None)
             self.menu_link.publish(view_payload(view, notice=notice, boxes=boxes,
-                                                text_entry=self._text_entry(), panel=panel), now)
+                                                text_entry=self._text_entry(), panel=panel,
+                                                recording=self.status.recording_indicator(now)), now)
         key = (self.video.frame_size, bar, tuple(alerts), fire_state, view, boxes, notice,
                None if information_open or roi_return else hud_view, roi_return)
         if key == self._drawn_key:

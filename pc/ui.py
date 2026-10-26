@@ -55,7 +55,7 @@ from common.sim_mode import require_simulation_loopback_endpoint
 from common.schemas import CamState, ControlCmd, ControlDiagnostics, control_cmd_from_json
 from common.shutdown import install_signal_handlers
 from pc.v2_hud import V2HudRenderer, resolve_hud_fov
-from pc.ui_text import text as ui_text
+from pc.ui_text import text as ui_text, text_size as ui_text_size
 from common import ui_style as ui_theme
 from common.video_health import ReturnVideoHealth,DecodedCadence,ReceiverBufferTrace
 from common.runtime_display import RuntimeDisplayState
@@ -760,6 +760,14 @@ def main():
                         menu_drawn = (remote, (w, h), menu_overlay(w, h, menu=remote.view, boxes=boxes,
                                                                    notice=remote.notice))
                     blend_overlay(frame, menu_drawn[2])
+                    if remote.recording is not None:  # the Pi's confirmed recording state
+                        rec_text, rec_level = remote.recording
+                        if rec_level != 'off':  # right end of the receiver row, as on the Pi bar
+                            rec_size = ui_theme.pixel_size(ui_theme.TEXT_PX, h)
+                            rec_w = ui_text_size(rec_text, rec_size, True)[0][0]
+                            ui_text(frame, rec_text, (receiver.x + receiver.width - rec_w - 4*s, receiver.y + 15*s),
+                                    ui_theme.bgr(ui_theme.RED if rec_level == 'on' else ui_theme.AMBER),
+                                    size=rec_size, bold=True, background=True)
                 link_warning = menu_link.warning(now_mono)
                 if link_warning:
                     ui_text(frame,link_warning,(receiver.x,receiver.y+(35 if status else 15)*s),

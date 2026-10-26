@@ -220,6 +220,8 @@ class SystemStatus:
                 alerts.append(video_warning)
         if self.engaged_track_id is not None and now_s < self.engaged_until_s:
             alerts.append("ENGAGE")
+        if self.recording_alert(now_s):
+            alerts.append(self.recording_alert(now_s))
         if remote.get("in_control"):
             alerts.append("PC PANEL IN CONTROL")  # the physical switches are not in use
         elif remote.get("pending"):  # given back by the PC: these switches must match first
@@ -237,7 +239,7 @@ class SystemStatus:
                 text += f" R{row.rank}"
         return text
 
-    def agent_text(self, now_s: float, *, include_source=True) -> str | None:
+    def agent_text(self, now_s: float, *, include_source=True, include_recording=True) -> str | None:
         """Short system state for the status bar: mode, REC."""
         if not self._agent_recent(now_s):
             return "agent --"
@@ -249,8 +251,36 @@ class SystemStatus:
             parts.append("VISUAL LOCK")
         elif state.get("selection_mode"):
             parts.append("OPERATOR TARGET" if state["selection_mode"] == "operator" else "PLANNER")
-        parts.append('REC' if state.get('recording') else 'REC OFF')
-        return " ".join(parts)
+        return " ".join(parts + ([self.recording_indicator(now_s)[0]] if include_recording else []))
+
+    def recording_indicator(self, now_s: float) -> tuple[str, str]:
+        """(text, level) for the coordinator's confirmed recording state.
+
+        level: 'on' (red dot), 'off', 'unknown' (not yet confirmed) or 'fault'
+        (a recorder disagrees, is unhealthy or unreachable while recording).
+        """
+        if not self._agent_recent(now_s):
+            return 'REC ?', 'unknown'
+        state = self.agent_state
+        auxiliary = state.get('auxiliary') if isinstance(state.get('auxiliary'), Mapping) else {}
+        hosts = auxiliary.get('hosts') if isinstance(auxiliary.get('hosts'), Mapping) else {}
+        recording = state.get('recording')
+        if recording is True:
+            faulty = sorted(host for host, value in hosts.items()
+                            if isinstance(value, Mapping) and (value.get('healthy') is False or value.get('error')))
+            return ('REC FAULT: ' + ', '.join(faulty), 'fault') if faulty else ('\u25cf REC', 'on')
+        if recording is False:
+            return 'REC OFF', 'off'
+        if auxiliary.get('busy') == 'recording':
+            return 'REC ...', 'unknown'
+        on = sorted(host for host, value in hosts.items() if isinstance(value, Mapping) and value.get('recording'))
+        if on:  # some recorder is writing while the set is not confirmed
+            return 'REC PARTIAL: ' + ', '.join(on) + ' on', 'fault'
+        return 'REC ?', 'unknown'
+
+    def recording_alert(self, now_s: float) -> str | None:
+        text, level = self.recording_indicator(now_s)
+        return text if level == 'fault' else None
 
     def _agent_recent(self, now_s: float) -> bool:
         # The agent is polled every 2 s, so it is live for longer than a stream.

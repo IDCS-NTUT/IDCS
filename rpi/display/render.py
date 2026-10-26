@@ -22,6 +22,8 @@ MONO = theme.MONO_FAMILY
 
 WHITE = theme.unit_rgb(theme.WHITE)
 DIM = theme.unit_rgb(theme.DIM)
+RED = theme.unit_rgb(theme.RED)
+AMBER = theme.unit_rgb(theme.AMBER)
 PANEL_BG = theme.PANEL_RGBA
 HIGHLIGHT = theme.HIGHLIGHT_RGBA
 MODE_COLOURS = {name:theme.unit_rgb(rgb) for name,rgb in theme.MODE_RGB.items()}
@@ -192,6 +194,15 @@ def _rounded(cr: cairo.Context, x: float, y: float, w: float, h: float, r: float
     cr.close_path()
 
 
+def _field_colour(text: str) -> tuple[float, float, float]:
+    """Recording state stands out of the dim status fields (see DisplayStatus.recording_indicator)."""
+    if '\u25cf REC' in text:
+        return RED
+    if any(flag in text for flag in ('REC FAULT', 'REC PARTIAL', 'REC ?', 'REC ...')):
+        return AMBER
+    return DIM
+
+
 def _status_bar(bar: StatusBar, frame_w: int, frame_h: int, scale: float) -> OverlayImage:
     font = theme.TEXT_PX * scale
     pad = 4 * scale
@@ -203,7 +214,8 @@ def _status_bar(bar: StatusBar, frame_w: int, frame_h: int, scale: float) -> Ove
     chip_w = _text_width(probe, bar.mode) + 2 * pad if bar.mode else 0
     probe.select_font_face(SANS)
     region = theme.HudLayout(frame_w,frame_h).receiver_status
-    fields_w = sum(_text_width(probe, text) for text in bar.fields) + gap * len(bar.fields)
+    probe.select_font_face(SANS, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    fields_w = sum(_text_width(probe, text) for text in bar.fields) + gap * len(bar.fields)  # bold: upper bound
     surface, cr = _surface(min(region.width,chip_w + fields_w + 2 * pad), height)
     _rounded(cr, 0, 0, surface.get_width(), height, 6 * scale)
     cr.set_source_rgba(*PANEL_BG)
@@ -221,9 +233,12 @@ def _status_bar(bar: StatusBar, frame_w: int, frame_h: int, scale: float) -> Ove
     cr.select_font_face(SANS)
     x = chip_w + gap
     for text in bar.fields:
+        colour = _field_colour(text)
+        cr.select_font_face(SANS, cairo.FONT_SLANT_NORMAL,
+                            cairo.FONT_WEIGHT_NORMAL if colour == DIM else cairo.FONT_WEIGHT_BOLD)
         while text and _text_width(cr,text) > surface.get_width()-x-pad:
             text = text[:-1]
-        cr.set_source_rgb(*DIM)
+        cr.set_source_rgb(*colour)
         cr.move_to(x, baseline)
         cr.show_text(text)
         x += _text_width(cr, text) + gap

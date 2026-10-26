@@ -3,10 +3,14 @@
 Requests do not inhibit target catalogs, runtime source freshness or control.
 Recording is not atomic across hosts: partial/unconfirmed outcomes remain
 explicit and are reconciled by querying each actual owner, not fake rollback.
+The actor also asks both recorders for their state (status only, never a
+change) at start and every few seconds, so the console knows on/off after a
+restart without an operator command and sees a recorder that stopped.
 """
 from copy import deepcopy
 import queue
 import threading
+import time
 import uuid
 
 from common.recording import RecordingCommand
@@ -14,9 +18,11 @@ from common.sim_score import ScoreResetRequest
 
 
 class RuntimeAuxiliary:
-    def __init__(self,runtime,local,remote,*,remote_ready=lambda:True):
+    CHECK_S=5.0;UNCONFIRMED_CHECK_S=1.0
+
+    def __init__(self,runtime,local,remote,*,remote_ready=lambda:True,clock=time.monotonic):
         self.runtime,self.local,self.remote=runtime,local,remote
-        self.remote_ready=remote_ready
+        self.remote_ready=remote_ready;self.clock=clock;self.next_check=-float('inf')
         self.lock=threading.Lock();self.stop=threading.Event();self.commands=queue.Queue(maxsize=1)
         self.session=uuid.uuid4().hex;self.sequence=0
         self._state=dict(busy=None,recording=None,hosts={},message='',score_epoch=None,completed_sequence=0)
@@ -70,10 +76,38 @@ class RuntimeAuxiliary:
         warnings=[host+': '+str(value['error']) for host,value in hosts.items() if value.get('error')]
         return 'recording '+('on' if on else 'off')+('; retained writer fault: '+'; '.join(warnings) if warnings else '')
 
+    def query(self):
+        """Read each recorder's current state (status request only) and publish it."""
+        hosts={}
+        for host,call in (('jetson',self.local),('pc',self.remote)):
+            try:
+                if host=='pc' and not self.remote_ready():raise RuntimeError('PC offline')
+                reply=self.checked(call(RecordingCommand(request_id=uuid.uuid4().hex)))
+                if type(reply.get('recording')) is not bool:raise RuntimeError('recorder state missing')
+                hosts[host]=dict(recording=reply['recording'],revision=reply.get('revision'),session=reply.get('session'),
+                    healthy=reply.get('healthy'),error=reply.get('error'))
+            except Exception as exc:
+                hosts[host]=dict(recording=None,error=str(exc)[:300])
+        states={value['recording'] for value in hosts.values()}
+        recording=states.pop() if len(states)==1 and None not in states else None
+        with self.lock:
+            if self._state['busy'] is not None:return  # a command was queued meanwhile; it reports itself
+            if recording!=self._state['recording']:
+                self._state['message']=('recording confirmed '+('on' if recording else 'off') if recording is not None
+                    else 'recorders disagree/unconfirmed: '+', '.join(f"{host} "+('on' if value['recording'] else
+                        'off' if value['recording'] is False else 'unconfirmed') for host,value in hosts.items()))
+            self._state['hosts']=hosts;self._state['recording']=recording
+
     def run(self):
         while not self.stop.is_set():
             try:kind,on,source,sequence=self.commands.get(timeout=.02)
-            except queue.Empty:continue
+            except queue.Empty:
+                now=self.clock()
+                if now>=self.next_check:
+                    self.query()
+                    unconfirmed=self.status()['recording'] is None
+                    self.next_check=now+(self.UNCONFIRMED_CHECK_S if unconfirmed else self.CHECK_S)
+                continue
             try:
                 if kind=='recording':message=self.recording(on)
                 else:
@@ -90,6 +124,7 @@ class RuntimeAuxiliary:
             with self.lock:
                 self._state['message']=message;self._state['busy']=None
                 self._state['completed_sequence']=sequence
+            self.next_check=self.clock()+self.CHECK_S
 
     def close(self):
         self.stop.set()

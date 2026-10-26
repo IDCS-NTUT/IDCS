@@ -94,8 +94,12 @@ def panel_feedback(mode: str, panel: Mapping) -> dict:
 
 
 def view_payload(view: MenuView | None, *, notice: str | None, boxes: Iterable[Any] = (),
-                 text_entry: bool = False, panel: Mapping | None = None) -> dict:
-    """The display's drawn menu as JSON-ready data (boxes: TargetBox-like)."""
+                 text_entry: bool = False, panel: Mapping | None = None,
+                 recording: tuple[str, str] | None = None) -> dict:
+    """The display's drawn menu as JSON-ready data (boxes: TargetBox-like).
+
+    recording: the Pi's (text, level) recording indicator, drawn on the PC too.
+    """
     def text(value: Any) -> str:
         return str(value)[:MAX_TEXT]
 
@@ -112,7 +116,8 @@ def view_payload(view: MenuView | None, *, notice: str | None, boxes: Iterable[A
     return dict(menu=menu, notice=None if not notice else text(notice),
                 boxes=[dict(box=[float(v) for v in box.box], label=text(box.label), style=text(box.style))
                        for box in tuple(boxes)[:MAX_BOXES]],
-                text_entry=bool(text_entry), panel=None if panel is None else dict(panel))
+                text_entry=bool(text_entry), panel=None if panel is None else dict(panel),
+                recording=None if recording is None else dict(text=text(recording[0]), level=text(recording[1])))
 
 
 @dataclass(frozen=True)
@@ -130,6 +135,7 @@ class RemoteMenu:
     text_entry: bool
     last_key: tuple[str, int] | None
     panel: dict | None = None
+    recording: tuple[str, str] | None = None   # (text, level), see DisplayStatus.recording_indicator
 
 
 def _text(value: Any, name: str, *, optional: bool = False) -> str | None:
@@ -199,7 +205,19 @@ def parse_view(message: Mapping) -> RemoteMenu:
     if not isinstance(text_entry, bool):
         raise ValueError("menu view text_entry invalid")
     return RemoteMenu(view, _text(message.get("notice"), "notice", optional=True),
-                      tuple(parsed_boxes), text_entry, last_key, _parse_panel(message.get("panel")))
+                      tuple(parsed_boxes), text_entry, last_key, _parse_panel(message.get("panel")),
+                      _parse_recording(message.get("recording")))
+
+
+RECORDING_LEVELS = ("on", "off", "unknown", "fault")
+
+
+def _parse_recording(value: Any) -> tuple[str, str] | None:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping) or value.get("level") not in RECORDING_LEVELS:
+        raise ValueError("menu view recording invalid")
+    return _text(value.get("text"), "recording text"), value["level"]
 
 
 def _parse_panel(value: Any) -> dict | None:

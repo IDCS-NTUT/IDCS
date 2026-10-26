@@ -145,7 +145,9 @@ def pipeline_description(input_port,return_hosts,return_port,return_fps,nvdcf_co
     )
 
 
-def decorate(pyds,batch,meta,result,frame_id,fps,owner="VPI",source="sim",managed_mode=None):
+def decorate(pyds,batch,meta,result,frame_id,fps,owner="VPI",source="sim",managed_mode=None,labels=True):
+    """labels=False (normal ROI mode): box and reticle only; the Pi/PC HUD owns
+    the top-left metric and bottom-left status rows, so no burned-in text there."""
     layout = HudLayout(1280,720)  # Trial caps remain fixed; no pipeline change.
     def _set_rgba(color,r,g,b,a=1.):
         color.red,color.green,color.blue,color.alpha = r,g,b,a
@@ -154,7 +156,7 @@ def decorate(pyds,batch,meta,result,frame_id,fps,owner="VPI",source="sim",manage
     style = tracking_reticle_style(None if result is None else result.snapshot.model_dump(mode='json'),
         fresh=result is not None, mode_hint='roi', state_hint=result.decision.state if result else None)
     colour = tuple(c / 255 for c in style.rgb)
-    display.num_labels = 2
+    display.num_labels = 2 if labels else 0
     text = display.text_params[0]
     details = ""
     if result and result.proposal:

@@ -841,7 +841,7 @@ def _metadata_probe_impl(pad,info,user_data):
                 from jetson.visual_lock.live_trial import decorate
                 decorate(pyds, batch_meta, frame_meta, roi_result, snapshot.frame.frame_id,
                          stats.current_pipeline_fps(), source=stats.roi.source,
-                         managed_mode=stats.roi.source + "_visual_lock")
+                         managed_mode=stats.roi.source + "_visual_lock", labels=False)
             elif gpu_osd_enabled:
                 _decorate_osd_metadata(
                     pyds,

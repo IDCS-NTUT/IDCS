@@ -22,6 +22,25 @@ def test_roi_quality_does_not_overwrite_console_safety_row():
     assert added==[metadata]
 
 
+def test_normal_roi_mode_burns_no_text_over_the_pi_and_pc_hud_rows():
+    from types import SimpleNamespace as NS
+    from jetson.visual_lock.live_trial import decorate
+    metadata = NS(text_params=[NS(font_params=NS(font_color=NS()),text_bg_clr=NS()) for _ in range(2)],
+                  line_params=[NS(line_color=NS()) for _ in range(4)],rect_params=[])
+    added=[]
+    pyds=NS(nvds_acquire_display_meta_from_pool=lambda _:metadata,
+            nvds_add_display_meta_to_frame=lambda frame,display:added.append(display))
+    decorate(pyds,None,NS(),None,1,30.,managed_mode='sim_visual_lock',labels=False)
+    assert metadata.num_labels == 0 and metadata.num_lines == 4 and added == [metadata]
+
+
+def test_normal_pipeline_asks_for_box_and_reticle_only():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1]/'jetson/deepstream/pipeline.py').read_text()
+    call = source[source.index('decorate(pyds, batch_meta, frame_meta, roi_result'):]
+    assert 'labels=False' in call[:call.index(')\n')+1]
+
+
 def test_return_cadence_keeps_source_metadata_without_duplicating_images():
     gi=pytest.importorskip('gi')
     try:

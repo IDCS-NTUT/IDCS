@@ -4009,3 +4009,20 @@ HIL target are inactive. No trial unit remains active.
   (once a second at most, notice "ROI selection restarted (...)"); the Single
   aim readout "ERR --" (seen as an error, top left) is now "AIM no track" /
   "AIM ERR x / y".
+- Resident-20261026-43 (50dd0c94): PC staged 385 tests; Jetson and Pi staging
+  each failed only test_gstreamer_live_queue_insert_remove_and_reopen_without_gpu
+  (first time in the staged set): Jetson rerun of the full list 385 passed; on
+  the Pi it fails 3/5 runs on installed 42 and 2/5 on 43, so an existing flaky
+  test, not this change. Captured, checked, activated in place from 42 by Claude:
+  accepted; owners from 43, serial inactive.
+- 2026-10-26, project lead: "how do i access menu while it tracks", "the top
+  left ui element is clearly overlapping", "so is bottom left, element from
+  jetson and from pc or pi". Menu/Back during ROI meant release, so the menu
+  was unreachable without ending tracking. Overlap: normal ROI mode reused the
+  standalone trial's GPU OSD (live_trial.decorate), which burns "SIM | VPI |
+  fps PSR ..." at roi_quality (= simulation_metric, top left) and the ROI label
+  "| SIM MOUNT" at mode_badge (= status, bottom left) under the Pi/PC rows.
+  Fixes: Menu opens the menu over a pending/tracking lock (Back with it closed
+  still releases); Select ROI releases a running lock first; the normal
+  pipeline calls decorate(labels=False) (box and crosshair only). ROI quality
+  numbers are no longer shown in normal mode.

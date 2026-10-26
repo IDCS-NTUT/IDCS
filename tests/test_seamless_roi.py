@@ -2238,3 +2238,52 @@ def test_selector_worker_skips_paused_and_old_jobs_before_any_policy_work(monkey
     requests.put(dict(type="stop"))
     thread.join(1.)
     assert not thread.is_alive()
+
+
+def test_menu_opens_over_a_tracking_roi_without_releasing_it(display_module):
+    from rpi.display.menu import NavEvent
+    display = display_module.OperatorDisplay.__new__(display_module.OperatorDisplay)
+    display.visual_roi_trial = False
+    display.status = NS(agent_state=dict(mode="sim", roi_capable=True))  # roi_tracking
+    display.roi_editor = NS(active=True, handle=lambda event: "cancel" if event in (NavEvent.MENU, NavEvent.BACK) else None)
+    display.roi_workflow = NS(state="tracking", close=Mock())
+    display._release_roi = Mock()
+
+    class FakeMenu:
+        is_open = False
+        def handle(self, event):
+            if event is NavEvent.MENU or (event is NavEvent.BACK and self.is_open):
+                self.is_open = not self.is_open
+            return True
+    display.menu = FakeMenu()
+    display._handle_navigation(NavEvent.MENU)
+    assert display.menu.is_open and not display._release_roi.called  # lock keeps running
+    display._handle_navigation(NavEvent.DOWN)
+    display._handle_navigation(NavEvent.BACK)
+    assert not display.menu.is_open and not display._release_roi.called
+    display.roi_workflow.state = "selecting"  # choosing a box: Menu still cancels the selection
+    display._handle_navigation(NavEvent.MENU)
+    assert display._release_roi.called and display.roi_workflow.close.called and not display.menu.is_open
+    display._release_roi.reset_mock()
+    display.roi_workflow.state = "tracking"
+    display._handle_navigation(NavEvent.BACK)  # Back with the menu closed: quick release, as before
+    assert display._release_roi.called
+
+
+def test_select_roi_from_the_menu_releases_the_running_lock_first(display_module):
+    display = display_module.OperatorDisplay.__new__(display_module.OperatorDisplay)
+    order = []
+    display._roi_preview_allowed = lambda now: True
+    display.visual_roi_trial = False
+    display.status = NS(agent_state=dict(mode="sim", roi_capable=True), show_notice=lambda *a: None)
+    display.roi_workflow = NS(active=True, request_id="lock-1", disarm=lambda: order.append("disarm") or "lock-1",
+                              open=lambda: order.append("workflow open"))
+    display._publish_roi_select = lambda now: None
+    display.roi_lamp_pub = None
+    display._release_roi = lambda request: order.append(("release", request))
+    display.menu = NS(_close=lambda: order.append("close"))
+    display.video = NS(frame_size=(1280, 720), frame_identity=NS(latest=lambda: None))
+    display.roi_editor = NS(open=lambda *a, **k: order.append("open"))
+    display.settings = {"roi_box_size": 64}
+    display._start_roi_preview()
+    assert order[:4] == ["disarm", ("release", "lock-1"), "close", "open"]

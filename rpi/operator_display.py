@@ -789,6 +789,10 @@ class OperatorDisplay:
         if self.roi_tracking and not normal_roi and self.video.frame_identity.latest() is None:
             self.status.show_notice('ROI refused: exact return frame identity unavailable', now)
             return
+        if self.roi_workflow.active and self.roi_workflow.request_id is not None:
+            # Select ROI from the menu while a box is locked: release it first,
+            # never orphan the running lock behind a new editor.
+            self._release_roi(self.roi_workflow.disarm())
         self.menu._close()
         self.roi_editor.open(*self.video.frame_size, tracking_trial=self.roi_tracking,
                              direct_select=self.roi_tracking, box_size=self.settings["roi_box_size"])
@@ -936,6 +940,12 @@ class OperatorDisplay:
     def _handle_navigation(self, event) -> None:
         if self.roi_editor.active:
             if self.roi_tracking:
+                # Menu over a submitted/tracking ROI: the lock keeps running
+                # underneath; Back/Menu at the top closes the menu again.
+                if self.menu.is_open or (event is NavEvent.MENU
+                                         and self.roi_workflow.state in ('pending', 'tracking')):
+                    self.menu.handle(event)
+                    return
                 if event is NavEvent.SELECT and self.roi_workflow.state != 'selecting':
                     return
                 if self.roi_editor.handle(event) == 'cancel':
@@ -1025,7 +1035,8 @@ class OperatorDisplay:
         roi_return = self.roi_tracking and roi_view and self._sim_roi_source_available(now)
         if roi_return:
             self.last_hud_source = 'ISOLATED ROI' if self.visual_roi_trial else 'VISUAL LOCK'
-        view = self.roi_editor.view() if self.roi_editor.active else self.menu.view()
+        view = (self.roi_editor.view() if self.roi_editor.active and not self.menu.is_open
+                else self.menu.view())
         information_open = getattr(view, 'kind', None) == 'info'
         # Information pages replace only the ordinary HUD. Keep source,
         # authority, recording, fire and E-stop in the foreground receiver

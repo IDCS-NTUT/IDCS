@@ -112,6 +112,15 @@ opens a fresh one at once (at most once a second) and shows
 `ROI selection restarted (<reason>)`.
 An uncached displayed frame is refused explicitly; no other image is seeded.
 
+While a box is submitted or tracking, **Menu** opens the normal menu on top and
+the lock keeps running; Back/Menu at the menu's top closes it again. **Back**
+with the menu closed still releases ROI, as do the menu's Release ROI and AUTO
+TRACK off. While still choosing a box, Menu/Back cancel the selection as
+before. Select ROI from the menu releases a running lock before opening a new
+box. In normal ROI mode the Jetson draws only the ROI box and crosshair into
+the video; the Pi/PC own the top-left metric and bottom-left status rows (the
+burned-in trial labels used to overlap them, 2026-10-26).
+
 All Manual/GPIO12, freshness, E-stop, exact displayed-frame identity, presets,
 refusal and new-readable-OFF rules below apply unchanged. Release/loss returns
 the editor's box; there is no automatic reseed. In normal modes the explicit

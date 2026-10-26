@@ -4078,3 +4078,29 @@ HIL target are inactive. No trial unit remains active.
   core, client 5.4% -> 1.5%.
 - Not the tracker's main cost: the CPU had ~38% idle; LK waits of ~3.8 ms match
   the 2026-10-19 "~4 ms with DeepStream running" (1.4 ms alone).
+- Resident-20261026-46 (7d668eb5): staged (481 tests; PC and Jetson pass, Pi
+  479/481: flaky GStreamer queue test and lock-five-times timing test under
+  load 4.5, file passes 149/149 three reruns), captured, checked, activated in
+  place from 45 by Claude: accepted; owners from 46, serial inactive, Standby,
+  recording off. Renderer lane 264 -> 45 and recording lane 135 -> 45 packets/s.
+- GPU wait bench (separate process, live SIM ROI running): one LK pass + sync
+  1.79 ms p50 (flush 1.71, event 1.77, CUDA-wrapped stream 1.89); two passes
+  sequential 3.49, on two streams 2.22. The tracker's ~3.8 ms stages hold two
+  pieces of GPU work each, so sharing with DeepStream costs ~0.4 ms per pass,
+  not ~2.4 as first stated. Parallel streams for adjacent-backward and
+  reference-forward would save ~1.3 ms (native change).
+
+## 2026-10-26 - ROI Python path measured; fusion helpers without NumPy wrapper layers
+
+- Offline split on the Jetson (six fixtures, real library, 471 tracked
+  frames): fusion `evaluate` 2.34 ms, process wrapper 0.47 (native time outside
+  the profiled stages; list->array unpacking is only 0.03 ms, left as is),
+  commit wrapper 0.15, snapshot 0.16, frame check 0.01; ~3.1 ms against 4.3 ms
+  live, so ~1.2 ms is contention with the process's other Python threads.
+- Fusion now calls ufunc reductions directly and uses exact reimplementations
+  of NumPy 1.26 median / linear percentile, with column arithmetic in
+  `robust_similarity` (cached pair index columns, no repeated row sums).
+- Equivalence on the Jetson: all 471 recorded `evaluate` calls give identical
+  decisions and lock state (arrays byte-equal), 20,000 random
+  `robust_similarity` inputs identical. Recorded-call time 1.60 -> 1.09 ms.
+  New PC/Jetson test compares the helpers with plain NumPy forms.

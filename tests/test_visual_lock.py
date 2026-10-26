@@ -198,3 +198,52 @@ def test_selection_names_current_observation_not_initial_seed():
     for i in range(1,4): d = lock.evaluate(frame(i),proposal(lock))
     snapshot = lock.snapshot(3,d)
     assert snapshot.selection.source_frame_id == snapshot.frame.frame_id == 3
+
+
+def _reference_robust_similarity(a, b, threshold):
+    """The plain NumPy form the fast fusion helpers must reproduce bit for bit."""
+    from itertools import combinations
+    pairs = list(combinations(range(len(a)), 2))
+    if not pairs:
+        return None
+    indices = np.asarray([pairs[i] for i in np.linspace(0, len(pairs)-1, min(96, len(pairs)), dtype=int)])
+    da, db = a[indices[:, 1]]-a[indices[:, 0]], b[indices[:, 1]]-b[indices[:, 0]]
+    good = np.sum(da*da, axis=1) >= 36
+    indices, da, db = indices[good], da[good], db[good]
+    if not len(indices):
+        return None
+    denom = np.sum(da*da, axis=1)
+    real, imag = np.sum(da*db, axis=1)/denom, (da[:, 0]*db[:, 1]-da[:, 1]*db[:, 0])/denom
+    a0 = a[indices[:, 0]]
+    ox, oy = b[indices[:, 0], 0]-(real*a0[:, 0]-imag*a0[:, 1]), b[indices[:, 0], 1]-(imag*a0[:, 0]+real*a0[:, 1])
+    dx = real[:, None]*a[:, 0]-imag[:, None]*a[:, 1]+ox[:, None]-b[:, 0]
+    dy = imag[:, None]*a[:, 0]+real[:, None]*a[:, 1]+oy[:, None]-b[:, 1]
+    masks = np.sqrt(dx*dx+dy*dy) <= threshold
+    best = masks[int(np.argmax(masks.sum(axis=1)))]
+    if best.sum() < 3:
+        return None
+    x, y = a[best]-a[best].mean(axis=0), b[best]-b[best].mean(axis=0)
+    d = float(np.sum(x*x))
+    re, im = float(np.sum(x*y))/d, float(np.sum(x[:, 0]*y[:, 1]-x[:, 1]*y[:, 0]))/d
+    matrix = np.array([[re, -im], [im, re]])
+    offset = b[best].mean(axis=0)-matrix @ a[best].mean(axis=0)
+    return matrix, offset, np.linalg.norm(a @ matrix.T + offset - b, axis=1) <= threshold
+
+
+def test_fast_fusion_helpers_match_plain_numpy_exactly():
+    from jetson.visual_lock.fusion import _median, _percentile90, _row_norms, robust_similarity
+    rng = np.random.default_rng(11)
+    for _ in range(3000):
+        n = int(rng.integers(1, 65))
+        v = rng.choice([rng.random(n), np.round(rng.random(n), 1)])   # with and without ties
+        assert _median(v) == np.median(v) and _percentile90(v) == float(np.percentile(v, 90))
+        m = rng.normal(0, 50, (n, 2))
+        assert np.array_equal(_row_norms(m), np.linalg.norm(m, axis=1))
+    for _ in range(3000):
+        n = int(rng.integers(0, 65))
+        a = rng.uniform(0, 1280, (n, 2)) * rng.choice([1, .01])
+        b = a*rng.normal(1, .05) + rng.normal(0, 20, 2) + rng.normal(0, rng.choice([.1, 1, 5]), (n, 2))
+        expected, actual = _reference_robust_similarity(a, b, 1.5), robust_similarity(a, b, 1.5)
+        assert (expected is None) == (actual is None)
+        if expected is not None:
+            assert all(np.array_equal(x, y) and x.dtype == y.dtype for x, y in zip(expected, actual))

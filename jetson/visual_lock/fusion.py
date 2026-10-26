@@ -86,66 +86,106 @@ class Decision:
     anchor_residual_px: float | None = None
 
 
+# Fusion runs on <=64 points per frame. Per-call NumPy overhead outweighs the
+# arithmetic at that size, so the helpers below avoid wrapper layers (np.sum,
+# np.mean, np.linalg.norm, np.percentile, np.median) and repeated fancy indexing.
+# Every result is bit-identical to the plain NumPy forms they replace: the same
+# ufunc reductions in the same order, and NumPy 1.26's exact median/linear
+# percentile rules. Replays of recorded calls check this on the Jetson.
+_add = np.add.reduce
+
+
 def _similarity(a: np.ndarray, b: np.ndarray):
     """Least-squares 2D similarity, disallowing reflection."""
-    a_mean, b_mean = a.mean(axis=0), b.mean(axis=0)
+    n = len(a)
+    a_mean, b_mean = _add(a, axis=0) / n, _add(b, axis=0) / n
     x = a - a_mean
     y = b - b_mean
-    denom = float(np.sum(x*x))
+    denom = float(_add(x*x, axis=None))
     if denom < 1e-8:
         return None
-    real = float(np.sum(x*y)) / denom
-    imag = float(np.sum(x[:, 0]*y[:, 1] - x[:, 1]*y[:, 0])) / denom
+    real = float(_add(x*y, axis=None)) / denom
+    imag = float(_add(x[:, 0]*y[:, 1] - x[:, 1]*y[:, 0])) / denom
     matrix = np.array([[real, -imag], [imag, real]])
     offset = b_mean - matrix @ a_mean
     return matrix, offset
 
 
+def _row_norms(v: np.ndarray) -> np.ndarray:
+    """np.linalg.norm(v, axis=1) for real (n, 2) arrays, same operations."""
+    return np.sqrt(_add(v*v, axis=1))
+
+
+def _median(v: np.ndarray) -> float:
+    """np.median of a finite 1-D array (middle value or mean of the middle two)."""
+    s = np.sort(v)
+    n = len(s)
+    return float(s[n//2]) if n % 2 else float((s[n//2-1]+s[n//2])/2)
+
+
+def _percentile90(v: np.ndarray) -> float:
+    """np.percentile(v, 90) of a finite 1-D array (NumPy 1.26 'linear' rule)."""
+    s = np.sort(v)
+    n = len(s)
+    virtual = (n-1)*np.true_divide(90, 100)
+    if virtual >= n-1:
+        return float(s[-1])
+    previous = math.floor(virtual)
+    gamma = virtual-previous
+    low, high = s[previous], s[previous+1]
+    diff = high-low
+    return float(high-diff*(1-gamma) if gamma >= .5 else low+diff*gamma)
+
+
 @lru_cache(maxsize=None)
 def _spaced_pairs(n):
-    """The fixed hypothesis pairs for n points (read-only; at most 65 sizes)."""
+    """The fixed hypothesis pairs for n points as (first, second) index arrays (read-only)."""
     pairs = list(combinations(range(n), 2))
     if not pairs:
         return None
     pairs = [pairs[i] for i in np.linspace(0, len(pairs)-1, min(96, len(pairs)), dtype=int)]
-    indices = np.asarray(pairs)
-    indices.setflags(write=False)
-    return indices
+    first, second = (np.array(column) for column in zip(*pairs))
+    first.setflags(write=False)
+    second.setflags(write=False)
+    return first, second
 
 
 def robust_similarity(a, b, threshold):
     """Bounded deterministic RANSAC: at most 64 points / 96 spaced pairs."""
-    indices = _spaced_pairs(len(a))
-    if indices is None:
+    pairs = _spaced_pairs(len(a))
+    if pairs is None:
         return None
-    # Evaluate the bounded hypothesis set in one NumPy operation. Python loops
-    # over tiny fits otherwise dominate GPU tracking time on the Jetson CPU.
-    da = a[indices[:,1]]-a[indices[:,0]]
-    db = b[indices[:,1]]-b[indices[:,0]]
-    good = np.sum(da*da,axis=1) >= 36
-    indices, da, db = indices[good], da[good], db[good]
-    if not len(indices):
+    first, second = pairs
+    # Evaluate the bounded hypothesis set in one pass of column arithmetic.
+    # Python loops over tiny fits otherwise dominate GPU tracking time.
+    ax, ay, bx, by = a[:, 0], a[:, 1], b[:, 0], b[:, 1]
+    a0x, a0y, b0x, b0y = ax[first], ay[first], bx[first], by[first]
+    dax, day = ax[second]-a0x, ay[second]-a0y
+    dbx, dby = bx[second]-b0x, by[second]-b0y
+    # Two-term sums: identical to the row sums of the (k, 2) products.
+    denom = dax*dax+day*day
+    good = denom >= 36
+    if not good.any():
         return None
-    denom = np.sum(da*da,axis=1)
-    real = np.sum(da*db,axis=1)/denom
-    imag = (da[:,0]*db[:,1]-da[:,1]*db[:,0])/denom
-    # Apply each [[real,-imag],[imag,real]] hypothesis explicitly: einsum's
-    # generic path dominated fusion time. Two-term sums are exact in either
-    # order, so results are bit-identical to the matrix form.
-    a0 = a[indices[:,0]]
-    offset_x = b[indices[:,0],0]-(real*a0[:,0]-imag*a0[:,1])
-    offset_y = b[indices[:,0],1]-(imag*a0[:,0]+real*a0[:,1])
-    ax, ay = a[:,0], a[:,1]
-    dx = real[:,None]*ax-imag[:,None]*ay+offset_x[:,None]-b[:,0]
-    dy = imag[:,None]*ax+real[:,None]*ay+offset_y[:,None]-b[:,1]
+    if not good.all():
+        a0x, a0y, b0x, b0y = a0x[good], a0y[good], b0x[good], b0y[good]
+        dax, day, dbx, dby, denom = dax[good], day[good], dbx[good], dby[good], denom[good]
+    real = (dax*dbx+day*dby)/denom
+    imag = (dax*dby-day*dbx)/denom
+    # Apply each [[real,-imag],[imag,real]] hypothesis explicitly: two-term
+    # sums are exact in either order, so results equal the matrix form.
+    offset_x = b0x-(real*a0x-imag*a0y)
+    offset_y = b0y-(imag*a0x+real*a0y)
+    real, imag = real[:, None], imag[:, None]
+    dx = real*ax-imag*ay+offset_x[:, None]-bx
+    dy = imag*ax+real*ay+offset_y[:, None]-by
     masks = np.sqrt(dx*dx+dy*dy) <= threshold
-    counts = masks.sum(axis=1)
-    best = masks[int(np.argmax(counts))]
-    if best.sum() < 3:
+    counts = _add(masks, axis=1)
+    best = masks[int(counts.argmax())]
+    if int(counts.max()) < 3:
         return None
-    fit = _similarity(a[best], b[best])
-    matrix, offset = fit
-    mask = np.linalg.norm(a @ matrix.T + offset - b, axis=1) <= threshold
+    matrix, offset = _similarity(a[best], b[best])
+    mask = _row_norms(a @ matrix.T + offset - b) <= threshold
     return matrix, offset, mask
 
 
@@ -287,7 +327,8 @@ class VisualLock:
         if n < self.gates.min_points or n / len(a) < self.gates.min_inlier_fraction:
             return self._starved(p, "inconsistent feature motion", indices[mask], inliers=n)
         # Require spatial support rather than eight almost coincident corners.
-        extent = np.ptp(a[mask], axis=0)
+        inside = a[mask]
+        extent = inside.max(axis=0) - inside.min(axis=0)
         if np.any(extent < np.array(self.box[2:]) * .2):
             return self._starved(p, "insufficient feature spread", indices[mask], inliers=n)
         scale = float(np.hypot(matrix[0, 0], matrix[1, 0]))
@@ -329,15 +370,15 @@ class VisualLock:
         if absolute is not None:
             am,ao,ok = absolute
             absolute_scale = float(np.hypot(am[0,0],am[1,0]))
-            residual = float(np.percentile(np.linalg.norm(anchor_a[ok] @ am.T+ao-anchor_b[ok],axis=1),90))
+            residual = _percentile90(_row_norms(anchor_a[ok] @ am.T+ao-anchor_b[ok]))
             supported = int(ok.sum()) >= self.gates.min_points and ok.mean() >= self.gates.min_inlier_fraction
-            spread = supported and np.all(np.ptp(anchor_a[ok],axis=0) >= self.seed_size*.2)
+            spread = supported and np.all(anchor_a[ok].max(axis=0)-anchor_a[ok].min(axis=0) >= self.seed_size*.2)
             # Adjacent flow already enforces rate-of-scale/rotation gates. An
             # immutable reference may legitimately differ substantially after
             # a period of uncertain geometry; do not mistake accumulated true
             # depth change for a one-frame jump.
             ratio = 1. if reference_mode else absolute_scale / float(np.hypot(self.anchor_matrix[0,0],self.anchor_matrix[1,0]))
-            geometry_fb = np.median(reference_fb[ok]) if reference_mode else np.median(fb[kept])
+            geometry_fb = _median(reference_fb[ok]) if reference_mode else _median(fb[kept])
             geometry = bool(spread and residual <= self.gates.max_anchor_residual_px
                             and geometry_fb <= self.gates.max_geometry_median_fb_px
                             and self.gates.min_scale <= ratio <= self.gates.max_scale)

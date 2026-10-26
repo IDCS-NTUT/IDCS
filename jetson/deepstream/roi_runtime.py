@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
 import threading
 import time
 from collections import Counter, deque
@@ -54,10 +55,19 @@ def native_factory(build: Path):
     return borrower, lambda w, h: BorrowedBackend(library, w, h)
 
 
+# Native per-stage timings for each lock (tracker.cpp IDCS_VPI_PROFILE, about
+# 350 bytes per frame, ~75 MB per hour of tracking) go to vpi-profile.jsonl in
+# the lock's evidence folder while all profiles in this source's root total
+# less than this. A lock already profiling keeps writing. 0 disables.
+NATIVE_PROFILE_BUDGET_BYTES = 128_000_000
+
+
 class RoiRuntime:
     def __init__(self, source, tracker_session, *, build, evidence_root,
-                 factory=native_factory, clock=time.monotonic):
+                 factory=native_factory, clock=time.monotonic,
+                 native_profile_budget_bytes=NATIVE_PROFILE_BUDGET_BYTES):
         self.source, self.tracker_session = source, tracker_session
+        self.native_profile_budget_bytes = native_profile_budget_bytes
         self.build = Path(build)
         self.clock = clock
         self.commands, self.messages = Queue(maxsize=8), Queue(maxsize=128)
@@ -489,6 +499,14 @@ class RoiRuntime:
         self._close_lock()
         self._reset = False
 
+    def _arm_native_profile(self):
+        """Point the next tracker's stage profile at this lock's folder, within budget."""
+        used = sum(p.stat().st_size for p in self.evidence_root.glob("session-*/vpi-profile.jsonl"))
+        if 0 < self.native_profile_budget_bytes and used < self.native_profile_budget_bytes:
+            os.environ["IDCS_VPI_PROFILE"] = str(self.output / "vpi-profile.jsonl")
+        else:
+            os.environ.pop("IDCS_VPI_PROFILE", None)
+
     @on_native_owner
     def rebind_source(self, source, tracker_session, processing_mode):
         """Retire source-scoped resources on the existing native owner only.
@@ -519,6 +537,8 @@ class RoiRuntime:
         self.generation+=1
         self.mode_revision+=1
         self.source,self.tracker_session=source,tracker_session
+        if self.evidence_root.name in ('camera','sim'):
+            self.evidence_root=self.evidence_root.parent/source  # evidence follows the live source
         self.processing_mode=processing_mode
         self.mode_result={}
         self._reset=self._overflow=self.retirement_requested=False
@@ -639,6 +659,7 @@ class RoiRuntime:
                     for name, filename, limit in (("frames", "frames.jsonl", 32_000_000),
                             ("acquisitions", "roi-acquisitions.jsonl", 8_000_000)):
                         self.logs[name] = BoundedLog(self.output / filename, limit)
+                    self._arm_native_profile()
                     self.session = VisualLockSession(self.backend_factory, seed_output=self.output)
                     self.lock_epoch += 1
                     # Visual IDs cannot collide with YOLO IDs or a previous ROI

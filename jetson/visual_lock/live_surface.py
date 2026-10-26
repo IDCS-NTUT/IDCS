@@ -114,7 +114,10 @@ class NVMMClonePool:
         with self.io_lock:
             with self.lock:
                 if self.closed:return None
-                image=self.idle.popleft() if self.idle else None
+                # Most recently released first: the tracker caches one CUDA
+                # wrapper per buffer (16 at most), and rotating through every
+                # pooled buffer (30+) missed that cache on every frame.
+                image=self.idle.pop() if self.idle else None
                 if image is None and len(self.images)>=self.capacity:return None
             lib=self.borrower.lib
             if image is None:

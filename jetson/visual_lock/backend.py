@@ -61,10 +61,11 @@ class VPIBackend:
             self._raise()
         self.commit_stats = None
         self.seed_min_points = 8
-        # Bench review 2026-10-19: tightening either refused good seeds or left
-        # loose boxes unchanged, so it is a trial switch; seeds use the operator
-        # box and the probe only records diagnostics.
-        self.seed_refine = os.environ.get("IDCS_VPI_SEED_REFINE") == "1"
+        # Seed tightening shrinks a loose operator box onto its corner support
+        # (it skips, never refuses, when support is ambiguous). Off 2026-10-19
+        # after earlier versions misbehaved; on again 2026-10-26 because loose
+        # boxes aimed 8-22 px off the target. IDCS_VPI_SEED_REFINE=0 disables it.
+        self.seed_refine = os.environ.get("IDCS_VPI_SEED_REFINE") != "0"
 
     def _probe_seed(self, pointer, pitch, kind, seed):
         # Resolve only for seeds; ABI 4 process/commit layouts are unchanged.

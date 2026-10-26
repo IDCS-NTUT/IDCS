@@ -633,6 +633,14 @@ input capture remains unsupported; its empty input files are not evidence.
 GPU OSD labels managed SIM as SIM MOUNT and camera as SHADOW; CONTROL OFF
 continues to identify isolated trials. These labels do not prove applied motion.
 
+Resident ROI timing (2026-10-26): pooled frame copies are reused most recently
+released first. Rotating through the ~30 pooled buffers missed the tracker's
+16-entry CUDA wrapper cache on every frame and emptied it every 16th frame
+(32 ms against 19.8 ms). Each lock writes native stage timings to
+`vpi-profile.jsonl` in its evidence folder while the source's profiles total
+under 128 MB (`NATIVE_PROFILE_BUDGET_BYTES`, 0 disables). Evidence now goes to
+the live source's folder (`camera` or `sim`) after a source switch.
+
 DCF-only hold (default since 2026-10-20): a **tracking** lock that runs short
 of feature points (insufficient forward/backward features, degenerate
 geometry, inconsistent motion or insufficient spread) stays on the DCF
@@ -908,7 +916,7 @@ parallax correction**. Track confidence 1.0 denotes gate acceptance, not a
 calibrated probability. The original seed frame remains internal provenance;
 every selected V2 observation names its current source/applied frame.
 
-Operator seeds are refined from native Harris evidence before template learning;
+Operator seeds are refined (default on; `IDCS_VPI_SEED_REFINE=0` disables) from native Harris evidence before template learning;
 ambiguous or under-supported refinement keeps the operator box with a skip
 reason. Only insufficient original texture refuses. See [seed tightening](roi_seed_tightening.md)
 for geometry, bounded seed-only gray diagnostics and the one-guard review suite.

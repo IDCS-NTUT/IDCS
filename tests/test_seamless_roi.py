@@ -74,7 +74,10 @@ def adapter(tmp_path, monkeypatch):
         def close(self):
             self.closed = True
     clock = NS(t=100.)
-    roi = RoiRuntime("sim", "pixels-A", build=tmp_path, evidence_root=tmp_path/"evidence",
+    # Stage profiling sets a process-wide variable; restore it after each test.
+    monkeypatch.setenv("IDCS_VPI_PROFILE", "unset-by-test")
+    monkeypatch.delenv("IDCS_VPI_PROFILE")
+    roi = RoiRuntime("sim", "pixels-A", build=tmp_path, evidence_root=tmp_path/"evidence"/"sim",
                      factory=lambda _: (borrower, Backend), clock=lambda: clock.t)
     yield roi, borrower, backends, clock
     if roi.native_owner is not None:
@@ -2287,3 +2290,27 @@ def test_select_roi_from_the_menu_releases_the_running_lock_first(display_module
     display.settings = {"roi_box_size": 64}
     display._start_roi_preview()
     assert order[:4] == ["disarm", ("release", "lock-1"), "close", "open"]
+
+
+def test_each_lock_profiles_native_stages_into_its_folder_within_a_budget(adapter):
+    import os
+    roi = adapter[0]
+    lock(adapter)
+    assert os.environ["IDCS_VPI_PROFILE"] == str(roi.output / "vpi-profile.jsonl")
+    (roi.output / "vpi-profile.jsonl").write_bytes(b"x" * 64)
+    roi.native_profile_budget_bytes = 64      # used up: the next lock does not profile
+    roi.output = roi.evidence_root / "session-next"
+    roi._arm_native_profile()
+    assert "IDCS_VPI_PROFILE" not in os.environ
+    roi.native_profile_budget_bytes = 0       # 0 disables
+    roi._arm_native_profile()
+    assert "IDCS_VPI_PROFILE" not in os.environ
+
+
+def test_evidence_follows_the_live_source(adapter):
+    roi = adapter[0]
+    root = roi.evidence_root
+    roi.rebind_source("camera", "pixels-B", "roi")
+    assert roi.evidence_root == root.parent / "camera"
+    roi.rebind_source("sim", "pixels-C", "roi")
+    assert roi.evidence_root == root

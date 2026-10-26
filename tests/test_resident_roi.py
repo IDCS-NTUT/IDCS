@@ -139,6 +139,24 @@ def test_clone_pool_reuses_exclusive_allocation_and_releases_registration_once()
     for image in images:image.close.assert_called_once()
 
 
+def test_clone_pool_reuses_the_most_recently_released_image():
+    """A small working set keeps the tracker's 16-entry CUDA wrapper cache hitting."""
+    from jetson.visual_lock.live_surface import NVMMClonePool
+    def cuda(handle,pointer,pitch):
+        pointer._obj.value=handle*100;pitch._obj.value=5120;return 0
+    lib=NS(vll_clone_cuda=Mock(side_effect=cuda),vll_clone_copy=Mock(return_value=0))
+    count=iter(range(1,100))
+    borrower=NS(lib=lib,clone=Mock(side_effect=lambda _:NS(handle=(n:=next(count)),pointer=n,cuda=None,close=Mock())))
+    pool=NVMMClonePool(borrower,capacity=34)
+    held=[pool.acquire(object()) for _ in range(30)]
+    for image in held:image.close()
+    seen=set()
+    for _ in range(200):            # one frame in flight at a time
+        image=pool.acquire(object());seen.add(image.cuda);image.close()
+    assert len(seen)==1
+    pool.close()
+
+
 def test_resident_sim_does_not_override_manual_with_legacy_auto_lease():
     import json
     from tools.sim_panel import RoiSimAuthority,armed_state

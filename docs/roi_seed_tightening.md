@@ -1,5 +1,11 @@
 # Seed tightening candidate and offline review
 
+**Default on since 2026-10-26** (`IDCS_VPI_SEED_REFINE=0` disables it). It was
+off from 2026-10-19 after earlier versions misbehaved on the bench; three resident
+SIM seeds on 2026-10-26 showed loose boxes aiming 8-22 px off the drone, and the
+current policy tightened each onto it (within ~1 px of a separate contrast-shape
+estimate) while leaving a textured test pattern as drawn.
+
 Seed refinement runs for every explicit operator seed through the shared camera,
 SIM and replay `VisualLockSession`. A new additive `vl_seed_probe` supplies the
 native Harris candidates/scores and an operator crop from VPI's own unmodified

@@ -4026,3 +4026,27 @@ HIL target are inactive. No trial unit remains active.
   still releases); Select ROI releases a running lock first; the normal
   pipeline calls decorate(labels=False) (box and crosshair only). ROI quality
   numbers are no longer shown in normal mode.
+- Resident-20261026-44 (9c196b5c): staged (406 tests per host), captured,
+  checked, activated in place from 43 by Claude: accepted; owners from 44,
+  serial inactive, recording confirmed off.
+
+## 2026-10-26 - ROI tracking rate regression found; seed tightening back on
+
+- Stored ROI sessions on the Jetson: SIM tracking took 11-12 ms per frame on
+  20-21 Oct (lab), camera 13.5-13.8 ms until 21 Oct 15:07, then 16-19.7 ms after
+  the worker/pool rework; release 44 SIM 19.6 ms median / 31 p95, so the worker
+  processed ~46 of 60 fps (health: 9604 coalesced of ~60k).
+- One cause: `NVMMClonePool` reused its ~30 buffers in rotation, the tracker
+  caches 16 CUDA wrappers and clears all when full, so every frame created a
+  wrapper and every 16th destroyed 16 (autocorrelation 0.42 at lag 16 and 32;
+  that phase 32.0 ms vs 19.8). Fix: reuse the most recently released buffer
+  (Python only; native libraries unchanged, so the release keeps their hashes).
+- ~6 ms per frame stays unexplained (candidates: per-frame pool copy on the
+  video thread, background camera capture in SIM, CPU load ~6-7 on 6 cores).
+  Each lock now writes the native stage profile into its evidence folder
+  (128 MB budget per source) to split it.
+- Seed tightening on by default: three seeds from today aimed 8-22 px off the
+  drone; the current policy re-centres each within ~1 px of a contrast-shape
+  estimate and leaves a textured pattern unchanged (offline, seed crops only).
+- Evidence followed the start source: SIM locks were written under `camera`.
+  Now the folder follows `rebind_source`.

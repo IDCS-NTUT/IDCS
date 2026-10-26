@@ -255,10 +255,10 @@ def test_changed_harris_window_is_verified_before_single_initialization(native_p
         assert proposal.seed_report.reason == "refinement skipped: too few native points in refined window"
 
 
-def test_refinement_is_off_by_default_and_keeps_probe_diagnostics(monkeypatch):
+def test_refinement_can_be_disabled_and_keeps_probe_diagnostics(monkeypatch):
     import ctypes as ct
     from jetson.visual_lock.backend import VPIBackend, _Result
-    monkeypatch.delenv("IDCS_VPI_SEED_REFINE", raising=False)
+    monkeypatch.setenv("IDCS_VPI_SEED_REFINE", "0")
     operator = (20, 20, 180, 140)
     points = grid(80, 70).astype(np.float32)
     events = []
@@ -292,6 +292,8 @@ def test_refinement_is_off_by_default_and_keeps_probe_diagnostics(monkeypatch):
     monkeypatch.setattr(ct, "CDLL", lambda path: native)
     backend = VPIBackend("unused.so", 256, 200)
     assert backend.seed_refine is False
+    monkeypatch.delenv("IDCS_VPI_SEED_REFINE")
+    assert VPIBackend("unused.so", 256, 200).seed_refine is True   # on by default
     proposal = backend.process_pointer(1, 1024, kind=0, seed=operator)
     assert events == [("probe", operator), ("initialize", operator)]
     assert proposal.box == operator

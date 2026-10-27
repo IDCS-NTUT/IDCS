@@ -9,6 +9,7 @@ import threading
 import time
 
 import zmq
+from common.zmq_keepalive import keepalive_context
 from common.visual_roi_seed import ROI_SIDEBAND_MAX_BYTES
 
 
@@ -26,7 +27,7 @@ class ReturnIdentityReceiver:
         self.thread.start()
 
     def _run(self):
-        context = zmq.Context()
+        context = keepalive_context()
         socket = context.socket(zmq.SUB)
         try:
             socket.setsockopt(zmq.LINGER,0)

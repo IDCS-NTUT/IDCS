@@ -22,7 +22,8 @@ class RuntimePcServer:
         ready=threading.Event();startup=[]
         def run():
             import zmq
-            context=zmq.Context();socket=context.socket(zmq.REP)
+            from common.zmq_keepalive import keepalive_context
+            context=keepalive_context();socket=context.socket(zmq.REP)
             socket.setsockopt(zmq.LINGER,0);socket.setsockopt(zmq.MAXMSGSIZE,65536)
             socket.setsockopt(zmq.SNDTIMEO,50)
             try:

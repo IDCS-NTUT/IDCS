@@ -17,6 +17,7 @@ import threading
 from contextlib import nullcontext
 
 import zmq
+from common.zmq_keepalive import keepalive_context
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -228,7 +229,7 @@ class AsyncDeepStreamTargetSelector:
         self._source='camera'
         self.operator_locked_frames = 0
         if operator_endpoint:
-            self._operator_ctx = zmq.Context()
+            self._operator_ctx = keepalive_context()
             self._operator_sub = self._operator_ctx.socket(zmq.SUB)
             self._operator_sub.setsockopt(zmq.CONFLATE, 1)
             self._operator_sub.setsockopt(zmq.LINGER, 0)

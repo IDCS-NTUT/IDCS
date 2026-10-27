@@ -28,6 +28,7 @@ class RoiPipeline:
     def __init__(self, roi, pipeline, gst, glib, pyds, *, identity_bind, seed_bind, fail, stage_clock,
                  selector=None, metadata_pad, metadata_data, metadata_id=None):
         import zmq
+        from common.zmq_keepalive import keepalive_context
         from jetson.deepstream.pipeline import _metadata_probe
         self.roi, self.pipeline, self.gst, self.pyds = roi, pipeline, gst, pyds
         self.fail = fail
@@ -67,7 +68,7 @@ class RoiPipeline:
                             metadata_pad.add_probe(gst.PadProbeType.BUFFER, _metadata_probe, metadata_data))
         metadata_data[1].roi_idle_state = RoiStateV2(capable=roi.capable, owns_selection=False)
         self.messages = Queue(maxsize=128)
-        self.context = zmq.Context()
+        self.context = keepalive_context()
         self.pub = self.pull = None
         try:
             self.pub = self.context.socket(zmq.PUB)

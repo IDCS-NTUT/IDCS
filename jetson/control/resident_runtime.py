@@ -11,6 +11,7 @@ import json
 import os
 import time
 import zmq
+from common.zmq_keepalive import keepalive_context
 from common.config import resolve_config_paths
 from common.cadence import advance_deadline
 from common.live_config import runtime_bundle,resident_settings
@@ -116,7 +117,7 @@ def main(argv=None):
     control=ControlConfig.from_raw_config(config,(1280,720));laser=LaserMountConfig.from_raw_config(config)
     if args.check:print(json.dumps(dict(real_capable=False,panel_required=True,device_access=False,
         panel=args.panel,telemetry=args.telemetry_bind,records=args.record_bind)));return 0
-    stop=install_signal_handlers();context=zmq.Context();sockets=[]
+    stop=install_signal_handlers();context=keepalive_context();sockets=[]
     def socket(kind,endpoint,bind):
         sock=context.socket(kind);sock.setsockopt(zmq.LINGER,0)
         sock.setsockopt(zmq.SNDHWM,4);sock.setsockopt(zmq.RCVHWM,4)

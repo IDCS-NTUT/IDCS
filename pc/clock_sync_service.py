@@ -8,6 +8,7 @@ import threading
 import time
 
 import zmq
+from common.zmq_keepalive import keepalive_context
 
 from common.shutdown import install_signal_handlers
 
@@ -35,7 +36,7 @@ class ClockSyncResponder:
             self._thread.join(timeout=1.0)
 
     def _serve(self) -> None:
-        context = zmq.Context()
+        context = keepalive_context()
         socket = context.socket(zmq.REP)
         socket.setsockopt(zmq.LINGER, 0)
         try:

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Sequence
 
 import zmq
+from common.zmq_keepalive import keepalive_context
 
 from common.live_config import runtime_bundle
 from common.config import resolve_config_paths
@@ -212,7 +213,7 @@ def main(argv=None) -> int:
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda *_: stop.set())
     worker = PcModeWorker(reset_score=partial(clear_score, endpoint=score_endpoint))
-    ctx = zmq.Context()
+    ctx = keepalive_context()
     from pathlib import Path
     from common.live_config import ConfigAgent, AgentChannel
     config_agent = ConfigAgent(Path(__file__).resolve().parents[1], "pc",

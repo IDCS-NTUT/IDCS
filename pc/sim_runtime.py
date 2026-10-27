@@ -10,6 +10,7 @@ import json
 import time
 
 import zmq
+from common.zmq_keepalive import keepalive_context
 
 from common.config import resolve_config_paths,resolve_active_video_profile
 from common.cadence import advance_deadline
@@ -77,7 +78,7 @@ def main(argv=None):
     owner.startup_warmup=warm_renderer(camera)
     print('[resident-sim] unpublished render warmup '+json.dumps(owner.startup_warmup),flush=True)
     frame_tags=CapturedFrameTags()
-    stop=install_signal_handlers();context=zmq.Context();sockets=[];writer=None;clock=None;header_sender=None
+    stop=install_signal_handlers();context=keepalive_context();sockets=[];writer=None;clock=None;header_sender=None
     settings=resident_settings('pc.sim_runtime',paths,bundle)
     try:
         def socket(kind,endpoint,bind):

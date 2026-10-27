@@ -24,7 +24,8 @@ class RuntimeModeServer:
 
     def run(self):
         import zmq
-        context=zmq.Context();socket=context.socket(zmq.REP)
+        from common.zmq_keepalive import keepalive_context
+        context=keepalive_context();socket=context.socket(zmq.REP)
         socket.setsockopt(zmq.LINGER,0);socket.setsockopt(zmq.MAXMSGSIZE,2048)
         try:
             socket.bind(self.endpoint);self.bound.set()
@@ -68,7 +69,8 @@ class RuntimeModeForwarder:
 
     def run(self):
         import zmq
-        context=zmq.Context()
+        from common.zmq_keepalive import keepalive_context
+        context=keepalive_context()
         try:
             while not self.stop.is_set():
                 try:command=self.commands.get(timeout=.02)

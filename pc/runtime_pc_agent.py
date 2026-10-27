@@ -29,7 +29,8 @@ class RuntimePcAgent:
 
     def run(self):
         import zmq
-        context=zmq.Context();socket=None
+        from common.zmq_keepalive import keepalive_context
+        context=keepalive_context();socket=None
         try:
             while not self.stop.is_set():
                 try:
@@ -100,6 +101,7 @@ def run_configured(args,bundle,endpoint):
     from contextlib import contextmanager,ExitStack
     from pathlib import Path
     import zmq
+    from common.zmq_keepalive import keepalive_context
     from common.config import resolve_config_paths
     from common.runtime_ipc import loopback_endpoint,tcp_endpoint
     from urllib.parse import urlsplit
@@ -123,7 +125,7 @@ def run_configured(args,bundle,endpoint):
     @contextmanager
     def restart_guard():yield 'resident managed config restart requires completed unit migration'
     with ExitStack() as stack:
-        context=zmq.Context();stack.callback(context.term)
+        context=keepalive_context();stack.callback(context.term)
         local=ConfigAgent(Path(__file__).resolve().parents[1],'pc',run=no_service_action,
             active=lambda:frozenset(),restart_guard=restart_guard,topology='resident')
         config=SharedConfigAgent(local)

@@ -13,6 +13,7 @@ import socket
 import time
 import uuid
 import zmq
+from common.zmq_keepalive import keepalive_context
 from common.runtime_ipc import loopback_endpoint
 from common.recording import RecordingCommand  # Re-export for existing callers.
 from common.shutdown import install_signal_handlers
@@ -97,7 +98,7 @@ def main(argv=None):
     paths=[Path(args.config)];bundle=runtime_bundle(paths)
     config=RecorderConfig.from_mapping(bundle.mutable_copy())
     if args.check:print(json.dumps(dict(resident=True,starts_recording=False,device_access=False)));return 0
-    owner=RecordingSessions(config);context=zmq.Context();sockets={}
+    owner=RecordingSessions(config);context=keepalive_context();sockets={}
     settings=resident_settings('tools.resident_recorder',paths,bundle)
     commands=context.socket(zmq.REP);commands.setsockopt(zmq.LINGER,0)
     stop=install_signal_handlers();deadline=None if args.duration_s is None else time.monotonic()+args.duration_s

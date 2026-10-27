@@ -541,8 +541,9 @@ class LiveSettings:
 
     def _connect_notifications(self):
         import zmq
+        from common.zmq_keepalive import keepalive_context
         try:
-            self._ctx=zmq.Context();self._sub=self._ctx.socket(zmq.SUB)
+            self._ctx=keepalive_context();self._sub=self._ctx.socket(zmq.SUB)
             self._sub.setsockopt(zmq.LINGER,0);self._sub.setsockopt_string(zmq.SUBSCRIBE,'')
             self._sub.connect(update_endpoint());self._notification_error=None
         except (zmq.ZMQError,OSError,ValueError) as exc:self._notification_failed(exc)

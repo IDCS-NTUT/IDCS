@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 import zmq
+from common.zmq_keepalive import keepalive_context
 
 from common.live_config import runtime_bundle
 from common.config import ConfigError, resolve_config_paths
@@ -868,7 +869,7 @@ def main() -> int:
 def serve_agent(agent,bundle,args,*,resident_pose=None,resident_perception=None):
     """Shared console/config/selection loop; resident transport is embedded."""
     config=agent.config
-    ctx = zmq.Context()
+    ctx = keepalive_context()
     from common.live_config import ConfigAgent, AgentChannel, LiveSettings, service_unit
     config_paths = resolve_config_paths(args.config, args.config_extra)
     topology='resident' if resident_pose is not None else None

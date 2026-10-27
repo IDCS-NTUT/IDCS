@@ -8,6 +8,7 @@ import time
 from collections import Counter
 
 import zmq
+from common.zmq_keepalive import keepalive_context
 
 from jetson.control.clock_watchdog import ClockWatchdog, ClockWatchdogConfig
 from jetson.control.timing import ClockBounds
@@ -90,7 +91,7 @@ class ClockPoller:
             return dict(self._stats)
 
     def _run(self) -> None:
-        context = zmq.Context()
+        context = keepalive_context()
         client = ClockExchangeClient(context, self.endpoint)
         try:
             period_ns = int(self.interval_s * 1e9)

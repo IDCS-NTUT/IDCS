@@ -9,6 +9,7 @@ import time
 from collections import deque
 
 import zmq
+from common.zmq_keepalive import keepalive_context
 
 from common.clock_sync import ClockOffsetSample, calculate_clock_offset
 
@@ -38,7 +39,7 @@ class ClockSyncClient:
         return min(recent, key=lambda sample: sample.round_trip_ns) if recent else None
 
     def _run(self) -> None:
-        context = zmq.Context()
+        context = keepalive_context()
         try:
             while not self._stop.is_set():
                 socket = context.socket(zmq.REQ)

@@ -7,6 +7,7 @@ import time
 import uuid
 
 import zmq
+from common.zmq_keepalive import keepalive_context
 
 from common.live_config import runtime_bundle,resident_settings
 from common.config import resolve_config_paths
@@ -128,7 +129,7 @@ def main():
     print(json.dumps({**bundle.provenance(), "pending_config_keys": []}, sort_keys=True))
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda *_: stop.set())
-    ctx = zmq.Context()
+    ctx = keepalive_context()
     sockets = {}
     for name, endpoint in inputs.items():
         sub = ctx.socket(zmq.SUB)

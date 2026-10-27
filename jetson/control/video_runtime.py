@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import zmq
+from common.zmq_keepalive import keepalive_context
 
 from common.camera import CameraIntrinsics
 from common.live_config import runtime_bundle
@@ -156,7 +157,7 @@ def run() -> int:
         print(json.dumps(startup, sort_keys=True))
         return 0
 
-    context = zmq.Context()
+    context = keepalive_context()
     snapshot_sub = _sub(context, cfg.snapshot_endpoint)
     gimbal_sub = _sub(context, cfg.gimbal_endpoint)
     manual_pull = context.socket(zmq.PULL)

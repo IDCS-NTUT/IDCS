@@ -156,7 +156,8 @@ class ResidentIngestOwner:
         endpoint=loopback_endpoint(endpoint)
         def run():
             import zmq
-            context=zmq.Context()
+            from common.zmq_keepalive import keepalive_context
+            context=keepalive_context()
             socket=context.socket(zmq.REP)
             socket.setsockopt(zmq.LINGER,0)
             socket.setsockopt(zmq.MAXMSGSIZE,65536)

@@ -7,6 +7,7 @@ from collections import Counter
 from typing import Any
 
 import zmq
+from common.zmq_keepalive import keepalive_context
 
 from common.perception import PerceptionSnapshotV2, perception_snapshot_to_json
 from jetson.deepstream.header_correlation import FrameHeader, HeaderCorrelator
@@ -37,7 +38,7 @@ class SnapshotTransport:
             from common.runtime_ipc import tcp_endpoint
             if runtime_bind is None:raise ValueError('runtime export requires private publication too')
             tcp_endpoint(runtime_export,bind=True)
-        self._ctx = zmq.Context()
+        self._ctx = keepalive_context()
         self._pull = None
         self._header_bind=header_bind
         self._header_thread=None

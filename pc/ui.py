@@ -25,6 +25,7 @@ from typing import Dict, Optional, Tuple
 import cv2
 import numpy as np
 import zmq
+from common.zmq_keepalive import keepalive_context
 from urllib.parse import urlsplit
 
 try:
@@ -460,7 +461,7 @@ def main():
     last_cap_open = 0.0
 
     # ZMQ
-    ctx = zmq.Context()
+    ctx = keepalive_context()
     settings=resident_settings('pc.ui',config_paths,bundle) if args.resident else None
     resident = RuntimeDisplayState() if args.resident else None
     status_reader = RuntimeStatusReader(ctx, resident_agent) if args.resident else None

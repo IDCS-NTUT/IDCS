@@ -4153,3 +4153,13 @@ HIL target are inactive. No trial unit remains active.
   helper (Jetson build sha256 c1a50818..., equal to the reviewed build), tests
   PC/Jetson/Pi 512/512, capture CHECK 0. Activated: owners on all hosts run
   from 49, perception maps the new library, idcs-serial inactive.
+- 2026-10-27 12:51:20: unrequested Jetson-only reset ~108 s after the 49
+  install, in steady Camera/YOLO with no lock. Syslog (rsyslog, persistent)
+  shows only routine DNS lines up to 12:51:19.78, then the next boot; NUL
+  padding in syslog, no shutdown record in wtmp, empty pstore/ramoops (no
+  panic), PMC reset_reason SYS_RESET_N (external reset line, not watchdog).
+  After boot: VDD_IN 19.1 V / ~0.6 A idle, tj 60 C, soctherm oc3_event_cnt=1.
+  PC and Pi did not reset. Points to Jetson input power or the reset line, not
+  software. Side effect: PC sim/recorder/UI kept half-open TCP links to the
+  old Jetson (PC ESTAB to 5555/5558/5565/25568, Jetson has none), so SIM
+  received 0 RTP packets and the switch was refused; PC has no keepalive.

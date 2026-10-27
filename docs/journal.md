@@ -4206,3 +4206,12 @@ HIL target are inactive. No trial unit remains active.
   the native build equal to the reviewed sha256 7c92320c..., Pi 512/512,
   capture CHECK 0. Activated: owners on all hosts run from 50, perception
   maps the new library, idcs-serial inactive.
+- 2026-10-27: SIM ROI lock on 50 (142 s tracked, no loss; profile 1/10):
+  frame work p50 7.3 / p95 11.6 ms (49: 16.0 / 22.2; 47: 16.5-17.3 / ~23),
+  native p50 7.5 / p95 11.1 ms, tracked 56.1 Hz, 93% consecutive source
+  frames. Only 128 of 10798 frames took longer than 16.7 ms and the ROI worker
+  dropped 11 of 12338. The remaining gaps are upstream: processed frames are
+  >25 ms apart in source time 765 times (source interval p95 32.9 ms,
+  receive p95 29 ms), so the SIM source/stream, not the tracker, now limits
+  the rate. Next by the user's order: fault detection and display (stale
+  links after a Jetson reset), then a SIM target-speed option.

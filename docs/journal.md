@@ -4163,3 +4163,12 @@ HIL target are inactive. No trial unit remains active.
   software. Side effect: PC sim/recorder/UI kept half-open TCP links to the
   old Jetson (PC ESTAB to 5555/5558/5565/25568, Jetson has none), so SIM
   received 0 RTP packets and the switch was refused; PC has no keepalive.
+- 2026-10-27: after the reset the Pi also held half-open links (menu display:
+  ROI state missing; idcs-manual: 5558/5564/5593). Restarted PC
+  idcs-runtime.target and Pi idcs-operator-display + idcs-manual; links match
+  on both ends, serial inactive. SIM ROI lock on 49 (147 s tracked, profile
+  1/10 frames): 54.0 Hz, frame work p50 16.0 / p95 22.2 ms (48 fully profiled:
+  53.0 Hz, 16.5 / 22.7; 47: 49.4 Hz, 16.5-17.3 / ~23). Sampling recovered only
+  ~0.5 ms live, against 1.5 ms offline: stream overlap is smaller beside the
+  live DeepStream GPU load. Flow stages on profiled frames unchanged (p50
+  3.9 + 3.1 + 1.7 ms).

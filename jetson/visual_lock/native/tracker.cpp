@@ -1,16 +1,14 @@
 // Bounded, single-target NVIDIA VPI CUDA backend. No detector or truth input.
+#include "lk.h"
 #include <vpi/Array.h>
-#include <vpi/Event.h>
+#include <vpi/CUDAInterop.h>
 #include <vpi/Image.h>
-#include <vpi/Pyramid.h>
 #include <vpi/Status.h>
 #include <vpi/Stream.h>
 #include <vpi/algo/ConvertImageFormat.h>
 #include <vpi/algo/CropScaler.h>
 #include <vpi/algo/DCFTracker.h>
-#include <vpi/algo/GaussianPyramid.h>
 #include <vpi/algo/HarrisCorners.h>
-#include <vpi/algo/OpticalFlowPyrLK.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -25,7 +23,7 @@
 #include <vector>
 
 namespace {
-constexpr int MAX_POINTS = 64;
+constexpr int MAX_POINTS = idcs_lk::MAX_POINTS;
 constexpr int PATCH = 24;
 thread_local std::string error;
 
@@ -41,12 +39,13 @@ void check(VPIStatus status) {
 // parallel streams run one after another on profiled frames. With
 // IDCS_VPI_PROFILE_EVERY=N only every Nth frame (the seed included) is
 // profiled; the others keep their overlap and their timing in frames.jsonl.
-// Profiled stages follow the stream waits: wrap = input wrapper, adjacent = DCF + adjacent forward,
-// interleaved = adjacent backward + reference forward, reference = reference backward.
-enum Stage { WRAP, CONVERT, PYRAMID, ADJACENT, REF_PREP, INTERLEAVED, READOUT, REFERENCE, REF_READOUT,
+// Profiled stages follow the stream waits: wrap = input wrapper, adjacent = DCF + adjacent
+// forward/backward flow, readout = adjacent results (overlaps the reference flow),
+// reference = reference forward/backward flow.
+enum Stage { WRAP, CONVERT, PYRAMID, ADJACENT, REF_PREP, READOUT, REFERENCE,
              PROCESS_TAIL, LEARN, RETAIN, HARRIS, COMMIT_TAIL, STAGES };
-const char *STAGE_NAMES[STAGES] = {"wrap", "convert", "pyramid", "adjacent", "ref_prep", "interleaved", "readout",
-    "reference", "ref_readout", "process_tail", "learn", "retain", "harris", "commit_tail"};
+const char *STAGE_NAMES[STAGES] = {"wrap", "convert", "pyramid", "adjacent", "ref_prep", "readout",
+    "reference", "process_tail", "learn", "retain", "harris", "commit_tail"};
 struct Profile {
     FILE *file = nullptr, *out = nullptr;  // out = file on profiled frames only
     long every = 1, frame = 0;
@@ -153,18 +152,7 @@ struct Tracker {
     uint64_t ids[MAX_POINTS]{}, next_id = 1;
     VLResult proposal{};
     VPIStream stream{};
-    // The reference chain has its own stream and LK payload so it runs beside
-    // the adjacent chain; with an early reference start DCF gets one as well.
-    VPIStream reference_stream{}, dcf_stream{};
-    VPIEvent pyramid_ready{};
-    VPIPayload crop{}, dcf{}, harris{}, lk{}, reference_lk{};
-    // IDCS_VPI_REFERENCE_START: 0 "dcf" (default) starts the reference forward
-    // pass from this frame's DCF box; 1 "previous" from the last committed
-    // box; 2 "velocity" from its constant-velocity extrapolation. 1 and 2 do
-    // not wait for DCF, so a frame needs two waits instead of three.
-    int reference_start = 0;
-    float last_box[4]{}, prior_box[4]{};
-    bool have_prior = false;
+    VPIPayload crop{}, dcf{}, harris{};
     VPIImage input{}, gray{}, patches{}, feature_gray{}, feature_host{}, response{};
     // CUDA inputs are a few pool buffers registered once by the live surface.
     // A CUDA pitch wrapper only records the address, so one is kept per
@@ -176,12 +164,42 @@ struct Tracker {
     std::vector<uint8_t> roi_source, roi_enhanced;
     bool probing_seed = false;
     std::vector<std::pair<uint32_t, VPIKeypointF32>> seed_evidence;
-    VPIPyramid previous{}, current{}, reference{};
-    VPIArray targets{}, localized{}, corners{}, scores{}, points{}, forward{}, backward{}, fs{}, bs{};
-    VPIArray reference_points{}, reference_forward{}, reference_backward{}, reference_fs{}, reference_bs{};
+    // Flow runs on lk.cu kernels, launched in order on `stream` through VPI
+    // CUDA host functions. Jobs hold their pyramids by value: previous/current
+    // swap before a submitted job has necessarily run.
+    idcs_lk::Kernels kernels;
+    idcs_lk::Pyramid previous{}, current{}, reference{};
+    idcs_lk::Flow *adjacent = nullptr, *reference_flow = nullptr;
+    CUdeviceptr adjacent_device = 0, reference_device = 0;
+    struct Job {
+        enum Kind { BUILD, COPY, FLOW } kind;
+        idcs_lk::Pyramid a{}, b{};
+        CUdeviceptr gray = 0; int pitch = 0;
+        CUdeviceptr flow = 0; int n = 0; bool guess_forward = false, guess_backward = false;
+        idcs_lk::Kernels *kernels = nullptr;
+        std::string *error = nullptr;
+        explicit Job(Kind k) : kind(k) {}
+    } build_job{Job::BUILD}, copy_job{Job::COPY}, adjacent_job{Job::FLOW}, reference_job{Job::FLOW};
+    std::string lk_error;  // set on the VPI worker thread, read after a sync
+    static void run(cudaStream_t on, void *data) {
+        auto &j = *static_cast<Job *>(data);
+        try {
+            if (j.kind == Job::BUILD) j.kernels->build(j.a, j.gray, j.pitch, on);
+            else if (j.kind == Job::COPY) j.kernels->copy(j.a, j.b, on);
+            else j.kernels->forward_backward(j.a, j.b, j.flow, j.n, j.guess_forward, j.guess_backward, on);
+        } catch (const std::exception &e) { if (j.error->empty()) *j.error = e.what(); }
+    }
+    void submit(Job &j) {
+        j.kernels = &kernels; j.error = &lk_error;
+        check(vpiSubmitCUDAHostFunction(stream, run, &j));
+    }
+    void sync() {
+        check(vpiStreamSync(stream));
+        if (!lk_error.empty()) { std::string e; std::swap(e, lk_error); throw std::runtime_error(e); }
+    }
+    VPIArray targets{}, localized{}, corners{}, scores{}, points{}, reference_points{};
     float seed_box[4]{};
     VPIHarrisCornerDetectorParams hp{};
-    VPIOpticalFlowPyrLKParams lp{};
     Profile profile;
     Tracker(int w, int h) : width(w), height(h) {
         if (const char *path = std::getenv("IDCS_VPI_PROFILE"); path && *path)
@@ -193,20 +211,17 @@ struct Tracker {
     }
     ~Tracker() {
         if (profile.file) std::fclose(profile.file);
-        for (auto s : {stream, reference_stream, dcf_stream}) if (s) vpiStreamSync(s);
-        for (auto a : {targets, localized, corners, scores, points, forward, backward, fs, bs,
-                       reference_points,reference_forward,reference_backward,reference_fs,reference_bs})
-            vpiArrayDestroy(a);
-        for (auto p : {crop, dcf, harris, lk, reference_lk}) vpiPayloadDestroy(p);
+        if (stream) vpiStreamSync(stream);
+        for (auto a : {targets, localized, corners, scores, points, reference_points}) vpiArrayDestroy(a);
+        for (auto p : {crop, dcf, harris}) vpiPayloadDestroy(p);
         vpiImageDestroy(feature_gray); // Destroy the view before its parent.
         vpiImageDestroy(feature_host); // Wraps roi_enhanced, destroyed after this body.
         if (buffer_kind == 1) input = nullptr;
         for (auto &c : cuda_inputs) vpiImageDestroy(c.second);
         for (auto i : {input, gray, patches, response}) vpiImageDestroy(i);
-        vpiPyramidDestroy(previous); vpiPyramidDestroy(current);
-        vpiPyramidDestroy(reference);
-        vpiEventDestroy(pyramid_ready);
-        vpiStreamDestroy(dcf_stream); vpiStreamDestroy(reference_stream);
+        for (auto p : {&previous, &current, &reference}) kernels.release(*p);
+        for (auto f : {adjacent, reference_flow}) kernels.release(f);
+        kernels.destroy();
         vpiStreamDestroy(stream);
     }
     void initialize() {
@@ -216,17 +231,7 @@ struct Tracker {
             if (end == value || *end || !(clahe_clip >= 0 && clahe_clip <= 40))
                 throw std::runtime_error("IDCS_VPI_FEATURE_CLAHE must be a clip limit 0..40");
         }
-        if (const char *value = std::getenv("IDCS_VPI_REFERENCE_START"); value && *value) {
-            std::string start = value;
-            if (start == "dcf") reference_start = 0;
-            else if (start == "previous") reference_start = 1;
-            else if (start == "velocity") reference_start = 2;
-            else throw std::runtime_error("IDCS_VPI_REFERENCE_START must be dcf, previous or velocity");
-        }
         check(vpiStreamCreate(VPI_BACKEND_CUDA, &stream));
-        check(vpiStreamCreate(VPI_BACKEND_CUDA, &reference_stream));
-        check(vpiStreamCreate(VPI_BACKEND_CUDA, &dcf_stream));
-        check(vpiEventCreate(VPI_BACKEND_CUDA, &pyramid_ready));
         VPIDCFTrackerCreationParams dp{};
         check(vpiInitDCFTrackerCreationParams(&dp));
         dp.flags |= VPI_DCFTRACKER_DETERMINISTIC;
@@ -238,28 +243,23 @@ struct Tracker {
         // gave 1 corner and desk equipment 10; at 0.5 they give 21 and 43 while
         // plain wall and ceiling stay at 0 (counts saturate below 0.5).
         hp.strengthThresh = .5f; hp.minNMSDistance = 4;
-        for (auto payload : {&lk, &reference_lk})
-            check(vpiCreateOpticalFlowPyrLK(VPI_BACKEND_CUDA, width, height,
-                                           VPI_IMAGE_FORMAT_U8, 3, .5f, payload));
-        check(vpiInitOpticalFlowPyrLKParams(VPI_BACKEND_CUDA, &lp));
-        lp.numIterations = 12;
         // Host access is seed-only diagnostics (and the opt-in CLAHE trial).
         check(vpiImageCreate(width, height, VPI_IMAGE_FORMAT_U8,
                              VPI_BACKEND_CUDA | VPI_BACKEND_CPU, &gray));
         check(vpiImageCreate(PATCH * dp.hogCellSize, PATCH * dp.hogCellSize,
                              VPI_IMAGE_FORMAT_RGBA8, 0, &patches));
         check(vpiImageCreate(PATCH, PATCH, VPI_IMAGE_FORMAT_F32, 0, &response));
-        check(vpiPyramidCreate(width, height, VPI_IMAGE_FORMAT_U8, 3, .5f, 0, &previous));
-        check(vpiPyramidCreate(width, height, VPI_IMAGE_FORMAT_U8, 3, .5f, 0, &current));
-        check(vpiPyramidCreate(width, height, VPI_IMAGE_FORMAT_U8, 3, .5f, 0, &reference));
+        kernels.create();
+        for (auto p : {&previous, &current, &reference}) *p = kernels.pyramid(width, height);
+        adjacent = kernels.flow(adjacent_device);
+        reference_flow = kernels.flow(reference_device);
         check(vpiArrayCreate(1, VPI_ARRAY_TYPE_DCF_TRACKED_BOUNDING_BOX, 0, &targets));
         check(vpiArrayCreate(1, VPI_ARRAY_TYPE_DCF_TRACKED_BOUNDING_BOX, 0, &localized));
         // Native-pixel ROI Harris, filtered before selecting at most 64 points.
         check(vpiArrayCreate(20000, VPI_ARRAY_TYPE_KEYPOINT_F32, 0, &corners));
         check(vpiArrayCreate(20000, VPI_ARRAY_TYPE_U32, 0, &scores));
-        for (auto a : {&points, &forward, &backward,&reference_points,&reference_forward,&reference_backward})
+        for (auto a : {&points, &reference_points})
             check(vpiArrayCreate(MAX_POINTS, VPI_ARRAY_TYPE_KEYPOINT_F32, 0, a));
-        for (auto a : {&fs, &bs,&reference_fs,&reference_bs}) check(vpiArrayCreate(MAX_POINTS, VPI_ARRAY_TYPE_U8, 0, a));
     }
     void validate_box(const float *b) const {
         for (int i = 0; i < 4; ++i)
@@ -306,14 +306,16 @@ struct Tracker {
         profile.mark(WRAP, stream);
         check(vpiSubmitConvertImageFormat(stream, VPI_BACKEND_CUDA, input, gray, nullptr));
         profile.mark(CONVERT, stream);
-        check(vpiSubmitGaussianPyramidGenerator(stream, VPI_BACKEND_CUDA, gray, current, VPI_BORDER_CLAMP));
-        if (reference_start) check(vpiEventRecord(pyramid_ready, stream));
+        { VPIImageData d{};
+          check(vpiImageLockData(gray, VPI_LOCK_READ, VPI_IMAGE_BUFFER_CUDA_PITCH_LINEAR, &d));
+          build_job.gray = reinterpret_cast<CUdeviceptr>(d.buffer.pitch.planes[0].pBase);
+          build_job.pitch = d.buffer.pitch.planes[0].pitchBytes;
+          vpiImageUnlock(gray); }
+        build_job.a = current;
+        submit(build_job);
         profile.mark(PYRAMID, stream);
     }
     void box(const float *b, bool is_new) {
-        if (is_new) have_prior = false;
-        else { std::copy(last_box, last_box+4, prior_box); have_prior = true; }
-        std::copy(b, b+4, last_box);
         ArrayLock a(targets, VPI_LOCK_READ_WRITE); a.size(1);
         auto &t = a.at<VPIDCFTrackedBoundingBox>(0);
         t = {};
@@ -321,8 +323,8 @@ struct Tracker {
         t.state = is_new ? VPI_TRACKING_STATE_NEW : VPI_TRACKING_STATE_TRACKED;
         t.seqIndex = 0; t.filterLR = .02f; t.filterChannelWeightsLR = .02f;
     }
-    void crop_targets(VPIStream on = nullptr) {
-        check(vpiSubmitCropScalerBatch(on ? on : stream, VPI_BACKEND_CUDA, crop, &input, 1,
+    void crop_targets() {
+        check(vpiSubmitCropScalerBatch(stream, VPI_BACKEND_CUDA, crop, &input, 1,
                                        targets, PATCH * 4, PATCH * 4, patches));
     }
     void learn() {
@@ -343,7 +345,7 @@ struct Tracker {
         VPIRectangleI roi{std::clamp(int(b[0]+b[2]/2-roi_width/2),0,width-roi_width),
                           std::clamp(int(b[1]+b[3]/2-roi_height/2),0,height-roi_height),
                           roi_width, roi_height};
-        check(vpiStreamSync(stream));
+        sync();
         if (clahe_clip > 0) {
             // Copy the window, equalise it on the host and detect on that copy.
             roi_source.resize(size_t(roi_width) * roi_height);
@@ -375,7 +377,7 @@ struct Tracker {
             check(vpiSubmitHarrisCornerDetector(stream, VPI_BACKEND_CUDA, harris, feature_gray,
                                                 corners, scores, &hp));
         }
-        check(vpiStreamSync(stream));
+        sync();
         ArrayLock c(corners), s(scores), p(points, VPI_LOCK_READ_WRITE);
         std::vector<std::pair<uint32_t, VPIKeypointF32>> candidates;
         // Avoid outside/background and box-boundary features.
@@ -433,43 +435,34 @@ struct Tracker {
     }
     // Reference forward start positions: the seed points mapped into box g.
     int reference_guess(const float *g) {
+        // The backward pass starts from the seed point itself.
         int rn;
-        { ArrayLock rp(reference_points), rf(reference_forward,VPI_LOCK_READ_WRITE),
-                    rb(reference_backward,VPI_LOCK_READ_WRITE);
-          rn = rp.size(); rf.size(rn); rb.size(rn);
+        { ArrayLock rp(reference_points);
+          rn = rp.size();
           for (int i = 0; i < rn; ++i) {
               auto point = rp.at<VPIKeypointF32>(i);
-              rf.at<VPIKeypointF32>(i) = {
+              reference_flow->points[i] = {point.x, point.y};
+              reference_flow->guess[i] = {
                   g[0]+g[2]/2+(point.x-seed_box[0]-seed_box[2]/2)*g[2]/seed_box[2],
                   g[1]+g[3]/2+(point.y-seed_box[1]-seed_box[3]/2)*g[3]/seed_box[3]};
-              rb.at<VPIKeypointF32>(i) = point;
           }
-        }
-        for (auto array : {reference_fs,reference_bs}) {
-            ArrayLock status(array,VPI_LOCK_READ_WRITE); status.size(rn);
-            for (int i = 0; i < rn; ++i) status.at<uint8_t>(i) = 0;
         }
         profile.reference_points = rn;
         return rn;
     }
-    // Profiled stages sync every stream, so each stage includes its GPU work.
-    void mark(Stage stage, bool sync = true) {
-        if (profile.out && sync)
-            for (auto s : {reference_stream, dcf_stream}) check(vpiStreamSync(s));
-        profile.mark(stage, stream, sync);
-    }
+    void mark(Stage stage, bool sync = true) { profile.mark(stage, stream, sync); }
     void read_dcf(VLResult &r) {
         { ArrayLock a(localized); auto b = a.at<VPIDCFTrackedBoundingBox>(0).bbox;
           r.box[0] = b.left; r.box[1] = b.top; r.box[2] = b.width; r.box[3] = b.height; }
         correlation(r);
     }
     void read_adjacent(VLResult &r, int n) {
-        ArrayLock p(points), f(forward), b(backward), a(fs), z(bs);
+        const auto &f = *adjacent;
         for (int i = 0; i < n; ++i) {
-            if (!a.at<uint8_t>(i)) ++r.forward_count;
-            if (a.at<uint8_t>(i) || z.at<uint8_t>(i)) continue;
+            if (!f.forward_lost[i]) ++r.forward_count;
+            if (f.forward_lost[i] || f.backward_lost[i]) continue;
             ++r.backward_count;
-            auto p0 = p.at<VPIKeypointF32>(i), p1 = f.at<VPIKeypointF32>(i), p2 = b.at<VPIKeypointF32>(i);
+            auto p0 = f.points[i], p1 = f.forward[i], p2 = f.backward[i];
             int k = r.count++;
             r.before[2*k] = p0.x; r.before[2*k+1] = p0.y;
             r.after[2*k] = p1.x; r.after[2*k+1] = p1.y;
@@ -478,11 +471,10 @@ struct Tracker {
         }
     }
     void read_reference(VLResult &r, int rn) {
-        ArrayLock rp(reference_points), rf(reference_forward), rb(reference_backward),
-                  ra(reference_fs), rz(reference_bs);
+        const auto &f = *reference_flow;
         for (int i = 0; i < rn; ++i) {
-            if (ra.at<uint8_t>(i) || rz.at<uint8_t>(i)) continue;
-            auto p0 = rp.at<VPIKeypointF32>(i),p1 = rf.at<VPIKeypointF32>(i),p2 = rb.at<VPIKeypointF32>(i);
+            if (f.forward_lost[i] || f.backward_lost[i]) continue;
+            auto p0 = f.points[i], p1 = f.forward[i], p2 = f.backward[i];
             int k = r.reference_count++;
             r.reference_before[2*k] = p0.x; r.reference_before[2*k+1] = p0.y;
             r.reference_after[2*k] = p1.x; r.reference_after[2*k+1] = p1.y;
@@ -490,84 +482,36 @@ struct Tracker {
         }
     }
     void propose(VLResult &r) {
-        // LK submission reads its input keypoints on the host, so each pass
-        // waits for its input; a wait costs far more than the pass's GPU work
-        // (Orin bench 2026-10-26: one pass 1.8 ms, two on separate streams
-        // 2.2 ms, three 1.33x one). Independent passes therefore run on their
-        // own streams. VPI starts queued work only on sync or flush, so every
-        // stream is flushed before another stream is waited on.
+        // Two waits per frame: DCF with the adjacent forward/backward flow,
+        // then the reference forward/backward flow started from the DCF box.
         // Independent image evidence: never chain the reference through
         // adjacent LK updates, which can walk/coalesce on an object.
-        const bool early = reference_start != 0;
-        crop_targets(early ? dcf_stream : stream);
-        check(vpiSubmitDCFTrackerLocalizeBatch(early ? dcf_stream : stream, VPI_BACKEND_CUDA, dcf, nullptr, 0,
-                                               nullptr, patches, targets, localized, response, nullptr, nullptr));
         int n;
-        { ArrayLock p(points); n = p.size(); }
+        { ArrayLock p(points); n = p.size();
+          for (int i = 0; i < n; ++i) { auto q = p.at<VPIKeypointF32>(i); adjacent->points[i] = {q.x, q.y}; } }
         r.input_count = n;
         profile.points = n;
-        for (auto a : {fs, bs}) {
-            ArrayLock s(a, VPI_LOCK_READ_WRITE); s.size(n);
-            for (int i = 0; i < n; ++i) s.at<uint8_t>(i) = 0;
-        }
-        if (n) check(vpiSubmitOpticalFlowPyrLK(stream, VPI_BACKEND_CUDA, lk, previous, current,
-                                              points, forward, fs, &lp));
-        auto reference_lp = lp; reference_lp.useInitialFlow = 1;
-        int rn;
-        if (early) {
-            // Start from the last committed box (or its extrapolation): DCF,
-            // adjacent forward and reference forward run at once.
-            float g[4];
-            std::copy(last_box, last_box+4, g);
-            if (reference_start == 2 && have_prior)
-                for (int i = 0; i < 2; ++i) g[i] = 2*last_box[i]-prior_box[i];
-            rn = reference_guess(g);
-            check(vpiStreamWaitEvent(reference_stream, pyramid_ready));
-            if (rn) check(vpiSubmitOpticalFlowPyrLK(reference_stream,VPI_BACKEND_CUDA,reference_lk,reference,current,
-                                                   reference_points,reference_forward,reference_fs,&reference_lp));
-            for (auto s : {stream, reference_stream, dcf_stream}) check(vpiStreamFlush(s));
-            for (auto s : {stream, reference_stream, dcf_stream}) check(vpiStreamSync(s));
-            mark(ADJACENT);
-            read_dcf(r);
-            mark(REF_PREP, false);
-            if (n) check(vpiSubmitOpticalFlowPyrLK(stream, VPI_BACKEND_CUDA, lk, current, previous,
-                                                  forward, backward, bs, &lp));
-            if (rn) check(vpiSubmitOpticalFlowPyrLK(reference_stream,VPI_BACKEND_CUDA,reference_lk,current,reference,
-                                                   reference_forward,reference_backward,reference_bs,&reference_lp));
-            check(vpiStreamFlush(reference_stream));
-            check(vpiStreamSync(stream));
-            read_adjacent(r, n);
-            mark(INTERLEAVED);
-            check(vpiStreamSync(reference_stream));
-            mark(REFERENCE);
-        } else {
-            check(vpiStreamSync(stream));
-            mark(ADJACENT);
-            read_dcf(r);
-            // DCF supplies a search initialisation, not a fabricated measurement.
-            rn = reference_guess(r.box);
-            mark(REF_PREP);
-            // Adjacent backward and reference forward run side by side (the
-            // pyramid is complete: the adjacent stream was just synced).
-            if (n) check(vpiSubmitOpticalFlowPyrLK(stream, VPI_BACKEND_CUDA, lk, current, previous,
-                                                  forward, backward, bs, &lp));
-            if (rn) check(vpiSubmitOpticalFlowPyrLK(reference_stream,VPI_BACKEND_CUDA,reference_lk,reference,current,
-                                                   reference_points,reference_forward,reference_fs,&reference_lp));
-            check(vpiStreamFlush(stream));
-            check(vpiStreamSync(reference_stream));
-            mark(INTERLEAVED, false);
-            if (rn) check(vpiSubmitOpticalFlowPyrLK(reference_stream,VPI_BACKEND_CUDA,reference_lk,current,reference,
-                                                   reference_forward,reference_backward,reference_bs,&reference_lp));
-            check(vpiStreamFlush(reference_stream));
-            // Adjacent readout overlaps the reference backward pass.
-            check(vpiStreamSync(stream));
-            read_adjacent(r, n);
-            mark(READOUT, false);
-            check(vpiStreamSync(reference_stream));
-            mark(REFERENCE);
-        }
+        adjacent_job.a = previous; adjacent_job.b = current;
+        adjacent_job.flow = adjacent_device; adjacent_job.n = n;
+        if (n) submit(adjacent_job);
+        crop_targets();
+        check(vpiSubmitDCFTrackerLocalizeBatch(stream, VPI_BACKEND_CUDA, dcf, nullptr, 0,
+                                               nullptr, patches, targets, localized, response, nullptr, nullptr));
+        sync();
+        mark(ADJACENT);
+        read_dcf(r);
+        // DCF supplies a search initialisation, not a fabricated measurement.
+        int rn = reference_guess(r.box);
+        mark(REF_PREP);
+        reference_job.a = reference; reference_job.b = current;
+        reference_job.flow = reference_device; reference_job.n = rn;
+        reference_job.guess_forward = reference_job.guess_backward = true;
+        if (rn) submit(reference_job);
+        read_adjacent(r, n);
+        mark(READOUT, false);
+        sync();
+        mark(REFERENCE);
         read_reference(r, rn);
-        mark(REF_READOUT);
         proposal = r;
         pending = true;
     }
@@ -619,7 +563,7 @@ int vl_seed_probe(void *handle, void *rgba, int pitch, int kind, const float *bo
             xy[2*i] = t.seed_evidence[i].second.x;
             xy[2*i+1] = t.seed_evidence[i].second.y;
         }
-        check(vpiStreamSync(t.stream));
+        t.sync();
         VPIImageData d{};
         check(vpiImageLockData(t.gray, VPI_LOCK_READ, VPI_IMAGE_BUFFER_HOST_PITCH_LINEAR, &d));
         const auto &plane = d.buffer.pitch.planes[0];
@@ -652,7 +596,7 @@ int vl_process(void *handle, void *rgba, int pitch, int kind, const float *seed,
             t.validate_box(seed); t.box(seed, true); t.learn();
             out->count = t.features(seed); std::copy(seed, seed+4, out->box);
             std::copy(seed,seed+4,t.seed_box);
-            check(vpiSubmitGaussianPyramidGenerator(t.stream,VPI_BACKEND_CUDA,t.gray,t.reference,VPI_BORDER_CLAMP));
+            t.copy_job.a = t.current; t.copy_job.b = t.reference; t.submit(t.copy_job);
             { ArrayLock p(t.points), ref(t.reference_points,VPI_LOCK_READ_WRITE);
               ref.size(p.size());
               for (int i = 0; i < p.size(); ++i) ref.at<VPIKeypointF32>(i) = p.at<VPIKeypointF32>(i);
@@ -668,7 +612,7 @@ int vl_process(void *handle, void *rgba, int pitch, int kind, const float *seed,
             }
             std::swap(t.previous, t.current); t.seeded = true;
         } else t.propose(*out);
-        check(vpiStreamSync(t.stream));
+        t.sync();
         t.profile.mark(PROCESS_TAIL, t.stream);
         if (seed) t.profile.flush(true);
         out->elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-start).count();
@@ -713,7 +657,7 @@ int vl_commit(void *handle, const float *box, int update_template, uint64_t reta
             t.profile.mark(HARRIS, t.stream);
         }
         if (stats) { stats[0] = retained; stats[1] = total-retained; stats[2] = total; }
-        check(vpiStreamSync(t.stream));
+        t.sync();
         t.profile.mark(COMMIT_TAIL, t.stream);
         t.profile.flush(true);
         std::swap(t.previous, t.current); t.pending = false;
@@ -723,7 +667,7 @@ int vl_discard(void *handle) {
     return guarded([&] {
         if (!handle) throw std::runtime_error("null handle");
         auto &t = *static_cast<Tracker *>(handle);
-        check(vpiStreamSync(t.stream));
+        t.sync();
         if (t.pending && !t.profile.seed) t.profile.flush(false);
         t.pending = false;
         // Previous accepted image/box/features/template remain unchanged.
@@ -737,7 +681,7 @@ int vl_release_input(void *handle) {
         if (!handle) throw std::runtime_error("null handle");
         auto &t = *static_cast<Tracker *>(handle);
         if (t.pending) throw std::runtime_error("pending proposal retains input");
-        check(vpiStreamSync(t.stream));
+        t.sync();
         if (t.buffer_kind != 1) vpiImageDestroy(t.input);
         t.input = nullptr; t.buffer_kind = -1;
     });

@@ -239,7 +239,7 @@ def main():
     provenance = {"host":socket.gethostname(),"platform":platform.platform(),"source":args.provenance,
         "numpy_version":np.__version__,"opencv_version":cv2.__version__,"library_abi":4,
         "detector_model":None,"plant_model":None,
-        "random_seed":736,"backend":"NVIDIA VPI CUDA DCF + Harris + forward/backward PyrLK",
+        "random_seed":736,"backend":"NVIDIA VPI CUDA DCF + Harris + CUDA forward/backward pyramidal LK",
         "library_sha256":hashlib.sha256(Path(args.library).read_bytes()).hexdigest(),
         "input_video_sha256":hashlib.sha256(Path(args.video).read_bytes()).hexdigest() if args.video else None,
         "tracking_inputs":"pixels and initial seed only; truth used only for scoring thereafter",

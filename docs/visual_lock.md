@@ -4,6 +4,17 @@ Implemented 2026-10-07: NVIDIA **VPI CUDA DCF + Harris + forward/backward PyrLK*
 not DeepStream NvDCF and not OpenCV tracking. No YOLO output is an input.
 OpenCV in the verifier only decodes, renders and annotates pixels.
 
+Since 2026-10-27 the forward/backward pyramidal LK and its Gaussian pyramids
+run on the tracker's own CUDA kernels (`native/lk.h`, `lk_kernels.cu`), not
+VPI's PyrLK: one launch per point set does forward then backward flow, so a
+frame waits twice (DCF + adjacent flow, then reference flow from the DCF box)
+instead of after every pass. Same window (15), levels (3, scale 0.5) and
+iterations (12); the pyramid matches VPI's bit for bit. Points move by at most
+~0.02 px against VPI. The kernels are an embedded Orin cubin loaded through the
+driver API in VPI's primary context and launched in stream order with
+`vpiSubmitCUDAHostFunction`; the CUDA runtime is not linked (beside VPI it made
+NVIDIA's EGL library double-free at process exit).
+
 ## Resident processing-mode rework (deploy-111, 2026-10-21)
 
 Installed and managed-verified on PC, Jetson and Pi as deploy-111 / d0e9502.

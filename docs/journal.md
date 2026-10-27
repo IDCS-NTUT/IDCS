@@ -4172,3 +4172,30 @@ HIL target are inactive. No trial unit remains active.
   ~0.5 ms live, against 1.5 ms offline: stream overlap is smaller beside the
   live DeepStream GPU load. Flow stages on profiled frames unchanged (p50
   3.9 + 3.1 + 1.7 ms).
+- 2026-10-27: slow ROI frames (49 lock, 1/10 profiled): the slowest 10% are
+  slower in every GPU stage together (~1.4x: adjacent 3.95->5.08, interleaved
+  3.06->4.66, reference 1.78->2.64 ms), i.e. contention with the video
+  pipeline; replenishment/learning add only ~0.7-1.5 ms. The fix is fewer
+  GPU waits, not a single stage.
+- 2026-10-27: forward/backward pyramidal LK moved from VPI PyrLK to the
+  tracker's own CUDA kernels (`native/lk.h`, `lk_kernels.cu`, `lk.cpp`). One
+  launch per point set runs forward then backward; a frame now waits twice
+  (DCF + adjacent flow, then reference flow from the DCF box). Prototype on
+  the Orin under live load: forward+backward of 32 points 0.36 ms vs 4.6 ms
+  for VPI's two passes; own Gaussian pyramid equals VPI's bit for bit;
+  synthetic shift error 0.080 px vs VPI 0.076, points within 0.024 px of VPI.
+  Fixture replay (1191 records): verifier passes with the same outcome in all
+  six scenarios (scale centre error p95 0.152 -> 0.105 px); every decision has
+  the same state, reason, inliers, acceptance, template update and retained
+  points (only box/scale/residual floats differ, box <= 0.07 px); runs are
+  repeatable bit for bit, profiled or not; update p50 18.0 -> 7.2 ms (mean
+  13.2 -> 5.5). Profiled stages: DCF + adjacent flow 2.3 ms, reference flow
+  0.5 ms. Not bit-identical to VPI, so it still needs a live SIM lock. The
+  IDCS_VPI_REFERENCE_START trial (B, never enabled) is removed.
+- Two build findings: (1) the CUDA runtime beside VPI made NVIDIA's EGL library
+  initialise during process exit and double-free (gdb: _dl_fini ->
+  libEGL_nvidia -> NvGlEglApiInit -> libnvidia-gpucomp free), static or
+  shared; the kernels therefore use the driver API only, in VPI's primary
+  context, launched in stream order via vpiSubmitCUDAHostFunction. (2) nvcc
+  fatbins differ on every build; an sm_87 cubin is byte for byte stable, so
+  the release build reproduces the reviewed hash (sha256 7c92320c...).

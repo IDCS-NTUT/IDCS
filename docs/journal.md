@@ -4199,3 +4199,10 @@ HIL target are inactive. No trial unit remains active.
   context, launched in stream order via vpiSubmitCUDAHostFunction. (2) nvcc
   fatbins differ on every build; an sm_87 cubin is byte for byte stable, so
   the release build reproduces the reviewed hash (sha256 7c92320c...).
+- 2026-10-27: release resident-20261026-50 (0c132dec) staged: PC 511/512 (the
+  known GStreamer queue flake; 3/3 reruns pass, flaky-rerun.log in the PC
+  stage folder; staging stops at the first failing host, so Jetson and Pi ran
+  through the same helper with the host list narrowed), Jetson 512/512 with
+  the native build equal to the reviewed sha256 7c92320c..., Pi 512/512,
+  capture CHECK 0. Activated: owners on all hosts run from 50, perception
+  maps the new library, idcs-serial inactive.

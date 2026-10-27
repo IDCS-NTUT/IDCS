@@ -4149,3 +4149,7 @@ HIL target are inactive. No trial unit remains active.
   access units parsed (a keyframe 0.48 s in) but 0 decoded within the 1 s
   deadline, so the runtime stayed in Standby ("video lost"). The retry worked.
   Same signature as the 2026-10-23 cold SIM start; not related to the tracker.
+- 2026-10-27: release resident-20261026-49 (32b863a0) staged with the native
+  helper (Jetson build sha256 c1a50818..., equal to the reviewed build), tests
+  PC/Jetson/Pi 512/512, capture CHECK 0. Activated: owners on all hosts run
+  from 49, perception maps the new library, idcs-serial inactive.

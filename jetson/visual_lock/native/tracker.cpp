@@ -37,8 +37,10 @@ void check(VPIStatus status) {
     }
 }
 // Profiling switch (IDCS_VPI_PROFILE=<jsonl path>, unset = off). Each mark
-// synchronises the stream, so stage times include their GPU work; the extra
-// syncs make profiled frames slightly slower than unprofiled ones.
+// synchronises every stream, so stage times include their GPU work but the
+// parallel streams run one after another on profiled frames. With
+// IDCS_VPI_PROFILE_EVERY=N only every Nth frame (the seed included) is
+// profiled; the others keep their overlap and their timing in frames.jsonl.
 // Profiled stages follow the stream waits: wrap = input wrapper, adjacent = DCF + adjacent forward,
 // interleaved = adjacent backward + reference forward, reference = reference backward.
 enum Stage { WRAP, CONVERT, PYRAMID, ADJACENT, REF_PREP, INTERLEAVED, READOUT, REFERENCE, REF_READOUT,
@@ -46,11 +48,14 @@ enum Stage { WRAP, CONVERT, PYRAMID, ADJACENT, REF_PREP, INTERLEAVED, READOUT, R
 const char *STAGE_NAMES[STAGES] = {"wrap", "convert", "pyramid", "adjacent", "ref_prep", "interleaved", "readout",
     "reference", "ref_readout", "process_tail", "learn", "retain", "harris", "commit_tail"};
 struct Profile {
-    FILE *out = nullptr;
+    FILE *file = nullptr, *out = nullptr;  // out = file on profiled frames only
+    long every = 1, frame = 0;
     std::array<double, STAGES> ms{};
     int points = 0, reference_points = 0, replenished = 0, learned = 0, seed = 0;
     std::chrono::steady_clock::time_point last;
     void begin() {
+        if (!file) return;
+        out = frame++ % every == 0 ? file : nullptr;
         if (!out) return;
         ms.fill(0); points = reference_points = replenished = learned = seed = 0;
         last = std::chrono::steady_clock::now();
@@ -65,8 +70,8 @@ struct Profile {
     void resume() { if (out) last = std::chrono::steady_clock::now(); }
     void flush(bool committed) {
         if (!out) return;
-        std::fprintf(out, "{\"seed\":%d,\"committed\":%d,\"points\":%d,\"reference_points\":%d,"
-                     "\"learned\":%d,\"replenished\":%d", seed, committed, points, reference_points,
+        std::fprintf(out, "{\"seed\":%d,\"frame\":%ld,\"committed\":%d,\"points\":%d,\"reference_points\":%d,"
+                     "\"learned\":%d,\"replenished\":%d", seed, frame - 1, committed, points, reference_points,
                      learned, replenished);
         for (int i = 0; i < STAGES; ++i) std::fprintf(out, ",\"%s\":%.4f", STAGE_NAMES[i], ms[i]);
         std::fputs("}\n", out);
@@ -180,12 +185,14 @@ struct Tracker {
     Profile profile;
     Tracker(int w, int h) : width(w), height(h) {
         if (const char *path = std::getenv("IDCS_VPI_PROFILE"); path && *path)
-            if (!(profile.out = std::fopen(path, "a")))
+            if (!(profile.file = std::fopen(path, "a")))
                 throw std::runtime_error("cannot open IDCS_VPI_PROFILE output");
-        if (profile.out) std::fprintf(profile.out, "{\"tracker\":[%d,%d]}\n", w, h);
+        if (const char *every = std::getenv("IDCS_VPI_PROFILE_EVERY"); every && *every)
+            profile.every = std::max(1L, std::strtol(every, nullptr, 10));
+        if (profile.file) std::fprintf(profile.file, "{\"tracker\":[%d,%d],\"every\":%ld}\n", w, h, profile.every);
     }
     ~Tracker() {
-        if (profile.out) std::fclose(profile.out);
+        if (profile.file) std::fclose(profile.file);
         for (auto s : {stream, reference_stream, dcf_stream}) if (s) vpiStreamSync(s);
         for (auto a : {targets, localized, corners, scores, points, forward, backward, fs, bs,
                        reference_points,reference_forward,reference_backward,reference_fs,reference_bs})

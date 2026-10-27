@@ -77,6 +77,8 @@ def adapter(tmp_path, monkeypatch):
     # Stage profiling sets a process-wide variable; restore it after each test.
     monkeypatch.setenv("IDCS_VPI_PROFILE", "unset-by-test")
     monkeypatch.delenv("IDCS_VPI_PROFILE")
+    monkeypatch.setenv("IDCS_VPI_PROFILE_EVERY", "unset-by-test")
+    monkeypatch.delenv("IDCS_VPI_PROFILE_EVERY")
     roi = RoiRuntime("sim", "pixels-A", build=tmp_path, evidence_root=tmp_path/"evidence"/"sim",
                      factory=lambda _: (borrower, Backend), clock=lambda: clock.t)
     yield roi, borrower, backends, clock
@@ -2297,11 +2299,12 @@ def test_each_lock_profiles_native_stages_into_its_folder_within_a_budget(adapte
     roi = adapter[0]
     lock(adapter)
     assert os.environ["IDCS_VPI_PROFILE"] == str(roi.output / "vpi-profile.jsonl")
+    assert os.environ["IDCS_VPI_PROFILE_EVERY"] == "10"   # sampled: others keep stream overlap
     (roi.output / "vpi-profile.jsonl").write_bytes(b"x" * 64)
     roi.native_profile_budget_bytes = 64      # used up: the next lock does not profile
     roi.output = roi.evidence_root / "session-next"
     roi._arm_native_profile()
-    assert "IDCS_VPI_PROFILE" not in os.environ
+    assert "IDCS_VPI_PROFILE" not in os.environ and "IDCS_VPI_PROFILE_EVERY" not in os.environ
     roi.native_profile_budget_bytes = 0       # 0 disables
     roi._arm_native_profile()
     assert "IDCS_VPI_PROFILE" not in os.environ

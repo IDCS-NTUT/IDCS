@@ -4137,3 +4137,15 @@ HIL target are inactive. No trial unit remains active.
   Capture CHECK 0. Activated: all owners run from 48, the perception process
   maps the new library, idcs-serial stays inactive. Live timing still to be
   measured with a SIM ROI lock against 47 (median 16.5-17.3 ms, p95 ~23).
+- 2026-10-27: first SIM ROI lock on 48 (130 s tracked): 53.0 Hz (47: 49.4),
+  frame work p50 16.5 / p95 22.7 ms, flow stages p50 total 8.6 ms (47 ~11).
+  The per-frame gain is understated: every lock profiles every frame, and the
+  profiler syncs all VPI streams at each stage, undoing the stream overlap.
+  Release 49 profiles every 10th frame only (`IDCS_VPI_PROFILE_EVERY`, set by
+  the ROI runtime; unset = every frame, as before). Fixture replay on the
+  Jetson: 48 vs 49 unprofiled, 49 every-10 and 49 every-frame all match 1191/1191
+  records bit for bit; every-10 wrote 48 profile records against 476.
+- 2026-10-27: the first SIM switch after installing 48 was refused: 54 H.264
+  access units parsed (a keyframe 0.48 s in) but 0 decoded within the 1 s
+  deadline, so the runtime stayed in Standby ("video lost"). The retry worked.
+  Same signature as the 2026-10-23 cold SIM start; not related to the tracker.

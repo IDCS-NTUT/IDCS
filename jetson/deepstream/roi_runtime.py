@@ -56,10 +56,13 @@ def native_factory(build: Path):
 
 
 # Native per-stage timings for each lock (tracker.cpp IDCS_VPI_PROFILE, about
-# 350 bytes per frame, ~75 MB per hour of tracking) go to vpi-profile.jsonl in
+# 350 bytes per profiled frame, ~7.5 MB per hour of tracking) go to vpi-profile.jsonl in
 # the lock's evidence folder while all profiles in this source's root total
 # less than this. A lock already profiling keeps writing. 0 disables.
 NATIVE_PROFILE_BUDGET_BYTES = 128_000_000
+# Profiled frames sync every VPI stream at each stage and so lose the stream
+# overlap; profiling 1 frame in 10 keeps the other frames' timing honest.
+NATIVE_PROFILE_EVERY = 10
 
 
 class RoiRuntime:
@@ -504,8 +507,10 @@ class RoiRuntime:
         used = sum(p.stat().st_size for p in self.evidence_root.glob("session-*/vpi-profile.jsonl"))
         if 0 < self.native_profile_budget_bytes and used < self.native_profile_budget_bytes:
             os.environ["IDCS_VPI_PROFILE"] = str(self.output / "vpi-profile.jsonl")
+            os.environ["IDCS_VPI_PROFILE_EVERY"] = str(NATIVE_PROFILE_EVERY)
         else:
             os.environ.pop("IDCS_VPI_PROFILE", None)
+            os.environ.pop("IDCS_VPI_PROFILE_EVERY", None)
 
     @on_native_owner
     def rebind_source(self, source, tracker_session, processing_mode):

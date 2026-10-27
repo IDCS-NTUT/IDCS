@@ -638,7 +638,11 @@ released first. Rotating through the ~30 pooled buffers missed the tracker's
 16-entry CUDA wrapper cache on every frame and emptied it every 16th frame
 (32 ms against 19.8 ms). Each lock writes native stage timings to
 `vpi-profile.jsonl` in its evidence folder while the source's profiles total
-under 128 MB (`NATIVE_PROFILE_BUDGET_BYTES`, 0 disables). Evidence now goes to
+under 128 MB (`NATIVE_PROFILE_BUDGET_BYTES`, 0 disables). Only every 10th
+frame is profiled (`IDCS_VPI_PROFILE_EVERY`, record field `frame`): a profiled
+frame syncs every VPI stream at each stage, which removes the overlap of the
+parallel flow passes, so per-frame timing in `frames.jsonl` is representative
+only on unprofiled frames. Evidence now goes to
 the live source's folder (`camera` or `sim`) after a source switch.
 
 DCF-only hold (default since 2026-10-20): a **tracking** lock that runs short

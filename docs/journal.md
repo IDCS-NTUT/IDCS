@@ -4242,3 +4242,15 @@ HIL target are inactive. No trial unit remains active.
   black-holes an established link as a reset host would. The heartbeating
   SUB reconnects in ~4 s, while a plain SUB stays on the dead link. This is
   the transport fix for the stale PC/Pi links after the 12:51 Jetson reset.
+
+## 2026-10-27 — release 51 install (fault detection phase 1, ZMTP heartbeats)
+
+- Tag `resident-20261026-51` (a9a0799c); native library unchanged (7c92320c…).
+- Stage: 530 passed on PC, Jetson and Pi (adds test_faults, test_zmq_keepalive).
+  Capture CHECK 0; cutover accepted 19:43, hardware_qualified false.
+- First run on the Pi had no stored Jetson identity, so it took the running
+  coordinator as baseline (`~/.config/idcs/fault-monitor.json`) and raised no
+  restart fault; lamp clear. The "JETSON UPDATED" path shows from the next
+  Jetson restart or release on.
+- Not yet verified live: physical red-light patterns and the joystick
+  acknowledge.

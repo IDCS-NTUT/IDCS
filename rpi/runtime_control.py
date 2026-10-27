@@ -16,13 +16,15 @@ import os
 import signal
 import sys
 import time
-from dataclasses import asdict
+import uuid
+from dataclasses import asdict, replace
 from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Any, Mapping, Optional
 
 import smbus  # type: ignore[import-not-found]
 import zmq
+from common.zmq_keepalive import keepalive_context
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -35,7 +37,7 @@ from common.config import (  # noqa: E402
 )
 from common.schemas import ManualControlState  # noqa: E402
 from rpi.manual_control import ManualSwitchIO, map_value_to_rate, read_adc, resolve_gpio_config  # noqa: E402
-from rpi.panel_indicators import (PanelIndicators, RoiLampLease, RoiManualCapture,
+from rpi.panel_indicators import (FaultLamp, PanelIndicators, RoiLampLease, RoiManualCapture,
                                   RoiAutoBlock)  # noqa: E402
 from rpi.remote_panel import RemotePanelMerge  # noqa: E402
 
@@ -349,7 +351,8 @@ def panel_state_message(state: ManualControlState, role_states: Mapping[str, boo
                         joystick_rates: tuple[float, float] | None = None,
                         physical_manual_active: bool | None = None,
                         config_digest: str | None = None,
-                        remote_panel: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                        remote_panel: Mapping[str, Any] | None = None,
+                        fault_ack: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """PanelState for the display: normalized yaw/pitch rates in [-1, 1].
 
     The rate command already carries the deadzone and configured motion
@@ -378,6 +381,9 @@ def panel_state_message(state: ManualControlState, role_states: Mapping[str, boo
         "indicators": dict(indicators or {}),
         "safety_reason": safety_reason,
         "remote_panel": dict(remote_panel or {}),
+        # Joystick clicks taken as fault acknowledgements: the display acts on
+        # a count that grows within one session, never on a replayed message.
+        "fault_ack": dict(fault_ack or {}),
     }
 
 
@@ -458,7 +464,7 @@ def main() -> int:
         log=log,
     )
 
-    ctx = zmq.Context.instance()
+    ctx = keepalive_context(instance=True)
     perception_sub = _indicator_subscriber(ctx, str(net_cfg["zmq_perception_v2"]))
     hardware_sub = _indicator_subscriber(ctx, str(net_cfg["zmq_gimbal_state"]))
     sim_activity_sub = _indicator_subscriber(ctx, str(net_cfg["zmq_sim_activity"]))
@@ -467,6 +473,11 @@ def main() -> int:
     roi_lamp_sub = (_indicator_subscriber(ctx, str(roi_lamp_endpoint))
                     if roi_lamp_endpoint else None)
     roi_lamp = RoiLampLease()
+    fault_lamp_endpoint = display_cfg.get("fault_lamp_endpoint") if isinstance(display_cfg, Mapping) else None
+    fault_lamp_sub = (_indicator_subscriber(ctx, str(fault_lamp_endpoint))
+                      if fault_lamp_endpoint else None)
+    fault_lamp = FaultLamp() if fault_lamp_sub is not None else None
+    fault_ack_session = uuid.uuid4().hex
     # PC panel, gated by the display (rpi.remote_panel); PC E-stop always counts.
     remote_endpoint = display_cfg.get("remote_panel_endpoint") if isinstance(display_cfg, Mapping) else None
     remote_sub = _indicator_subscriber(ctx, str(remote_endpoint)) if remote_endpoint else None
@@ -504,6 +515,16 @@ def main() -> int:
     settings = (resident_settings('rpi.runtime_control',config_paths,bundle)
                 if runtime_topology()=='resident' else None)
 
+    merged_manual = merged_emergency = False
+
+    def capture_fault_ack(role: str) -> bool:
+        # A click acknowledges only while the red light asks for it, manual is
+        # off (checked by the latch) and no E-stop is engaged.
+        return (role == "control_switch" and fault_lamp is not None
+                and not (switch_io.emergency or merged_emergency)
+                and fault_lamp.wants_click(time.monotonic()))
+
+    switch_io.latch_capture = capture_fault_ack
     try:
         adc_reader.start()
         switch_io.setup()
@@ -530,7 +551,6 @@ def main() -> int:
         last_effective_manual_active = False
         last_effective_control_on = False
         last_emergency = False
-        merged_manual = merged_emergency = False
 
         while not stop_event.is_set():
             # Receipt describes the original GPIO/ADC snapshot. No hot keys are
@@ -543,13 +563,16 @@ def main() -> int:
                 _receive_indicator(sim_activity_sub, indicators.on_sim_activity, now_loop, log)
                 if roi_lamp_sub is not None:
                     _receive_indicator(roi_lamp_sub, roi_lamp.observe, now_loop, log)
+                if fault_lamp_sub is not None:
+                    _receive_indicator(fault_lamp_sub, fault_lamp.observe, now_loop, log)
                 if remote_sub is not None:
                     _receive_indicator(remote_sub, lambda raw, _now: remote.observe(raw, time.monotonic_ns()),
                                        now_loop, log)
-                switch_io.set_indicators(indicators.state(now_loop,
+                switch_io.set_indicators(replace(indicators.state(now_loop,
                     manual_active=merged_manual,  # last merged value (20 Hz)
                     emergency=switch_io.emergency or merged_emergency,
-                    roi_available=roi_lamp.live(now_loop)))
+                    roi_available=roi_lamp.live(now_loop)),
+                    red_light=fault_lamp is not None and fault_lamp.red(now_loop)))
                 switch_state = switch_io.update()
                 next_switch_tick = now_loop + switch_io.poll_dt
 
@@ -656,7 +679,11 @@ def main() -> int:
                     joystick_rates=sampled_rates,
                     physical_manual_active=manual_active,
                     config_digest=config_digest,
-                    remote_panel=merged.status)))
+                    remote_panel=merged.status,
+                    fault_ack=None if fault_lamp is None else dict(
+                        session=fault_ack_session,
+                        count=switch_io.captured_presses.get("control_switch", 0),
+                        lamp=fault_lamp.pattern(now_loop)))))
 
             now = time.monotonic()
             if (
@@ -695,6 +722,8 @@ def main() -> int:
         sim_activity_sub.close(0)
         if roi_lamp_sub is not None:
             roi_lamp_sub.close(0)
+        if fault_lamp_sub is not None:
+            fault_lamp_sub.close(0)
         if remote_sub is not None:
             remote_sub.close(0)
         if panel_pub is not None:

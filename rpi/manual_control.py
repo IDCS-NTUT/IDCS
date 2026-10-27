@@ -10,7 +10,7 @@ import importlib
 import logging
 import math
 import time
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 import smbus
 
@@ -284,6 +284,10 @@ class ManualSwitchIO:
         self._prev_raw_role_states: dict[str, bool] = {}
         self._latched_role_states: dict[str, bool] = {}
         self._last_latch_toggle_mono: dict[str, float] = {}
+        # Optional: a latch press for which this returns True is taken by the
+        # caller (fault acknowledgement) and does not toggle the latch.
+        self.latch_capture: Callable[[str], bool] | None = None
+        self.captured_presses: dict[str, int] = {}
         self._prev_pin_levels: dict[str, int] = {}
         self._last_out: dict[int, int] = {}
 
@@ -397,10 +401,14 @@ class ManualSwitchIO:
             if raw_active and not raw_was_active:
                 last_toggle = self._last_latch_toggle_mono.get(role)
                 if last_toggle is None or (now - last_toggle) >= self._debounce_s:
-                    latched = not latched
-                    self._latched_role_states[role] = latched
                     self._last_latch_toggle_mono[role] = now
-                    self._log.info("GPIO latch role=%s toggled -> %s", role, latched)
+                    if not latched and self.latch_capture is not None and self.latch_capture(role):
+                        self.captured_presses[role] = self.captured_presses.get(role, 0) + 1
+                        self._log.info("GPIO latch role=%s press taken as fault acknowledgement", role)
+                    else:
+                        latched = not latched
+                        self._latched_role_states[role] = latched
+                        self._log.info("GPIO latch role=%s toggled -> %s", role, latched)
             states[role] = latched
         self._prev_raw_role_states = dict(raw_states)
         return states
@@ -441,7 +449,7 @@ class ManualSwitchIO:
         self._set_role_out("safety_lamp", self.indicators.safety_lamp, force=True)
         self._set_role_out("green_light", True, force=True)
         self._set_role_out("yellow_light", self.indicators.yellow_light, force=True)
-        self._set_role_out("red_light", self.emergency)
+        self._set_role_out("red_light", self.emergency or self.indicators.red_light)
 
     def _enter_emergency(self) -> None:
         if not self._ready or self._gpio is None:

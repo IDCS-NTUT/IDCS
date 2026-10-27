@@ -124,6 +124,11 @@ class CommandClient:
         return Reply(command.command, bool(message.get("ok")), str(message.get("message") or ""),
                      state if isinstance(state, dict) else None)
 
+    def reconnect(self) -> None:
+        """Abandon any request in flight and open a fresh socket."""
+        self._in_flight = None
+        self._connect()
+
     def _connect(self) -> None:
         if self._socket is not None:
             self._socket.close(0)

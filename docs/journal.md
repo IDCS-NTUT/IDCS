@@ -4215,3 +4215,30 @@ HIL target are inactive. No trial unit remains active.
   receive p95 29 ms), so the SIM source/stream, not the tracker, now limits
   the rate. Next by the user's order: fault detection and display (stale
   links after a Jetson reset), then a SIM target-speed option.
+- 2026-10-27: fault detection, phase 1 (user: "fault detection is the true
+  reason we had installed the red indicator"; all faults light the lamp for
+  now, exclusions later; a single joystick click acknowledges, then the
+  system tries to repair). The joystick click is GPIO5, which also toggles
+  MANUAL, so the click acknowledges only while the red light fast-blinks
+  for a new fault (0.5 s settled), MANUAL is off and no E-stop is engaged
+  (user choice). The lamp is fast for unacknowledged, slow for
+  acknowledged-but-present or unknown, and off for clear; E-stop stays
+  steady. The Pi display owns the board (`rpi.display.faults`,
+  `common.faults`). It detects:
+  - the coordinator, panel, PC and clock links;
+  - video and perception once a source has settled;
+  - runtime, config, return-route, recorder and RPC faults, and failed mode
+    switches;
+  - Jetson restarts, updates and coordinator restarts, from
+    `runtime_process_owner`, which persists across display restarts.
+
+  Acknowledgement repairs what the Pi can: it reopens links, reopens a
+  failed receiver, and restores the pre-restart software mode
+  (source/scene/YOLO-ROI). It never restores a hardware backend. Faults
+  are logged to `~/.local/state/idcs/faults.jsonl`.
+- ZMTP heartbeats (1 s / 4 s, connect timeout 2 s) on every runtime
+  service's context through `common.zmq_keepalive`. The bridge and serial
+  code are untouched. Proof (`tests/test_zmq_keepalive.py`): a proxy
+  black-holes an established link as a reset host would. The heartbeating
+  SUB reconnects in ~4 s, while a plain SUB stays on the dead link. This is
+  the transport fix for the stale PC/Pi links after the 12:51 Jetson reset.

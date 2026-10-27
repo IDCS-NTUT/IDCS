@@ -326,6 +326,80 @@ duplicate/out-of-order/retired-session status without renewing its watchdog
 and support consumer restarts. The perception frontier still needs a Pi GPIO
 runtime restart if its source clock resets after a host reboot.
 
+### Faults and the red light (2026-10-27)
+
+The red light was installed for fault detection. The display (`rpi.display.faults`)
+owns one fault board (`common.faults`). It is fed by link freshness and by the
+Jetson coordinator's state. `rpi.runtime_control` drives GPIO24 from a
+loopback lease (`fault_lamp_endpoint`, `fault_lamp_v1`).
+
+| Red light | Meaning | Joystick click (GPIO5) |
+|---|---|---|
+| Steady | E-stop engaged (unchanged; dominates) | as before |
+| Fast blink (4 Hz) | New fault or event not yet acknowledged | acknowledges and starts automatic repair; does **not** enter MANUAL |
+| Slow blink (1 Hz) | Acknowledged but still present, or fault state unknown (display down, starting, lease stale) | toggles MANUAL as before |
+| Off | Display reports nothing listed | toggles MANUAL as before |
+
+A click is taken as an acknowledgement only under all of these conditions:
+- the lease has shown fast blink for at least 0.5 s;
+- MANUAL is off;
+- no E-stop is engaged.
+
+So a fault that appears just as the operator clicks for MANUAL does not
+swallow that click, and a click while MANUAL is on always leaves MANUAL.
+
+**What is reported.** All faults light the lamp for now.
+`rpi.operator_display.faults.lamp_exclude` lists fault ids that should appear
+on screen only.
+
+- **Links:**
+  - Jetson coordinator not answering (`jetson_link`)
+  - panel inputs silent (`panel_link`)
+  - PC not answering (`pc_link`)
+  - PC clock link (`clock_link`)
+- **Sources:** only while a source is applied and has settled for 5 s.
+  - video lost or video receiver failed (`video`)
+  - no perception data (`perception`)
+- **Coordinator state:**
+  - runtime error (`runtime_error`)
+  - config error (`config_error`)
+  - return video route fault (`return_route`)
+  - recorder fault per host (`recorder_<host>`)
+  - failing owner RPCs (`rpc_<owner/phase>`)
+  - a failed mode switch (`mode_failed`)
+- **Restarts (events):** from `runtime_process_owner`.
+  - a changed boot id is **JETSON RESTARTED** (`jetson_restart`);
+  - a new release root is **JETSON UPDATED: <release>**;
+  - a new process on the same boot and release is **JETSON COORDINATOR RESTARTED**
+    (all of these are `coordinator_restart` except the first).
+
+  The last identity is kept in `fault-monitor.json` beside the display
+  settings, so a restart is reported even when the display restarted too.
+
+A condition that recovers before it is acknowledged stays listed (banner
+`WAS: ... hh:mm`). Repeats are counted.
+
+**Automatic repair** runs on acknowledgement. Menu *Faults > Acknowledge &
+retry fixes* also retries faults that are still present.
+- Jetson link or perception: the display reopens its Jetson links.
+- Failed video receiver: the receiver is reopened.
+- Restart events: the software mode that was applied before the restart (source,
+  scene and YOLO/ROI processing) is requested again, if the Jetson came back in
+  standby. A hardware backend is never restored automatically.
+- Everything else reports "no automatic fix on the Pi" and keeps its *Check* hint.
+
+**Screen.** The alert bar shows the top fault, with `+n` for the others and
+`CLICK TO ACK` while unacknowledged. Menu *Faults* lists each fault with
+since/state/count/check/fix lines, and *History* shows the log. The log is
+`faults.log`, JSON lines (raised, recovered, acknowledged, repair) kept across
+restarts, with one 1 MB backup.
+
+**Transport.** Every runtime service context heartbeats
+(`common.zmq_keepalive`: 1 s ping, 4 s timeout, 2 s connect timeout). A host
+that resets without closing its links is now dropped and reconnected by libzmq
+within seconds, instead of leaving the PC and Pi on half-open links until
+their services restart. The motor bridge and the serial service are unchanged.
+
 ### Applied-control indication path
 
 The simulator reports activity only after applying an accepted live intent.

@@ -14,6 +14,7 @@ class IndicatorState:
     fire_control_lamp: bool = False
     safety_lamp: bool = False
     yellow_light: bool = False
+    red_light: bool = False  # fault pattern; E-stop lights red on its own
 
 
 class _OffDelay:
@@ -72,6 +73,62 @@ class RoiLampLease:
 
     def resident_control_live(self, now_s: float) -> bool:
         return self.resident_control and self.roi_active_live(now_s)
+
+
+class FaultLamp:
+    """Red-light pattern from the display's fault board (loopback lease).
+
+    ack     fast blink: a new fault; a joystick click acknowledges it
+    active  slow blink: acknowledged, still present
+    clear   off
+    No fresh lease (display down, starting, link cut) shows slow blink:
+    the state is unknown, and a dark lamp must mean verified clear. A click
+    is taken as an acknowledgement only from a fresh ``ack`` lease that has
+    been showing for ``settle_s``, so a fault appearing just as the operator
+    clicks for MANUAL does not swallow that click.
+    """
+
+    FAST_PERIOD_S = 0.25
+    SLOW_PERIOD_S = 1.0
+
+    def __init__(self, stale_s: float = 0.5, settle_s: float = 0.5):
+        self.stale_s, self.settle_s = stale_s, settle_s
+        self.received_s: float | None = None
+        self.lamp = "unknown"
+        self.ack_since: float | None = None
+        self.acknowledged = 0  # clicks captured as acknowledgements
+
+    def observe(self, payload: bytes | str, now_s: float) -> bool:
+        try:
+            message = json.loads(payload)
+        except (TypeError, ValueError):
+            return False
+        if (not isinstance(message, dict) or message.get("type") != "fault_lamp_v1"
+                or message.get("lamp") not in ("ack", "active", "clear")):
+            return False
+        if message["lamp"] != "ack":
+            self.ack_since = None
+        elif self.ack_since is None or not self._fresh(now_s):
+            self.ack_since = now_s
+        self.lamp, self.received_s = message["lamp"], now_s
+        return True
+
+    def _fresh(self, now_s: float) -> bool:
+        return self.received_s is not None and 0 <= now_s - self.received_s < self.stale_s
+
+    def pattern(self, now_s: float) -> str:
+        return self.lamp if self._fresh(now_s) else "unknown"
+
+    def red(self, now_s: float) -> bool:
+        pattern = self.pattern(now_s)
+        if pattern == "clear":
+            return False
+        period = self.FAST_PERIOD_S if pattern == "ack" else self.SLOW_PERIOD_S
+        return (now_s % period) < period / 2
+
+    def wants_click(self, now_s: float) -> bool:
+        return (self.pattern(now_s) == "ack" and self.ack_since is not None
+                and now_s - self.ack_since >= self.settle_s)
 
 
 class RoiManualCapture:

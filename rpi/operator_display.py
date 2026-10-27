@@ -36,9 +36,12 @@ from gi.repository import GLib, Gst  # noqa: E402
 
 from common.live_config import runtime_bundle,resident_settings
 from common.config import ConfigError, resolve_config_paths  # noqa: E402
+from common.faults import FaultBoard, FaultLog  # noqa: E402
+from common.zmq_keepalive import keepalive_context  # noqa: E402
 from common.operator_commands import OperatorCommand  # noqa: E402
 from rpi.display.config_menu import ConfigMenu, fire_control_enabled
 from rpi.display.commands import CommandClient  # noqa: E402
+from rpi.display.faults import FaultMonitor, Repairs  # noqa: E402
 from rpi.display.inputs import KeyboardInput, PanelNavigator  # noqa: E402
 from rpi.display.menu import Action, Choice, Menu, NavEvent, Page, Settings  # noqa: E402
 from rpi.display.menu_link import MenuLinkServer, panel_feedback, view_payload  # noqa: E402
@@ -107,6 +110,12 @@ class DisplayConfig:
         self.visual_roi_perception = str(net.get("zmq_visual_roi_perception") or "")
         self.roi_lamp_endpoint = str(display.get("roi_lamp_endpoint") or "")
         self.roi_control_endpoint = str(display.get("roi_control_endpoint") or "")
+        self.fault_lamp_endpoint = str(display.get("fault_lamp_endpoint") or "")
+        faults = display.get("faults") or {}
+        if not isinstance(faults, Mapping):
+            raise ConfigError("rpi.operator_display.faults must be a mapping")
+        self.fault_lamp_exclude = frozenset(str(item) for item in (faults.get("lamp_exclude") or ()))
+        self.fault_log = str(faults.get("log") or "")
         self.sink = sink_override or str(display.get("sink") or "waylandsink fullscreen=true sync=false")
         self.session_env = {str(k): str(v) for k, v in (display.get("session_env") or {}).items()
                             if v is not None}
@@ -356,6 +365,8 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
 class OperatorDisplay:
     menu_link: MenuLinkServer | None = None  # PC keyboard link, when configured
     remote_panel_pub = None  # gated PC panel -> rpi.runtime_control (loopback), when configured
+    faults: FaultMonitor | None = None  # fault board behind the red light and alert banner
+    fault_lamp_pub = None  # fault lamp lease -> rpi.runtime_control (loopback), when configured
 
     def __init__(self, config: DisplayConfig, settings_path: Path, report_path: Path | None = None,
                  visual_roi_trial: bool = False, *, resident=False) -> None:
@@ -370,7 +381,7 @@ class OperatorDisplay:
             raise ConfigError('visual ROI trial requires seed, return identity, lamp and SIM lease endpoints')
         self.status = SystemStatus()
         self.settings = Settings(SETTINGS, settings_path, log)
-        self.ctx = zmq.Context()
+        self.ctx = keepalive_context()
         self.commands = CommandClient(self.ctx, config.command, status_period_s=.2) if config.command else None
         self.roi_editor = RoiEditor()
         self.roi_workflow = RoiPanelWorkflow()
@@ -386,7 +397,17 @@ class OperatorDisplay:
         self.config_menu = ConfigMenu(self._send_config,
             lambda: fire_control_enabled(self.status, time.monotonic()))
         self.menu.config_menu = self.config_menu
-        self.menu.root = Page(self.menu.root.title, items=(*self.menu.root.current_items(),
+        self.faults = FaultMonitor(
+            FaultBoard(FaultLog(Path(config.fault_log) if config.fault_log else None),
+                       lamp_exclude=config.fault_lamp_exclude),
+            state_path=settings_path.with_name("fault-monitor.json"),
+            repairs=Repairs(reconnect=self._reconnect_links, retry_video=self._retry_video,
+                            set_mode=lambda mode, scene: self._send(OperatorCommand("set_mode", mode=mode, scene=scene)),
+                            set_processing=self._set_processing_mode,
+                            notice=lambda text: self.status.show_notice(text, time.monotonic())))
+        root_items = list(self.menu.root.current_items())
+        root_items.insert(2, Page("Faults", items=self._fault_items))
+        self.menu.root = Page(self.menu.root.title, items=(*root_items,
             Action("Settings", self.config_menu.open, value=">")))
         self.panel_nav = PanelNavigator()
         self.keyboard = KeyboardInput()
@@ -398,6 +419,11 @@ class OperatorDisplay:
             self.remote_panel_pub.setsockopt(zmq.SNDHWM, 1)
             self.remote_panel_pub.bind(config.remote_panel_endpoint)
         self._agent_message: str | None = None
+        if config.fault_lamp_endpoint:
+            self.fault_lamp_pub = self.ctx.socket(zmq.PUB)
+            self.fault_lamp_pub.setsockopt(zmq.LINGER, 0)
+            self.fault_lamp_pub.setsockopt(zmq.SNDHWM, 1)
+            self.fault_lamp_pub.bind(config.fault_lamp_endpoint)
         self.perception = _subscriber(self.ctx, config.perception)
         self.roi_perception = (_subscriber(self.ctx, config.visual_roi_perception)
                                if visual_roi_trial else None)
@@ -639,6 +665,13 @@ class OperatorDisplay:
             for reply in self.commands.poll(now):
                 self._on_reply(reply, now)
         self.config_menu.tick()
+        if self.faults is not None:
+            self.faults.evaluate(self.status, now, time.time(), video_recovery=self.video.recovery_status())
+        if self.fault_lamp_pub is not None and self.faults is not None:
+            try:
+                self.fault_lamp_pub.send_json(self.faults.lamp_message(), flags=zmq.NOBLOCK)
+            except zmq.Again:
+                pass
         self.video.show_live(self.status.video.live(now))
         if self.video.recorder is not None and self.status.agent_state:
             # Last known agent state: a briefly silent agent does not cut footage.
@@ -758,6 +791,8 @@ class OperatorDisplay:
                 log.debug("bad panel state: %s", exc)
             else:
                 self.status.on_panel(panel, now)
+                if self.faults is not None and self.faults.on_panel(panel, time.time()):
+                    self.status.show_notice("Faults acknowledged", now)
                 if (panel.get("manual_active") or panel.get("emergency")) and not self.roi_tracking:
                     self.roi_editor.active = False
                 if self.menu.picker_active and (panel.get("manual_active") or panel.get("emergency")):
@@ -934,6 +969,41 @@ class OperatorDisplay:
         except zmq.Again:
             pass
 
+    def _fault_items(self) -> list:
+        board = self.faults.board
+        faults = board.faults()
+        items: list = [Action("Acknowledge & retry fixes",
+                              lambda: self._menu_acknowledge(),
+                              value=str(sum(not f.acked for f in faults)) if faults else None)]
+        items += [Page(f"{'' if f.acked else '* '}{f.summary()}", lines=lambda f=f: f.lines())
+                  for f in faults]
+        items.append(Page("History", lines=self.faults.history_lines))
+        return items
+
+    def _menu_acknowledge(self) -> None:
+        fresh = self.faults.acknowledge(time.time(), source="menu", retry_active=True)
+        self.status.show_notice(f"Acknowledged {len(fresh)}; retrying fixes" if fresh
+                                else "Retrying fixes", time.monotonic())
+
+    def _reconnect_links(self) -> None:
+        """Reopen the Jetson links. Heartbeats normally do this on their own."""
+        for name in ("perception", "diagnostics", "pose"):
+            socket = getattr(self, name)
+            if socket is not None:
+                socket.close(0)
+            setattr(self, name, _subscriber(self.ctx, getattr(self.config, name)))
+        if self.roi_perception is not None:
+            self.roi_perception.close(0)
+            self.roi_perception = _subscriber(self.ctx, self.config.visual_roi_perception)
+        if self.commands is not None:
+            self.commands.reconnect()
+
+    def _retry_video(self) -> bool:
+        if self.video.recovery_status().get("state") != "failed":
+            return False
+        self.video.retry_receiver()
+        return True
+
     def _text_entry(self) -> bool:
         return bool(self.config_menu.active and self.config_menu.screen == "edit")
 
@@ -1049,6 +1119,12 @@ class OperatorDisplay:
                            if self.roi_tracking and self.roi_editor.active
                            and self.roi_workflow.state in ('selecting','pending') else [])))
         alerts = self.status.alerts(now)
+        banner = None if self.faults is None else self.faults.board.banner()
+        if banner is not None:
+            listed = set(self.faults.board.ids())
+            if "video" in listed:
+                alerts = [a for a in alerts if a not in ("VIDEO LOST", "NO VIDEO")]
+            alerts.insert(1 if alerts and alerts[0].endswith("EMERGENCY STOP") else 0, banner)
         recovery = self.video.recovery_status()
         if recovery['state'] == 'recovering':
             alerts.append('VIDEO RECOVERING')
@@ -1107,6 +1183,8 @@ class OperatorDisplay:
             self.menu_link.close()
         if self.remote_panel_pub is not None:
             self.remote_panel_pub.close(0)
+        if self.fault_lamp_pub is not None:
+            self.fault_lamp_pub.close(0)
         if self.commands is not None:
             self.commands.close()
         self.ctx.destroy(linger=0)

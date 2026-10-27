@@ -158,6 +158,10 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
         # Gated PC panel window -> Pi panel runtime, loopback (2026-10-25), restart tier.
         if "remote_panel_endpoint" in display:
             assert display.pop("remote_panel_endpoint") == "tcp://127.0.0.1:5585"
+        # Display fault board -> Pi panel red light, loopback (2026-10-27), restart tier.
+        if "fault_lamp_endpoint" in display:
+            assert display.pop("fault_lamp_endpoint") == "tcp://127.0.0.1:5586"
+            assert display.pop("faults") == {"lamp_exclude": [], "log": "/home/idcs/.local/state/idcs/faults.jsonl"}
         # Visual-lock modes are the reviewed source alternatives added after
         # this historical baseline. Existing stacks keep their prior values;
         # only their stop lists gain both mutually exclusive new video owners.

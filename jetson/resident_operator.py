@@ -198,7 +198,8 @@ def main(argv=None):
     def call(role,command):
         return peer.call(role,command,timeout_s=.5,include_peer=True) if role=='renderer' else local(role,command)
     runtime=RuntimeMenuActions(RuntimeTransaction(call),camera_profile=ResidentControlProfile.from_config(
-        bundle.data,source_clock='jetson_monotonic'))
+        bundle.data,source_clock='jetson_monotonic'),sim_profile=ResidentControlProfile.from_config(
+        dict(controller=bundle.data['controller']['sim']),source_clock='pc_monotonic'))
     server=RuntimePcServer(peer,config.pc_bind)
     clock_peer=RuntimePcChannel(allowed_roles={'clock'})
     def expected_peer():return runtime.transaction.owner_sessions.get('renderer') or peer.peer_session

@@ -514,7 +514,7 @@ def test_restart_helper_reports_units_and_limits_restarts():
     assert status["units"]["idcs-perception.service"] == dict(active="active", sub="running", result="success",
                                                               restarts=2, pid=55)
     assert status["units"]["idcs-bridge.service"]["active"] == "failed"
-    assert run.calls[0][:3] == ["sudo", "-n", "systemctl"]
+    assert run.calls[0][:2] == ["systemctl", "show"]  # reading needs no sudo
     assert service.restart("idcs-perception.service", "video")["ok"]
     assert run.calls[-2:] == [["sudo", "-n", "systemctl", "reset-failed", "idcs-perception.service"],
                               ["sudo", "-n", "systemctl", "restart", "--no-block", "idcs-perception.service"]]
@@ -588,7 +588,7 @@ def test_display_shows_the_banner_and_a_faults_page():
     display.roi_workflow = NS(state="camera", active=False)
     display._sim_roi_source_available = lambda now: False
     display.hud_state = NS(view=lambda *args, **kwargs: HudView("UNAVAILABLE", ""))
-    display.hud_renderer = NS(render=lambda *args: [], elements=(), feedforward="")
+    display.hud_renderer = NS(render=lambda *args, **kwargs: [], elements=(), feedforward="")
     display.video = NS(frame_size=(1280, 720), set_overlay=Mock(), recovery_status=lambda: dict(state="live"))
     display._boxes = lambda: ()
     display._drawn_key = None

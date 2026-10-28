@@ -324,6 +324,7 @@ class OperatorAgent:
             "sim_visual_lock": self.config.mode("sim_visual_lock") is not None,
             "sim_hud_session": None if sim_catalog is None else sim_catalog.catalog.session,
             "sim_scenes": ([{"name": "single", "label": "Single"},
+                            {"name": "fast", "label": "Fast target"},
                             {"name": "swarm", "label": "Swarm"}]
                            if self.config.mode("sim") and self.config.mode("sim_swarm") else []),
             "modes": [{"name": m.name, "label": m.label} for m in self.config.modes
@@ -548,8 +549,8 @@ class OperatorAgent:
             self._save_classes()
             return self._accept("targets: " + ", ".join(self.target_classes))
         if command.command == "set_mode":
-            if command.scene is not None and (command.mode != "sim" or command.scene not in ("single", "swarm")):
-                return self._refuse("scene must be single or swarm with Simulator mode")
+            if command.scene is not None and (command.mode != "sim" or command.scene not in ("single", "fast", "swarm")):
+                return self._refuse("scene must be single, fast or swarm with Simulator mode")
             name = "sim_swarm" if command.mode == "sim" and command.scene == "swarm" else command.mode
             mode = self.config.mode(name or "")
             if mode is None:

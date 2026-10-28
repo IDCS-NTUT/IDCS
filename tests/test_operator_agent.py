@@ -206,9 +206,26 @@ def test_scene_choice_cannot_bypass_physical_gate(config,unit):
 
 
 def test_sim_scene_command_roundtrip():
-    for scene in ('single','swarm'):
+    for scene in ('single','fast','swarm'):
         command=OperatorCommand('set_mode',mode='sim',scene=scene)
         assert parse_command(command.to_json()) == command
+    with pytest.raises(Exception, match='scene must be'):
+        parse_command(OperatorCommand('set_mode',mode='sim',scene='turbo').to_json())
+
+
+def test_fast_target_scene_is_the_single_drone_four_times_faster_on_both_axes():
+    from pathlib import Path
+    from common.config import resolve_config_paths
+    from common.live_config import runtime_bundle
+    from common.runtime_state import RuntimeSelection
+    root=Path(__file__).resolve().parents[1]
+    base=resolve_config_paths(root/'configs/base',[root/'configs/sim/v2_scene.yaml',root/'configs/sim/renderer.yaml'])
+    single=runtime_bundle(base).data['sim']['scene']['targets']
+    fast=runtime_bundle([*base,*resolve_config_paths(root/'configs/sim/target_fast.yaml')]).data['sim']['scene']['targets']
+    assert len(single)==len(fast)==1 and fast[0]['sprite']==single[0]['sprite']=='drone'
+    assert single[0]['movement']['speed_m_s']==0.25 and fast[0]['movement']['speed_m_s']==1.0
+    assert len({point[1] for point in fast[0]['movement']['points']})>1  # pitch moves too
+    assert RuntimeSelection(source='sim',scene='fast').scene=='fast'
 
 
 def test_config_defaults_target_classes_from_swarm_exclusion(config) -> None:

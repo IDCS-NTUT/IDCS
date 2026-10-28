@@ -182,20 +182,21 @@ class OperatorMenuTests(unittest.TestCase):
 
     def test_simulator_scene_is_nested_and_confirmation_is_required(self):
         self.status.agent_state.update(mode='sim',sim_scene='single',sim_scenes=[
-            {'name':'single','label':'Single'},{'name':'swarm','label':'Swarm'}])
+            {'name':'single','label':'Single'},{'name':'fast','label':'Fast target'},
+            {'name':'swarm','label':'Swarm'}])
         self.menu.handle(NavEvent.RIGHT)  # Mode
         self.menu.handle(NavEvent.DOWN)  # Simulator
         self.menu.handle(NavEvent.RIGHT)
         self.assertEqual(self.menu.view().title,'Menu / Operations / Source & scene / Simulator')
-        self.assertEqual([r.label for r in self.menu.view().rows],['Single','Swarm'])
+        self.assertEqual([r.label for r in self.menu.view().rows],['Single','Fast target','Swarm'])
         self.assertEqual(self.menu.view().rows[0].value,'current')
         self.menu.handle(NavEvent.DOWN)
         self.menu.handle(NavEvent.RIGHT)
-        self.assertEqual(self.menu.view().title,'Switch to Simulator / Swarm?')
+        self.assertEqual(self.menu.view().title,'Switch to Simulator / Fast target?')
         self.assertEqual(self.sent,[])
         self.menu.handle(NavEvent.DOWN)  # Confirm, not default Cancel
         self.menu.handle(NavEvent.RIGHT)
-        self.assertEqual(self.sent,[OperatorCommand('set_mode',mode='sim',scene='swarm')])
+        self.assertEqual(self.sent,[OperatorCommand('set_mode',mode='sim',scene='fast')])
 
     def test_scene_cancel_and_current_state_do_not_send_commands(self):
         self.status.agent_state.update(mode='sim',sim_scene='swarm',sim_scenes=[

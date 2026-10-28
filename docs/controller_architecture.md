@@ -164,7 +164,12 @@ chronologies without promoting unloaded evidence to production acceptance.
 2. R1, R3, R4 and R5 in the [review](codebase_review_20261011.md) have local
    fixes and deterministic tests, but still need release validation; R2's
    operator-lock/score-job interleaving remains open.
-3. Separate the stable software-SIM profile from bench gains/F6 dynamics.
+3. ~~Separate the stable software-SIM profile from bench gains/F6 dynamics.~~
+   Done 2026-10-28: SIM has its own `controller.sim` gains (starting from the
+   live-HIL-tested Kp 5.9 / FF 0.5 / predict 0.5) and, by user decision, its
+   mount follows the identified plant with the measured F6 steps
+   (`controller.simulated_mount`). Still unloaded-plant evidence: re-fit under
+   load after the wiring repair (gate 4).
 4. Qualify loaded dynamics, coupled pitch behavior, gearing and actual camera
    tracking; validate clock assumptions and source/exposure semantics.
 5. Measure real optical-to-return-display delay and representative detector

@@ -250,7 +250,7 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
                        key=('sim_scene',scene['name']),
                        value='current' if state.get('mode')=='sim' and state.get('sim_scene')==scene['name'] else None)
                 for scene in state.get('sim_scenes') or ()
-                if isinstance(scene,dict) and scene.get('name') in ('single','swarm') and 'label' in scene]
+                if isinstance(scene,dict) and scene.get('name') in ('single','fast','swarm') and 'label' in scene]
         return items
 
     def mode_items() -> list[Page | Action]:
@@ -1111,6 +1111,13 @@ class OperatorDisplay:
         roi_return = self.roi_tracking and roi_view and self._sim_roi_source_available(now)
         if roi_return:
             self.last_hud_source = 'ISOLATED ROI' if self.visual_roi_trial else 'VISUAL LOCK'
+        # The tracking HUD (mode, feedforward, control status, tapes) reports the
+        # controller, whichever tracker feeds it, so normal ROI keeps it; the
+        # Jetson burns only the ROI box and reticle there (live_trial.decorate
+        # labels=False), so the Pi leaves its own reticle out. Only the separate
+        # ROI trial/visual-lock modes hand the whole overlay to the Jetson.
+        roi_trial = roi_return and (self.visual_roi_trial
+                                    or state.get('mode') in ('camera_visual_lock', 'sim_visual_lock'))
         view = (self.roi_editor.view() if self.roi_editor.active and not self.menu.is_open
                 else self.menu.view())
         information_open = getattr(view, 'kind', None) == 'info'
@@ -1146,14 +1153,15 @@ class OperatorDisplay:
                                                 text_entry=self._text_entry(), panel=panel,
                                                 recording=self.status.recording_indicator(now)), now)
         key = (self.video.frame_size, bar, tuple(alerts), fire_state, view, boxes, notice,
-               None if information_open or roi_return else hud_view, roi_return)
+               None if information_open or roi_trial else hud_view, roi_return)
         if key == self._drawn_key:
             return
         self._drawn_key = key
         began = time.perf_counter_ns()
         width, height = self.video.frame_size
-        images = [] if information_open or roi_return else self.hud_renderer.render(width, height, hud_view)
-        if roi_return:
+        images = ([] if information_open or roi_trial
+                  else self.hud_renderer.render(width, height, hud_view, reticle=not roi_return))
+        if roi_trial:
             # The alternative Jetson owner already burns in ROI geometry,
             # reticle and quality. Pi retains panel/menu/E-stop/fire only.
             self.hud_renderer.elements = ('gpu_return_overlay',)

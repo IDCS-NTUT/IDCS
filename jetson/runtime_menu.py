@@ -16,10 +16,14 @@ from jetson.control.resident import ResidentControlProfile
 
 
 class RuntimeMenuActions:
-    def __init__(self,transaction,*,camera_profile=None):
+    def __init__(self,transaction,*,camera_profile=None,sim_profile=None):
         self.transaction=transaction
         self.camera_profile=camera_profile or ResidentControlProfile()
         if self.camera_profile.source_clock!='jetson_monotonic':raise ValueError('camera profile needs local timing')
+        # SIM gains come from controller.sim (resident_operator); this default
+        # is the former fixed profile, kept for callers without a config.
+        self.sim_profile=sim_profile or ResidentControlProfile(source_clock='pc_monotonic',coast_s=.5,idle_return_s=1.)
+        if self.sim_profile.source_clock!='pc_monotonic':raise ValueError('SIM profile needs PC source timing')
         self.commands=queue.Queue(maxsize=1)
         self.lock=threading.Lock()
         self.stop=threading.Event()
@@ -35,8 +39,8 @@ class RuntimeMenuActions:
 
     def request(self,mode,scene=None,*,processing=None,request_id=None):
         if mode not in ('camera','sim','standby'):return False,'unsupported resident preset; physical activation unavailable'
-        if scene is not None and (mode!='sim' or scene not in ('single','swarm')):
-            return False,'scene requires Simulator / Single or Swarm'
+        if scene is not None and (mode!='sim' or scene not in ('single','fast','swarm')):
+            return False,'scene requires Simulator / Single, Fast target or Swarm'
         with self.lock:
             if self.stop.is_set():return False,'runtime actor stopped'
             if self._status['busy'] is not None:return False,'runtime transition in progress'
@@ -51,7 +55,7 @@ class RuntimeMenuActions:
             if selection==old and self._status['revision']>0 and self._status['error'] is None:
                 return True,'runtime preset already applied'
             # Simulator gains are explicit and independent of bench settings.
-            profile=(ResidentControlProfile(source_clock='pc_monotonic',coast_s=.5,idle_return_s=1.)
+            profile=(self.sim_profile
                 if mode=='sim' else self.camera_profile)
             request_id=request_id or str(uuid.uuid4())
             try:request_id=str(uuid.UUID(request_id))
@@ -75,7 +79,7 @@ class RuntimeMenuActions:
                     or command.tracker_session!=self._status['token']['source_session']):
                 return False,'processing source session mismatch'
             selection=RuntimeSelection.model_validate(dict(self._status['selection'],processing=command.mode))
-            profile=(ResidentControlProfile(source_clock='pc_monotonic',coast_s=.5,idle_return_s=1.)
+            profile=(self.sim_profile
                 if selection.source=='sim' else self.camera_profile)
             self._status['busy']='switching processing'
             self._status['requested']=selection.model_dump()

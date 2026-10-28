@@ -78,7 +78,7 @@ class CamState(BaseModel):
     control_activity: Optional[AppliedControlActivity] = None
     target_catalog: Optional[TargetCatalog] = None
     # Display-only SIM statistics, never an observation/selection input.
-    sim_scene: Optional[Literal['single', 'swarm']] = None
+    sim_scene: Optional[Literal['single', 'fast', 'swarm']] = None
     swarm_score: Optional[SwarmScore] = None
 
 

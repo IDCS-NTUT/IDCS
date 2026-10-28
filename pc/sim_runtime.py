@@ -41,6 +41,8 @@ def main(argv=None):
     parser.add_argument('--config',default='configs/base')
     parser.add_argument('--extra-config',default='configs/sim/v2_scene.yaml,configs/sim/renderer.yaml')
     parser.add_argument('--swarm-config',default='configs/sim/swarm.yaml')
+    parser.add_argument('--fast-config',default='configs/sim/target_fast.yaml',
+        help='overlay for the Fast target scene (the single drone, faster and on both axes)')
     parser.add_argument('--commands',type=loopback_endpoint,default='tcp://127.0.0.1:25562')
     parser.add_argument('--pose',type=tcp_endpoint,default='tcp://127.0.0.1:25558',help='read-only selected-backend pose')
     parser.add_argument('--clock',type=loopback_endpoint,default='tcp://127.0.0.1:25563')
@@ -58,12 +60,13 @@ def main(argv=None):
     paths=resolve_config_paths(args.config,args.extra_config)
     bundle=runtime_bundle(paths);config=bundle.mutable_copy()
     swarm=runtime_bundle([*paths,*resolve_config_paths(args.swarm_config)]).mutable_copy()
+    fast=runtime_bundle([*paths,*resolve_config_paths(args.fast_config)]).mutable_copy()
     sim=config.get('sim') or {}
     if sim.get('use_jetson_cam_state') is not False:
         parser.error('software resident renderer requires explicit non-HIL configuration')
     if args.check:
         print(json.dumps(dict(real_capable=False,local_plant=False,resident_encoder=True,
-            scenes=['single','swarm'],private_control=True,pose=args.pose,video_host=args.host,headers=args.headers)))
+            scenes=['single','fast','swarm'],private_control=True,pose=args.pose,video_host=args.host,headers=args.headers)))
         return 0
     # Keep GI/native writer import out of pure state-machine tests.
     from pc.video_writer import Gst,create_video_writer_with_auto_encoder
@@ -74,7 +77,8 @@ def main(argv=None):
         camera=sim.get('camera'),fps_hz=fps,scene=sim.get('scene'),threat_eval=config.get('threat_eval'))
     if sim.get('renderer')=='opengl' and getattr(camera._renderer,'_gl',None) is None:
         raise RuntimeError('configured OpenGL renderer is unavailable; CPU fallback is not qualified')
-    owner=ResidentSimRenderer(camera,dict(single=sim.get('scene') or {},swarm=swarm['sim']['scene']))
+    owner=ResidentSimRenderer(camera,dict(single=sim.get('scene') or {},fast=fast['sim']['scene'],
+        swarm=swarm['sim']['scene']))
     owner.startup_warmup=warm_renderer(camera)
     print('[resident-sim] unpublished render warmup '+json.dumps(owner.startup_warmup),flush=True)
     frame_tags=CapturedFrameTags()

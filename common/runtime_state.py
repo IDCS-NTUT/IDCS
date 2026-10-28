@@ -18,7 +18,7 @@ class RuntimeModel(BaseModel):
 
 class RuntimeSelection(RuntimeModel):
     source: Literal['none', 'camera', 'sim'] = 'none'
-    scene: Literal['single', 'swarm'] = 'single'
+    scene: Literal['single', 'fast', 'swarm'] = 'single'
     processing: Literal['yolo', 'roi'] = 'yolo'
     backend: Literal['disabled', 'simulated', 'real'] = 'disabled'
     execution: Literal['shadow', 'active'] = 'shadow'

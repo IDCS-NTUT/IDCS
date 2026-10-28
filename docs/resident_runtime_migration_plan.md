@@ -35,10 +35,15 @@ to testing the new software backend.
    Shared authority/freshness/limits precede backend-specific translation.
    Fake mode does not open serial, instantiate physical sensor readers, issue
    initialization commands or depend on the physical serial service starting.
-3. Simulated dynamics and gains are an independent stable substitute. Physical
-   F6 quantization, gearing, bench gains and parameter writes belong to the real
-   adapter. Optional identified plants and packet-level motor emulation remain
-   explicit diagnostic profiles, not the default visual-SIM model.
+3. Simulated dynamics and gains are independent of the bench profile. Since
+   2026-10-28 (user decision) the simulated mount moves like the real one by
+   default: the measured F6 speed steps drive the qualified 2026-09-14 plant
+   (`controller.simulated_mount.plant: identified`, `jetson/motion/plant.py`);
+   `ideal` keeps the former stable substitute. SIM gains are their own
+   `controller.sim` profile. Parameter writes and packet-level motor emulation
+   stay with the real adapter. Superseded wording: "optional identified
+   plants … remain explicit diagnostic profiles, not the default visual-SIM
+   model".
 4. One Jetson perception process owns camera/SIM inputs, YOLO/NvDCF or ROI,
    selection, source identity, OSD and a shared return encoder.
 5. One PC renderer and one PC viewer survive source/scene changes. The Pi's
@@ -275,8 +280,8 @@ configuration/calibration digest and actual application/sample timestamps.
 Admission, simulated application, physical wire dispatch, firmware reply and
 mechanically verified motion remain distinct evidence levels.
 
-The simulated backend integrates one versioned stable plant on a monotonic
-clock and supplies pose/rate/application receipts. A fake clock supports replay.
+The simulated backend integrates one versioned plant (identified by default,
+see item 3) on a monotonic clock and supplies pose/rate/application receipts. A fake clock supports replay.
 The renderer consumes that pose rather than advancing a second plant. When
 Jetson is late/disconnected, rendering marks pose stale; it does not quietly
 restore the old PC integrator. Real HIL retains measured-pose timeline rules.

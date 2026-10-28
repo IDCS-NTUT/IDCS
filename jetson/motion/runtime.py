@@ -21,7 +21,9 @@ from jetson.motion.bridge import ApplyReceipt,ResidentMotionBridge
 
 
 class SoftwareMotionOwner:
-    def __init__(self):
+    def __init__(self,simulated=SimulatedBackend):
+        # simulated: factory for a fresh simulated mount (jetson.motion.plant).
+        self.simulated=simulated
         self.bridge=ResidentMotionBridge()
         self.prepared=None
         self.receipts=OrderedDict()
@@ -60,7 +62,7 @@ class SoftwareMotionOwner:
                 raise ValueError('matching preparation required')
             current=self.bridge.backend
             backend=(current if current.kind==command.token.backend else
-                     SimulatedBackend() if command.token.backend=='simulated' else DisabledBackend())
+                     self.simulated() if command.token.backend=='simulated' else DisabledBackend())
             execution=self.prepared.selection.execution
             self.bridge.switch(command.token,backend,now_ns=now_ns)
             self.prepared=None
@@ -124,15 +126,19 @@ def main(argv=None):
     from common.config import resolve_config_paths
     from common.live_config import runtime_bundle,resident_settings
     paths=resolve_config_paths(args.config);bundle=runtime_bundle(paths)
+    from jetson.motion.plant import SimulatedMountConfig
+    mount=SimulatedMountConfig.from_config(bundle.data)
+    mount.build()  # an unqualified or missing fit refuses here, not at the first SIM switch
     if args.check:
-        print(json.dumps(dict(real_capable=False,backend='disabled',device_access=False)));return 0
+        print(json.dumps(dict(real_capable=False,backend='disabled',device_access=False,
+            simulated_mount=mount.plant,f6_quantization=mount.f6_quantization)));return 0
     stop=install_signal_handlers();context=zmq.Context();sockets=[]
     def socket(kind,endpoint,bind):
         sock=context.socket(kind);sock.setsockopt(zmq.LINGER,0)
         sock.setsockopt(zmq.RCVHWM,32);sock.setsockopt(zmq.SNDHWM,32)
         if kind==zmq.SUB:sock.setsockopt(zmq.SUBSCRIBE,b'')
         (sock.bind if bind else sock.connect)(endpoint);sockets.append(sock);return sock
-    owner=SoftwareMotionOwner();clock=None
+    owner=SoftwareMotionOwner(simulated=mount.build);clock=None
     settings=resident_settings('jetson.motion.runtime',paths,bundle)
     try:
         if args.source_clock:

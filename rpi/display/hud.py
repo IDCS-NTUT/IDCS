@@ -169,10 +169,11 @@ class PiHudRenderer:
             self._cache[name] = key,build()
         return self._cache[name][1]
 
-    def render(self,width,height,view):
+    def render(self,width,height,view,*,reticle=True):
+        """reticle=False: the Jetson GPU overlay already draws it (normal ROI)."""
         layout = HudLayout(width,height)
         s = layout.scale
-        images,elements = [],['center_reticle','tracking_mode','feedforward_indicator']
+        images,elements = [],[*(['center_reticle'] if reticle else []),'tracking_mode','feedforward_indicator']
         cx,cy = width/2,height/2
         style = tracking_reticle_style(view.perception,fresh=view.perception is not None,
             mode_hint=('roi' if view.processing_mode=='roi' else 'detector' if view.processing_mode=='yolo'
@@ -262,7 +263,7 @@ class PiHudRenderer:
             return tile.image()
         images.append(self.cached('status',(width,height,summary,style),status))
         elements.extend(('source_status','freshness'))
-        images.append(reticle_image)
+        if reticle:images.append(reticle_image)
         self.elements = tuple(elements)
         return images
 

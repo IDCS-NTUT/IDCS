@@ -30,7 +30,7 @@ class RuntimeSceneTelemetry(RuntimeModel):
     token:RuntimeToken
     frame_id:int=Field(ge=0)
     source_time_ns:int=Field(ge=0)
-    scene:Literal['single','swarm']
+    scene:Literal['single','fast','swarm']
     score:SwarmScore | None=None
     relay_age_ns:int=Field(default=0,ge=0)
 

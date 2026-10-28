@@ -77,7 +77,7 @@ journal entry. Deploy-110 also passed live Camera -> Simulator -> Camera
 switching with the same Pi display PID and zero automatic service restarts.
 
 The scene menu, introduced in `deploy-81` (`0ce7a11`), is now under
-**Operations -> Source & scene -> Simulator -> Single / Swarm**, with
+**Operations -> Source & scene -> Simulator -> Single / Fast target / Swarm**, with
 Cancel-first confirmation. The external
 mode stays Simulator; the agent reports the actual scene separately from fresh
 PC service state, not a display preference. Scene changes use the full ordered
@@ -90,6 +90,13 @@ Swarm target locks use the detector's session; SIM HUD pose uses the separate
 fresh `sim_hud_session` from the PC producer. Missing/stale identity hides geometry
 instead of substituting detector identity. The last recorded deploy-84 scene is Swarm; live state is in the host manifests.
 Physical panel switching acceptance remains deferred to the user at the bench.
+
+**Fast target** (2026-10-28) is Single with `configs/sim/target_fast.yaml`
+applied: the same drone at 1.0 m/s instead of 0.25 m/s, on a wider path with
+vertical legs so pitch moves too (up to ~0.35-0.4 rad/s apparent motion at
+2.5-2.9 m, inside the 0.8 rad/s mount limit). It is a scene like Swarm
+(`sim_runtime --fast-config`), so the switch uses the same guards and the
+mode stays Simulator.
 
 ## Resident visual lock (enabled in deploy-109)
 
@@ -119,7 +126,11 @@ TRACK off. While still choosing a box, Menu/Back cancel the selection as
 before. Select ROI from the menu releases a running lock before opening a new
 box. In normal ROI mode the Jetson draws only the ROI box and crosshair into
 the video; the Pi/PC own the top-left metric and bottom-left status rows (the
-burned-in trial labels used to overlap them, 2026-10-26).
+burned-in trial labels used to overlap them, 2026-10-26). The tracking HUD
+(tracking mode, feedforward indicator, control status, tapes) reports the
+controller, not the tracker, so it stays on in ROI as in YOLO; the Pi leaves
+out only its own centre reticle, which the Jetson already draws (2026-10-28;
+before, the Pi hid its whole HUD while a normal ROI lock ran).
 
 All Manual/GPIO12, freshness, E-stop, exact displayed-frame identity, presets,
 refusal and new-readable-OFF rules below apply unchanged. Release/loss returns

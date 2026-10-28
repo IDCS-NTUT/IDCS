@@ -158,7 +158,7 @@ DEFAULT_MODULES = {"jetson.deepstream.runtime", "jetson.operator_agent", "pc.hud
 CONSUMERS = {
     "jetson.resident_operator": {"operator", "net", "perception", "swarm_eval", "controller"},
     "jetson.control.resident_runtime": {"control", "camera", "laser", "controller"},
-    "jetson.motion.runtime": {"controller"},
+    "jetson.motion.runtime": {"controller", "gimbal"},
     "pc.sim_runtime": {"sim", "video", "net", "camera", "laser", "threat_eval", "renderer",
         "pbr", "ground", "building", "ibl", "sky", "shadows", "post_processing", "camera_sensor", "performance", "presets"},
     "tools.resident_recorder": {"recorder"},
@@ -182,7 +182,10 @@ CONSUMERS = {
 def uses_key(module: str, key: str) -> bool:
     if key.split(".")[0] not in CONSUMERS.get(module, set()):
         return False
-    if module == 'jetson.motion.runtime':return key.startswith('controller.clock.')
+    if module == 'jetson.motion.runtime':
+        # Clock policy, and what the simulated mount is built from (jetson.motion.plant).
+        return (key.startswith(('controller.clock.', 'controller.simulated_mount'))
+                or key in {'controller.rate_limit_rad_s', 'gimbal.yaw_gear_ratio', 'gimbal.pitch_gear_ratio'})
     if key.startswith("controller.") and module not in (
             "jetson.control.video_runtime", "jetson.resident_operator", "jetson.control.resident_runtime"):
         return key in {"controller.rate_limit_rad_s", "controller.accel_limit_rad_s2"}
@@ -225,6 +228,8 @@ def unit_stacks(root: Path, host: str | None = None, *, topology=None) -> dict:
         if module[1]=='pc.sim_runtime':
             swarm = re.search(r'--swarm-config(?:=|\s+)(\S+)', command)
             if swarm:spec['variants']={'swarm':[*paths,*resolve_config_paths(root/swarm[1])]}
+            fast = re.search(r'--fast-config(?:=|\s+)(\S+)', command)
+            if fast:spec.setdefault('variants',{})['fast']=[*paths,*resolve_config_paths(root/fast[1])]
         result[f"{role}/{unit.name}"] = spec
     return result
 

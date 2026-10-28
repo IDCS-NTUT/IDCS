@@ -26,6 +26,20 @@ def runtime_fixture():
     return runtime,transaction,owners,calls
 
 
+def test_sim_profile_from_config_reaches_the_controller():
+    transaction,owners,now,calls=fixture()
+    owners['renderer']=ResidentSimRenderer(SimCamera(160,90,renderer_name='cpu'),dict(single={},swarm={}))
+    sim=ResidentControlProfile(source_clock='pc_monotonic',yaw_kp=5.9,pitch_kp=5.9,feedforward_scale=.5,predict=.5)
+    runtime=RuntimeMenuActions(transaction,sim_profile=sim)
+    try:
+        runtime.start()
+        assert runtime.request('sim','single')[0]
+        wait_for(lambda:runtime.status()['revision']==1 and runtime.status()['busy'] is None)
+        assert owners['controller'].session.profile==sim
+    finally:
+        runtime.close()
+
+
 def test_console_actor_reuses_owners_and_separates_sim_profile_from_camera_gains():
     runtime,transaction,owners,calls=runtime_fixture()
     try:

@@ -209,7 +209,7 @@ def test_display_applies_pc_keys_to_its_menu_and_publishes_what_it_draws(ctx):
     display.roi_workflow = NS(state="camera", active=False)
     display._sim_roi_source_available = lambda now: False
     display.hud_state = NS(view=lambda *args, **kwargs: HudView("UNAVAILABLE", ""))
-    display.hud_renderer = NS(render=lambda *args: [], elements=(), feedforward="")
+    display.hud_renderer = NS(render=lambda *args, **kwargs: [], elements=(), feedforward="")
     display.video = NS(frame_size=(1280, 720), set_overlay=Mock(), recovery_status=lambda: dict(state="live"))
     display._boxes = lambda: ()
     display._drawn_key = None

@@ -67,6 +67,11 @@ selector:
   controller may move the versioned simulated plant for system-operation,
   video, perception, tracking, selection, and UI evaluation. Its settings are
   independent of real motor tuning.
+  Since 2026-10-28 the resident simulated plant is by default the identified
+  one (measured F6 steps + qualified 2026-09-14 fit, `controller.simulated_mount`)
+  with its own `controller.sim` gains. It makes SIM tracking resemble the
+  mount; it still does not qualify real tuning, which needs the loaded
+  hardware gates.
 - `true` selects `hardware_in_loop`. The simulated camera follows fresh
   physical encoder `CamState`; only the separately authorized tuned live
   controller may move the physical mount. Stale encoder state holds the last

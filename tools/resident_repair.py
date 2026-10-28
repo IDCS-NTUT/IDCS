@@ -54,6 +54,10 @@ class RepairPolicy:
     max_restarts: int = 2
     window_s: float = 600.0
 
+    @property
+    def reader(self) -> Sequence[str]:
+        return tuple(word for word in self.systemctl if word not in ("sudo", "-n"))
+
     @classmethod
     def from_mapping(cls, value: dict) -> "RepairPolicy":
         system = value.get("systemctl", "user")
@@ -87,7 +91,8 @@ class RepairService:
         names = list(self.policy.watch)
         if not names:
             return dict(ok=True, host=self.policy.host, units={}, restartable=[])
-        raw = self.run([*self.policy.systemctl, "show", *names, *(f"-p{p}" for p in PROPERTIES)])
+        # Reading unit state needs no root: keep sudo (and its journal lines) for restarts.
+        raw = self.run([*self.policy.reader, "show", *names, *(f"-p{p}" for p in PROPERTIES)])
         units = {}
         for block in raw.strip().split("\n\n"):
             row = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)

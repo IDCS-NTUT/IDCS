@@ -163,6 +163,11 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
             assert display.pop("fault_lamp_endpoint") == "tcp://127.0.0.1:5586"
             assert display.pop("faults") == {"lamp_exclude": [], "log": "/home/idcs/.local/state/idcs/faults.jsonl",
                                              "repair_hub": "tcp://0.0.0.0:5587"}
+        # Software SIM controller profile and identified simulated mount
+        # (2026-10-28), restart tier; the bench controller values are unchanged.
+        if "controller" in after and "sim" in after["controller"]:
+            assert after["controller"].pop("sim")["feedforward_scale"] == 0.5
+            assert after["controller"].pop("simulated_mount")["plant"] == "identified"
         # Visual-lock modes are the reviewed source alternatives added after
         # this historical baseline. Existing stacks keep their prior values;
         # only their stop lists gain both mutually exclusive new video owners.

@@ -2173,9 +2173,18 @@ def test_idle_capability_preserves_normal_hud_and_active_roi_names_its_owner(dis
     display.hud_renderer.render.assert_called_once()
     status.agent_state["visual_lock"] = True
     assert "VISUAL LOCK" in status.agent_text(1.1)
+    # Normal ROI keeps the controller HUD (mode, feedforward, status); the
+    # Jetson GPU overlay owns only the ROI box and reticle.
     display._drawn_key = None
     display.hud_renderer.render.reset_mock()
     display._draw(1.2)
+    display.hud_renderer.render.assert_called_once()
+    assert display.hud_renderer.render.call_args.kwargs == dict(reticle=False)
+    # The separate visual-lock mode still hands the whole overlay to the Jetson.
+    status.agent_state["mode"] = "camera_visual_lock"
+    display._drawn_key = None
+    display.hud_renderer.render.reset_mock()
+    display._draw(1.3)
     display.hud_renderer.render.assert_not_called()
 
 

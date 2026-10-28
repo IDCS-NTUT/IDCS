@@ -80,8 +80,8 @@ def test_config_agents_validate_actual_resident_stacks_including_swarm_variant(t
         bundles=agent.bundles({})
         assert len(bundles)==count
         if host=='pc':
-            assert 'swarm' in agent.stacks['pc/idcs-sim-runtime.service']['variants']
-            assert len(agent._fingerprint())==count+1
+            assert set(agent.stacks['pc/idcs-sim-runtime.service']['variants'])=={'swarm','fast'}
+            assert len(agent._fingerprint())==count+2
     assert uses_key('jetson.resident_operator','controller.yaw_kp')
     assert uses_key('jetson.control.resident_runtime','camera.fx_px')
     assert not uses_key('pc.sim_runtime','controller.yaw_kp')

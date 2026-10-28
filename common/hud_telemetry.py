@@ -25,7 +25,7 @@ def validate_data(name, data):
             raise ValueError('invalid HUD pose')
         if any(data.get(k) is not None and not finite(data[k]) for k in ('home_pan', 'home_tilt')):
             raise ValueError('invalid HUD home')
-        if 'sim_scene' in data and data['sim_scene'] not in ('single', 'swarm'):
+        if 'sim_scene' in data and data['sim_scene'] not in ('single', 'fast', 'swarm'):
             raise ValueError('invalid SIM scene')
         if data.get('swarm_score') is not None:
             if data.get('sim_scene') != 'swarm':

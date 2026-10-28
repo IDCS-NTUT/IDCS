@@ -99,8 +99,8 @@ def parse_command(raw: bytes | str) -> OperatorCommand:
         if not isinstance(mode, str) or not mode:
             raise CommandError("set_mode needs a mode name")
         scene = message.get("scene")
-        if scene is not None and (mode != "sim" or scene not in ("single", "swarm")):
-            raise CommandError("scene must be single or swarm with Simulator mode")
+        if scene is not None and (mode != "sim" or scene not in ("single", "fast", "swarm")):
+            raise CommandError("scene must be single, fast or swarm with Simulator mode")
         return OperatorCommand(command, mode=mode, scene=scene)
     if command == "recording":
         on = message.get("on")

@@ -16,6 +16,33 @@ controller:
   feedforward_scale: 0.5
   predict: 0.5
   feedforward_accel_sigma_rad_s2: 2.0
+  # Software SIM mount (jetson.motion.plant; decision 2026-10-28): moves like
+  # the real one. "identified" = the measured F6 speed steps (as the bridge
+  # sends them) driving the qualified 2026-09-14 fitted plant (unloaded,
+  # independently validated); "ideal" = the former exact 50 ms first-order
+  # substitute. A fit that fails its validation report refuses to start.
+  # Software SIM controller (Simulator modes; the camera profile above is the
+  # bench one). Since the SIM mount follows the identified plant and F6 steps,
+  # it starts from the live-HIL-tested gains (2026-09-27 ABBA): Kp 5.9, FF 0.5,
+  # predict 0.5. Until 2026-10-28 SIM ran a fixed Kp 2.5, no FF profile.
+  sim:
+    yaw_kp: 5.9
+    pitch_kp: 5.9
+    rate_limit_rad_s: 0.8
+    accel_limit_rad_s2: 4.0
+    feedforward_scale: 0.5
+    predict: 0.5
+    feedforward_accel_sigma_rad_s2: 2.0
+    max_travel_rad: 3.0
+    max_capture_age_ms: 150
+    coast_s: 0.5
+    idle_return_s: 1.0
+    idle_return_rate_rad_s: 0.3
+  simulated_mount:
+    plant: "identified"
+    fit_report: "artifacts/gimbal_fit/controller_sysid_pid_range_wire_20260914/fit_report.json"
+    validation_report: "artifacts/gimbal_fit/controller_sysid_pid_range_wire_20260914/independent_validation_report.json"
+    f6_quantization: true
   max_capture_age_ms: 250
   max_travel_rad: 0.15
   # With no target for idle_return_s, slew back to the start pose (the travel

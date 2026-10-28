@@ -4294,3 +4294,63 @@ user decided a restart is a response to a fault, not a fault.
   writes three sudo/pam lines to the journal each time. `show` needs no root;
   only `reset-failed`/`restart` should use sudo.
 - Not yet verified live: a ladder fix on a real fault, and the joystick click.
+
+## 2026-10-28 — SIM Fast target scene; helper reads without sudo
+
+- The user asked for a menu option to make the SIM target fast. New scene
+  `fast` (menu Simulator > Fast target) = Single + `configs/sim/target_fast.yaml`
+  (1.0 m/s, both axes; Single stays 0.25 m/s). Added to every strict scene
+  list: RuntimeSelection, RuntimeSceneTelemetry, CamState.sim_scene, HUD pose
+  check, operator command parse, runtime menu, operator agent scene list, Pi
+  menu filter; `pc.sim_runtime --fast-config`; config readiness validates the
+  fast variant like swarm.
+- `tools.resident_repair` reads unit state with plain `systemctl` (no sudo
+  journal lines every 2 s); sudo only for reset-failed/restart.
+
+## 2026-10-28 — controller HUD stays on during normal ROI tracking
+
+User (SIM single, ROI locked, AUTO on): "the usual tracking ui like
+feedforward is not active", and "these tracking overlays belong to the
+controller and not yolo". Cause: `OperatorDisplay._draw` dropped the whole Pi
+HUD whenever a ROI lock was visible (`roi_return`), a rule from the isolated
+ROI trial (2026-10-14) that also matched normal seamless ROI after deploy-109,
+although normal ROI's Jetson overlay draws only box + reticle
+(`live_trial.decorate(labels=False)`). Now only the trial/visual-lock modes
+hand the overlay to the Jetson; normal ROI keeps the Pi HUD minus its centre
+reticle (`PiHudRenderer.render(reticle=False)`). PC HUD unchanged (it never
+hid; it draws its reticle over the Jetson's).
+
+Separately, feedforward really is off in SIM: `RuntimeMenuActions` sends a
+fixed SIM profile (`ResidentControlProfile(source_clock='pc_monotonic',
+coast_s=.5, idle_return_s=1.)`: Kp 2.5, FF 0, predict 0) since 2026-10-22;
+only Camera reads `controller.*` from config. Not changed; offered as a
+config-driven SIM profile.
+
+## 2026-10-28 — SIM mount follows the identified plant; SIM gains from config
+
+User: "we would be using the plant model to simulate movement … that has been
+the plan since". I first answered that no usable fit existed; that was wrong
+(I had looked only at the 2026-09-08 low-range fit, whose untracked report
+lives in the main checkout). The 2026-09-14 PID-range wire fit is qualified on
+an independent sweep (yaw omega RMSE 0.024 rad/s, pitch 0.033; tracked in
+`artifacts/gimbal_fit/controller_sysid_pid_range_wire_20260914/`), and the
+2026-09-27 replays matched hardware tracking within ~1-2 mrad with the
+measured F6 model. Decision (user): identified plant is the SIM default.
+
+- `jetson/motion/plant.py`: `IdentifiedPlantBackend` — request -> measured F6
+  speed (`common/gimbal/f6_speed.py`, split out of the serial driver, re-exported
+  there) never above the cap -> fitted first-order plant; no fitted bias while
+  told 0 (stepper holds), as in `tools.replay_hardware_trials`. Fit loaded only
+  through its validation report; the motion runtime refuses to start
+  otherwise. `controller.simulated_mount.plant: ideal` restores the old
+  substitute. Fitted plant: yaw tau 6 ms, pitch 29 ms, gain ~1.0; the
+  practical change is the F6 steps (0, 0.224, 0.322, ... rad/s; < 0.112 -> 0).
+- SIM controller profile from `controller.sim` (Kp 5.9, FF 0.5, predict 0.5,
+  sigma 2.0, coast 0.5 s, idle return 1 s, travel 3 rad); before, a fixed
+  Kp 2.5 / FF 0 profile in `RuntimeMenuActions`.
+- Closed-loop check (scratch, P 5.9, 100 ms delay, 0.3 rad sine at 0.25 Hz):
+  identified 30.3 mrad RMS vs ideal 31.3; no limit cycle from the F6 steps.
+- Not modelled: encoder feedback cadence (the 2026-09-27 ~13 Hz / 80 ms lag
+  belongs to the old bridge polling; the resident real bridge is unmeasured).
+- Plan docs updated (migration plan item 3, controller gate 3, verification
+  strategy). The fit is unloaded; re-fit under load after the wiring repair.

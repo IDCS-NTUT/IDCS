@@ -4281,3 +4281,16 @@ user decided a restart is a response to a fault, not a fault.
 - Update in place from a release without the helper adds it
   (`resident_topology.migration_plan`: roles without a legacy origin may be
   missing from the installed inventory).
+
+## 2026-10-28 — release 52 install (fault detection phase 2)
+
+- Tag `resident-20261026-52` (eab9f72e); native library unchanged. Stage 550
+  passed per host, capture CHECK 0, cutover accepted 13:37 (first update in
+  place that adds units: idcs-repair on the Jetson and the PC).
+- Both helpers connected to the Pi hub (5587) within seconds. The update was
+  logged as History only ("Jetson updated to resident-20261026-52"); no
+  fault raised, lamp clear.
+- Follow-up: the Jetson helper runs `sudo -n systemctl show` every 2 s, which
+  writes three sudo/pam lines to the journal each time. `show` needs no root;
+  only `reset-failed`/`restart` should use sudo.
+- Not yet verified live: a ladder fix on a real fault, and the joystick click.

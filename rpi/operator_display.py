@@ -44,8 +44,8 @@ from rpi.display.commands import CommandClient  # noqa: E402
 from rpi.display.faults import DEBOUNCE_S, FaultMonitor, Repairs  # noqa: E402
 from rpi.display.repair_hub import RepairHub  # noqa: E402
 from rpi.display.inputs import KeyboardInput, PanelNavigator  # noqa: E402
-from rpi.display.menu import Action, Choice, Menu, NavEvent, Page, Settings  # noqa: E402
-from rpi.display.menu_link import MenuLinkServer, panel_feedback, view_payload  # noqa: E402
+from rpi.display.menu import Action, Choice, Menu, NavEvent, Page, SettingSpec, Settings  # noqa: E402
+from rpi.display.menu_link import FAULT_ACK, MenuLinkServer, panel_feedback, view_payload  # noqa: E402
 from rpi.remote_panel import gate as remote_panel_gate  # noqa: E402
 from rpi.display.roi_editor import RoiEditor, ROI_SETTINGS  # noqa: E402
 from rpi.display.roi_panel import RoiPanelWorkflow  # noqa: E402
@@ -61,7 +61,9 @@ from rpi.display.hud import PanelHudState, PiHudRenderer  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TICK_S = 1 / 30
 DEFAULT_SETTINGS_PATH = Path.home() / ".config" / "idcs" / "operator_display.json"
-SETTINGS = ROI_SETTINGS  # Pi-local preferences; the safety strip cannot be hidden.
+# Pi-local preferences; the safety strip cannot be hidden. Panel lights: Quiet
+# mutes the red fault relay and the yellow light (E-stop still lights red).
+SETTINGS = {**ROI_SETTINGS, "panel_lights": SettingSpec("Panel lights", ("Normal", "Quiet"), "Normal")}
 
 log = logging.getLogger("rpi.operator_display")
 
@@ -675,7 +677,8 @@ class OperatorDisplay:
             self.faults.evaluate(self.status, now, time.time(), video_recovery=self.video.recovery_status())
         if self.fault_lamp_pub is not None and self.faults is not None:
             try:
-                self.fault_lamp_pub.send_json(self.faults.lamp_message(), flags=zmq.NOBLOCK)
+                self.fault_lamp_pub.send_json(dict(self.faults.lamp_message(), quiet=self._quiet_lights()),
+                                              flags=zmq.NOBLOCK)
             except zmq.Again:
                 pass
         self.video.show_live(self.status.video.live(now))
@@ -960,8 +963,19 @@ class OperatorDisplay:
         if self.menu_link is not None:
             now = time.monotonic()
             for event in self.menu_link.poll(text_entry=self._text_entry(), now_s=now):
-                self._handle_navigation(event)
+                if event == FAULT_ACK:
+                    self._pc_acknowledge(now)
+                else:
+                    self._handle_navigation(event)
             self._forward_remote_panel(now)
+
+    def _pc_acknowledge(self, now: float) -> None:
+        """PC K: the joystick click's acknowledgement, from the PC."""
+        if self.faults is None:
+            return
+        fresh = self.faults.acknowledge(time.time(), source="pc", now_s=now)
+        self.status.show_notice(f"Acknowledged {len(fresh)} from the PC" if fresh else "Nothing new to acknowledge",
+                                now)
 
     def _forward_remote_panel(self, now: float) -> None:
         if self.remote_panel_pub is None:
@@ -978,13 +992,18 @@ class OperatorDisplay:
     def _fault_items(self) -> list:
         board = self.faults.board
         faults = board.faults()
-        items: list = [Action("Acknowledge & retry fixes",
+        items: list = [Choice("Panel lights", "panel_lights"),
+                       Action("Acknowledge & retry fixes",
                               lambda: self._menu_acknowledge(),
                               value=str(sum(not f.acked for f in faults)) if faults else None)]
         items += [Page(f"{'' if f.acked else '* '}{f.summary()}", lines=lambda f=f: f.lines())
                   for f in faults]
         items.append(Page("History", lines=self.faults.history_lines))
         return items
+
+    def _quiet_lights(self) -> bool:
+        settings = getattr(self, "settings", None)
+        return settings is not None and settings["panel_lights"] == "Quiet"
 
     def _menu_acknowledge(self) -> None:
         fresh = self.faults.acknowledge(time.time(), source="menu", retry_active=True)
@@ -1151,7 +1170,10 @@ class OperatorDisplay:
                      if self.status.panel.live(now) else None)
             self.menu_link.publish(view_payload(view, notice=notice, boxes=boxes,
                                                 text_entry=self._text_entry(), panel=panel,
-                                                recording=self.status.recording_indicator(now)), now)
+                                                recording=self.status.recording_indicator(now),
+                                                faults=None if self.faults is None else dict(
+                                                    self.faults.lamp_message(),
+                                                    banner=self.faults.board.banner())), now)
         key = (self.video.frame_size, bar, tuple(alerts), fire_state, view, boxes, notice,
                None if information_open or roi_trial else hud_view, roi_return)
         if key == self._drawn_key:

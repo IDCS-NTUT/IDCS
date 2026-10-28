@@ -573,6 +573,7 @@ def main() -> int:
                     emergency=switch_io.emergency or merged_emergency,
                     roi_available=roi_lamp.live(now_loop)),
                     red_light=fault_lamp is not None and fault_lamp.red(now_loop)))
+                switch_io.quiet_lights = fault_lamp is not None and fault_lamp.quiet(now_loop)
                 switch_state = switch_io.update()
                 next_switch_tick = now_loop + switch_io.poll_dt
 
@@ -683,7 +684,7 @@ def main() -> int:
                     fault_ack=None if fault_lamp is None else dict(
                         session=fault_ack_session,
                         count=switch_io.captured_presses.get("control_switch", 0),
-                        lamp=fault_lamp.pattern(now_loop)))))
+                        lamp=fault_lamp.pattern(now_loop), quiet=fault_lamp.quiet(now_loop)))))
 
             now = time.monotonic()
             if (

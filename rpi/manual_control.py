@@ -288,6 +288,7 @@ class ManualSwitchIO:
         # caller (fault acknowledgement) and does not toggle the latch.
         self.latch_capture: Callable[[str], bool] | None = None
         self.captured_presses: dict[str, int] = {}
+        self.quiet_lights = False  # display Faults > Panel lights: Quiet (rpi.panel_indicators.FaultLamp)
         self._prev_pin_levels: dict[str, int] = {}
         self._last_out: dict[int, int] = {}
 
@@ -448,7 +449,9 @@ class ManualSwitchIO:
         self._set_role_out("fire_control_lamp", self.indicators.fire_control_lamp, force=True)
         self._set_role_out("safety_lamp", self.indicators.safety_lamp, force=True)
         self._set_role_out("green_light", True, force=True)
-        self._set_role_out("yellow_light", self.indicators.yellow_light, force=True)
+        # quiet_lights mutes the yellow relay only; indicators.yellow_light (motor
+        # feedback available) is still reported as is.
+        self._set_role_out("yellow_light", self.indicators.yellow_light and not self.quiet_lights, force=True)
         self._set_role_out("red_light", self.emergency or self.indicators.red_light)
 
     def _enter_emergency(self) -> None:

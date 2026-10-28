@@ -78,18 +78,27 @@ class RoiLampLease:
 class FaultLamp:
     """Red-light pattern from the display's fault board (loopback lease).
 
-    ack     fast blink: a new fault; a joystick click acknowledges it
-    active  slow blink: acknowledged, still present
+    The lights are relays, so patterns switch slowly (2026-10-28; a 4 Hz
+    blink clicked nonstop):
+
+    ack     blink 1 s on / 1 s off: a new fault; a joystick click acknowledges it
+    active  0.3 s flash every 5 s: acknowledged, still present
     clear   off
-    No fresh lease (display down, starting, link cut) shows slow blink:
-    the state is unknown, and a dark lamp must mean verified clear. A click
+    No fresh lease (display down, starting, link cut) shows the ``active``
+    flash: the state is unknown, and a dark lamp must mean verified clear.
+
+    ``quiet`` (display Faults > Panel lights: Quiet) holds the red fault
+    pattern and the yellow light off while the lease is fresh; E-stop still
+    lights red, and the lamps that share power with their switch contacts
+    (safety, fire control) are never muted. A click
     is taken as an acknowledgement only from a fresh ``ack`` lease that has
     been showing for ``settle_s``, so a fault appearing just as the operator
     clicks for MANUAL does not swallow that click.
     """
 
-    FAST_PERIOD_S = 0.25
-    SLOW_PERIOD_S = 1.0
+    ACK_PERIOD_S = 2.0
+    FLASH_PERIOD_S = 5.0
+    FLASH_ON_S = 0.3
 
     def __init__(self, stale_s: float = 0.5, settle_s: float = 0.5):
         self.stale_s, self.settle_s = stale_s, settle_s
@@ -97,6 +106,7 @@ class FaultLamp:
         self.lamp = "unknown"
         self.ack_since: float | None = None
         self.acknowledged = 0  # clicks captured as acknowledgements
+        self.quiet_requested = False
 
     def observe(self, payload: bytes | str, now_s: float) -> bool:
         try:
@@ -104,8 +114,10 @@ class FaultLamp:
         except (TypeError, ValueError):
             return False
         if (not isinstance(message, dict) or message.get("type") != "fault_lamp_v1"
-                or message.get("lamp") not in ("ack", "active", "clear")):
+                or message.get("lamp") not in ("ack", "active", "clear")
+                or type(message.get("quiet", False)) is not bool):
             return False
+        self.quiet_requested = message.get("quiet", False)
         if message["lamp"] != "ack":
             self.ack_since = None
         elif self.ack_since is None or not self._fresh(now_s):
@@ -119,12 +131,17 @@ class FaultLamp:
     def pattern(self, now_s: float) -> str:
         return self.lamp if self._fresh(now_s) else "unknown"
 
+    def quiet(self, now_s: float) -> bool:
+        """Red pattern and yellow muted; only while the display says so."""
+        return self.quiet_requested and self._fresh(now_s)
+
     def red(self, now_s: float) -> bool:
         pattern = self.pattern(now_s)
-        if pattern == "clear":
+        if pattern == "clear" or self.quiet(now_s):
             return False
-        period = self.FAST_PERIOD_S if pattern == "ack" else self.SLOW_PERIOD_S
-        return (now_s % period) < period / 2
+        if pattern == "ack":
+            return (now_s % self.ACK_PERIOD_S) < self.ACK_PERIOD_S / 2
+        return (now_s % self.FLASH_PERIOD_S) < self.FLASH_ON_S
 
     def wants_click(self, now_s: float) -> bool:
         return (self.pattern(now_s) == "ack" and self.ack_since is not None

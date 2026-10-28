@@ -57,6 +57,7 @@ from common.schemas import CamState, ControlCmd, ControlDiagnostics, control_cmd
 from common.shutdown import install_signal_handlers
 from pc.v2_hud import V2HudRenderer, resolve_hud_fov
 from pc.ui_text import text as ui_text, text_size as ui_text_size
+from pc.fault_banner import draw_fault_banner
 from common import ui_style as ui_theme
 from common.video_health import ReturnVideoHealth,DecodedCadence,ReceiverBufferTrace
 from common.runtime_display import RuntimeDisplayState
@@ -761,6 +762,7 @@ def main():
                         menu_drawn = (remote, (w, h), menu_overlay(w, h, menu=remote.view, boxes=boxes,
                                                                    notice=remote.notice))
                     blend_overlay(frame, menu_drawn[2])
+                    draw_fault_banner(frame, remote.faults, now_mono)  # the Pi fault board's banner and red light
                     if remote.recording is not None:  # the Pi's confirmed recording state
                         rec_text, rec_level = remote.recording
                         if rec_level != 'off':  # right end of the receiver row, as on the Pi bar

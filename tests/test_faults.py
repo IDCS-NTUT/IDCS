@@ -91,17 +91,24 @@ def lease(lamp):
     return json.dumps(dict(type="fault_lamp_v1", lamp=lamp))
 
 
-def test_fault_lamp_patterns_and_unknown_when_stale():
+def switches(values):
+    return sum(a != b for a, b in zip(values, values[1:]))
+
+
+def test_fault_lamp_patterns_are_relay_friendly_and_unknown_when_stale():
     lamp = FaultLamp(stale_s=0.5)
     assert lamp.pattern(0) == "unknown"
-    slow = [lamp.red(t / 100) for t in range(0, 200)]
-    assert 90 <= sum(slow) <= 110  # half of a 1 s period
+    unknown = [lamp.red(t / 100) for t in range(0, 1000)]  # 10 s, no lease
+    assert 58 <= sum(unknown) <= 62 and switches(unknown) <= 4  # a 0.3 s flash every 5 s
     assert lamp.observe(lease("clear"), 10.0)
     assert not lamp.red(10.1)
     assert lamp.pattern(10.6) == "unknown"
-    lamp.observe(lease("ack"), 20.0)
-    fast = [lamp.red(20.0 + t / 1000) for t in range(0, 250, 5)]
-    assert True in fast and False in fast
+    ack = []
+    for t in range(0, 1000):  # 10 s of a fresh ack lease
+        now = 20.0 + t / 100
+        lamp.observe(lease("ack"), now)
+        ack.append(lamp.red(now))
+    assert 480 <= sum(ack) <= 520 and switches(ack) <= 10  # 1 s on / 1 s off, not 4 Hz
     assert not lamp.observe(json.dumps(dict(type="fault_lamp_v1", lamp="on")), 20.1)
     assert not lamp.observe(b"garbage", 20.1)
 
@@ -599,8 +606,95 @@ def test_display_shows_the_banner_and_a_faults_page():
     alerts = render.call_args.kwargs["alerts"]
     assert alerts[0] == "VIDEO LOST - CLICK TO ACK" and "VIDEO LOST" not in alerts[1:]
     items = display._fault_items()
-    assert items[0].label == "Acknowledge & retry fixes" and items[0].value == "1"
-    assert items[1].title == "* VIDEO LOST" and "State     ACTIVE, not acknowledged" in items[1].lines()
-    items[0].run()
+    assert items[0].label == "Panel lights" and items[0].key == "panel_lights"
+    assert items[1].label == "Acknowledge & retry fixes" and items[1].value == "1"
+    assert items[2].title == "* VIDEO LOST" and "State     ACTIVE, not acknowledged" in items[2].lines()
+    items[1].run()
     assert display.faults.board.lamp() == "active"
     assert display.status.current_notice(display.status.notice_until_s - 1).startswith("Acknowledged 1")
+
+
+# --- the same faults on the PC --------------------------------------------------------------
+
+
+def test_pc_k_key_is_a_fault_acknowledgement_not_a_menu_key():
+    from rpi.display.menu_link import FAULT_ACK, cv_key_name, key_event
+    assert cv_key_name(ord("k")) == cv_key_name(ord("K")) == "ack"
+    assert key_event("ack", text_entry=False) == key_event("ack", text_entry=True) == FAULT_ACK
+
+
+def test_fault_state_travels_in_the_menu_view():
+    import pytest
+    from rpi.display.menu_link import VIEW_TYPE, parse_view, view_payload
+    faults = dict(type="fault_lamp_v1", lamp="ack", count=2, unacknowledged=1,
+                  banner="MODE LOST IN RESTART: was SIM/ROI (+1) - CLICK TO ACK")
+    remote = parse_view(dict(view_payload(None, notice=None, faults=faults), type=VIEW_TYPE))
+    assert remote.faults == dict(banner=faults["banner"], lamp="ack", count=2, unacknowledged=1)
+    assert parse_view(dict(view_payload(None, notice=None), type=VIEW_TYPE)).faults is None  # older display
+    bad = dict(view_payload(None, notice=None, faults=dict(faults, lamp="ack")), type=VIEW_TYPE)
+    bad["faults"]["lamp"] = "panic"
+    with pytest.raises(ValueError, match="faults"):
+        parse_view(bad)
+
+
+def test_display_acknowledges_from_the_pc_and_publishes_its_faults():
+    from types import SimpleNamespace as NS
+    from rpi.display.menu_link import FAULT_ACK
+    from rpi.operator_display import OperatorDisplay
+    display = OperatorDisplay.__new__(OperatorDisplay)
+    display.status = SystemStatus()
+    display.faults = FaultMonitor(board_with(), repairs=Calls().repairs(), started_s=0)
+    display.faults.board.event("jetson_restart", "JETSON REBOOTED", now_s=1, wall_s=1, severity="critical")
+    display.menu_link = NS(poll=lambda **kwargs: [FAULT_ACK], panel_input=None, panel_received_s=None)
+    display.remote_panel_pub = None
+    display._text_entry = lambda: False
+    display._handle_navigation = lambda event: (_ for _ in ()).throw(AssertionError("not a menu key"))
+    display._remote_menu_keys()
+    assert display.faults.board.faults() == []  # an event leaves once acknowledged
+    assert display.status.current_notice(display.status.notice_until_s - 1) == "Acknowledged 1 from the PC"
+
+
+def test_pc_draws_the_banner_and_blinks_like_the_panel_light():
+    import numpy as np
+    from pc.fault_banner import banner_text, draw_fault_banner, lamp_lit
+    faults = dict(banner="VIDEO LOST - CLICK TO ACK", lamp="ack", count=1, unacknowledged=1)
+    assert banner_text(faults) == "VIDEO LOST - K TO ACK"
+    assert [lamp_lit("ack", t) for t in (0.0, .9, 1.1, 2.0)] == [True, True, False, True]
+    assert lamp_lit("active", 0.0) and lamp_lit("active", 3.3) and not lamp_lit("clear", 0)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    assert draw_fault_banner(frame, faults, 0.0) and frame.any()
+    blank = np.zeros_like(frame)
+    assert not draw_fault_banner(blank, dict(faults, lamp="clear"), 0.0) and not blank.any()
+    assert not draw_fault_banner(blank, None, 0.0) and not blank.any()
+
+
+def test_quiet_mutes_the_red_pattern_and_the_yellow_relay_but_not_estop():
+    lamp = FaultLamp(stale_s=0.5)
+    lamp.observe(json.dumps(dict(type="fault_lamp_v1", lamp="ack", quiet=True)), 1.0)
+    assert lamp.quiet(1.2) and not any(lamp.red(1.0 + t / 100) for t in range(0, 40))
+    assert not lamp.quiet(2.0)  # a stale lease is not quiet: the display is not saying so
+    assert not lamp.observe(json.dumps(dict(type="fault_lamp_v1", lamp="ack", quiet="yes")), 3.0)
+
+    fake = FakeGPIO()
+    sys.modules["RPi"] = types.SimpleNamespace(GPIO=fake)
+    sys.modules["RPi.GPIO"] = fake
+    switch = ManualSwitchIO(
+        enabled=True, poll_dt=0.005, debounce_s=0.0,
+        gpio_config={"inputs": {"control_switch": 5, "emergency": 6},
+                     "outputs": {"red_light": 24, "yellow_light": 23, "green_light": 18},
+                     "input_pull": "up", "input_pulls": {"control_switch": "down"},
+                     "input_active_levels": {"emergency": "high"},
+                     "input_modes": {"control_switch": "latch"}, "output_active_level": "low"},
+        log=logging.getLogger("test"))
+    fake.inputs = {5: fake.LOW, 6: fake.LOW}
+    assert switch.setup()
+    switch.set_indicators(IndicatorState(yellow_light=True))
+    switch.update()
+    assert fake.outputs[23] == fake.LOW  # active-low: yellow on
+    switch.quiet_lights = True
+    switch.update()
+    assert fake.outputs[23] == fake.HIGH  # muted relay
+    assert switch.indicators.yellow_light  # still reported: motor feedback available
+    fake.inputs[6] = fake.HIGH  # E-stop
+    switch.update()
+    assert fake.outputs[24] == fake.LOW  # E-stop still lights red while quiet

@@ -8,6 +8,10 @@ preview boxes) so the PC can draw the same menu over its copy of the return
 video. Keys are accepted only from the configured peer addresses, in order,
 once; the published view carries no authority.
 
+The view also carries the fault board's banner and red-light state
+(``faults``) so the PC shows the same alert, and the ``ack`` key (PC K)
+acknowledges faults on the Pi exactly as the joystick click does.
+
 The same socket carries the PC panel window's state (``panel_input_v1``,
 rpi.remote_panel); the display gates it. The view carries the Pi panel's
 actual state and lamps back for the PC panel window.
@@ -40,7 +44,11 @@ NAV_KEYS: dict[str, NavEvent] = {
     "m": NavEvent.MENU, "menu": NavEvent.MENU,
 }
 TEXT_KEYS: dict[str, str] = {**{digit: digit for digit in "0123456789"}, ".": ".", "-": "-", "backspace": "\b"}
-KEYS = frozenset(NAV_KEYS) | frozenset(TEXT_KEYS)
+# Acknowledge faults (the PC's joystick click); never a menu or text key.
+FAULT_ACK = "fault_ack"
+ACTION_KEYS: dict[str, str] = {"ack": FAULT_ACK}
+KEYS = frozenset(NAV_KEYS) | frozenset(TEXT_KEYS) | frozenset(ACTION_KEYS)
+FAULT_LAMPS = ("ack", "active", "clear")
 
 # cv2.waitKeyEx codes (Qt highgui: X11 keysyms for arrows, Qt key codes on
 # other platforms, ASCII for text keys) -> key names.
@@ -50,6 +58,7 @@ CV_KEYS: dict[int, str] = {
     13: "enter", 10: "enter", 65293: "enter", 65421: "enter", 0x1000004: "enter", 0x1000005: "enter",
     32: "space", 27: "esc", 8: "backspace", 65288: "backspace", 0x1000003: "backspace",
     ord("m"): "m", ord("M"): "m", 65383: "menu", 0x1000055: "menu",
+    ord("k"): "ack", ord("K"): "ack",
     **{ord(c): c for c in "0123456789.-"},
     **{65456 + n: str(n) for n in range(10)}, 65454: ".", 65453: "-",
 }
@@ -64,6 +73,8 @@ MAX_BOXES = 16
 
 def key_event(name: str, *, text_entry: bool) -> NavEvent | str | None:
     """What a received key does on the Pi (None for an unknown name)."""
+    if name in ACTION_KEYS:
+        return ACTION_KEYS[name]
     if text_entry and name in TEXT_KEYS:
         return TEXT_KEYS[name]
     return NAV_KEYS.get(name)
@@ -95,7 +106,7 @@ def panel_feedback(mode: str, panel: Mapping) -> dict:
 
 def view_payload(view: MenuView | None, *, notice: str | None, boxes: Iterable[Any] = (),
                  text_entry: bool = False, panel: Mapping | None = None,
-                 recording: tuple[str, str] | None = None) -> dict:
+                 recording: tuple[str, str] | None = None, faults: Mapping | None = None) -> dict:
     """The display's drawn menu as JSON-ready data (boxes: TargetBox-like).
 
     recording: the Pi's (text, level) recording indicator, drawn on the PC too.
@@ -117,7 +128,11 @@ def view_payload(view: MenuView | None, *, notice: str | None, boxes: Iterable[A
                 boxes=[dict(box=[float(v) for v in box.box], label=text(box.label), style=text(box.style))
                        for box in tuple(boxes)[:MAX_BOXES]],
                 text_entry=bool(text_entry), panel=None if panel is None else dict(panel),
-                recording=None if recording is None else dict(text=text(recording[0]), level=text(recording[1])))
+                recording=None if recording is None else dict(text=text(recording[0]), level=text(recording[1])),
+                faults=None if faults is None else dict(
+                    banner=None if faults.get("banner") is None else text(faults["banner"]),
+                    lamp=text(faults.get("lamp")), count=int(faults.get("count", 0)),
+                    unacknowledged=int(faults.get("unacknowledged", 0))))
 
 
 @dataclass(frozen=True)
@@ -136,6 +151,7 @@ class RemoteMenu:
     last_key: tuple[str, int] | None
     panel: dict | None = None
     recording: tuple[str, str] | None = None   # (text, level), see DisplayStatus.recording_indicator
+    faults: dict | None = None  # banner, lamp (ack|active|clear), count, unacknowledged
 
 
 def _text(value: Any, name: str, *, optional: bool = False) -> str | None:
@@ -206,7 +222,17 @@ def parse_view(message: Mapping) -> RemoteMenu:
         raise ValueError("menu view text_entry invalid")
     return RemoteMenu(view, _text(message.get("notice"), "notice", optional=True),
                       tuple(parsed_boxes), text_entry, last_key, _parse_panel(message.get("panel")),
-                      _parse_recording(message.get("recording")))
+                      _parse_recording(message.get("recording")), _parse_faults(message.get("faults")))
+
+
+def _parse_faults(value: Any) -> dict | None:
+    if value is None:  # an older display, or no fault board
+        return None
+    if not isinstance(value, Mapping) or value.get("lamp") not in FAULT_LAMPS:
+        raise ValueError("menu view faults invalid")
+    return dict(banner=_text(value.get("banner"), "fault banner", optional=True), lamp=value["lamp"],
+                count=_int(value.get("count"), "fault count", 0, 1000),
+                unacknowledged=_int(value.get("unacknowledged"), "unacknowledged faults", 0, 1000))
 
 
 RECORDING_LEVELS = ("on", "off", "unknown", "fault")

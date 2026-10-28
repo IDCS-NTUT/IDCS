@@ -347,12 +347,21 @@ loopback lease (`fault_lamp_endpoint`, `fault_lamp_v1`).
 | Red light | Meaning | Joystick click (GPIO5) |
 |---|---|---|
 | Steady | E-stop engaged (unchanged; dominates) | as before |
-| Fast blink (4 Hz) | New fault or event not yet acknowledged | acknowledges and starts automatic repair; does **not** enter MANUAL |
-| Slow blink (1 Hz) | Acknowledged but still present, or fault state unknown (display down, starting, lease stale) | toggles MANUAL as before |
-| Off | Display reports nothing listed | toggles MANUAL as before |
+| Blink, 1 s on / 1 s off | New fault or event not yet acknowledged | acknowledges and starts automatic repair; does **not** enter MANUAL |
+| Short flash every 5 s | Acknowledged but still present, or fault state unknown (display down, starting, lease stale) | toggles MANUAL as before |
+| Off | Display reports nothing listed, or Panel lights: Quiet | toggles MANUAL as before |
+
+The lights are relays, so the patterns switch slowly (2026-10-28; the first
+version blinked at 4 Hz and clicked nonstop). **Faults > Panel lights: Quiet**
+(a Pi display setting, kept across restarts) holds the red fault pattern and
+the yellow light off; faults still show on the Pi and PC screens and a click
+still acknowledges while the screen says CLICK TO ACK. E-stop still lights
+red. The safety and fire-control lamps share power with their switch contacts
+and are never muted. Quiet holds only while the display's lease is fresh; with
+the display down the lights work normally.
 
 A click is taken as an acknowledgement only under all of these conditions:
-- the lease has shown fast blink for at least 0.5 s;
+- the lease has said "unacknowledged" for at least 0.5 s (also while Quiet);
 - MANUAL is off;
 - no E-stop is engaged.
 
@@ -426,6 +435,16 @@ Never restarted automatically: idcs-bridge, idcs-serial, idcs-controller (the
 motor path) and idcs-manual (panel and E-stop). Jetson unreachable, a Jetson
 reboot, config errors, other runtime errors and silent panel inputs have no
 automatic fix.
+
+**On the PC** (2026-10-28). The menu view the Pi already sends the PC
+(`menu_view_v1`) carries `faults`: the top banner, the light state
+(`ack`/`active`/`clear`) and counts. The PC window (`pc.fault_banner`) draws
+the banner where the Pi draws its alert, with a red dot that blinks like the
+panel light (fast: unacknowledged, slow: acknowledged and still present), and
+"K TO ACK" instead of "CLICK TO ACK". PC **K** sends the `ack` menu key: the
+Pi acknowledges as for the joystick click (source `pc`) and starts the same
+fixes. The full list, details and History are under PC menu *Faults*. Nothing
+new is opened on the network.
 
 **Restart helpers.** `tools.resident_repair` runs as `idcs-repair` on the
 Jetson (system unit, `sudo -n systemctl`) and the PC (user unit). Each dials the
@@ -516,6 +535,7 @@ are unchanged. Keys only work while the PC window has focus.
 | Esc / Backspace | back (Backspace deletes while typing a Settings value) |
 | M | open/close the menu |
 | 0-9 . - | type a Settings value |
+| K | acknowledge faults (the joystick click's acknowledgement; starts the same fixes) |
 
 Esc no longer closes the PC window when the link is configured; close the
 window or stop `idcs-ui` instead. `--no-menu-link` restores the old behaviour.

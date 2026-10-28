@@ -4369,3 +4369,35 @@ measured F6 model. Decision (user): identified plant is the SIM default.
   "MODE LOST IN RESTART: was SIM/ROI" (acknowledge restores it). It also
   raised VIDEO LOST / NO PERCEPTION DATA while the cutover quiesced the old
   services: a planned activation should mute the board (follow-up).
+
+## 2026-10-28 — fault detection phase 3: the same faults on the PC
+
+- `menu_view_v1` (Pi -> PC, existing link) carries `faults` (banner, light
+  state ack/active/clear, counts); `pc.fault_banner` draws the banner where
+  the Pi draws its alert, with a red dot blinking like the panel light, and
+  "K TO ACK". PC K sends the new `ack` menu key; the Pi acknowledges with
+  source `pc` and starts the same fixes. An older display (no `faults`) or a
+  stale link draws nothing. No new socket or port.
+- Correction to the release 53 note: the VIDEO LOST / NO PERCEPTION DATA raised
+  by the old display during the cutover were never on the new display's board
+  (the board is in memory); they are History only, and the old display's lamp
+  blinked for ~14 s. Muting during activations would need a cutover change;
+  not done.
+
+## 2026-10-28 — relay-friendly fault light and Panel lights: Quiet
+
+User: "the relays can be quite noisy"; the red fault relay had switched at
+4 Hz since the 14:45 install (MODE LOST unacknowledged). Acknowledged twice
+from the PC through the menu link (Faults > Acknowledge & retry fixes): the
+SIM/ROI restore was refused by perception ("incoming resident source not
+progressing": SIM RTP 475 pushed, 52 parsed, 0 decoded), which raised
+INCOMING SOURCE NOT PROGRESSING; its fix restarted the PC SIM runtime. Both
+faults stayed active (slow blink). The SIM decode stall is not yet diagnosed.
+
+- Patterns: unacknowledged 1 s on / 1 s off; acknowledged-present or unknown
+  a 0.3 s flash every 5 s (was 4 Hz and 1 Hz).
+- New Pi display setting Faults > Panel lights (Normal | Quiet), sent on the
+  fault lamp lease (`quiet`); runtime control mutes the red fault pattern and
+  the yellow relay output (the yellow state is still reported). E-stop red
+  and the shared safety/fire-control lamps are never muted.
+- The PC dot blinks with the light while unacknowledged and is steady after.

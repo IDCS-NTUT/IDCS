@@ -15,10 +15,10 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def test_topologies_are_distinct_complete_and_every_old_service_is_mapped():
     coverage=validate_topology(ROOT)
-    assert coverage['counts']==dict(jetson=dict(old_services=10,resident_services=6),
-        pc=dict(old_services=14,resident_services=5),rpi=dict(old_services=2,resident_services=2))
+    assert coverage['counts']==dict(jetson=dict(old_services=10,resident_services=7),
+        pc=dict(old_services=14,resident_services=6),rpi=dict(old_services=2,resident_services=2))
     legacy=unit_stacks(ROOT,topology='legacy');resident=unit_stacks(ROOT,topology='resident')
-    assert len(resident)==13 and 'pc/idcs-sim-controller.service' in legacy
+    assert len(resident)==15 and 'pc/idcs-sim-controller.service' in legacy
     assert 'pc/idcs-sim-controller.service' not in resident
     assert resident['jetson/idcs-operator-agent.service']['module']=='jetson.resident_operator'
     assert service_unit('jetson.resident_operator',resolve_config_paths(ROOT/'configs/base'),
@@ -30,7 +30,7 @@ def test_topologies_are_distinct_complete_and_every_old_service_is_mapped():
 def test_unknown_topology_never_falls_back_to_deployed_registry(monkeypatch):
     monkeypatch.setenv('IDCS_RUNTIME_TOPOLOGY','typo')
     with pytest.raises(ConfigError,match='unknown runtime topology'):unit_stacks(ROOT)
-    assert len(unit_stacks(ROOT,topology='resident'))==13
+    assert len(unit_stacks(ROOT,topology='resident'))==15
 
 
 @pytest.mark.parametrize('host',['jetson','pc','pi'])
@@ -51,6 +51,17 @@ def test_plan_preserves_every_fragment_and_cannot_execute_or_authorize_activatio
         with pytest.raises(ValueError,match='physical/HIL'):migration_plan(ROOT,host,inventory)
 
 
+def test_update_from_a_release_without_the_restart_helper_adds_it(tmp_path):
+    new=unit_files(ROOT,'pc',resident=True)
+    inventory=dict(role='pc',units={name:dict(state=dict(ActiveState='inactive'),main_text=text,dropins={})
+        for name,text in new.items() if name!='idcs-repair.service'})
+    result=migration_plan(ROOT,'pc',inventory)
+    assert result['previous_topology']=='resident' and result['add']==['idcs-repair.service']
+    assert result['retire']==[]
+    del inventory['units']['idcs-ui.service']
+    with pytest.raises(ValueError,match='inventory differs'):migration_plan(ROOT,'pc',inventory)
+
+
 def test_unknown_installed_fragments_or_software_serial_dependency_are_refused(tmp_path):
     inventory=dict(role='pc',units={})
     with pytest.raises(ValueError,match='inventory differs'):migration_plan(ROOT,'pc',inventory)
@@ -62,7 +73,7 @@ def test_unknown_installed_fragments_or_software_serial_dependency_are_refused(t
 
 def test_config_agents_validate_actual_resident_stacks_including_swarm_variant(tmp_path,monkeypatch):
     monkeypatch.setenv('IDCS_LIVE_CONFIG',str(tmp_path/'live.yaml'))
-    for host,count in (('pc',5),('jetson',6)):
+    for host,count in (('pc',6),('jetson',7)):
         agent=ConfigAgent(ROOT,host,run=Mock(side_effect=AssertionError('no service action')),
             topology='resident')
         assert len(agent.stacks)==count

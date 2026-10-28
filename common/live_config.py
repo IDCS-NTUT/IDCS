@@ -162,6 +162,7 @@ CONSUMERS = {
     "pc.sim_runtime": {"sim", "video", "net", "camera", "laser", "threat_eval", "renderer",
         "pbr", "ground", "building", "ibl", "sky", "shadows", "post_processing", "camera_sensor", "performance", "presets"},
     "tools.resident_recorder": {"recorder"},
+    "tools.resident_repair": {"repair"},
     "jetson.control.video_runtime": {"controller", "control", "camera", "laser", "net", "video"},
     "jetson.deepstream.runtime": {"deepstream", "swarm_eval", "threat_eval", "camera", "laser",
                                    "control", "controller", "operator", "perception", "net", "video"},

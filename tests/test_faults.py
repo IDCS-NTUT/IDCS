@@ -212,7 +212,7 @@ def monitor_at(tmp_path, calls, started_s=0.0):
                         repairs=calls.repairs(), started_s=started_s)
 
 
-def test_jetson_restart_is_an_event_and_acknowledging_restores_the_software_mode(tmp_path):
+def test_jetson_reboot_is_a_fault_and_acknowledging_restores_the_lost_mode(tmp_path):
     calls = Calls()
     monitor = monitor_at(tmp_path, calls)
     now = 20.0
@@ -223,17 +223,20 @@ def test_jetson_restart_is_an_event_and_acknowledging_restores_the_software_mode
     monitor = monitor_at(tmp_path, calls2, started_s=now)
     now += 30
     monitor.evaluate(live_status(now, agent_state(source="none", boot="b2", pid=3)), now, 1030)
-    assert [f.id for f in monitor.board.faults()] == ["jetson_restart"]
+    assert set(monitor.board.ids()) == {"jetson_restart", "mode_lost"}
+    assert monitor.board.get("mode_lost").text == "MODE LOST IN RESTART: was SIM/ROI"
     assert monitor.board.lamp() == "ack"
     assert monitor.on_panel(dict(fault_ack=dict(session="r1", count=0)), 1031) is False  # baseline
-    assert monitor.on_panel(dict(fault_ack=dict(session="r1", count=1)), 1032) is True
-    assert ("mode", "sim", "single") in calls2 and monitor.board.lamp() == "clear"
+    assert monitor.on_panel(dict(fault_ack=dict(session="r1", count=1)), 1032, now) is True
+    assert ("mode", "sim", "single") in calls2
+    assert monitor.board.lamp() == "active"  # the mode is still lost while it is being restored
     now += 1
     monitor.evaluate(live_status(now, agent_state(source="sim", processing="yolo", boot="b2", pid=3)), now, 1033)
     assert ("processing", "roi") in calls2
     now += 1
     monitor.evaluate(live_status(now, agent_state(source="sim", processing="roi", boot="b2", pid=3)), now, 1034)
     assert ("notice", "Restored the mode from before the restart") in calls2
+    assert monitor.board.lamp() == "clear"
 
 
 def test_hardware_backend_is_never_restored(tmp_path):
@@ -241,18 +244,49 @@ def test_hardware_backend_is_never_restored(tmp_path):
     monitor = monitor_at(tmp_path, calls)
     monitor.evaluate(live_status(20, agent_state(source="camera", backend="hardware")), 20, 0)
     monitor.evaluate(live_status(21, agent_state(source="none", boot="b2", pid=3)), 21, 0)
-    monitor.acknowledge(1, source="menu")
+    monitor.acknowledge(1, source="menu", now_s=21)
     assert not any(isinstance(c, tuple) and c[0] == "mode" for c in calls)
+    lost = monitor.board.get("mode_lost")
+    assert lost.active and lost.resolution.startswith("hardware modes are not restored")
+    # The operator chooses the mode again: nothing is lost any more.
+    monitor.evaluate(live_status(30, agent_state(source="camera", backend="hardware", boot="b2", pid=3)), 30, 0)
+    assert monitor.board.faults() == []
 
 
-def test_coordinator_restart_and_update_are_distinguished(tmp_path):
+def test_coordinator_restart_and_update_are_history_not_faults(tmp_path):
+    monitor = FaultMonitor(board_with(tmp_path), state_path=tmp_path / "fault-monitor.json",
+                           repairs=Calls().repairs(), started_s=0)
+    monitor.evaluate(live_status(20, agent_state(source="none")), 20, 0)
+    monitor.evaluate(live_status(21, agent_state(source="none", pid=11)), 21, 0)
+    monitor.evaluate(live_status(22, agent_state(source="none", pid=12, root="/r/resident-51")), 22, 0)
+    assert monitor.board.faults() == [] and monitor.board.lamp() == "clear"
+    records = monitor.board.log.tail(5)
+    assert [(r["action"], r["text"]) for r in records] == [
+        ("info", "Jetson coordinator restarted"), ("info", "Jetson updated to resident-51")]
+
+
+def test_a_restarted_coordinator_gets_time_to_reconnect(tmp_path):
     monitor = monitor_at(tmp_path, Calls())
     monitor.evaluate(live_status(20, agent_state()), 20, 0)
-    monitor.evaluate(live_status(21, agent_state(pid=11)), 21, 0)
-    assert monitor.board.get("coordinator_restart").text == "JETSON COORDINATOR RESTARTED"
-    monitor.board.acknowledge(wall_s=0, source="menu")
-    monitor.evaluate(live_status(22, agent_state(pid=12, root="/r/resident-51")), 22, 0)
-    assert monitor.board.get("coordinator_restart").text == "JETSON UPDATED: resident-51"
+    monitor.evaluate(live_status(30, agent_state()), 30, 0)
+    # Restarted: for a moment it has not seen the PC yet.
+    monitor.evaluate(live_status(31, agent_state(pid=11, pc_online=False, clock_peer_online=False)), 31, 0)
+    monitor.evaluate(live_status(33, agent_state(pid=11, pc_online=False, clock_peer_online=False)), 33, 0)
+    assert monitor.board.faults() == []
+    monitor.evaluate(live_status(37, agent_state(pid=11, pc_online=False)), 37, 0)
+    assert set(monitor.board.ids()) == {"pc_link"}
+
+
+def test_short_blips_are_not_faults():
+    board = board_with(debounce_s=1.0)
+    board.condition("route", True, "ROUTE", now_s=10.0, wall_s=100.0)
+    board.condition("route", False, "ROUTE", now_s=10.23, wall_s=100.23)
+    board.condition("route", True, "ROUTE", now_s=20.0, wall_s=110.0)
+    board.condition("route", True, "ROUTE", now_s=20.5, wall_s=110.5)
+    assert board.faults() == []
+    board.condition("route", True, "ROUTE", now_s=21.0, wall_s=111.0)
+    fault = board.get("route")
+    assert fault.active and fault.first_s == 20.0 and fault.first_wall_s == 110.0
 
 
 def test_silent_links_and_expected_video(tmp_path):
@@ -270,7 +304,7 @@ def test_silent_links_and_expected_video(tmp_path):
     assert "video" not in monitor.board.ids()  # source just (re)appeared: settling
     monitor.evaluate(status, now + SETTLE_S, 0)
     assert monitor.board.get("video").active
-    monitor.acknowledge(0, source="joystick")
+    monitor.acknowledge(0, source="joystick", now_s=now + SETTLE_S)
     assert "reconnect" in calls
 
 
@@ -281,13 +315,251 @@ def test_agent_reported_faults(tmp_path):
     state["runtime"]["error"] = "renderer prepare timed out"
     state["runtime"]["rpc_timing"] = {"bridge/status": dict(failures=0)}
     monitor.evaluate(live_status(20, state), 20, 0)
+    assert monitor.board.faults() == []  # first sight of the coordinator: it may still be connecting
+    monitor.evaluate(live_status(26, state), 26, 0)
     assert {"pc_link", "recorder_pc", "runtime_error"} <= set(monitor.board.ids())
     assert monitor.board.get("recorder_pc").text == "PC RECORDER: disk full"
     state["runtime"]["rpc_timing"] = {"bridge/status": dict(failures=2, last_error="timeout")}
-    state["message"] = "mode Simulator failed: incoming source not progressing"
-    monitor.evaluate(live_status(21, state), 21, 0)
+    state["message"] = "mode Simulator failed: renderer refused"
+    monitor.evaluate(live_status(27, state), 27, 0)
     assert monitor.board.get("rpc_bridge/status").event
     assert monitor.board.get("mode_failed").text.startswith("MODE SIMULATOR FAILED")
+    state["message"] = "mode Simulator failed: incoming source not progressing"
+    state["runtime"]["error"] = "incoming resident source not progressing; 0 frames"
+    monitor.evaluate(live_status(28, state), 28, 0)
+    assert {"source_stalled", "source_stalled:mode"} <= set(monitor.board.ids())
+
+
+# --- service reports and restart ladders -----------------------------------------------
+
+
+class FakeRouter:
+    def __init__(self):
+        self.sent = []
+
+    def send_multipart(self, frames, flags=0):
+        self.sent.append((frames[0].decode(), json.loads(frames[1])))
+
+    def recv_multipart(self, flags=0):
+        import zmq
+        raise zmq.Again()
+
+
+def hub_at(clock):
+    from rpi.display.repair_hub import RepairHub
+    return RepairHub(socket=FakeRouter(), clock=lambda: clock[0])
+
+
+def report(hub, host, now, units, restartable=()):
+    hub.receive(host, json.dumps(dict(type="repair_status_v1", ok=True, host=host, units=units,
+                                      restartable=list(restartable))).encode(), now)
+
+
+def unit_row(active="active", restarts=0, pid=100):
+    return dict(active=active, sub="running", result="success", restarts=restarts, pid=pid)
+
+
+JETSON_RESTARTABLE = ("idcs-operator-agent.service", "idcs-perception.service", "idcs-recorder.service")
+PC_RESTARTABLE = ("idcs-sim-runtime.service", "idcs-pc-mode-agent.service")
+
+
+def test_lost_video_climbs_the_ladder_until_it_is_fixed(tmp_path):
+    clock = [0.0]
+    hub = hub_at(clock)
+    calls = Calls()
+    monitor = FaultMonitor(board_with(), repairs=calls.repairs(), started_s=0, hub=hub)
+    state = agent_state()
+
+    def lost(now):
+        status = live_status(now, state)
+        status.video.last_s = 0
+        return status
+
+    for now in (20.0, 30.0):
+        clock[0] = now
+        report(hub, "jetson", now, {"idcs-perception.service": unit_row()}, JETSON_RESTARTABLE)
+        report(hub, "pc", now, {"idcs-sim-runtime.service": unit_row()}, PC_RESTARTABLE)
+        monitor.evaluate(lost(now), now, now)
+    assert monitor.board.get("video").active
+    monitor.acknowledge(30, source="joystick", now_s=30)
+    assert calls == ["reconnect"] and monitor.board.get("video").resolution == "links reopened, waiting for data"
+    monitor.evaluate(lost(35), 35, 35)
+    assert hub.socket.sent == []  # the reconnect still has time
+    clock[0] = 41
+    report(hub, "jetson", 41, {"idcs-perception.service": unit_row()}, JETSON_RESTARTABLE)
+    report(hub, "pc", 41, {"idcs-sim-runtime.service": unit_row()}, PC_RESTARTABLE)
+    monitor.evaluate(lost(41), 41, 41)
+    (host, request), = hub.socket.sent
+    assert host == "jetson" and request["unit"] == "idcs-perception.service" and request["reason"] == "video"
+    assert monitor.board.get("video").resolution == "restarting PERCEPTION on the Jetson"
+    # The perception restart did not bring the video back: the SIM renderer is next.
+    clock[0] = 87
+    report(hub, "jetson", 87, {"idcs-perception.service": unit_row(pid=101)}, JETSON_RESTARTABLE)
+    report(hub, "pc", 87, {"idcs-sim-runtime.service": unit_row()}, PC_RESTARTABLE)
+    monitor.evaluate(lost(87), 87, 87)
+    assert hub.socket.sent[-1] == ("pc", hub.socket.sent[-1][1]) and \
+        hub.socket.sent[-1][1]["unit"] == "idcs-sim-runtime.service"
+    # The PC helper refuses: it restarted that twice in ten minutes already.
+    hub.receive("pc", json.dumps(dict(type="repair_reply_v1", ok=False, limit=True, error="restart limit reached",
+                                      unit="idcs-sim-runtime.service",
+                                      request_id=hub.socket.sent[-1][1]["request_id"])).encode(), 88)
+    clock[0] = 88
+    monitor.evaluate(lost(88), 88, 88)
+    assert monitor.board.get("video").resolution == "SIM RUNTIME restarted twice already; needs attention"
+    # The video comes back: the fault recovers and leaves the board.
+    status = live_status(90, state)
+    clock[0] = 90
+    report(hub, "jetson", 90, {"idcs-perception.service": unit_row(pid=101)}, JETSON_RESTARTABLE)
+    report(hub, "pc", 90, {"idcs-sim-runtime.service": unit_row(pid=7)}, PC_RESTARTABLE)
+    monitor.evaluate(status, 90, 90)
+    assert "video" not in monitor.board.ids() and monitor.board.lamp() == "clear"
+
+
+def test_service_reports_crashes_give_ups_and_deliberate_restarts(tmp_path):
+    clock = [20.0]
+    hub = hub_at(clock)
+    board = board_with(tmp_path)
+    monitor = FaultMonitor(board, repairs=Calls().repairs(), started_s=0, hub=hub)
+    state = agent_state(source="none")
+    units = {"idcs-perception.service": unit_row(), "idcs-controller.service": unit_row(pid=200)}
+    report(hub, "jetson", 20, units, JETSON_RESTARTABLE)
+    report(hub, "pc", 20, {}, PC_RESTARTABLE)
+    monitor.evaluate(live_status(20, state), 20, 20)
+    # A deliberate restart: new PID, restart count unchanged -> history only.
+    units["idcs-perception.service"] = unit_row(pid=101)
+    report(hub, "jetson", 21, units, JETSON_RESTARTABLE)
+    monitor.evaluate(live_status(21, state), 21, 21)
+    assert board.faults() == [] and board.log.tail(1)[0]["text"] == "PERCEPTION restarted"
+    # A crash: systemd restarted it.
+    units["idcs-perception.service"] = unit_row(pid=102, restarts=1)
+    # The controller gave up restarting: it is never restarted automatically.
+    units["idcs-controller.service"] = unit_row(active="failed", pid=0)
+    report(hub, "jetson", 22, units, JETSON_RESTARTABLE)
+    for now in (22, 23):
+        clock[0] = now
+        monitor.evaluate(live_status(now, state), now, now)
+    assert board.get("crash:jetson:idcs-perception.service").text == "PERCEPTION CRASHED"
+    stopped = board.get("unit_failed:jetson:idcs-controller.service")
+    assert stopped.text == "CONTROLLER STOPPED (gave up restarting)" and stopped.active
+    monitor.acknowledge(23, source="joystick", now_s=23)
+    assert hub.socket.sent == [] and stopped.resolution == "no automatic fix; see Check"
+    assert "crash:jetson:idcs-perception.service" not in board.ids()  # seen; systemd already fixed it
+
+
+def test_a_service_that_gave_up_is_restarted_once_acknowledged():
+    clock = [20.0]
+    hub = hub_at(clock)
+    monitor = FaultMonitor(board_with(), repairs=Calls().repairs(), started_s=0, hub=hub)
+    state = agent_state(source="none")
+    report(hub, "pc", 20, {"idcs-pc-mode-agent.service": unit_row(active="failed")}, PC_RESTARTABLE)
+    report(hub, "jetson", 20, {}, JETSON_RESTARTABLE)
+    monitor.evaluate(live_status(20, state), 20, 20)
+    monitor.acknowledge(20, source="joystick", now_s=20)
+    (host, request), = hub.socket.sent
+    assert (host, request["unit"]) == ("pc", "idcs-pc-mode-agent.service")
+
+
+def test_a_missing_restart_helper_is_a_warning():
+    clock = [20.0]
+    hub = hub_at(clock)
+    monitor = FaultMonitor(board_with(), repairs=Calls().repairs(), started_s=0, hub=hub)
+    report(hub, "jetson", 20, {}, JETSON_RESTARTABLE)
+    monitor.evaluate(live_status(20, agent_state(source="none")), 20, 20)
+    fault = monitor.board.get("helper_pc")
+    assert fault.text == "PC RESTART HELPER NOT CONNECTED" and fault.severity == "warning"
+    assert "helper_jetson" not in monitor.board.ids()
+
+
+# --- restart helper ----------------------------------------------------------------------
+
+
+class FakeSystemctl:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, argv):
+        self.calls.append(list(argv))
+        if "show" in argv:
+            return ("Id=idcs-perception.service\nActiveState=active\nSubState=running\nResult=success\n"
+                    "NRestarts=2\nMainPID=55\n\nId=idcs-bridge.service\nActiveState=failed\n"
+                    "SubState=failed\nResult=exit-code\nNRestarts=5\nMainPID=0\n")
+        return ""
+
+
+def repair_policy(**extra):
+    from tools.resident_repair import RepairPolicy
+    return RepairPolicy.from_mapping(dict(dict(host="jetson", systemctl="system",
+                                               watch=["idcs-perception.service", "idcs-bridge.service"],
+                                               restart=["idcs-perception.service"]), **extra))
+
+
+def test_restart_helper_never_restarts_the_motor_path():
+    import pytest
+    for unit in ("idcs-bridge.service", "idcs-serial.service", "idcs-controller.service", "idcs-manual.service"):
+        with pytest.raises(ValueError, match="may not restart"):
+            repair_policy(watch=[unit], restart=[unit])
+    from tools.resident_repair import RepairService
+    run = FakeSystemctl()
+    service = RepairService(repair_policy(), run=run)
+    assert service.restart("idcs-bridge.service")["error"] == "not restartable here"
+    assert not any("restart" in call for call in run.calls)
+
+
+def test_restart_helper_reports_units_and_limits_restarts():
+    from tools.resident_repair import RepairService
+    clock = [0.0]
+    run = FakeSystemctl()
+    service = RepairService(repair_policy(), run=run, clock=lambda: clock[0])
+    status = service.status()
+    assert status["units"]["idcs-perception.service"] == dict(active="active", sub="running", result="success",
+                                                              restarts=2, pid=55)
+    assert status["units"]["idcs-bridge.service"]["active"] == "failed"
+    assert run.calls[0][:3] == ["sudo", "-n", "systemctl"]
+    assert service.restart("idcs-perception.service", "video")["ok"]
+    assert run.calls[-2:] == [["sudo", "-n", "systemctl", "reset-failed", "idcs-perception.service"],
+                              ["sudo", "-n", "systemctl", "restart", "--no-block", "idcs-perception.service"]]
+    assert service.restart("idcs-perception.service")["ok"]
+    refused = service.restart("idcs-perception.service")
+    assert refused["limit"] and not refused["ok"]
+    clock[0] = 601
+    assert service.restart("idcs-perception.service")["ok"]
+
+
+def test_restart_helper_dials_the_pi_hub_and_restarts_on_request():
+    import threading
+    import zmq
+    from rpi.display.repair_hub import RepairHub
+    from tools.resident_repair import RepairService, serve
+
+    ctx = zmq.Context()
+    hub = RepairHub.bind(ctx, "tcp://127.0.0.1:*")
+    endpoint = hub.socket.getsockopt_string(zmq.LAST_ENDPOINT)
+    run = FakeSystemctl()
+    stop = threading.Event()
+    worker = threading.Thread(target=serve, args=(RepairService(repair_policy(), run=run), endpoint, stop),
+                              kwargs=dict(context=ctx, report_s=0.1))
+    worker.start()
+    try:
+        import time
+        deadline = time.monotonic() + 5
+        while hub.report("jetson") is None and time.monotonic() < deadline:
+            hub.poll()
+            time.sleep(0.02)
+        assert hub.report("jetson").restartable == ("idcs-perception.service",)
+        request_id, error = hub.restart("jetson", "idcs-perception.service", "video")
+        assert error is None
+        while not hub.replies and time.monotonic() < deadline:
+            hub.poll()
+            time.sleep(0.02)
+        reply, = hub.take_replies()
+        assert reply["ok"] and reply["request_id"] == request_id and reply["host"] == "jetson"
+        assert ["sudo", "-n", "systemctl", "restart", "--no-block", "idcs-perception.service"] in run.calls
+        assert hub.restart("pc", "idcs-ui.service", "x")[1] == "pc restart helper not connected"
+    finally:
+        stop.set()
+        worker.join(5)
+        hub.close()
+        ctx.term()
 
 
 def test_lamp_message_and_history(tmp_path):

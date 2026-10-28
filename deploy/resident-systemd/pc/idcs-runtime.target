@@ -1,6 +1,6 @@
 [Unit]
 Description=IDCS resident software owners (no real bus activation)
-Wants=idcs-sim-runtime.service idcs-ui.service idcs-pc-mode-agent.service idcs-hud-relay.service idcs-pc-recorder.service
+Wants=idcs-sim-runtime.service idcs-ui.service idcs-pc-mode-agent.service idcs-hud-relay.service idcs-pc-recorder.service idcs-repair.service
 After=network-online.target
 
 [Install]

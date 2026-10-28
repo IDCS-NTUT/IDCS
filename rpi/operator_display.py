@@ -41,7 +41,8 @@ from common.zmq_keepalive import keepalive_context  # noqa: E402
 from common.operator_commands import OperatorCommand  # noqa: E402
 from rpi.display.config_menu import ConfigMenu, fire_control_enabled
 from rpi.display.commands import CommandClient  # noqa: E402
-from rpi.display.faults import FaultMonitor, Repairs  # noqa: E402
+from rpi.display.faults import DEBOUNCE_S, FaultMonitor, Repairs  # noqa: E402
+from rpi.display.repair_hub import RepairHub  # noqa: E402
 from rpi.display.inputs import KeyboardInput, PanelNavigator  # noqa: E402
 from rpi.display.menu import Action, Choice, Menu, NavEvent, Page, Settings  # noqa: E402
 from rpi.display.menu_link import MenuLinkServer, panel_feedback, view_payload  # noqa: E402
@@ -116,6 +117,7 @@ class DisplayConfig:
             raise ConfigError("rpi.operator_display.faults must be a mapping")
         self.fault_lamp_exclude = frozenset(str(item) for item in (faults.get("lamp_exclude") or ()))
         self.fault_log = str(faults.get("log") or "")
+        self.repair_hub = str(faults.get("repair_hub") or "")
         self.sink = sink_override or str(display.get("sink") or "waylandsink fullscreen=true sync=false")
         self.session_env = {str(k): str(v) for k, v in (display.get("session_env") or {}).items()
                             if v is not None}
@@ -367,6 +369,7 @@ class OperatorDisplay:
     remote_panel_pub = None  # gated PC panel -> rpi.runtime_control (loopback), when configured
     faults: FaultMonitor | None = None  # fault board behind the red light and alert banner
     fault_lamp_pub = None  # fault lamp lease -> rpi.runtime_control (loopback), when configured
+    repair_hub: RepairHub | None = None  # Jetson/PC restart helpers dial in here
 
     def __init__(self, config: DisplayConfig, settings_path: Path, report_path: Path | None = None,
                  visual_roi_trial: bool = False, *, resident=False) -> None:
@@ -397,10 +400,13 @@ class OperatorDisplay:
         self.config_menu = ConfigMenu(self._send_config,
             lambda: fire_control_enabled(self.status, time.monotonic()))
         self.menu.config_menu = self.config_menu
+        if config.repair_hub:
+            self.repair_hub = RepairHub.bind(self.ctx, config.repair_hub, local=RepairHub.pi_service())
         self.faults = FaultMonitor(
             FaultBoard(FaultLog(Path(config.fault_log) if config.fault_log else None),
-                       lamp_exclude=config.fault_lamp_exclude),
+                       lamp_exclude=config.fault_lamp_exclude, debounce_s=DEBOUNCE_S),
             state_path=settings_path.with_name("fault-monitor.json"),
+            hub=self.repair_hub,
             repairs=Repairs(reconnect=self._reconnect_links, retry_video=self._retry_video,
                             set_mode=lambda mode, scene: self._send(OperatorCommand("set_mode", mode=mode, scene=scene)),
                             set_processing=self._set_processing_mode,
@@ -1122,7 +1128,7 @@ class OperatorDisplay:
         banner = None if self.faults is None else self.faults.board.banner()
         if banner is not None:
             listed = set(self.faults.board.ids())
-            if "video" in listed:
+            if listed & {"video", "video_receiver"}:
                 alerts = [a for a in alerts if a not in ("VIDEO LOST", "NO VIDEO")]
             alerts.insert(1 if alerts and alerts[0].endswith("EMERGENCY STOP") else 0, banner)
         recovery = self.video.recovery_status()
@@ -1185,6 +1191,8 @@ class OperatorDisplay:
             self.remote_panel_pub.close(0)
         if self.fault_lamp_pub is not None:
             self.fault_lamp_pub.close(0)
+        if self.repair_hub is not None:
+            self.repair_hub.close()
         if self.commands is not None:
             self.commands.close()
         self.ctx.destroy(linger=0)

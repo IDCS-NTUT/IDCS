@@ -2,7 +2,8 @@
 
 Plans exact fragment replacements/retirements and preserves the complete prior
 inventory for rollback. The prior inventory is either the legacy 26-unit set or
-an installed resident release (13-to-13 update in place). This tool does not
+an installed resident release (update in place, which may add resident-only
+roles such as the restart helper). This tool does not
 install, start, stop, enable, delete or authorize hardware. Template planning is not an installed-state audit.
 """
 import argparse
@@ -20,6 +21,7 @@ ROLES = {
         'idcs-serial': ('tools.serial_io_service', ('idcs-serial',)),
         'idcs-operator-agent': ('jetson.resident_operator', ('idcs-operator-agent',)),
         'idcs-recorder': ('tools.resident_recorder', ('idcs-recorder',)),
+        'idcs-repair': ('tools.resident_repair', ()),
     },
     'pc': {
         'idcs-sim-runtime': ('pc.sim_runtime', ('idcs-sim-streamer','idcs-sim-swarm-streamer',
@@ -28,6 +30,7 @@ ROLES = {
         'idcs-pc-mode-agent': ('pc.mode_agent', ('idcs-pc-mode-agent',)),
         'idcs-hud-relay': ('pc.hud_relay', ('idcs-hud-relay',)),
         'idcs-pc-recorder': ('tools.resident_recorder', ('idcs-sim-recorder',)),
+        'idcs-repair': ('tools.resident_repair', ()),
     },
     'rpi': {
         'idcs-manual': ('rpi.runtime_control', ('idcs-manual',)),
@@ -75,8 +78,8 @@ def validate_topology(root):
             raise ValueError('serial activation guard absent')
         counts[host]=dict(old_services=len(mapped),resident_services=len(services))
         mappings[host]=mapped
-    if sum(row['old_services'] for row in counts.values())!=26 or sum(row['resident_services'] for row in counts.values())!=13:
-        raise ValueError('26-to-13 coverage differs')
+    if sum(row['old_services'] for row in counts.values())!=26 or sum(row['resident_services'] for row in counts.values())!=15:
+        raise ValueError('26-to-15 coverage differs')
     return dict(counts=counts,mappings=mappings,physical_activation=False)
 
 
@@ -110,9 +113,12 @@ def migration_plan(root,host,inventory=None):
     if installed is not None:
         if inventory.get('role') not in (host,'pi' if host=='rpi' else host) or not isinstance(installed,dict):
             raise ValueError('inventory host/units differ')
-        # An installed resident release updates in place (13-to-13); anything
-        # else must be exactly the legacy inventory (26-to-13).
-        if set(installed)==set(new):old={name:item['main_text'] for name,item in installed.items()};previous='resident'
+        # An installed resident release updates in place, adding resident-only
+        # roles (no legacy origin) it predates; anything else must be exactly
+        # the legacy inventory.
+        added={name+'.service' for name,(_module,origins) in ROLES[host].items() if not origins}
+        if set(new)-added<=set(installed)<=set(new):
+            old={name:item['main_text'] for name,item in installed.items()};previous='resident'
         elif set(installed)!=set(legacy):raise ValueError('installed inventory differs; reconcile unknown/missing units first')
         for name,item in installed.items():
             # Inactive physical names remain inactive. Neither apparent fake

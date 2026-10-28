@@ -4,7 +4,12 @@ Two kinds feed one board:
 
 - a *condition* is active while its check fails (a link silent, a recorder
   unhealthy) and recovers by itself when the check passes again;
-- an *event* happened once (a host restarted, a mode switch failed).
+- an *event* happened once (a host rebooted, a mode switch failed);
+- an *info* record only goes to the log (a service was deliberately
+  restarted): it is history, not a fault, and never lights the lamp.
+
+A condition counts only after it has been failing for ``debounce_s``, so a
+link that drops for a few hundred milliseconds is not reported.
 
 Every new fault or event is unacknowledged until the operator acknowledges.
 A recovered condition or a past event stays listed until then, so a fault
@@ -115,15 +120,23 @@ class FaultLog:
 class FaultBoard:
     log: FaultLog = field(default_factory=lambda: FaultLog(None))
     lamp_exclude: frozenset[str] = frozenset()  # fault ids that never light the lamp
+    debounce_s: float = 0.0  # a condition must fail this long before it is raised
     _faults: dict[str, Fault] = field(default_factory=dict)
+    _pending: dict[str, float] = field(default_factory=dict)  # failing, not yet for debounce_s
 
     def condition(self, fault_id: str, active: bool, text: str, *, now_s: float, wall_s: float,
                   severity: str = "fault", host: str = "", hint: str | None = None) -> None:
         current = self._faults.get(fault_id)
+        if not active or current is not None:
+            self._pending.pop(fault_id, None)
         if active:
             if current is None:
-                self._raise(Fault(fault_id, text, severity, host, False, now_s, wall_s, now_s, True, hint=hint),
-                            wall_s)
+                since = self._pending.setdefault(fault_id, now_s)
+                if now_s - since < self.debounce_s:
+                    return
+                del self._pending[fault_id]
+                self._raise(Fault(fault_id, text, severity, host, False, since, wall_s - (now_s - since),
+                                  now_s, True, hint=hint), wall_s)
                 return
             if not current.active:  # came back before or after an acknowledgement
                 current.active, current.count, current.acked = True, current.count + 1, False
@@ -145,6 +158,11 @@ class FaultBoard:
         current.text, current.last_s, current.acked = text, now_s, False
         current.count += 1
         self._record("raised", current, wall_s)
+
+    def info(self, fault_id: str, text: str, *, wall_s: float, host: str = "") -> None:
+        """History only: logged, never listed and never on the lamp."""
+        log.info("info %s: %s", fault_id, text)
+        self.log.write(dict(wall_s=round(wall_s, 3), action="info", id=fault_id, text=text, host=host))
 
     def acknowledge(self, *, wall_s: float, source: str) -> list[Fault]:
         """Acknowledge everything; returns what was new, for automatic repair."""

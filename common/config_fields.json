@@ -563,6 +563,7 @@
   "rpi.operator_display.faults.lamp_exclude": {"items": "declared below", "tier": "restart", "types": ["list"]},
   "rpi.operator_display.faults.lamp_exclude[]": {"tier": "restart", "types": ["str"]},
   "rpi.operator_display.faults.log": {"tier": "restart", "types": ["str"]},
+  "rpi.operator_display.faults.repair_hub": {"tier": "restart", "types": ["str"]},
   "rpi.operator_display.hud_sim_bind": {"tier": "restart", "types": ["str"]},
   "rpi.operator_display.menu_key_peers": {"items": "declared below", "tier": "restart", "types": ["list"]},
   "rpi.operator_display.menu_key_peers[]": {"tier": "restart", "types": ["str"]},
@@ -888,5 +889,15 @@
   "video.profiles.720p30.height": {"integer": true, "tier": "restart", "types": ["number"]},
   "video.profiles.720p30.width": {"integer": true, "tier": "restart", "types": ["number"]},
   "video.return_jitter_ms": {"integer": true, "tier": "restart", "types": ["number"]},
-  "video.return_queue_buffers": {"integer": true, "tier": "restart", "types": ["number"]}
+  "video.return_queue_buffers": {"integer": true, "tier": "restart", "types": ["number"]},
+  "repair": {"tier": "restart", "types": ["map"]},
+  "repair.hub": {"tier": "restart", "types": ["str"]},
+  "repair.host": {"tier": "restart", "types": ["str"]},
+  "repair.max_restarts": {"integer": true, "tier": "restart", "types": ["number"]},
+  "repair.restart": {"items": "declared below", "tier": "restart", "types": ["list"]},
+  "repair.restart[]": {"tier": "restart", "types": ["str"]},
+  "repair.systemctl": {"tier": "restart", "types": ["str"]},
+  "repair.watch": {"items": "declared below", "tier": "restart", "types": ["list"]},
+  "repair.watch[]": {"tier": "restart", "types": ["str"]},
+  "repair.window_s": {"tier": "restart", "types": ["number"]}
 }

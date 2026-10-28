@@ -4254,3 +4254,30 @@ HIL target are inactive. No trial unit remains active.
   Jetson restart or release on.
 - Not yet verified live: physical red-light patterns and the joystick
   acknowledge.
+
+## 2026-10-28 — fault detection phase 2: restart helpers and repair ladders
+
+Release 51 test (coordinator restart in standby, 13:0x): the restart was
+reported, but so were three PC-link faults from the new coordinator's first
+1–2 s, and overnight two 0.23 s return-route RPC deadlines lit the lamp. The
+user decided a restart is a response to a fault, not a fault.
+
+- A deliberate restart (new PID, systemd restart count unchanged) and a
+  coordinator update are History-only `info` records. A crash (restart count
+  grew), a unit that gave up restarting, a Jetson reboot and the mode a
+  restart lost (`mode_lost`) are faults.
+- Conditions count after 1 s of failing; coordinator-reported conditions are
+  ignored for 5 s after the coordinator (re)appears.
+- New `tools.resident_repair` (`idcs-repair` on the Jetson and the PC; 13 -> 15
+  resident units). It dials the Pi display (port 5587; no inbound PC/Jetson
+  control address), reports watched units every 2 s and restarts only units
+  in its config list, at most twice per 10 min. Bridge, serial, controller and
+  manual are refused in code.
+- Each fault has a ladder of fixes (`rpi.display.faults.LADDERS`): one runs on
+  acknowledge, the next by itself while the fault persists (10 s after a
+  reconnect, 45 s after a restart).
+- Correction to the earlier plan: the PC clock link responder is in
+  idcs-sim-runtime, not idcs-pc-mode-agent.
+- Update in place from a release without the helper adds it
+  (`resident_topology.migration_plan`: roles without a legacy origin may be
+  missing from the installed inventory).

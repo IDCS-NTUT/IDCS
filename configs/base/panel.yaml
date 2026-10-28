@@ -19,6 +19,7 @@ rpi:
     faults:                                     # rpi.display.faults: what the red light and alert bar report
       lamp_exclude: []                          # fault ids shown on screen only (all light the lamp for now)
       log: "/home/idcs/.local/state/idcs/faults.jsonl"  # raised/recovered/acknowledged/repair, kept across restarts
+      repair_hub: "tcp://0.0.0.0:5587"           # Jetson/PC restart helpers (tools.resident_repair) dial in here
     recording:                                  # return video saved while the menu's Recording is on
       dir: "/home/idcs/idcs-recordings/video"   # Matroska segments, *-return.mkv, named by start time
       segment_s: 60

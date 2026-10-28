@@ -350,7 +350,8 @@ swallow that click, and a click while MANUAL is on always leaves MANUAL.
 
 **What is reported.** All faults light the lamp for now.
 `rpi.operator_display.faults.lamp_exclude` lists fault ids that should appear
-on screen only.
+on screen only. A condition counts only after failing for 1 s, so sub-second
+blips (for example a 0.23 s return-route RPC deadline) are not reported.
 
 - **Links:**
   - Jetson coordinator not answering (`jetson_link`)
@@ -358,40 +359,77 @@ on screen only.
   - PC not answering (`pc_link`)
   - PC clock link (`clock_link`)
 - **Sources:** only while a source is applied and has settled for 5 s.
-  - video lost or video receiver failed (`video`)
+  - video lost (`video`), Pi video receiver failed (`video_receiver`)
   - no perception data (`perception`)
-- **Coordinator state:**
-  - runtime error (`runtime_error`)
-  - config error (`config_error`)
+- **Coordinator state:** ignored for 5 s after the coordinator (re)appears,
+  while it reconnects its peers.
+  - incoming source not progressing (`source_stalled`, and
+    `source_stalled:mode` when a mode switch failed on it)
+  - other runtime error (`runtime_error`), config error (`config_error`)
   - return video route fault (`return_route`)
   - recorder fault per host (`recorder_<host>`)
-  - failing owner RPCs (`rpc_<owner/phase>`)
-  - a failed mode switch (`mode_failed`)
-- **Restarts (events):** from `runtime_process_owner`.
-  - a changed boot id is **JETSON RESTARTED** (`jetson_restart`);
-  - a new release root is **JETSON UPDATED: <release>**;
-  - a new process on the same boot and release is **JETSON COORDINATOR RESTARTED**
-    (all of these are `coordinator_restart` except the first).
+  - failing owner RPCs (`rpc_<owner/phase>`), other failed mode switch (`mode_failed`)
+- **Services:** from the hosts' restart helpers (below), every 2 s.
+  - a crash, i.e. systemd restarted the unit (`crash:<host>:<unit>`, event)
+  - a unit that gave up restarting (`unit_failed:<host>:<unit>`)
+  - a restart helper that is not connected while its host is up
+    (`helper_<host>`, warning)
+- **Restarts.** A restart is a response, not a fault.
+  - A changed Jetson boot id is **JETSON REBOOTED** (`jetson_restart`): nobody
+    reboots the Jetson as a fix, so it is power loss or a crash.
+  - A new coordinator process, or a new release root, and a deliberate service
+    restart (new PID, systemd restart count unchanged) only go to *History*.
+  - If a restart left the Jetson in standby after a mode was running, that is
+    **MODE LOST IN RESTART: was SIM/ROI** (`mode_lost`) until the mode runs again.
 
-  The last identity is kept in `fault-monitor.json` beside the display
-  settings, so a restart is reported even when the display restarted too.
+  The last identity and applied mode are kept in `fault-monitor.json` beside
+  the display settings, so a reboot is reported even when the display
+  restarted too. The first run of a new display has no stored identity and
+  takes what it finds as the baseline.
 
 A condition that recovers before it is acknowledged stays listed (banner
 `WAS: ... hh:mm`). Repeats are counted.
 
-**Automatic repair** runs on acknowledgement. Menu *Faults > Acknowledge &
-retry fixes* also retries faults that are still present.
-- Jetson link or perception: the display reopens its Jetson links.
-- Failed video receiver: the receiver is reopened.
-- Restart events: the software mode that was applied before the restart (source,
-  scene and YOLO/ROI processing) is requested again, if the Jetson came back in
-  standby. A hardware backend is never restored automatically.
-- Everything else reports "no automatic fix on the Pi" and keeps its *Check* hint.
+**Automatic repair.** Acknowledging starts each fault's ladder of fixes. The
+first fix runs at once. If the fault is still present when that fix has had
+its time (10 s for a reconnect, 45 s for a restart), the next fix runs by
+itself. When the ladder is used up, the fault says so and keeps its *Check*
+hint. Menu *Faults > Acknowledge & retry fixes* starts the ladders of faults
+that are still present again.
+
+| Fault | Fixes, in order |
+|---|---|
+| `jetson_link` | reopen the Pi's Jetson links; restart idcs-operator-agent |
+| `video` | reopen links; restart idcs-perception; restart idcs-sim-runtime (SIM only) |
+| `video_receiver` | reopen the receiver; restart idcs-operator-display |
+| `perception` | reopen links; restart idcs-perception |
+| `return_route` | restart idcs-perception |
+| `pc_link` | restart idcs-pc-mode-agent |
+| `clock_link` | restart idcs-sim-runtime (it hosts the PC clock responder) |
+| `source_stalled` | restart idcs-sim-runtime (SIM) or idcs-perception (camera) |
+| `recorder_<host>` | restart that host's recorder |
+| `unit_failed:<host>:<unit>` | restart that unit, if its helper may |
+| `mode_lost` | request the lost software mode again (source, scene, YOLO/ROI); a hardware backend is never restored |
+
+Never restarted automatically: idcs-bridge, idcs-serial, idcs-controller (the
+motor path) and idcs-manual (panel and E-stop). Jetson unreachable, a Jetson
+reboot, config errors, other runtime errors and silent panel inputs have no
+automatic fix.
+
+**Restart helpers.** `tools.resident_repair` runs as `idcs-repair` on the
+Jetson (system unit, `sudo -n systemctl`) and the PC (user unit). Each dials the
+Pi display (`faults.repair_hub`, port 5587), so neither host exposes an inbound
+control address. Each sends its watched units' state every 2 s and takes
+restart requests for the units in its `configs/resident/repair_<host>.yaml`
+`restart` list only. The motor path above is refused whatever the config says.
+A helper restarts one unit at most twice in 10 minutes; after that the fault
+says it needs attention. The Pi's own units are checked in-process, and only
+idcs-operator-display may be restarted there.
 
 **Screen.** The alert bar shows the top fault, with `+n` for the others and
 `CLICK TO ACK` while unacknowledged. Menu *Faults* lists each fault with
 since/state/count/check/fix lines, and *History* shows the log. The log is
-`faults.log`, JSON lines (raised, recovered, acknowledged, repair) kept across
+`faults.jsonl`, JSON lines (raised, recovered, acknowledged, repair, info) kept across
 restarts, with one 1 MB backup.
 
 **Transport.** Every runtime service context heartbeats

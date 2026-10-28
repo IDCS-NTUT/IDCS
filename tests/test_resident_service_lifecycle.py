@@ -211,7 +211,7 @@ def test_fresh_batched_queries_preserve_all_owner_checks_without_per_unit_spawns
     owner.quiesce_old();files.candidate=True;owner.start_new()
     system.calls.clear()
     owners=owner.verify_new()
-    assert len(owners)==5
+    assert len(owners)==6
     assert len([call for call in system.calls if 'show' in call])==1
     system.rows['idcs-perception.service']['NRestarts']='1'
     with pytest.raises(RuntimeError,match='restart'):owner.verify_new()

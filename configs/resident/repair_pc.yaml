@@ -1,0 +1,20 @@
+# PC restart helper (tools.resident_repair). The Pi fault monitor asks it to
+# restart one of these after the operator acknowledged a fault.
+repair:
+  host: pc
+  hub: tcp://192.168.0.3:5587  # Pi operator display, rpi.operator_display.faults.repair_hub
+  systemctl: user
+  watch:
+    - idcs-sim-runtime.service
+    - idcs-pc-mode-agent.service
+    - idcs-ui.service
+    - idcs-hud-relay.service
+    - idcs-pc-recorder.service
+  restart:
+    - idcs-sim-runtime.service
+    - idcs-pc-mode-agent.service
+    - idcs-ui.service
+    - idcs-hud-relay.service
+    - idcs-pc-recorder.service
+  max_restarts: 2
+  window_s: 600

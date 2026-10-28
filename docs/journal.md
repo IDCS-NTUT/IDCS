@@ -4354,3 +4354,18 @@ measured F6 model. Decision (user): identified plant is the SIM default.
   belongs to the old bridge polling; the resident real bridge is unmeasured).
 - Plan docs updated (migration plan item 3, controller gate 3, verification
   strategy). The fit is unloaded; re-fit under load after the wiring repair.
+
+## 2026-10-28 — release 53 install (identified SIM mount, SIM gains, Fast target, ROI HUD)
+
+- Tag `resident-20261026-53` (4c1c8bbc); native library unchanged.
+- Stage: PC 572 passed. The known GStreamer flake
+  (`test_gstreamer_live_queue_insert_remove_and_reopen_without_gpu`) failed
+  once on the Jetson and once on the Pi; each rerun passed 572. The failed
+  attempts are kept as `deployments/resident-stage-20261026-53-{jetson,pi}-gst-flake-*`
+  and `IDCS-releases/resident-20261026-53-gst-flake-1` on those hosts.
+- Capture CHECK 0; cutover accepted 14:45.
+- After: menu scenes Single / Fast target / Swarm; Jetson helper writes no
+  sudo lines. The display reported the install as History, and
+  "MODE LOST IN RESTART: was SIM/ROI" (acknowledge restores it). It also
+  raised VIDEO LOST / NO PERCEPTION DATA while the cutover quiesced the old
+  services: a planned activation should mute the board (follow-up).

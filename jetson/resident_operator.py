@@ -129,7 +129,12 @@ class ResidentOperatorAgent(OperatorAgent):
     def handle(self,command):
         self.refresh_units()
         if command.command=='set_mode':
-            return self.runtime.request(command.mode,command.scene)
+            ok,message=self.runtime.request(command.mode,command.scene)
+            # Every mode request is attributable afterwards (an unexplained
+            # SIM -> Camera switch on 2026-11-01 left no trace).
+            print(f'[resident-operator] set_mode mode={command.mode} scene={command.scene} '
+                  f'ok={ok} {message}',flush=True)
+            return ok,message
         if command.command in ('recording','clear_swarm_score'):
             if self.auxiliary is None:return self._refuse('resident recording/score adapters not configured')
             ok,message=self.auxiliary.request('recording' if command.command=='recording' else 'score',

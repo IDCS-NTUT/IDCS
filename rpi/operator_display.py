@@ -677,7 +677,9 @@ class OperatorDisplay:
                 self.faults.set_maintenance(self.maintenance, now)
             self._next_maintenance_s = now + 0.5
         for event in self.keyboard.poll(text_entry=self._text_entry()):
+            self._input_source = "pi keyboard"
             self._handle_navigation(event)
+        self._input_source = "fault fix"  # until the next input event
         self._remote_menu_keys()
         if self.commands is not None:
             for reply in self.commands.poll(now):
@@ -817,7 +819,9 @@ class OperatorDisplay:
                 if self.menu.picker_active and (panel.get("manual_active") or panel.get("emergency")):
                     self.menu._close()
                 for event in self.panel_nav.update(panel, now, roi_editing=self.roi_editor.active):
+                    self._input_source = "panel"
                     self._handle_navigation(event)
+                self._input_source = "fault fix"
 
     def _resident_message(self, name, raw, now):
         scope = self.hud_state.resident
@@ -976,7 +980,9 @@ class OperatorDisplay:
                 if event == FAULT_ACK:
                     self._pc_acknowledge(now)
                 else:
+                    self._input_source = "pc keys"
                     self._handle_navigation(event)
+            self._input_source = "fault fix"
             self._forward_remote_panel(now)
 
     def _pc_acknowledge(self, now: float) -> None:
@@ -1074,6 +1080,9 @@ class OperatorDisplay:
         self.menu.handle(event)
 
     def _send(self, command: OperatorCommand) -> None:
+        if command.command == 'set_mode':
+            log.info("set_mode %s scene=%s from %s", command.mode, command.scene,
+                     getattr(self, "_input_source", "unknown"))
         if command.command == 'set_mode' and self.roi_workflow.active:
             request = self.roi_workflow.request_id
             self._release_roi(request)

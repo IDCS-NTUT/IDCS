@@ -4520,3 +4520,21 @@ your work"; then "proceed".
   permission check refused this host change; left for the user.
 - Pi journal is volatile (only since the 12:37 boot); persisting it is a host
   change, also left for the user.
+
+## 2026-11-01 — release 56 install; unexplained SIM -> Camera switch
+
+- Tag `resident-20261026-56` (f7f87908). Stage: 600 passed on PC, Jetson and
+  Pi, first attempt. Capture CHECK 0. Activated with `--detach` at 17:08:50
+  (unit `idcs-cutover-activate-20261101T170850`, log and exit file in the
+  cohort artifact): accepted; the Pi lease was set and removed. The old
+  (release 55) display, replaced during this install, still raised VIDEO LOST
+  and NO PERCEPTION DATA at 17:09:13, as expected.
+- After: "MODE LOST IN RESTART: was CAMERA/YOLO". The mode had been SIM since
+  the 16:35 restore; at 16:51:26 (PC clock; the Jetson clock is 43 s behind)
+  the source switched SIM -> Camera (PC UI log, perception tracker reset, Pi
+  fire-control lamp output). Nothing in this session sent it, and no menu
+  button is configured. With E-stop engaged the joystick does not navigate.
+  The remaining paths are the Pi keyboard input, PC window keys, or another
+  coordinator client. None logged requests. Now: the coordinator prints every
+  set_mode with its result, and the display logs the input each mode change
+  came from (pi keyboard, panel, pc keys, fault fix).

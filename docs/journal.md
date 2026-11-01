@@ -4420,3 +4420,51 @@ faults stayed active (slow blink). The SIM decode stall is not yet diagnosed.
   The board after the restart held only "MODE LOST IN RESTART: was SIM/ROI"
   (unacknowledged). The SIM decode stall (Jetson parses the SIM RTP but
   decodes no frames) is still open, so the Simulator is not restored.
+
+## 2026-11-01 — SIM stall, ROI pad blocks, acknowledge repairs
+
+User: "complete the open items" (hands off throughout).
+
+**SIM decode stall (10-28).** Not reproduced. Standby -> SIM took 70-95 ms
+(perception commit) in five warm cycles, 112 ms right after a PC renderer
+restart, 196 ms after a Jetson perception restart, 163 ms as the first switch
+after the release 54 install. The 10-28 diagnostic: SIM frames first reached
+the parser 0.9 s before the 1 s readiness deadline, the first keyframe 0.54 s
+later, 52 parsed and 0 decoded; the perception journal has no decoder error
+and no record of the refusal. The fault stayed after the ladder restarted the
+PC SIM runtime and cleared only when the release 54 install restarted
+perception, so the stuck state was in perception. Facts checked: the PC
+renders only while SIM is selected (stream starts at the renderer commit); the
+sender repeats SPS/PPS every second (`config-interval=1`, GOP 30 at 60 fps).
+Changes:
+- `source_stalled` ladder: ask for the refused mode again; restart the source
+  (SIM runtime or perception); ask again; restart Jetson perception; ask
+  again. Only software selections are asked for again (never a hardware
+  backend, never Standby). The coordinator status keeps `last_requested`
+  after the transition so the display knows what was refused.
+- Perception prints the refusal with its input diagnostic
+  (`[deepstream.ingest] sim refused: ...`) so the next one is in the journal.
+
+**GStreamer flake = real race.** `RoiPipeline.block()` used an IDLE pad probe
+and assumed it keeps blocking. Measured on GStreamer 1.24 (Jetson), 1.26
+(Pi), 1.28 (PC): with an IDLE probe installed 30 buffers passed in 0.5 s;
+with BLOCK_DOWNSTREAM none. ROI branch insert/remove therefore had no real
+barrier: a frame meeting the unlinked tracker pad stopped the source
+("not-linked"), which is the Pi staging failure (always the frames-resume wait
+after deactivation). The same can stop the Jetson pipeline on ROI entry/exit
+under load. Fix: IDLE|BLOCK_DOWNSTREAM (held buffer goes to the relinked
+peer). New test variant holds the graph unlinked for 100 ms: fails on the old
+code every time, passes now; the test passed 15/15 on the Pi at load 6.4.
+`NativeSourceSwitch.switch` uses the same IDLE "barrier"; its admission token
+fence drops stale frames, so it is left as is (follow-up: make it a real
+block after checking the NvDCF reset path).
+
+**Acknowledge ran fixes for recovered faults.** The PC K acknowledgement
+(live check: banner "... - K TO ACK" shown in the PC window, ack source
+`pc`) restarted Jetson perception for a `return_route` fault that had
+recovered at 16:08, which raised VIDEO LOST / NO PERCEPTION DATA and a SIM
+runtime error. Acknowledging now starts fixes only for faults still present.
+New test fails on the old code.
+
+**Muting during installs:** the release 54 cutover raised no transient fault
+(History notice and MODE LOST only), so this is not built.

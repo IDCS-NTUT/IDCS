@@ -103,8 +103,11 @@ class ResidentIngestOwner:
         while not self.native.ready(selection.source):
             if time.monotonic()>=deadline:
                 diagnostic=getattr(self.native,'input_diagnostics',None)
-                raise TimeoutError('incoming resident source not progressing; '+str(
-                    {} if diagnostic is None else diagnostic()))
+                message='incoming resident source not progressing; '+str(
+                    {} if diagnostic is None else diagnostic())
+                # The coordinator keeps only the reply; the journal keeps the evidence.
+                print('[deepstream.ingest] '+selection.source+' refused: '+message,flush=True)
+                raise TimeoutError(message)
             if self.stop_event.wait(.005):raise RuntimeError('resident ingest stopping')
         # ROI frames bypass nvinfer and the tracker, so entering ROI on the same
         # source needs no tracker reset; leaving ROI (or any session change)

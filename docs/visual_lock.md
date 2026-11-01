@@ -112,7 +112,7 @@ publisher remain. This is zero added ROI **frame/packet callbacks**, not a claim
 of zero total control-plane CPU or identical serialized metadata size.
 
 On a valid selecting lease, the timer blocks the ordinary metadata source pad
-with a temporary IDLE probe, inserts `roi_owner`, moves metadata to the RGBA
+with a temporary IDLE|BLOCK_DOWNSTREAM probe, inserts `roi_owner`, moves metadata to the RGBA
 owner and attaches routing/GPU-entry probes. The encoder and BUFFER/BUFFER_LIST
 return identity probes exist only during a live selecting lease. Normal mode
 can open the editor and send its first lease using fresh session-scoped source
@@ -230,7 +230,10 @@ ordinary metadata/YOLO. ROI callbacks never set the pipeline outcome or quit
 its loop. Cleanup attempts every resource even if a destructor/report fails,
 logs the failure and does not retry an uncertain native destructor. Genuine
 GStreamer bus/source failures retain their normal fatal behavior. These graph changes use
-GStreamer's documented [blocking IDLE probes](https://gstreamer.freedesktop.org/documentation/additional/design/probes.html).
+[pad probes](https://gstreamer.freedesktop.org/documentation/additional/design/probes.html)
+of type IDLE|BLOCK_DOWNSTREAM: IDLE alone blocks only while its callback runs
+and let frames reach the unlinked pad ("not-linked", 2026-11-01, measured on
+GStreamer 1.24/1.26/1.28); BLOCK_DOWNSTREAM holds the stream until removal.
 CUDA input, DCF hold **12,30**, overlay queue and trial defaults are unchanged.
 
 Metadata-probe faults permit two recoveries per runtime. Capability is restored

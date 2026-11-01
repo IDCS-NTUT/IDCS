@@ -80,6 +80,8 @@ def test_pending_console_request_is_visible_and_rejects_concurrent_mutation():
         assert runtime.status()['selection']['source']=='none'
         assert not runtime.request('sim')[0]
         release.set();wait_for(lambda:runtime.status()['revision']==1)
+        # The request is no longer pending, but it stays known (a refused one can be retried).
+        assert runtime.status()['requested'] is None and runtime.status()['last_requested']['source']=='camera'
     finally:release.set();runtime.close()
 
 

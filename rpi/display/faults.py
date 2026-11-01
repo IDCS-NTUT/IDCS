@@ -40,12 +40,12 @@ log = logging.getLogger(__name__)
 STARTUP_GRACE_S = 10.0  # links may be silent while everything starts
 SETTLE_S = 5.0  # a source needs this long after a transition before silence counts
 RESTART_SETTLE_S = 5.0  # a restarted coordinator reconnects its peers in this time
-RESTORE_TIMEOUT_S = 90.0  # a restore the coordinator has not applied by then is abandoned
+RESTORE_TIMEOUT_S = 180.0  # a restore the coordinator has not applied by then is abandoned
 DEBOUNCE_S = 1.0  # what the display passes to its FaultBoard
 TEXT_MAX = 56
 
 # Seconds a fix gets before the next one on the ladder runs.
-WAIT_S = {"reconnect": 10.0, "video": 10.0, "restart": 45.0, "source": 45.0, "restore": None}
+WAIT_S = {"reconnect": 10.0, "video": 10.0, "restart": 45.0, "source": 45.0, "restore": None, "retry": 10.0}
 
 # Fault id (or the part before ":") -> fixes, in order.
 LADDERS: dict[str, list[tuple]] = {
@@ -56,7 +56,11 @@ LADDERS: dict[str, list[tuple]] = {
     "return_route": [("restart", "jetson", "idcs-perception.service")],
     "pc_link": [("restart", "pc", "idcs-pc-mode-agent.service")],
     "clock_link": [("restart", "pc", "idcs-sim-runtime.service")],
-    "source_stalled": [("source",)],
+    # A refused switch is retried first (the stream may just have been late);
+    # then whatever feeds it is restarted, then Jetson perception, whose SIM
+    # decoder stayed silent on 2026-10-28 until perception restarted.
+    "source_stalled": [("retry",), ("source",), ("retry",), ("restart", "jetson", "idcs-perception.service"),
+                       ("retry",)],
     "recorder_jetson": [("restart", "jetson", "idcs-recorder.service")],
     "recorder_pc": [("restart", "pc", "idcs-pc-recorder.service")],
     "mode_lost": [("restore",)],
@@ -101,6 +105,7 @@ class FaultMonitor:
     _applied: dict | None = None  # last applied software selection before a restart
     _restore: dict | None = None  # waiting for the coordinator to accept it
     _lost: dict | None = None  # the mode a restart lost, until it runs again
+    _requested: dict | None = None  # the last software selection the coordinator was asked for
     _settle_until_s: float = 0.0
     _selection: dict = field(default_factory=dict)
     _settled_key: tuple | None = None
@@ -184,6 +189,11 @@ class FaultMonitor:
         for fault in targets:
             if fault.id in self._ladders:
                 continue  # a recurrence while its fixes are still running
+            if not fault.active:
+                # Recovered, or an event: nothing is broken now. (2026-11-01: an
+                # acknowledgement restarted Jetson perception for a return-route
+                # fault that had recovered ten minutes earlier.)
+                continue
             if self.ladder(fault.id):
                 self._advance(fault, now_s, wall_s)
             elif fault.active:
@@ -250,7 +260,8 @@ class FaultMonitor:
     def _run(self, step: tuple, fault: Fault, now_s: float, wall_s: float) -> tuple[str, float | None] | None:
         kind = step[0]
         if kind == "source":  # whatever feeds the frames: the SIM renderer or the camera pipeline
-            sim = self._selection.get("source") == "sim" or (self._applied or {}).get("source") == "sim"
+            sim = "sim" in (self._selection.get("source"), (self._requested or {}).get("source"),
+                            (self._applied or {}).get("source"))
             step = ("restart", "pc", "idcs-sim-runtime.service") if sim else (
                 ("restart", "jetson", "idcs-perception.service") if fault.id != "video" else None)
             if step is None:
@@ -270,6 +281,13 @@ class FaultMonitor:
                     else "receiver running; waiting for the Jetson stream"), wait
         if kind == "restore":
             return self._start_restore(), wait
+        if kind == "retry":
+            requested = self._requested
+            if requested is None:
+                return None
+            self.repairs.set_mode(requested["source"],
+                                  requested.get("scene") if requested["source"] == "sim" else None)
+            return f"asked for {mode_label(requested)} again", wait
         if kind == "restart":
             _, host, unit = step
             if self.hub is None:
@@ -340,11 +358,21 @@ class FaultMonitor:
         runtime = state.get("runtime") if isinstance(state.get("runtime"), Mapping) else {}
         selection = runtime.get("selection") if isinstance(runtime.get("selection"), Mapping) else {}
         self._selection = dict(selection)
+        requested = next((runtime[key] for key in ("requested", "last_requested")
+                          if isinstance(runtime.get(key), Mapping)), None)
+        if requested is not None:
+            # Only software selections are asked for again: a hardware backend
+            # is never started by an automatic fix, and Standby needs no retry.
+            retryable = (requested.get("source") in ("camera", "sim")
+                         and requested.get("backend") in ("simulated", "disabled"))
+            self._requested = dict(source=requested["source"], scene=requested.get("scene"),
+                                   processing=requested.get("processing"),
+                                   backend=requested.get("backend")) if retryable else None
         error = runtime.get("error")
         stalled = bool(error) and "not progressing" in str(error)
         self.board.condition("source_stalled", stalled and not settling, "INCOMING SOURCE NOT PROGRESSING",
                              now_s=now_s, wall_s=wall_s, host="jetson",
-                             hint="the SIM renderer on the PC, or the camera")
+                             hint="the SIM renderer on the PC, the camera, or Jetson perception")
         self.board.condition("runtime_error", bool(error) and not stalled and not settling,
                              _short(f"RUNTIME: {error}"), now_s=now_s, wall_s=wall_s, host="jetson")
         config_error = state.get("config_error") or state.get("config_notification_error")

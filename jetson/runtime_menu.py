@@ -28,7 +28,8 @@ class RuntimeMenuActions:
         self.lock=threading.Lock()
         self.stop=threading.Event()
         self.thread=threading.Thread(target=self.run,name='resident-transitions',daemon=True)
-        self._status=dict(**transaction.status(),busy=None,requested=None)
+        # last_requested outlives the transition: a refused switch can be asked for again.
+        self._status=dict(**transaction.status(),busy=None,requested=None,last_requested=None)
         self.mode_requests=OrderedDict()
 
     def start(self):self.thread.start()
@@ -61,7 +62,7 @@ class RuntimeMenuActions:
             try:request_id=str(uuid.UUID(request_id))
             except ValueError:return False,'transition request ID must be UUID'
             self._status['busy']='switching runtime'
-            self._status['requested']=selection.model_dump()
+            self._status['requested']=self._status['last_requested']=selection.model_dump()
             self.commands.put_nowait((request_id,selection,profile,None))
         return True,'runtime transition requested'
 
@@ -82,7 +83,7 @@ class RuntimeMenuActions:
             profile=(self.sim_profile
                 if selection.source=='sim' else self.camera_profile)
             self._status['busy']='switching processing'
-            self._status['requested']=selection.model_dump()
+            self._status['requested']=self._status['last_requested']=selection.model_dump()
             self.mode_requests[command.command_id]=(command,None)
             while len(self.mode_requests)>128:self.mode_requests.popitem(last=False)
             self.commands.put_nowait((command.command_id,selection,profile,command))
@@ -129,12 +130,13 @@ class RuntimeMenuActions:
                     pending=not self.commands.empty()
                     requested=self._status['requested'] if pending else None
                     self._status=dict(**transaction.status(),busy='switching runtime' if pending else None,
-                        requested=requested)
+                        requested=requested,last_requested=self._status.get('last_requested'))
         finally:
             transaction.coordinator.inhibited=True
             transaction._stop(str(uuid.uuid4()))
             transaction.close()
-            with self.lock:self._status=dict(**transaction.status(),busy=None,requested=None)
+            with self.lock:self._status=dict(**transaction.status(),busy=None,requested=None,
+                last_requested=self._status.get('last_requested'))
 
     def close(self):
         self.stop.set()

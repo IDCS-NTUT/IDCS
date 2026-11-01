@@ -109,13 +109,20 @@ class RoiPipeline:
             probe[0].remove_probe(probe[1])
 
     def block(self, pad):
-        # IDLE is blocking even after this callback returns OK. Do graph/state
-        # changes only on GLib, never on the queue's own streaming task.
+        # IDLE alone blocks only while its callback runs: buffers flow again
+        # once it returns OK (measured on GStreamer 1.24/1.26/1.28), so the
+        # graph edits that follow raced the stream ("not-linked" when a frame
+        # met an unlinked pad). BLOCK_DOWNSTREAM holds the next buffer/event in
+        # the push until unblock(); the push resolves its peer after the probe,
+        # so a held buffer goes to the relinked pad. IDLE still reports an
+        # already-idle pad at once. Do graph/state changes only on GLib, never
+        # on the queue's own streaming task.
         self.block_ready.clear()
         def ready(*_):
             self.block_ready.set()
             return self.gst.PadProbeReturn.OK
-        self.blocks.append((pad, pad.add_probe(self.gst.PadProbeType.IDLE, ready, None)))
+        mask = self.gst.PadProbeType.IDLE | self.gst.PadProbeType.BLOCK_DOWNSTREAM
+        self.blocks.append((pad, pad.add_probe(mask, ready, None)))
 
     def unblock(self):
         for pad, probe_id in self.blocks:

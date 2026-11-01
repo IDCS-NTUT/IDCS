@@ -134,7 +134,7 @@ def pipeline_wire(adapter, monkeypatch):
     from jetson.deepstream import pipeline as module
     from jetson.deepstream.pipeline import VerificationStats
     gst = NS(PadProbeReturn=NS(OK="ok", DROP="drop"),
-        PadProbeType=NS(BUFFER=1, BUFFER_LIST=2, EVENT_DOWNSTREAM=4, IDLE=8),
+        PadProbeType=NS(BUFFER=1, BUFFER_LIST=2, EVENT_DOWNSTREAM=4, IDLE=8, BLOCK_DOWNSTREAM=16),
         PadLinkReturn=NS(OK="linked"), State=NS(NULL="null"),
         StateChangeReturn=NS(FAILURE="failed"), FlowReturn=NS(OK="flow-ok"),
         MapFlags=NS(READ="read"),
@@ -149,7 +149,7 @@ def pipeline_wire(adapter, monkeypatch):
         def add_probe(self, flags, callback, data):
             self.next_id += 1
             self.probes[self.next_id] = (flags, callback, data)
-            if flags == gst.PadProbeType.IDLE:
+            if flags & gst.PadProbeType.IDLE:  # idle at once; blocks until removed
                 callback(self, None, data)
             return self.next_id
         def remove_probe(self, probe_id):
@@ -1410,8 +1410,14 @@ def test_enabled_pipeline_has_one_permanent_video_queue(tmp_path, tracker, sourc
     assert enabled.count(queue)==1 and enabled.replace(queue,'')==off
 
 
-def test_gstreamer_live_queue_insert_remove_and_reopen_without_gpu(adapter, monkeypatch):
-    """Portable real-Gst integration; no DeepStream, GPU, network or hardware."""
+@pytest.mark.parametrize("slow_teardown", [False, True])
+def test_gstreamer_live_queue_insert_remove_and_reopen_without_gpu(adapter, monkeypatch, slow_teardown):
+    """Portable real-Gst integration; no DeepStream, GPU, network or hardware.
+
+    slow_teardown holds the graph unlinked for 100 ms (six 60 fps frames), as
+    a loaded host can: the pad blocks must really hold the stream (an IDLE
+    probe alone let frames hit the unlinked pad, "not-linked").
+    """
     gi = pytest.importorskip("gi", reason="PyGObject/GStreamer unavailable on this machine")
     gi.require_version("Gst", "1.0")
     from gi.repository import GLib, Gst
@@ -1426,6 +1432,12 @@ def test_gstreamer_live_queue_insert_remove_and_reopen_without_gpu(adapter, monk
         "! identity name=osd_rgba_convert ! identity name=osd ! identity name=encoder "
         "! identity name=return_wire ! fakesink sync=false")
     roi, _, _, clock = adapter
+    if slow_teardown:
+        stop_native_owner = roi.stop_native_owner
+        def slow_stop():
+            time.sleep(.1)
+            return stop_native_owner()
+        monkeypatch.setattr(roi, "stop_native_owner", slow_stop)
     pub, pull = Mock(), Mock()
     pull.recv.side_effect = zmq.Again()
     context = Mock()

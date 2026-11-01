@@ -422,6 +422,77 @@ def test_lost_video_climbs_the_ladder_until_it_is_fixed(tmp_path):
     assert "video" not in monitor.board.ids() and monitor.board.lamp() == "clear"
 
 
+def test_a_refused_switch_is_retried_then_its_source_then_perception(tmp_path):
+    clock = [0.0]
+    hub = hub_at(clock)
+    calls = Calls()
+    monitor = FaultMonitor(board_with(), repairs=calls.repairs(), started_s=0, hub=hub)
+    state = agent_state(source="none", backend="disabled", processing="yolo")
+    state["runtime"]["last_requested"] = dict(source="sim", scene="fast", processing="yolo", backend="simulated")
+    state["runtime"]["error"] = "incoming resident source not progressing; {}"
+
+    def tick(now):
+        clock[0] = now
+        report(hub, "jetson", now, {"idcs-perception.service": unit_row()}, JETSON_RESTARTABLE)
+        report(hub, "pc", now, {"idcs-sim-runtime.service": unit_row()}, PC_RESTARTABLE)
+        monitor.evaluate(live_status(now, state), now, now)
+
+    tick(20.0)
+    tick(26.0)
+    assert monitor.board.get("source_stalled").active
+    monitor.acknowledge(26, source="menu", now_s=26)
+    assert calls == [("mode", "sim", "fast")]  # first just ask again: the stream may have been late
+    assert monitor.board.get("source_stalled").resolution == "asked for SIM/YOLO again"
+    tick(37.0)
+    assert hub.socket.sent[-1][0] == "pc" and hub.socket.sent[-1][1]["unit"] == "idcs-sim-runtime.service"
+    tick(83.0)
+    assert calls[-1] == ("mode", "sim", "fast")
+    tick(94.0)
+    assert hub.socket.sent[-1][0] == "jetson" and hub.socket.sent[-1][1]["unit"] == "idcs-perception.service"
+    tick(140.0)
+    assert calls.count(("mode", "sim", "fast")) == 3
+    # The switch goes through: the fault recovers.
+    state["runtime"]["error"] = None
+    state["runtime"]["selection"] = dict(source="sim", scene="fast", backend="simulated")
+    tick(142.0)
+    assert "source_stalled" not in monitor.board.ids()
+
+
+def test_standby_or_hardware_requests_are_never_retried(tmp_path):
+    calls = Calls()
+    monitor = monitor_at(tmp_path, calls)
+    state = agent_state(source="none", backend="disabled", processing="yolo")
+    state["runtime"]["error"] = "incoming resident source not progressing; {}"
+    for requested in (dict(source="none", scene="single", backend="disabled"),
+                      dict(source="camera", scene="single", backend="hardware")):
+        state["runtime"]["last_requested"] = requested
+        monitor.evaluate(live_status(20, state), 20, 0)
+        monitor.evaluate(live_status(26, state), 26, 0)
+        assert monitor.board.get("source_stalled").active
+        monitor._ladders.clear()
+        monitor.acknowledge(26, source="menu", now_s=26)
+        assert not any(isinstance(c, tuple) and c[0] == "mode" for c in calls)
+
+
+def test_acknowledging_a_recovered_fault_runs_no_fix(tmp_path):
+    clock = [0.0]
+    hub = hub_at(clock)
+    calls = Calls()
+    monitor = FaultMonitor(board_with(), repairs=calls.repairs(), started_s=0, hub=hub)
+    state = agent_state(return_route=dict(error="perception RPC deadline"))
+    for now in (20.0, 26.0):
+        clock[0] = now
+        report(hub, "jetson", now, {"idcs-perception.service": unit_row()}, JETSON_RESTARTABLE)
+        monitor.evaluate(live_status(now, state), now, now)
+    assert monitor.board.get("return_route").active
+    state["return_route"] = dict(error=None)
+    monitor.evaluate(live_status(28.0, state), 28.0, 28.0)
+    assert not monitor.board.get("return_route").active  # recovered, still listed until seen
+    monitor.acknowledge(600, source="pc", now_s=600)
+    assert hub.socket.sent == [] and calls == []
+    assert "return_route" not in monitor.board.ids()
+
+
 def test_service_reports_crashes_give_ups_and_deliberate_restarts(tmp_path):
     clock = [20.0]
     hub = hub_at(clock)

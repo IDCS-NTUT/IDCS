@@ -384,7 +384,8 @@ blips (for example a 0.23 s return-route RPC deadline) are not reported.
 - **Coordinator state:** ignored for 5 s after the coordinator (re)appears,
   while it reconnects its peers.
   - incoming source not progressing (`source_stalled`, and
-    `source_stalled:mode` when a mode switch failed on it)
+    `source_stalled:mode` when a mode switch failed on it). Perception logs
+    the input diagnostic (`[deepstream.ingest] ... refused:`) in its journal.
   - other runtime error (`runtime_error`), config error (`config_error`)
   - return video route fault (`return_route`)
   - recorder fault per host (`recorder_<host>`)
@@ -410,9 +411,10 @@ blips (for example a 0.23 s return-route RPC deadline) are not reported.
 A condition that recovers before it is acknowledged stays listed (banner
 `WAS: ... hh:mm`). Repeats are counted.
 
-**Automatic repair.** Acknowledging starts each fault's ladder of fixes. The
-first fix runs at once. If the fault is still present when that fix has had
-its time (10 s for a reconnect, 45 s for a restart), the next fix runs by
+**Automatic repair.** Acknowledging starts the ladder of fixes of each fault
+that is still present; a recovered fault or an event only leaves the board
+(2026-11-01: fixes used to run for those too). The first fix runs at once. If the fault is still present when that fix has had
+its time (10 s for a reconnect or a retry, 45 s for a restart), the next fix runs by
 itself. When the ladder is used up, the fault says so and keeps its *Check*
 hint. Menu *Faults > Acknowledge & retry fixes* starts the ladders of faults
 that are still present again.
@@ -426,7 +428,7 @@ that are still present again.
 | `return_route` | restart idcs-perception |
 | `pc_link` | restart idcs-pc-mode-agent |
 | `clock_link` | restart idcs-sim-runtime (it hosts the PC clock responder) |
-| `source_stalled` | restart idcs-sim-runtime (SIM) or idcs-perception (camera) |
+| `source_stalled` | ask for the refused mode again; restart idcs-sim-runtime (SIM) or idcs-perception (camera); ask again; restart idcs-perception; ask again (software modes only) |
 | `recorder_<host>` | restart that host's recorder |
 | `unit_failed:<host>:<unit>` | restart that unit, if its helper may |
 | `mode_lost` | request the lost software mode again (source, scene, YOLO/ROI); a hardware backend is never restored |

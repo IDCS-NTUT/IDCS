@@ -89,7 +89,7 @@ class NativeSourceSwitch:
         self.unmatched_completion=0
         self.last_encoded_pts=None
         self.switching=False
-        self.reset_count=self.rejected=self.admitted=0
+        self.reset_count=self.rejected=self.admitted=self.switch_dropped=0
         self.probes=[]
         for source,pad in self.pads.items():
             probe=pad.add_probe(Gst.PadProbeType.BUFFER,self._seen,source)
@@ -189,6 +189,13 @@ class NativeSourceSwitch:
                     with self.lock:self.epoch_rejected+=1
                     return self.gst.PadProbeReturn.DROP
             with self.lock:
+                if self.switching:
+                    # The switch fence. An IDLE probe holds the stream only
+                    # while its callback runs (GStreamer 1.24-1.28), so
+                    # buffers keep arriving during a switch; none may enter
+                    # the tracker around its reset under either token.
+                    self.switch_dropped+=1
+                    return self.gst.PadProbeReturn.DROP
                 if current!=self.current or (current is not None and current[0] in self.input_faults):
                     self.epoch_rejected+=1
                     return self.gst.PadProbeReturn.DROP
@@ -275,6 +282,8 @@ class NativeSourceSwitch:
         blocked=threading.Event()
         steps=[('start',time.monotonic_ns())]
         def idle(pad,info):
+            # No push is in progress here, so no buffer is half way through
+            # _admit; from now on the switching flag drops every buffer.
             blocked.set()
             return self.gst.PadProbeReturn.OK
         probe=None

@@ -46,6 +46,7 @@ from rpi.display.repair_hub import RepairHub  # noqa: E402
 from rpi.display.inputs import KeyboardInput, PanelNavigator  # noqa: E402
 from rpi.display.menu import Action, Choice, Menu, NavEvent, Page, SettingSpec, Settings  # noqa: E402
 from rpi.display.menu_link import FAULT_ACK, MenuLinkServer, panel_feedback, view_payload  # noqa: E402
+from rpi.display import maintenance as install_lock  # noqa: E402
 from rpi.remote_panel import gate as remote_panel_gate  # noqa: E402
 from rpi.display.roi_editor import RoiEditor, ROI_SETTINGS  # noqa: E402
 from rpi.display.roi_panel import RoiPanelWorkflow  # noqa: E402
@@ -413,6 +414,10 @@ class OperatorDisplay:
                             set_mode=lambda mode, scene: self._send(OperatorCommand("set_mode", mode=mode, scene=scene)),
                             set_processing=self._set_processing_mode,
                             notice=lambda text: self.status.show_notice(text, time.monotonic())))
+        self.maintenance_path = install_lock.lease_path(config.fault_log) if config.fault_log else None
+        self.maintenance: dict | None = None
+        self._next_maintenance_s = 0.0
+        self._locked_notice_s = 0.0
         root_items = list(self.menu.root.current_items())
         root_items.insert(2, Page("Faults", items=self._fault_items))
         self.menu.root = Page(self.menu.root.title, items=(*root_items,
@@ -666,6 +671,11 @@ class OperatorDisplay:
         if now >= self._next_rescan_s:
             self.keyboard.rescan()
             self._next_rescan_s = now + 2.0
+        if now >= self._next_maintenance_s:
+            self.maintenance = install_lock.read_lease(self.maintenance_path, time.time())
+            if self.faults is not None:
+                self.faults.set_maintenance(self.maintenance, now)
+            self._next_maintenance_s = now + 0.5
         for event in self.keyboard.poll(text_entry=self._text_entry()):
             self._handle_navigation(event)
         self._remote_menu_keys()
@@ -971,7 +981,7 @@ class OperatorDisplay:
 
     def _pc_acknowledge(self, now: float) -> None:
         """PC K: the joystick click's acknowledgement, from the PC."""
-        if self.faults is None:
+        if self.faults is None or self._inputs_locked(now):
             return
         fresh = self.faults.acknowledge(time.time(), source="pc", now_s=now)
         self.status.show_notice(f"Acknowledged {len(fresh)} from the PC" if fresh else "Nothing new to acknowledge",
@@ -1032,7 +1042,17 @@ class OperatorDisplay:
     def _text_entry(self) -> bool:
         return bool(self.config_menu.active and self.config_menu.screen == "edit")
 
+    def _inputs_locked(self, now: float) -> bool:
+        if getattr(self, "maintenance", None) is None:
+            return False
+        if now - self._locked_notice_s >= 1.0:
+            self.status.show_notice(install_lock.banner(self.maintenance), now)
+            self._locked_notice_s = now
+        return True
+
     def _handle_navigation(self, event) -> None:
+        if self._inputs_locked(time.monotonic()):
+            return
         if self.roi_editor.active:
             if self.roi_tracking:
                 # Menu over a submitted/tracking ROI: the lock keeps running
@@ -1152,6 +1172,9 @@ class OperatorDisplay:
                            and self.roi_workflow.state in ('selecting','pending') else [])))
         alerts = self.status.alerts(now)
         banner = None if self.faults is None else self.faults.board.banner()
+        maintenance = getattr(self, "maintenance", None)
+        if maintenance is not None:
+            banner = install_lock.banner(maintenance)
         if banner is not None:
             listed = set(self.faults.board.ids())
             if listed & {"video", "video_receiver"}:
@@ -1172,8 +1195,8 @@ class OperatorDisplay:
                                                 text_entry=self._text_entry(), panel=panel,
                                                 recording=self.status.recording_indicator(now),
                                                 faults=None if self.faults is None else dict(
-                                                    self.faults.lamp_message(),
-                                                    banner=self.faults.board.banner())), now)
+                                                    self.faults.lamp_message(), banner=banner,
+                                                    maintenance=maintenance is not None)), now)
         key = (self.video.frame_size, bar, tuple(alerts), fire_state, view, boxes, notice,
                None if information_open or roi_trial else hud_view, roi_return)
         if key == self._drawn_key:

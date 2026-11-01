@@ -6,7 +6,9 @@ This draws them where the Pi draws its alert, with a red dot that blinks with
 the panel light (1 s on / 1 s off) while something is unacknowledged and
 stays lit while an acknowledged fault is still present (no relay here, so
 no need for the panel's sparse flash). K on the PC acknowledges (as the
-joystick click does), so the banner's "CLICK" hint names K here.
+joystick click does), so the banner's "CLICK" hint names K here. While a
+release installs (``maintenance``) the banner says so in amber, with no dot:
+inputs are locked and nothing can be acknowledged.
 """
 from __future__ import annotations
 
@@ -35,7 +37,8 @@ def banner_text(faults: Mapping) -> str | None:
 
 def draw_fault_banner(frame, faults: Mapping | None, now_s: float) -> bool:
     """Draw the Pi's top fault; True when something was drawn."""
-    if not faults or faults.get("lamp") == "clear":
+    maintenance = bool(faults and faults.get("maintenance"))
+    if not faults or (faults.get("lamp") == "clear" and not maintenance):
         return False
     text = banner_text(faults)
     if text is None:
@@ -50,8 +53,10 @@ def draw_fault_banner(frame, faults: Mapping | None, now_s: float) -> bool:
     x = (w - text_w) / 2 + radius
     y = 64 * s + size
     colour = ui_theme.bgr(ui_theme.RED if unacked else ui_theme.AMBER)
-    ui_text(frame, text, (x, y), ui_theme.bgr(ui_theme.WHITE), size=size, bold=True, background=True,
-            max_width=max_width)
+    ui_text(frame, text, (x, y), ui_theme.bgr(ui_theme.AMBER if maintenance else ui_theme.WHITE), size=size,
+            bold=True, background=True, max_width=max_width)
+    if maintenance:
+        return True
     centre = (round(x - 3 * radius), round(y - size / 3))
     cv2.circle(frame, centre, radius + 2, (0, 0, 0), -1, cv2.LINE_AA)
     if lamp_lit(str(faults.get("lamp")), now_s):

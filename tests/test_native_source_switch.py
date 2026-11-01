@@ -179,3 +179,19 @@ def test_native_header_failure_drops_input_instead_of_escaping_gst_probe():
     switch.header_source=broken
     assert admit(switch,123)==1 and 'header index unavailable' in switch.fault
     assert not switch.pending and not switch.inflight
+
+
+def test_buffers_arriving_during_a_switch_are_dropped_under_either_token():
+    # An IDLE probe does not hold the stream once its callback returns, so the
+    # switch itself must fence admission around the tracker reset.
+    switch,now,reset,pads=setup()
+    switch.switch('camera','epoch1')
+    arrived=[]
+    def reset_sender(element,source):
+        arrived.append(admit(switch,200))  # a camera frame lands mid-switch
+        return True
+    switch.reset_sender=reset_sender
+    switch.switch('sim','epoch2')
+    assert arrived==[1] and switch.switch_dropped==1 and switch.consume(200) is None
+    admit(switch,201)
+    assert switch.consume(201).token=='epoch2'  # admission resumes after the switch

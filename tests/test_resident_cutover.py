@@ -75,3 +75,42 @@ def test_incomplete_or_dead_channel_never_becomes_reusable_receipt(tmp_path):
             assert not channel.usable
             with pytest.raises(RuntimeError):channel.call(dict(phase='fixture',host='pc'))
         finally:channel.close()
+
+
+def test_maintenance_lease_is_written_atomically_on_the_pi_and_read_back_by_the_display(tmp_path):
+    import json
+    from tools.resident_cutover import LEASE_PATH,LEASE_S,lease_command
+    from rpi.display import maintenance
+    value,_=fixture(tmp_path)
+    argv,payload=lease_command(value,'activate',now=1000.)
+    assert argv[0]=='ssh' and 'idcs@'+TARGETS['pi'] in argv
+    assert argv[-1].endswith('.tmp && mv -f '+LEASE_PATH+'.tmp '+LEASE_PATH)
+    assert LEASE_PATH==str(maintenance.lease_path('/home/idcs/.local/state/idcs/faults.jsonl'))
+    lease=tmp_path/'maintenance.json';lease.write_text(payload)
+    assert maintenance.read_lease(lease,1001.)==dict(release='fixture',action='activate',until_wall_s=1000.+LEASE_S)
+    assert LEASE_S<maintenance.MAX_LEASE_S and json.loads(payload)['type']==maintenance.LEASE_TYPE
+
+
+def test_detached_run_is_its_own_unit_and_the_follower_ends_on_its_exit_code(tmp_path,monkeypatch,capsys):
+    from tools import resident_cutover as cutover
+    name,argv,log,status=cutover.detached_command(tmp_path/'cohort-plan.json','activate',tmp_path,'T1')
+    assert argv[:3]==['systemd-run','--user','--quiet'] and '--collect' in argv and name in argv
+    assert 'IDCS_CUTOVER_STATUS='+str(status) in argv and argv[-4:]==['--plan',str(tmp_path/'cohort-plan.json'),
+                                                                      '--action','activate']
+    started=[]
+    def fake_run(command,check):
+        started.append(command)
+        log.write_text('place/pi\n');status.write_text('0\n')
+    monkeypatch.setattr(cutover.subprocess,'run',fake_run)
+    monkeypatch.setattr(cutover.time,'strftime',lambda fmt:'T1')
+    assert cutover.run_detached(tmp_path/'cohort-plan.json','activate',tmp_path,poll_s=0)==0
+    assert started==[argv] and 'place/pi' in capsys.readouterr().out
+
+
+def test_detached_child_always_leaves_its_exit_code(tmp_path,monkeypatch):
+    from tools import resident_cutover as cutover
+    status=tmp_path/'run.exit'
+    monkeypatch.setenv('IDCS_CUTOVER_STATUS',str(status))
+    monkeypatch.setattr(cutover,'_main',lambda argv:(_ for _ in ()).throw(RuntimeError('host down')))
+    with pytest.raises(RuntimeError):cutover.main([])
+    assert status.read_text()=='1\n'

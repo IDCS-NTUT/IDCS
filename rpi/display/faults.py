@@ -118,6 +118,7 @@ class FaultMonitor:
     _requests: dict = field(default_factory=dict)  # restart request id -> fault id
     _recent: dict = field(default_factory=dict)  # fix -> monotonic time it last ran
     _units: dict = field(default_factory=dict)  # (host, unit) -> last reported row
+    maintenance: dict | None = None  # rpi.display.maintenance lease while a release installs
 
     def __post_init__(self) -> None:
         stored = self._load()
@@ -126,7 +127,23 @@ class FaultMonitor:
 
     # --- inputs ----------------------------------------------------------------
 
+    def set_maintenance(self, lease: dict | None, now_s: float) -> None:
+        """Suspend faults and fixes while a release installs; settle again after."""
+        if lease is None and self.maintenance is not None:
+            # Services were stopped and started on purpose: links get the
+            # startup grace, half-debounced conditions start over, and unit
+            # PIDs are a new baseline (install restarts are not news).
+            self.started_s = now_s
+            self.board._pending.clear()
+            self._units.clear()
+            self._settled_key = None
+        self.maintenance = lease
+
     def evaluate(self, status, now_s: float, wall_s: float, *, video_recovery: Mapping | None = None) -> None:
+        if self.maintenance is not None:
+            if self.hub is not None:
+                self.hub.poll()  # keep draining reports; none is evaluated
+            return
         grace = now_s - self.started_s < STARTUP_GRACE_S
         agent_fresh = status._agent_recent(now_s)
         self.board.condition(
@@ -167,7 +184,9 @@ class FaultMonitor:
         count = ack.get("count")
         if type(count) is not int:
             return False
-        if ack["session"] != self._ack_session:  # runtime control (re)started: new baseline
+        if ack["session"] != self._ack_session or self.maintenance is not None:
+            # Runtime control (re)started, or inputs are locked: new baseline,
+            # so a click during an install is never counted afterwards.
             self._ack_session, self._ack_count = ack["session"], count
             return False
         if count <= self._ack_count:
@@ -179,6 +198,8 @@ class FaultMonitor:
     def acknowledge(self, wall_s: float, *, source: str, retry_active: bool = False,
                     now_s: float | None = None) -> list[Fault]:
         now_s = time.monotonic() if now_s is None else now_s
+        if self.maintenance is not None:
+            return []  # inputs are locked while a release installs
         fresh = self.board.acknowledge(wall_s=wall_s, source=source)
         targets = list(fresh)
         if retry_active:  # menu: also retry what was acknowledged before and is still present
@@ -202,8 +223,11 @@ class FaultMonitor:
 
     def lamp_message(self) -> dict:
         faults = self.board.faults()
-        return dict(type="fault_lamp_v1", lamp=self.board.lamp(), count=len(faults),
-                    unacknowledged=sum(not f.acked for f in faults))
+        message = dict(type="fault_lamp_v1", lamp=self.board.lamp(), count=len(faults),
+                       unacknowledged=sum(not f.acked for f in faults))
+        if self.maintenance is not None:
+            message["lamp"] = "clear"  # nothing can be acknowledged during an install
+        return message
 
     # --- repairs ---------------------------------------------------------------------
 

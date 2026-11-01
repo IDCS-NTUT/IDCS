@@ -700,7 +700,8 @@ def test_fault_state_travels_in_the_menu_view():
     faults = dict(type="fault_lamp_v1", lamp="ack", count=2, unacknowledged=1,
                   banner="MODE LOST IN RESTART: was SIM/ROI (+1) - CLICK TO ACK")
     remote = parse_view(dict(view_payload(None, notice=None, faults=faults), type=VIEW_TYPE))
-    assert remote.faults == dict(banner=faults["banner"], lamp="ack", count=2, unacknowledged=1)
+    assert remote.faults == dict(banner=faults["banner"], lamp="ack", count=2, unacknowledged=1,
+                                 maintenance=False)
     assert parse_view(dict(view_payload(None, notice=None), type=VIEW_TYPE)).faults is None  # older display
     bad = dict(view_payload(None, notice=None, faults=dict(faults, lamp="ack")), type=VIEW_TYPE)
     bad["faults"]["lamp"] = "panic"

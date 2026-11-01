@@ -448,6 +448,27 @@ Pi acknowledges as for the joystick click (source `pc`) and starts the same
 fixes. The full list, details and History are under PC menu *Faults*. Nothing
 new is opened on the network.
 
+**Installs lock the inputs** (2026-11-01, `rpi.display.maintenance`).
+`tools.resident_cutover` writes a lease on the Pi
+(`~/.local/state/idcs/maintenance.json`, beside the fault log) before any
+service action of an activate or rollback, and removes it when the run ends.
+The lease expires after 15 minutes by itself, so a dead cutover cannot leave
+the display locked; a display restarted by the install reads it again at once.
+While it is live:
+- menu keys from the Pi keyboard, the panel navigation and the PC are ignored
+  (notice "INSTALLING <release>: INPUTS LOCKED");
+- fault acknowledgements (joystick click, PC K, menu) are ignored; a click
+  during the install is not counted afterwards;
+- no fault is raised and no automatic fix runs; the red fault light is off;
+- the Pi alert bar and the PC banner (amber, no dot) say INSTALLING.
+
+E-stop and the panel's safety/manual path are not display inputs and stay
+live. After the lease ends, links get the 10 s startup grace and unit PIDs a
+new baseline; a mode the install stopped is reported as MODE LOST as before.
+Activation refuses to start if the lease cannot be written; a rollback goes on
+without it. `--detach` runs the cutover as a transient user systemd unit and
+follows its log, so a lost terminal or agent session cannot stop it half way.
+
 **Restart helpers.** `tools.resident_repair` runs as `idcs-repair` on the
 Jetson (system unit, `sudo -n systemctl`) and the PC (user unit). Each dials the
 Pi display (`faults.repair_hub`, port 5587), so neither host exposes an inbound

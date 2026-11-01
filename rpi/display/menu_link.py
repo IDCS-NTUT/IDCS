@@ -132,7 +132,8 @@ def view_payload(view: MenuView | None, *, notice: str | None, boxes: Iterable[A
                 faults=None if faults is None else dict(
                     banner=None if faults.get("banner") is None else text(faults["banner"]),
                     lamp=text(faults.get("lamp")), count=int(faults.get("count", 0)),
-                    unacknowledged=int(faults.get("unacknowledged", 0))))
+                    unacknowledged=int(faults.get("unacknowledged", 0)),
+                    maintenance=bool(faults.get("maintenance", False))))
 
 
 @dataclass(frozen=True)
@@ -151,7 +152,7 @@ class RemoteMenu:
     last_key: tuple[str, int] | None
     panel: dict | None = None
     recording: tuple[str, str] | None = None   # (text, level), see DisplayStatus.recording_indicator
-    faults: dict | None = None  # banner, lamp (ack|active|clear), count, unacknowledged
+    faults: dict | None = None  # banner, lamp (ack|active|clear), count, unacknowledged, maintenance
 
 
 def _text(value: Any, name: str, *, optional: bool = False) -> str | None:
@@ -230,9 +231,13 @@ def _parse_faults(value: Any) -> dict | None:
         return None
     if not isinstance(value, Mapping) or value.get("lamp") not in FAULT_LAMPS:
         raise ValueError("menu view faults invalid")
+    maintenance = value.get("maintenance", False)  # absent from an older display
+    if type(maintenance) is not bool:
+        raise ValueError("menu view maintenance flag invalid")
     return dict(banner=_text(value.get("banner"), "fault banner", optional=True), lamp=value["lamp"],
                 count=_int(value.get("count"), "fault count", 0, 1000),
-                unacknowledged=_int(value.get("unacknowledged"), "unacknowledged faults", 0, 1000))
+                unacknowledged=_int(value.get("unacknowledged"), "unacknowledged faults", 0, 1000),
+                maintenance=maintenance)
 
 
 RECORDING_LEVELS = ("on", "off", "unknown", "fault")

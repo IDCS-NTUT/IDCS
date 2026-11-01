@@ -4484,3 +4484,39 @@ New test fails on the old code.
   display while the services were quiesced (as in release 53).
 - User: inputs should be inactive during maintenance, not depend on hands
   off. No maintenance lockout exists yet (see the proposal in the session).
+
+## 2026-11-01 — maintenance lock, detached cutover, source-switch fence
+
+User: "why is it that installation can be interrupted by inputs and i would
+need to keep hands off, i would expect no input should be active when you do
+your work"; then "proceed".
+
+- **Maintenance lock** (`rpi.display.maintenance`): the cutover writes a
+  15-minute lease on the Pi before any service action of activate/rollback and
+  removes it at the end. While live, the display ignores menu keys (Pi, panel
+  navigation, PC) and acknowledgements (click, K, menu), raises no fault, runs
+  no fix, keeps the red fault light off and shows INSTALLING on the Pi and PC.
+  After: 10 s link grace, new unit-PID baseline. E-stop/safety/manual stay
+  live. Activation refuses without the lease; rollback goes on.
+  Effective in full from the install *after* the one that ships it (the Pi
+  display reading the lease is replaced during that install).
+- **Detached cutover**: `--detach` runs activate/rollback as a transient user
+  systemd unit (log and exit file in the cohort artifact) and follows it, so a
+  lost session cannot stop it half way. Checked: user units run on the PC
+  (Linger=no, so the desktop login must stay).
+- **Source switch fence**: `NativeSourceSwitch._admit` drops every buffer while
+  `switching` (counted in `switch_dropped`); the IDLE probe only marks that no
+  push is mid-admission. A real block was rejected: a held old-source buffer
+  would be admitted under the new token after release. New test fails on the
+  old code.
+- **Perception shutdown tracebacks** (`FileNotFoundError` from
+  `SemLock._cleanup`, "13 leaked semaphore objects"): not a code fault. logind
+  `RemoveIPC=yes` (default) deletes a user's POSIX semaphores/shared memory
+  when the user's last login session ends; idcs on the Jetson does not linger,
+  so every SSH logout purges the running perception's semaphores (0 `sem.mp-*`
+  in /dev/shm while it ran). Open handles keep working, but anything opened
+  by name later would fail. Fix: `sudo loginctl enable-linger idcs` on the
+  Jetson (no user units there; the Pi already lingers). The Claude Code
+  permission check refused this host change; left for the user.
+- Pi journal is volatile (only since the 12:37 boot); persisting it is a host
+  change, also left for the user.

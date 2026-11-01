@@ -4553,3 +4553,18 @@ your work"; then "proceed".
   re-raised MODE LOST (was CAMERA/YOLO), still unacknowledged.
 - Pi persistent journal: `sudo` on the Pi needs a password. Left for the user
   to run from a terminal with `ssh -t`.
+
+## 2026-11-01 — input hints (release 58)
+
+- Asked: regular indications of what each input does. Only the open menu had
+  a footer, worded for the joystick on both screens. Now (`rpi.display.hints`):
+  one context from the display (panel state, menu, ROI box, install lock),
+  worded for the panel on the Pi and for the keys on the PC (the user: keyboard
+  indications stay on the PC). Covers idle, E-stop (how to release; joystick
+  menu off), MANUAL, ROI box and lock, confirm pages and the PC value editor.
+  PC F1/F2/W A S D are named only while the PC panel is in control.
+- Fault banner names what acknowledging starts (`CLICK: RESTORE`,
+  `CLICK: RESTART PERCEPTION`; PC `K:`). A fault with no fix to start keeps
+  `CLICK TO ACK`. The ROI notice no longer names keyboard keys on the Pi.
+- Tests: tests/test_input_hints.py (10). Full suite 2479 passed, the same 7
+  known failures and the visual_lock_retention collection error.

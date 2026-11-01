@@ -221,6 +221,48 @@ class FaultMonitor:
                 self.board.resolution(fault.id, "no automatic fix; see Check", wall_s=wall_s)
         return fresh
 
+    def banner(self) -> str | None:
+        """The board's top fault, naming what acknowledging it will do.
+
+        "CLICK TO ACK" becomes "CLICK: RESTART PERCEPTION" (the PC shows K)
+        when the click starts a fix; a recovered fault or one with no fix
+        keeps the plain acknowledgement.
+        """
+        banner = self.board.banner()
+        faults = self.board.faults()
+        if banner is None or not banner.endswith(" - CLICK TO ACK") or not faults[0].active:
+            return banner
+        action = self.ack_action(faults[0])
+        return banner if action is None else banner.removesuffix(" - CLICK TO ACK") + " - CLICK: " + action.upper()
+
+    def ack_action(self, fault: Fault) -> str | None:
+        """What acknowledging this active fault would do first, or None (no side effects)."""
+        if fault.id in self._ladders:
+            return None  # its fixes are already running
+        for step in self.ladder(fault.id):
+            kind = step[0]
+            if kind == "reconnect":
+                return "reconnect"
+            if kind == "video":
+                return "reopen video"
+            if kind == "restart":
+                return "restart " + unit_label(step[2])
+            if kind == "retry" and self._requested is not None:
+                return "ask for " + mode_label(self._requested) + " again"
+            if kind == "source":
+                sim = "sim" in (self._selection.get("source"), (self._requested or {}).get("source"),
+                                (self._applied or {}).get("source"))
+                if sim:
+                    return "restart SIM RUNTIME"
+                if fault.id != "video":
+                    return "restart PERCEPTION"
+            if kind == "restore":
+                restore = self._restore
+                if restore is not None and restore.get("stage") == "pending":
+                    return "restore"  # the fault text already names the mode
+                return None
+        return None
+
     def lamp_message(self) -> dict:
         faults = self.board.faults()
         message = dict(type="fault_lamp_v1", lamp=self.board.lamp(), count=len(faults),

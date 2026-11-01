@@ -477,6 +477,7 @@ def main():
     if menu_keys_endpoint:
         from rpi.display.menu_link import MenuLinkClient, blend_overlay, cv_key_name
         from rpi.display.render import BOX_COLOURS, menu_overlay
+        from rpi.display.hints import lines as input_hint_lines
         menu_link = MenuLinkClient(ctx, menu_keys_endpoint, menu_view_endpoint)
         print(f"[ui] operator menu link: keys -> {menu_keys_endpoint}, view <- {menu_view_endpoint}")
     # PC operator panel: requests only; the Pi decides whether it counts.
@@ -759,8 +760,11 @@ def main():
                 if remote is not None:
                     if remote != menu_drawn[0] or (w, h) != menu_drawn[1]:
                         boxes = tuple(box for box in remote.boxes if box.style in BOX_COLOURS)
-                        menu_drawn = (remote, (w, h), menu_overlay(w, h, menu=remote.view, boxes=boxes,
-                                                                   notice=remote.notice))
+                        # Hints name the PC keys here; the Pi screen names the panel.
+                        menu_drawn = (remote, (w, h), menu_overlay(
+                            w, h, menu=remote.view, boxes=boxes, notice=remote.notice,
+                            hints=tuple(input_hint_lines(remote.hints, "keys")), vocabulary="keys",
+                            text_entry=remote.text_entry))
                     blend_overlay(frame, menu_drawn[2])
                     draw_fault_banner(frame, remote.faults, now_mono)  # the Pi fault board's banner and red light
                     if remote.recording is not None:  # the Pi's confirmed recording state

@@ -47,6 +47,7 @@ from rpi.display.inputs import KeyboardInput, PanelNavigator  # noqa: E402
 from rpi.display.menu import Action, Choice, Menu, NavEvent, Page, SettingSpec, Settings  # noqa: E402
 from rpi.display.menu_link import FAULT_ACK, MenuLinkServer, panel_feedback, view_payload  # noqa: E402
 from rpi.display import maintenance as install_lock  # noqa: E402
+from rpi.display import hints as input_hints  # noqa: E402
 from rpi.remote_panel import gate as remote_panel_gate  # noqa: E402
 from rpi.display.roi_editor import RoiEditor, ROI_SETTINGS  # noqa: E402
 from rpi.display.roi_panel import RoiPanelWorkflow  # noqa: E402
@@ -865,7 +866,7 @@ class OperatorDisplay:
                                                      roi_active=True), flags=zmq.NOBLOCK)
                 except zmq.Again:
                     pass
-            self.status.show_notice('ROI: Manual ON; OFF edits, Select/Enter move/size, ON locks', now)
+            self.status.show_notice('ROI open: move the box, then fire-control ON locks', now)
 
     def _release_roi(self, request_id: str | None = None) -> None:
         self._roi_open_cache = False
@@ -1148,6 +1149,16 @@ class OperatorDisplay:
                                    if self.roi_tracking else 'ROI PREVIEW', 'cursor'))
         return tuple(boxes)
 
+    def _roi_hint(self) -> str | None:
+        """The ROI target box's state for the input hints (rpi.display.hints)."""
+        editor = getattr(self, "roi_editor", None)
+        if editor is None or not editor.active or not self.roi_tracking:
+            return None
+        state = self.roi_workflow.state
+        if state == "selecting":
+            return "size" if editor.resizing else "move"
+        return "tracking" if state == "tracking" else "pending"  # camera: waits for fire-control OFF
+
     def _draw(self, now: float) -> None:
         hud_view = self.hud_state.view(now, mode=self.status.agent_state.get('mode'),
             source_session=self.status.hud_source_session(), agent_fresh=self.status._agent_recent(now),
@@ -1180,7 +1191,7 @@ class OperatorDisplay:
                            if self.roi_tracking and self.roi_editor.active
                            and self.roi_workflow.state in ('selecting','pending') else [])))
         alerts = self.status.alerts(now)
-        banner = None if self.faults is None else self.faults.board.banner()
+        banner = None if self.faults is None else self.faults.banner()
         maintenance = getattr(self, "maintenance", None)
         if maintenance is not None:
             banner = install_lock.banner(maintenance)
@@ -1197,6 +1208,8 @@ class OperatorDisplay:
         fire_state = self.status.fire_text(now)
         boxes = self._boxes()
         notice = self.status.current_notice(now)
+        hint = input_hints.context(self.status.panel_state if self.status.panel.live(now) else None,
+                                   menu_open=view is not None, roi=self._roi_hint(), locked=maintenance is not None)
         if self.menu_link is not None:
             panel = (panel_feedback(self.status.panel_mode(now), self.status.panel_state)
                      if self.status.panel.live(now) else None)
@@ -1205,8 +1218,10 @@ class OperatorDisplay:
                                                 recording=self.status.recording_indicator(now),
                                                 faults=None if self.faults is None else dict(
                                                     self.faults.lamp_message(), banner=banner,
-                                                    maintenance=maintenance is not None)), now)
-        key = (self.video.frame_size, bar, tuple(alerts), fire_state, view, boxes, notice,
+                                                    maintenance=maintenance is not None),
+                                                hints=hint), now)
+        hints = tuple(input_hints.lines(hint, "panel"))
+        key = (self.video.frame_size, bar, tuple(alerts), fire_state, view, boxes, notice, hints,
                None if information_open or roi_trial else hud_view, roi_return)
         if key == self._drawn_key:
             return
@@ -1222,7 +1237,7 @@ class OperatorDisplay:
             self.hud_renderer.feedforward = 'disabled'
         images.extend(render(width, height, bar=bar, alerts=alerts, menu=view,
                              boxes=boxes, notice=notice, fire_state=fire_state,
-                             safety_state=self.status.estop_text(now)))
+                             safety_state=self.status.estop_text(now), hints=hints))
         self.video.set_overlay(images)
         self.render_ms.append((time.perf_counter_ns() - began) / 1e6)
 

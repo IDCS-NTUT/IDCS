@@ -6,8 +6,8 @@ This draws them where the Pi draws its alert, with a red dot that blinks with
 the panel light (1 s on / 1 s off) while something is unacknowledged and
 stays lit while an acknowledged fault is still present (no relay here, so
 no need for the panel's sparse flash). K on the PC acknowledges (as the
-joystick click does), so the banner's "CLICK" hint names K here. While a
-release installs (``maintenance``) the banner says so in amber, with no dot:
+joystick click does), so the banner's "CLICK" (and "CLICK: <fix>") names K
+here. While a release installs (``maintenance``) the banner says so in amber, with no dot:
 inputs are locked and nothing can be acknowledged.
 """
 from __future__ import annotations
@@ -32,7 +32,7 @@ def banner_text(faults: Mapping) -> str | None:
     banner = faults.get("banner")
     if not banner:
         return None
-    return str(banner).replace(" - CLICK TO ACK", " - K TO ACK")
+    return str(banner).replace(" - CLICK TO ACK", " - K TO ACK").replace(" - CLICK: ", " - K: ")
 
 
 def draw_fault_banner(frame, faults: Mapping | None, now_s: float) -> bool:

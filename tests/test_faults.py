@@ -675,7 +675,7 @@ def test_display_shows_the_banner_and_a_faults_page():
     with patch("rpi.operator_display.render", return_value=[]) as render:
         display._draw(5.0)
     alerts = render.call_args.kwargs["alerts"]
-    assert alerts[0] == "VIDEO LOST - CLICK TO ACK" and "VIDEO LOST" not in alerts[1:]
+    assert alerts[0] == "VIDEO LOST - CLICK: RECONNECT" and "VIDEO LOST" not in alerts[1:]
     items = display._fault_items()
     assert items[0].label == "Panel lights" and items[0].key == "panel_lights"
     assert items[1].label == "Acknowledge & retry fixes" and items[1].value == "1"

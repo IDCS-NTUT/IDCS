@@ -8,8 +8,9 @@ preview boxes) so the PC can draw the same menu over its copy of the return
 video. Keys are accepted only from the configured peer addresses, in order,
 once; the published view carries no authority.
 
-The view also carries the fault board's banner and red-light state
-(``faults``) so the PC shows the same alert, and the ``ack`` key (PC K)
+The view also carries what the inputs do now (``hints``, rpi.display.hints),
+which the PC words for its keys, and the fault board's banner and red-light
+state (``faults``) so the PC shows the same alert; the ``ack`` key (PC K)
 acknowledges faults on the Pi exactly as the joystick click does.
 
 The same socket carries the PC panel window's state (``panel_input_v1``,
@@ -28,6 +29,7 @@ from typing import Any, Iterable, Mapping
 
 import zmq
 
+from rpi.display.hints import HintContext, parse_context
 from rpi.display.menu import MenuRow, MenuView, NavEvent
 from rpi.remote_panel import INPUT_TYPE, PanelInput, input_message, parse_input
 
@@ -106,7 +108,8 @@ def panel_feedback(mode: str, panel: Mapping) -> dict:
 
 def view_payload(view: MenuView | None, *, notice: str | None, boxes: Iterable[Any] = (),
                  text_entry: bool = False, panel: Mapping | None = None,
-                 recording: tuple[str, str] | None = None, faults: Mapping | None = None) -> dict:
+                 recording: tuple[str, str] | None = None, faults: Mapping | None = None,
+                 hints: HintContext | None = None) -> dict:
     """The display's drawn menu as JSON-ready data (boxes: TargetBox-like).
 
     recording: the Pi's (text, level) recording indicator, drawn on the PC too.
@@ -133,7 +136,8 @@ def view_payload(view: MenuView | None, *, notice: str | None, boxes: Iterable[A
                     banner=None if faults.get("banner") is None else text(faults["banner"]),
                     lamp=text(faults.get("lamp")), count=int(faults.get("count", 0)),
                     unacknowledged=int(faults.get("unacknowledged", 0)),
-                    maintenance=bool(faults.get("maintenance", False))))
+                    maintenance=bool(faults.get("maintenance", False))),
+                hints=None if hints is None else hints.as_message())
 
 
 @dataclass(frozen=True)
@@ -153,6 +157,7 @@ class RemoteMenu:
     panel: dict | None = None
     recording: tuple[str, str] | None = None   # (text, level), see DisplayStatus.recording_indicator
     faults: dict | None = None  # banner, lamp (ack|active|clear), count, unacknowledged, maintenance
+    hints: HintContext | None = None  # what the inputs do now (rpi.display.hints); None from an older display
 
 
 def _text(value: Any, name: str, *, optional: bool = False) -> str | None:
@@ -223,7 +228,8 @@ def parse_view(message: Mapping) -> RemoteMenu:
         raise ValueError("menu view text_entry invalid")
     return RemoteMenu(view, _text(message.get("notice"), "notice", optional=True),
                       tuple(parsed_boxes), text_entry, last_key, _parse_panel(message.get("panel")),
-                      _parse_recording(message.get("recording")), _parse_faults(message.get("faults")))
+                      _parse_recording(message.get("recording")), _parse_faults(message.get("faults")),
+                      parse_context(message.get("hints")))
 
 
 def _parse_faults(value: Any) -> dict | None:

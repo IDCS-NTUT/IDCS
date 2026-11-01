@@ -479,8 +479,11 @@ A helper restarts one unit at most twice in 10 minutes; after that the fault
 says it needs attention. The Pi's own units are checked in-process, and only
 idcs-operator-display may be restarted there.
 
-**Screen.** The alert bar shows the top fault, with `+n` for the others and
-`CLICK TO ACK` while unacknowledged. Menu *Faults* lists each fault with
+**Screen.** The alert bar shows the top fault, with `+n` for the others and,
+while unacknowledged, what the click will do: `CLICK: RECONNECT`,
+`CLICK: RESTART PERCEPTION`, `CLICK: RESTORE` (the PC shows `K:`). A fault
+with no fix to start (an event, a recovered fault, a hardware mode that is
+not restored) keeps `CLICK TO ACK`. Menu *Faults* lists each fault with
 since/state/count/check/fix lines, and *History* shows the log. The log is
 `faults.jsonl`, JSON lines (raised, recovered, acknowledged, repair, info) kept across
 restarts, with one 1 MB backup.
@@ -542,6 +545,29 @@ Reports and old unit backups are retained in the journal's dated evidence paths.
   the foreground status strip retains source, authority and recording state
   and the E-stop/fire indicators remain visible above the menu.
   **Display** remains removed because its old controls hid required HUD data.
+
+### Input hints (2026-11-01)
+
+The screens say what the inputs do right now (`rpi.display.hints`). The Pi
+names only the panel (joystick, switches, click); keyboard keys are named only
+on the PC window. Both are built from one context that the display publishes
+with the menu view (`hints`: panel live, E-stop, PC E-stop, MANUAL, PC panel
+in control, ROI box state, menu open, install lock), so they cannot disagree.
+
+| Situation | Pi | PC |
+|---|---|---|
+| Idle, menu closed | Joystick right: menu, left: pick target, click: acknowledge | M or Right: menu, Left: pick target, K: acknowledge |
+| E-stop | release the E-stop button (or the PC E-stop on the PC panel); the joystick does not move the menu | the same, with F12 for the PC E-stop; M: menu |
+| MANUAL | the joystick steers the camera; turn MANUAL off for the menu | W A S D steer (with PC CONTROL), M: menu |
+| ROI box | joystick moves/sizes the box; fire-control ON locks; MANUAL off closes | W A S D, Enter move/size, F1 locks, Esc cancels |
+| ROI locked | fire-control OFF selects again | F1 off selects again |
+
+F1/F2 and W A S D are named only while the PC panel is in control; otherwise
+the PC names the panel switches, since its keys would not count. Hints are one
+or two dim lines at the bottom left, above the notice row, and are hidden
+while a menu is open or a release installs. An open menu's footer is worded
+for the screen too, and a confirm page says that Cancel is first. The PC
+footer mentions typing a value in the Settings editor.
 
 ### PC keyboard and menu copy (2026-10-24)
 

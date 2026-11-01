@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import cairo
 
+from rpi.display.hints import menu_footer
 from rpi.display.menu import MenuView
 from common import ui_style as theme
 from common.ui_fonts import configure_fonts
@@ -60,9 +61,9 @@ class TargetBox:
 def render(frame_w: int, frame_h: int, *, bar: StatusBar | None, alerts: list[str],
            menu: MenuView | None, boxes: tuple[TargetBox, ...] = (),
            notice: str | None = None, fire_state: str | None = None,
-           safety_state: str | None = None) -> list[OverlayImage]:
+           safety_state: str | None = None, hints: tuple[str, ...] = ()) -> list[OverlayImage]:
     scale = theme.scale_for(frame_h)
-    images = menu_overlay(frame_w, frame_h, menu=menu, boxes=boxes, notice=notice)
+    images = menu_overlay(frame_w, frame_h, menu=menu, boxes=boxes, notice=notice, hints=hints)
     # Safety state is mandatory and cannot be hidden behind a menu/notice.
     if safety_state and bar is None:
         bar = StatusBar('',())
@@ -83,15 +84,20 @@ def render(frame_w: int, frame_h: int, *, bar: StatusBar | None, alerts: list[st
 
 
 def menu_overlay(frame_w: int, frame_h: int, *, menu: MenuView | None, boxes=(),
-                 notice: str | None = None) -> list[OverlayImage]:
-    """Preview boxes, menu and notice: the part of the overlay the PC copies.
+                 notice: str | None = None, hints: tuple[str, ...] = (),
+                 vocabulary: str = "panel", text_entry: bool = False) -> list[OverlayImage]:
+    """Preview boxes, menu, input hints and notice: the part of the overlay the PC copies.
 
     ``boxes`` are TargetBox-like (normalized ``box``, ``label``, ``style``).
+    ``vocabulary`` names the inputs in the menu footer (rpi.display.hints):
+    the panel on the Pi, the keys on the PC.
     """
     scale = theme.scale_for(frame_h)
     images = [_target_box(box, frame_w, frame_h, scale) for box in boxes]
     if menu is not None:
-        images.append(_menu(menu, frame_w, frame_h, scale))
+        images.append(_menu(menu, frame_w, frame_h, scale, menu_footer(menu, vocabulary, text_entry=text_entry)))
+    if hints:
+        images.append(_hints(hints, frame_w, frame_h, scale))
     if notice:
         images.append(_notice(notice, frame_w, frame_h, scale))
     return [_clip(image, frame_w, frame_h) for image in images]
@@ -123,6 +129,29 @@ def _target_box(target: TargetBox, frame_w: int, frame_h: int, scale: float) -> 
     cr.move_to(margin, font * 1.05)
     cr.show_text(target.label)
     return _image(surface, x * frame_w - margin, y * frame_h - margin - label_h)
+
+
+def _hints(lines: tuple[str, ...], frame_w: int, frame_h: int, scale: float) -> OverlayImage:
+    """What the inputs do now: dim lines at the left, above the notice row."""
+    font = theme.TEXT_PX * scale
+    pad = 6 * scale
+    line_h = font * 1.35
+    _, probe = _surface(1, 1)
+    probe.select_font_face(SANS)
+    probe.set_font_size(font)
+    width = min(frame_w - 80 * scale, max(_text_width(probe, line) for line in lines) + 2 * pad)
+    height = line_h * len(lines) + 2 * pad - (line_h - font)
+    surface, cr = _surface(width, height)
+    _rounded(cr, 0, 0, width, height, 6 * scale)
+    cr.set_source_rgba(*PANEL_BG)
+    cr.fill()
+    cr.select_font_face(SANS)
+    cr.set_font_size(font)
+    cr.set_source_rgb(*WHITE)
+    for index, line in enumerate(lines):
+        cr.move_to(pad, pad + font * 0.82 + index * line_h)
+        cr.show_text(_fit(cr, line, width - 2 * pad))
+    return _image(surface, 8 * scale, frame_h - height - 110 * scale)
 
 
 def _notice(text: str, frame_w: int, frame_h: int, scale: float) -> OverlayImage:
@@ -270,12 +299,12 @@ def _alert(alerts: list[str], frame_w: int, scale: float) -> OverlayImage:
     return _image(surface, (frame_w - width) / 2, 64 * scale)
 
 
-def _menu(view: MenuView, frame_w: int, frame_h: int, scale: float) -> OverlayImage:
+def _menu(view: MenuView, frame_w: int, frame_h: int, scale: float, footer: str) -> OverlayImage:
     if view.kind == "info":
-        return _information_panel(view, frame_w, frame_h, scale)
+        return _information_panel(view, frame_w, frame_h, scale, footer)
     if view.kind == "picker":
-        return _picker_panel(view, frame_w, frame_h, scale)
-    return _action_menu(view, frame_w, frame_h, scale)
+        return _picker_panel(view, frame_w, frame_h, scale, footer)
+    return _action_menu(view, frame_w, frame_h, scale, footer)
 
 
 def _fit(cr: cairo.Context, value: str, width: float) -> str:
@@ -286,7 +315,7 @@ def _fit(cr: cairo.Context, value: str, width: float) -> str:
     return value + "…" if value else ""
 
 
-def _action_menu(view: MenuView, frame_w: int, frame_h: int, scale: float) -> OverlayImage:
+def _action_menu(view: MenuView, frame_w: int, frame_h: int, scale: float, footer: str) -> OverlayImage:
     font = theme.MENU_TEXT_PX * scale
     row_h = font * 1.7
     pad = 18 * scale
@@ -346,13 +375,12 @@ def _action_menu(view: MenuView, frame_w: int, frame_h: int, scale: float) -> Ov
     cr.select_font_face(SANS)
     cr.set_font_size(font * 0.75)
     cr.set_source_rgb(*DIM)
-    hint = "up/down move   right select   left back"
     cr.move_to(pad, height - pad * 0.8)
-    cr.show_text(_fit(cr, hint, width - 2 * pad))
+    cr.show_text(_fit(cr, footer, width - 2 * pad))
     return _image(surface, 20 * scale, 72 * scale)
 
 
-def _information_panel(view: MenuView, frame_w: int, frame_h: int, scale: float) -> OverlayImage:
+def _information_panel(view: MenuView, frame_w: int, frame_h: int, scale: float, footer: str) -> OverlayImage:
     """On-demand diagnostics; never a tiny unscrollable action menu."""
     pad, font = 24 * scale, 18 * scale
     width = min(frame_w - 40 * scale, 1000 * scale)
@@ -392,14 +420,15 @@ def _information_panel(view: MenuView, frame_w: int, frame_h: int, scale: float)
     cr.select_font_face(SANS)
     cr.set_font_size(12 * scale)
     cr.set_source_rgb(*DIM)
-    footer = (f"up/down scroll   left back   {start + 1}-{start + len(lines)} / {len(view.lines)}"
-              if len(view.lines) > capacity else "left back")
+    back = footer.split("   ")[-1]  # "left back" / "Esc: back"
+    footer = (f"{footer}   {start + 1}-{start + len(lines)} / {len(view.lines)}"
+              if len(view.lines) > capacity else back)
     cr.move_to(pad, height - pad * .7)
     cr.show_text(footer)
     return _image(surface, (frame_w - width) / 2, 82 * scale)
 
 
-def _picker_panel(view: MenuView, frame_w: int, frame_h: int, scale: float) -> OverlayImage:
+def _picker_panel(view: MenuView, frame_w: int, frame_h: int, scale: float, footer: str) -> OverlayImage:
     font, pad = 17 * scale, 14 * scale
     width, height = min(frame_w - 40 * scale, 430 * scale), 108 * scale
     surface, cr = _surface(width, height)
@@ -419,7 +448,7 @@ def _picker_panel(view: MenuView, frame_w: int, frame_h: int, scale: float) -> O
     cr.set_font_size(12 * scale)
     cr.set_source_rgb(*DIM)
     cr.move_to(pad, height - pad)
-    cr.show_text(_fit(cr, "up/down cycle   right lock   left cancel", width - 2 * pad))
+    cr.show_text(_fit(cr, footer, width - 2 * pad))
     return _image(surface, 20 * scale, frame_h - height - 64 * scale)
 
 

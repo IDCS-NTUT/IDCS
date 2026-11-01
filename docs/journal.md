@@ -4468,3 +4468,19 @@ New test fails on the old code.
 
 **Muting during installs:** the release 54 cutover raised no transient fault
 (History notice and MODE LOST only), so this is not built.
+
+## 2026-11-01 — release 55 install
+
+- Tag `resident-20261026-55` (5566954b); native library unchanged.
+- Stage: PC, Jetson and Pi 581 passed, first attempt each (the Pi needed
+  retries for 53 and 54). Capture CHECK 0. The first activation attempt was
+  refused by the Claude Code permission check before any step ran; it was
+  re-run on the user's hands-off confirmation and accepted at 16:34.
+- After: the display listed only "MODE LOST IN RESTART: was SIM/YOLO".
+  Acknowledged from the PC: restore ran ("restoring SIM/YOLO") and the
+  fault recovered a second later; SIM running, no runtime error.
+- Correction to the entry above: muting during installs *is* needed. This
+  cutover raised VIDEO LOST and NO PERCEPTION DATA at 16:34:06 from the old
+  display while the services were quiesced (as in release 53).
+- User: inputs should be inactive during maintenance, not depend on hands
+  off. No maintenance lockout exists yet (see the proposal in the session).

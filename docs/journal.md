@@ -4538,3 +4538,7 @@ your work"; then "proceed".
   coordinator client. None logged requests. Now: the coordinator prints every
   set_mode with its result, and the display logs the input each mode change
   came from (pi keyboard, panel, pc keys, fault fix).
+- Jetson: the user ran `sudo loginctl enable-linger idcs`. Confirmed
+  `Linger=yes`; perception still active with its semaphores. SSH logouts no
+  longer purge them, so the shutdown `FileNotFoundError` and the leaked
+  semaphore warnings should stop. Check at the next perception stop.

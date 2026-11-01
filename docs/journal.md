@@ -4568,3 +4568,16 @@ your work"; then "proceed".
   `CLICK TO ACK`. The ROI notice no longer names keyboard keys on the Pi.
 - Tests: tests/test_input_hints.py (10). Full suite 2479 passed, the same 7
   known failures and the visual_lock_retention collection error.
+- Installed release 58 (`--detach`, 19:07:24, unit
+  `idcs-cutover-activate-20261101T190724`): accepted, lease removed, no
+  faults during the install. First stage attempt passed the test list
+  space-separated (the script wants commas) and stopped on the PC before any
+  host change; renamed `*.failed-testlist-1`. Then 610 passed per host,
+  CHECK 0. Live view: hints published (E-stop context), banner
+  `MODE LOST IN RESTART: was SIM/YOLO - CLICK: RESTORE`, left unacknowledged.
+- Release 57's logging answered the mode-change question: at 18:39:42 (Pi
+  clock) the display logged `set_mode camera ... from pc keys`, then
+  `set_mode sim scene=fast ... from pc keys` 5 s later; the coordinator
+  applied both (Jetson 18:38:59 / 18:39:04, its clock 43 s behind). So these
+  came through the PC window's menu keys, not a fault fix or the panel. The
+  16:51 switch was most likely the same path (not logged then).

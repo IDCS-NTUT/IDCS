@@ -4542,3 +4542,14 @@ your work"; then "proceed".
   `Linger=yes`; perception still active with its semaphores. SSH logouts no
   longer purge them, so the shutdown `FileNotFoundError` and the leaked
   semaphore warnings should stop. Check at the next perception stop.
+
+## 2026-11-01 — release 57 install (first with the input lock in effect)
+
+- The user authorized installs without a per-install "ready". Activated
+  `resident-20261026-57` with `--detach` at 18:35:29 (unit
+  `idcs-cutover-activate-20261101T183529`): accepted. The lease was removed at
+  the end. The fault log shows no VIDEO LOST / NO PERCEPTION DATA during the
+  install (release 56 raised both). Only the restart info line and the
+  re-raised MODE LOST (was CAMERA/YOLO), still unacknowledged.
+- Pi persistent journal: `sudo` on the Pi needs a password. Left for the user
+  to run from a terminal with `ssh -t`.

@@ -4401,3 +4401,22 @@ faults stayed active (slow blink). The SIM decode stall is not yet diagnosed.
   the yellow relay output (the yellow state is still reported). E-stop red
   and the shared safety/fire-control lamps are never muted.
 - The PC dot blinks with the light while unacknowledged and is steady after.
+
+## 2026-11-01 — release 54 install (PC faults, relay-friendly light, Panel lights: Quiet)
+
+- Tag `resident-20261026-54` (4434f73c); native library unchanged.
+- Stage: PC and Jetson 577 passed first time. The Pi needed four attempts:
+  the lease-window timing test (`test_five_back_to_back_lease_windows_with_real_retirement[True-3.0]`)
+  failed once and the GStreamer flake twice more; the fourth passed 577.
+  The failed attempts are kept as
+  `deployments/resident-stage-20261026-54-pi-{flake-1,gst-flake-2,gst-flake-3}`
+  and the matching `IDCS-releases/resident-20261026-54-*flake*` on the Pi.
+  The GStreamer test now fails often on the loaded Pi (1 of 4 alone at load
+  3.5); fixing it is a follow-up.
+- Capture CHECK 0; cutover accepted.
+- After: Faults > Panel lights set to Quiet from the PC over the menu link
+  (relays noisy, nobody at the bench). The Pi panel state then showed
+  `lamp: ack, quiet: true` with red and yellow outputs off for every sample.
+  The board after the restart held only "MODE LOST IN RESTART: was SIM/ROI"
+  (unacknowledged). The SIM decode stall (Jetson parses the SIM RTP but
+  decodes no frames) is still open, so the Simulator is not restored.

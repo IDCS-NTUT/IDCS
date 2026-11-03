@@ -4599,3 +4599,11 @@ your work"; then "proceed".
   allowed for this selection". The coordinator stopped controller and bridge
   (software-only recovery). Cause not known: the coordinator does not log
   permit refusals. Acknowledged at the bench 13:15:42; cleared 13:16:00.
+- Installed release 59 (`--detach`, 13:34:37, unit
+  `idcs-cutover-activate-20261103T133437`): stage 613 passed per host, CHECK
+  0, accepted, lease removed, no faults during the install. Live view carries
+  `screen` (SAFE, OPERATOR TARGET, REC OFF, E-stop clear); banner
+  `MODE LOST IN RESTART: was SIM/ROI - CLICK: RESTORE`, left unacknowledged.
+- Before the install, 13:23:09: one "perception RPC deadline" (perception
+  status RPC event plus RUNTIME error), while the panel was in MANUAL at the
+  bench. Not investigated yet.

@@ -51,7 +51,7 @@ from rpi.display import hints as input_hints  # noqa: E402
 from rpi.remote_panel import gate as remote_panel_gate  # noqa: E402
 from rpi.display.roi_editor import RoiEditor, ROI_SETTINGS  # noqa: E402
 from rpi.display.roi_panel import RoiPanelWorkflow  # noqa: E402
-from rpi.display.render import StatusBar, TargetBox, render  # noqa: E402
+from rpi.display.render import FaultLine, StatusBar, TargetBox, lamp_lit, render  # noqa: E402
 from rpi.display.status import SystemStatus  # noqa: E402
 from rpi.display.return_identity import ReturnIdentityReceiver  # noqa: E402
 from common.hud_geometry import resolve_hud_fov  # noqa: E402
@@ -1195,11 +1195,14 @@ class OperatorDisplay:
         maintenance = getattr(self, "maintenance", None)
         if maintenance is not None:
             banner = install_lock.banner(maintenance)
+        fault_lamp = None if self.faults is None else self.faults.lamp_message()
+        fault = None
         if banner is not None:
-            listed = set(self.faults.board.ids())
-            if listed & {"video", "video_receiver"}:
+            if self.faults is not None and set(self.faults.board.ids()) & {"video", "video_receiver"}:
                 alerts = [a for a in alerts if a not in ("VIDEO LOST", "NO VIDEO")]
-            alerts.insert(1 if alerts and alerts[0].endswith("EMERGENCY STOP") else 0, banner)
+            fault = FaultLine(banner, "clear" if fault_lamp is None else fault_lamp["lamp"],
+                              maintenance=maintenance is not None)
+        fault_lit = fault is not None and lamp_lit(fault.lamp, now)
         recovery = self.video.recovery_status()
         if recovery['state'] == 'recovering':
             alerts.append('VIDEO RECOVERING')
@@ -1217,11 +1220,14 @@ class OperatorDisplay:
                                                 text_entry=self._text_entry(), panel=panel,
                                                 recording=self.status.recording_indicator(now),
                                                 faults=None if self.faults is None else dict(
-                                                    self.faults.lamp_message(), banner=banner,
+                                                    fault_lamp, banner=banner,
                                                     maintenance=maintenance is not None),
-                                                hints=hint), now)
+                                                hints=hint,
+                                                screen=dict(mode=bar.mode, fields=[f for f in bar.fields if f],
+                                                            alerts=list(alerts), fire_state=fire_state,
+                                                            safety_state=self.status.estop_text(now))), now)
         hints = tuple(input_hints.lines(hint, "panel"))
-        key = (self.video.frame_size, bar, tuple(alerts), fire_state, view, boxes, notice, hints,
+        key = (self.video.frame_size, bar, tuple(alerts), fire_state, view, boxes, notice, hints, fault, fault_lit,
                None if information_open or roi_trial else hud_view, roi_return)
         if key == self._drawn_key:
             return
@@ -1237,7 +1243,8 @@ class OperatorDisplay:
             self.hud_renderer.feedforward = 'disabled'
         images.extend(render(width, height, bar=bar, alerts=alerts, menu=view,
                              boxes=boxes, notice=notice, fire_state=fire_state,
-                             safety_state=self.status.estop_text(now), hints=hints))
+                             safety_state=self.status.estop_text(now), hints=hints,
+                             fault=fault, fault_lit=fault_lit))
         self.video.set_overlay(images)
         self.render_ms.append((time.perf_counter_ns() - began) / 1e6)
 

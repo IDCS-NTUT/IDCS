@@ -546,6 +546,25 @@ Reports and old unit backups are retained in the journal's dated evidence paths.
   and the E-stop/fire indicators remain visible above the menu.
   **Display** remains removed because its old controls hid required HUD data.
 
+### One picture on both screens (2026-11-03)
+
+The PC window draws the Pi's overlay with the Pi's renderer
+(`rpi.display.render.render`): the display publishes everything it draws in
+the menu view (`screen`: status-bar mode and fields, alerts, fire and E-stop
+state, next to `faults`, `hints`, menu, boxes and notice), and the PC calls
+the same function with `vocabulary="keys"`. Only the input words differ
+(panel on the Pi, keys on the PC; CLICK becomes K). The PC's own tracking HUD
+is still drawn from its own telemetry; its receiver status lines move one row
+up while the Pi status bar holds the receiver row.
+
+Both screens use the compact fault line that the PC used before: top centre,
+dark panel, red dot blinking with the panel light while unacknowledged
+(amber while acknowledged and present; amber text, no dot, while a release
+installs). Alerts (EMERGENCY STOP, VIDEO LOST, TAKE BACK...) follow in a
+compact red panel under it. Long lines wrap onto further lines instead of
+being cut (at most three; a last line that still does not fit ends in "…").
+Fault texts are kept up to 120 characters (was 56) since they now wrap.
+
 ### Input hints (2026-11-01)
 
 The screens say what the inputs do right now (`rpi.display.hints`). The Pi

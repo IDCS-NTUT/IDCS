@@ -4581,3 +4581,21 @@ your work"; then "proceed".
   applied both (Jetson 18:38:59 / 18:39:04, its clock 43 s behind). So these
   came through the PC window's menu keys, not a fault fix or the panel. The
   16:51 switch was most likely the same path (not logged then).
+
+## 2026-11-03 — one picture on both screens (release 59)
+
+- The user: Pi errors are cut off, and why are the two screens not identical
+  copies; the PC look is better. Before, the PC copied only the Pi's menu,
+  boxes, notice and hints; it drew the fault banner itself (compact line with
+  a dot) and had no status bar or alerts, while the Pi drew a large red alert
+  box that dropped characters at the frame edge.
+- Now the display publishes everything it draws (`screen` in the menu view)
+  and the PC draws it with `rpi.display.render.render`, worded for keys. Both
+  use the PC's compact fault line (moved into the shared renderer) and a
+  compact red alert panel; long lines wrap. Fault texts kept to 120 chars.
+- The banner on screen at 13:15 was a single bridge permit refusal from
+  2026-11-02 17:30:18 (1 in 853,817 renewals, SIM fast ROI, simulated
+  backend): "stale, uncommitted or inhibited coordinator permit: permit not
+  allowed for this selection". The coordinator stopped controller and bridge
+  (software-only recovery). Cause not known: the coordinator does not log
+  permit refusals. Acknowledged at the bench 13:15:42; cleared 13:16:00.

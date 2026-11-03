@@ -57,7 +57,7 @@ from common.schemas import CamState, ControlCmd, ControlDiagnostics, control_cmd
 from common.shutdown import install_signal_handlers
 from pc.v2_hud import V2HudRenderer, resolve_hud_fov
 from pc.ui_text import text as ui_text, text_size as ui_text_size
-from pc.fault_banner import draw_fault_banner
+from pc.fault_banner import fault_line, lamp_lit
 from common import ui_style as ui_theme
 from common.video_health import ReturnVideoHealth,DecodedCadence,ReceiverBufferTrace
 from common.runtime_display import RuntimeDisplayState
@@ -476,7 +476,7 @@ def main():
     menu_link = None
     if menu_keys_endpoint:
         from rpi.display.menu_link import MenuLinkClient, blend_overlay, cv_key_name
-        from rpi.display.render import BOX_COLOURS, menu_overlay
+        from rpi.display.render import BOX_COLOURS, StatusBar, render as render_screen
         from rpi.display.hints import lines as input_hint_lines
         menu_link = MenuLinkClient(ctx, menu_keys_endpoint, menu_view_endpoint)
         print(f"[ui] operator menu link: keys -> {menu_keys_endpoint}, view <- {menu_view_endpoint}")
@@ -496,7 +496,7 @@ def main():
                 panel.mouse(name, x, y, time.monotonic())
         cv2.imshow(panel_window.NAME, panel_window.render(panel, None, time.monotonic(), link_ok=False))
         cv2.setMouseCallback(panel_window.NAME, on_panel_mouse)
-    menu_drawn = (None, None, [])
+    menu_drawn = (None, [])
     sub = ctx.socket(zmq.SUB)
     sub.setsockopt(zmq.CONFLATE, 1)
     sub.setsockopt(zmq.RCVHWM, 1)
@@ -749,25 +749,33 @@ def main():
 
             s = ui_theme.scale_for(h)
             receiver = ui_theme.HudLayout(w,h).receiver_status
-            if status:
-                ui_text(frame,status,(receiver.x,receiver.y+15*s),ui_theme.bgr(ui_theme.AMBER),
-                        size=ui_theme.pixel_size(ui_theme.SMALL_TEXT_PX,h),background=True,
-                        max_width=receiver.width-8*s)
+            # The PC's own receiver lines; one row up while the Pi's status bar
+            # holds the receiver row.
+            local_y = receiver.y + 15*s
+            local_lines = [status] if status else []
             if menu_link is not None:
                 now_mono = time.monotonic()
                 menu_link.poll(now_mono)
                 remote = menu_link.visible(now_mono)
                 if remote is not None:
-                    if remote != menu_drawn[0] or (w, h) != menu_drawn[1]:
+                    # The Pi's picture, drawn by the Pi's renderer from its published
+                    # values; only the input words differ (keys here, panel there).
+                    fault = fault_line(remote.faults)
+                    lit = fault is not None and lamp_lit(fault.lamp, now_mono)
+                    if (remote, (w, h), lit) != menu_drawn[0]:
+                        screen = remote.screen or {}
                         boxes = tuple(box for box in remote.boxes if box.style in BOX_COLOURS)
-                        # Hints name the PC keys here; the Pi screen names the panel.
-                        menu_drawn = (remote, (w, h), menu_overlay(
-                            w, h, menu=remote.view, boxes=boxes, notice=remote.notice,
-                            hints=tuple(input_hint_lines(remote.hints, "keys")), vocabulary="keys",
-                            text_entry=remote.text_entry))
-                    blend_overlay(frame, menu_drawn[2])
-                    draw_fault_banner(frame, remote.faults, now_mono)  # the Pi fault board's banner and red light
-                    if remote.recording is not None:  # the Pi's confirmed recording state
+                        menu_drawn = ((remote, (w, h), lit), render_screen(
+                            w, h, bar=StatusBar(screen["mode"], screen["fields"]) if screen else None,
+                            alerts=list(screen.get("alerts", ())), menu=remote.view, boxes=boxes,
+                            notice=remote.notice, fire_state=screen.get("fire_state"),
+                            safety_state=screen.get("safety_state"),
+                            hints=tuple(input_hint_lines(remote.hints, "keys")), fault=fault, fault_lit=lit,
+                            vocabulary="keys", text_entry=remote.text_entry))
+                    blend_overlay(frame, menu_drawn[1])
+                    if remote.screen is not None:
+                        local_y = receiver.y - 8*s
+                    if remote.screen is None and remote.recording is not None:  # an older display: no status bar
                         rec_text, rec_level = remote.recording
                         if rec_level != 'off':  # right end of the receiver row, as on the Pi bar
                             rec_size = ui_theme.pixel_size(ui_theme.TEXT_PX, h)
@@ -777,9 +785,11 @@ def main():
                                     size=rec_size, bold=True, background=True)
                 link_warning = menu_link.warning(now_mono)
                 if link_warning:
-                    ui_text(frame,link_warning,(receiver.x,receiver.y+(35 if status else 15)*s),
-                            ui_theme.bgr(ui_theme.AMBER),size=ui_theme.pixel_size(ui_theme.SMALL_TEXT_PX,h),
-                            background=True,max_width=receiver.width-8*s)
+                    local_lines.append(link_warning)
+            for index, line in enumerate(local_lines):
+                ui_text(frame,line,(receiver.x,local_y+20*index*s),ui_theme.bgr(ui_theme.AMBER),
+                        size=ui_theme.pixel_size(ui_theme.SMALL_TEXT_PX,h),background=True,
+                        max_width=receiver.width-8*s)
             cv2.imshow("Detections", frame)
             if panel is not None:
                 now_mono = time.monotonic()

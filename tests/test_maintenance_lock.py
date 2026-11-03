@@ -2,7 +2,6 @@
 import json
 from types import SimpleNamespace as NS
 
-import numpy as np
 
 from rpi.display import maintenance as lock
 from rpi.display.faults import FaultMonitor
@@ -77,9 +76,11 @@ def test_display_ignores_keys_and_pc_ack_and_says_why():
 
 
 def test_pc_shows_the_install_banner_without_a_dot():
-    from pc.fault_banner import draw_fault_banner
+    from pc.fault_banner import fault_line
+    from rpi.display.render import render
     faults = dict(banner="INSTALLING r56: INPUTS LOCKED", lamp="clear", count=0, unacknowledged=0, maintenance=True)
     remote = parse_view(dict(view_payload(None, notice=None, faults=faults), type=VIEW_TYPE))
     assert remote.faults["maintenance"] is True
-    frame = np.zeros((720, 1280, 3), np.uint8)
-    assert draw_fault_banner(frame, remote.faults, 0.0) and frame.any()
+    line = fault_line(remote.faults)
+    assert line is not None and line.maintenance and line.lamp == "clear"
+    assert len(render(1280, 720, bar=None, alerts=[], menu=None, fault=line)) == 1

@@ -52,6 +52,26 @@ class StatusBar:
 
 
 @dataclass(frozen=True)
+class FaultLine:
+    """The fault board's top line: red dot blinking with the panel light while
+    unacknowledged, amber while acknowledged and present; amber text, no dot,
+    while a release installs."""
+
+    text: str
+    lamp: str  # ack | active | clear
+    maintenance: bool = False
+
+
+ACK_PERIOD_S = 2.0  # as rpi.panel_indicators.FaultLamp: 1 s on, 1 s off
+
+
+def lamp_lit(lamp: str, now_s: float) -> bool:
+    if lamp == "ack":
+        return now_s % ACK_PERIOD_S < ACK_PERIOD_S / 2
+    return lamp == "active"
+
+
+@dataclass(frozen=True)
 class TargetBox:
     box: tuple[float, float, float, float]  # normalized x, y, w, h
     label: str
@@ -61,9 +81,17 @@ class TargetBox:
 def render(frame_w: int, frame_h: int, *, bar: StatusBar | None, alerts: list[str],
            menu: MenuView | None, boxes: tuple[TargetBox, ...] = (),
            notice: str | None = None, fire_state: str | None = None,
-           safety_state: str | None = None, hints: tuple[str, ...] = ()) -> list[OverlayImage]:
+           safety_state: str | None = None, hints: tuple[str, ...] = (),
+           fault: FaultLine | None = None, fault_lit: bool = False,
+           vocabulary: str = "panel", text_entry: bool = False) -> list[OverlayImage]:
+    """Everything the operator screens draw over the video, the Pi and the PC alike.
+
+    The PC draws the same call from the Pi's published values (menu_link
+    ``screen``); only ``vocabulary`` differs (rpi.display.hints).
+    """
     scale = theme.scale_for(frame_h)
-    images = menu_overlay(frame_w, frame_h, menu=menu, boxes=boxes, notice=notice, hints=hints)
+    images = menu_overlay(frame_w, frame_h, menu=menu, boxes=boxes, notice=notice, hints=hints,
+                          vocabulary=vocabulary, text_entry=text_entry)
     # Safety state is mandatory and cannot be hidden behind a menu/notice.
     if safety_state and bar is None:
         bar = StatusBar('',())
@@ -76,8 +104,13 @@ def render(frame_w: int, frame_h: int, *, bar: StatusBar | None, alerts: list[st
         if fire_state and fire_state not in alerts:
             fields = (fire_state,) + fields
         images.append(_status_bar(StatusBar(mode,fields), frame_w, frame_h, scale))
+    top = 64 * scale
+    if fault is not None and fault.text and (fault.lamp != "clear" or fault.maintenance):
+        image = _fault_line(fault, fault_lit, frame_w, scale, top)
+        images.append(image)
+        top = image.y + image.height + 6 * scale
     if alerts:
-        images.append(_alert(alerts, frame_w, scale))
+        images.append(_alert(alerts, frame_w, scale, top))
     if fire_state and bar is None and fire_state not in alerts:
         images.append(_fire_status(fire_state, frame_w, frame_h, scale))
     return [_clip(image, frame_w, frame_h) for image in images]
@@ -274,29 +307,88 @@ def _status_bar(bar: StatusBar, frame_w: int, frame_h: int, scale: float) -> Ove
     return _image(surface, region.x, region.y)
 
 
-def _alert(alerts: list[str], frame_w: int, scale: float) -> OverlayImage:
-    font = 30 * scale
-    pad = 12 * scale
-    # One fault per row prevents long combined alerts clipping E-stop/fire.
-    lines = list(alerts)
+def _wrap(cr: cairo.Context, text: str, width: float, max_lines: int = 3) -> list[str]:
+    """Words onto lines no wider than ``width``; never cut silently (a last line that
+    still does not fit ends in an ellipsis)."""
+    lines: list[str] = []
+    current = ""
+    for word in text.split():
+        candidate = f"{current} {word}" if current else word
+        if current and _text_width(cr, candidate) > width:
+            lines.append(current)
+            current = word
+        else:
+            current = candidate
+    if current:
+        lines.append(current)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines - 1] + [" ".join(lines[max_lines - 1:])]
+    return [_fit(cr, line, width) for line in lines] or [""]
+
+
+def _fault_line(fault: FaultLine, lit: bool, frame_w: int, scale: float, y: float) -> OverlayImage:
+    """Compact top-centre banner: the dot, then the text on a dark panel."""
+    font = theme.TEXT_PX * scale
+    pad = 4 * scale
+    radius = max(4.0, 7 * scale)
+    gap = 3 * radius
+    line_h = font * 1.3
     _, probe = _surface(1, 1)
     probe.select_font_face(SANS, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
     probe.set_font_size(font)
-    width = min(frame_w-40*scale,max(_text_width(probe,text) for text in lines)+4*pad)
-    height = font*1.25*len(lines) + 2 * pad
+    lines = _wrap(probe, fault.text, frame_w - 160 * scale)
+    text_w = max(_text_width(probe, line) for line in lines) + 2 * pad
+    dot_w = 0 if fault.maintenance else gap
+    height = line_h * len(lines) + 2 * pad - (line_h - font)
+    surface, cr = _surface(dot_w + text_w, height)
+    if not fault.maintenance:
+        centre = (radius + 2, pad + font * 0.5)
+        colour = RED if fault.lamp == "ack" else AMBER
+        cr.arc(*centre, radius + 2, 0, 6.2832)
+        cr.set_source_rgb(0, 0, 0)
+        cr.fill()
+        cr.arc(*centre, radius, 0, 6.2832)
+        cr.set_source_rgb(*colour)
+        if lit:
+            cr.fill()
+        else:
+            cr.set_line_width(max(1.0, scale))
+            cr.stroke()
+    _rounded(cr, dot_w, 0, text_w, height, 4 * scale)
+    cr.set_source_rgba(*PANEL_BG)
+    cr.fill()
+    cr.select_font_face(SANS, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    cr.set_font_size(font)
+    cr.set_source_rgb(*(AMBER if fault.maintenance else WHITE))
+    for index, line in enumerate(lines):
+        cr.move_to(dot_w + pad, pad + font * 0.82 + index * line_h)
+        cr.show_text(line)
+    return _image(surface, (frame_w - dot_w - text_w) / 2, y)
+
+
+def _alert(alerts: list[str], frame_w: int, scale: float, y: float) -> OverlayImage:
+    """Safety and link alerts: compact red panel, one alert per row, long ones wrapped."""
+    font = theme.STATUS_TEXT_PX * scale
+    pad = 6 * scale
+    line_h = font * 1.3
+    _, probe = _surface(1, 1)
+    probe.select_font_face(SANS, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    probe.set_font_size(font)
+    limit = frame_w - 160 * scale - 4 * pad
+    lines = [line for text in alerts for line in _wrap(probe, text, limit)]
+    width = max(_text_width(probe, text) for text in lines) + 4 * pad
+    height = line_h * len(lines) + 2 * pad - (line_h - font)
     surface, cr = _surface(width, height)
-    _rounded(cr, 0, 0, width, height, 8 * scale)
+    _rounded(cr, 0, 0, width, height, 6 * scale)
     cr.set_source_rgba(*ALERT_BG)
     cr.fill()
     cr.select_font_face(SANS, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
     cr.set_font_size(font)
     cr.set_source_rgb(*WHITE)
-    for index,text in enumerate(lines):
-        while text and _text_width(cr,text) > width-4*pad:
-            text = text[:-1]
-        cr.move_to(2 * pad,pad+font*.82+index*font*1.25)
+    for index, text in enumerate(lines):
+        cr.move_to(2 * pad, pad + font * .82 + index * line_h)
         cr.show_text(text)
-    return _image(surface, (frame_w - width) / 2, 64 * scale)
+    return _image(surface, (frame_w - width) / 2, y)
 
 
 def _menu(view: MenuView, frame_w: int, frame_h: int, scale: float, footer: str) -> OverlayImage:

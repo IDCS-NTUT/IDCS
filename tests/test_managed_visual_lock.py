@@ -321,7 +321,7 @@ def display_module(monkeypatch):
     gi=ModuleType('gi');gi.require_version=lambda *a:None
     repository=ModuleType('gi.repository');repository.GLib=NS();repository.Gst=NS()
     monkeypatch.setitem(sys.modules,'gi',gi);monkeypatch.setitem(sys.modules,'gi.repository',repository)
-    for name,attrs in {'rpi.display.render':('StatusBar','TargetBox','render'),
+    for name,attrs in {'rpi.display.render':('FaultLine','StatusBar','TargetBox','lamp_lit','render'),
                        'rpi.display.video':('ReturnVideo','missing_elements'),
                        'rpi.display.hud':('PanelHudState','PiHudRenderer')}.items():
         module=ModuleType(name)

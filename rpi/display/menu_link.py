@@ -8,9 +8,11 @@ preview boxes) so the PC can draw the same menu over its copy of the return
 video. Keys are accepted only from the configured peer addresses, in order,
 once; the published view carries no authority.
 
-The view also carries what the inputs do now (``hints``, rpi.display.hints),
-which the PC words for its keys, and the fault board's banner and red-light
-state (``faults``) so the PC shows the same alert; the ``ack`` key (PC K)
+The view also carries the rest of what the Pi draws (``screen``: status bar,
+alerts, fire and E-stop state), what the inputs do now (``hints``,
+rpi.display.hints) and the fault board's banner and red-light state
+(``faults``), so the PC draws the same picture with the same code
+(rpi.display.render.render), worded for its keys. The ``ack`` key (PC K)
 acknowledges faults on the Pi exactly as the joystick click does.
 
 The same socket carries the PC panel window's state (``panel_input_v1``,
@@ -71,6 +73,8 @@ MAX_ROWS = 200
 MAX_LINES = 500
 MAX_TEXT = 300
 MAX_BOXES = 16
+MAX_FIELDS = 8
+MAX_ALERTS = 8
 
 
 def key_event(name: str, *, text_entry: bool) -> NavEvent | str | None:
@@ -109,7 +113,7 @@ def panel_feedback(mode: str, panel: Mapping) -> dict:
 def view_payload(view: MenuView | None, *, notice: str | None, boxes: Iterable[Any] = (),
                  text_entry: bool = False, panel: Mapping | None = None,
                  recording: tuple[str, str] | None = None, faults: Mapping | None = None,
-                 hints: HintContext | None = None) -> dict:
+                 hints: HintContext | None = None, screen: Mapping | None = None) -> dict:
     """The display's drawn menu as JSON-ready data (boxes: TargetBox-like).
 
     recording: the Pi's (text, level) recording indicator, drawn on the PC too.
@@ -137,7 +141,13 @@ def view_payload(view: MenuView | None, *, notice: str | None, boxes: Iterable[A
                     lamp=text(faults.get("lamp")), count=int(faults.get("count", 0)),
                     unacknowledged=int(faults.get("unacknowledged", 0)),
                     maintenance=bool(faults.get("maintenance", False))),
-                hints=None if hints is None else hints.as_message())
+                hints=None if hints is None else hints.as_message(),
+                screen=None if screen is None else dict(
+                    mode=text(screen.get("mode") or ""),
+                    fields=[text(field) for field in (screen.get("fields") or ())][:MAX_FIELDS],
+                    alerts=[text(alert) for alert in (screen.get("alerts") or ())][:MAX_ALERTS],
+                    fire_state=None if screen.get("fire_state") is None else text(screen["fire_state"]),
+                    safety_state=None if screen.get("safety_state") is None else text(screen["safety_state"])))
 
 
 @dataclass(frozen=True)
@@ -158,6 +168,7 @@ class RemoteMenu:
     recording: tuple[str, str] | None = None   # (text, level), see DisplayStatus.recording_indicator
     faults: dict | None = None  # banner, lamp (ack|active|clear), count, unacknowledged, maintenance
     hints: HintContext | None = None  # what the inputs do now (rpi.display.hints); None from an older display
+    screen: dict | None = None  # the rest of what the Pi draws: mode, fields, alerts, fire/safety state
 
 
 def _text(value: Any, name: str, *, optional: bool = False) -> str | None:
@@ -229,7 +240,23 @@ def parse_view(message: Mapping) -> RemoteMenu:
     return RemoteMenu(view, _text(message.get("notice"), "notice", optional=True),
                       tuple(parsed_boxes), text_entry, last_key, _parse_panel(message.get("panel")),
                       _parse_recording(message.get("recording")), _parse_faults(message.get("faults")),
-                      parse_context(message.get("hints")))
+                      parse_context(message.get("hints")), _parse_screen(message.get("screen")))
+
+
+def _parse_screen(value: Any) -> dict | None:
+    if value is None:  # an older display
+        return None
+    if not isinstance(value, Mapping):
+        raise ValueError("menu view screen invalid")
+    fields, alerts = value.get("fields"), value.get("alerts")
+    if (not isinstance(fields, list) or len(fields) > MAX_FIELDS
+            or not isinstance(alerts, list) or len(alerts) > MAX_ALERTS):
+        raise ValueError("menu view screen lists invalid")
+    return dict(mode=_text(value.get("mode"), "screen mode"),
+                fields=tuple(_text(field, "screen field") for field in fields),
+                alerts=tuple(_text(alert, "screen alert") for alert in alerts),
+                fire_state=_text(value.get("fire_state"), "fire state", optional=True),
+                safety_state=_text(value.get("safety_state"), "safety state", optional=True))
 
 
 def _parse_faults(value: Any) -> dict | None:

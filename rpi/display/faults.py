@@ -42,7 +42,7 @@ SETTLE_S = 5.0  # a source needs this long after a transition before silence cou
 RESTART_SETTLE_S = 5.0  # a restarted coordinator reconnects its peers in this time
 RESTORE_TIMEOUT_S = 180.0  # a restore the coordinator has not applied by then is abandoned
 DEBOUNCE_S = 1.0  # what the display passes to its FaultBoard
-TEXT_MAX = 56
+TEXT_MAX = 120  # the screens wrap long lines (rpi.display.render._wrap)
 
 # Seconds a fix gets before the next one on the ladder runs.
 WAIT_S = {"reconnect": 10.0, "video": 10.0, "restart": 45.0, "source": 45.0, "restore": None, "retry": 10.0}

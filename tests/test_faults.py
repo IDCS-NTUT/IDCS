@@ -674,8 +674,9 @@ def test_display_shows_the_banner_and_a_faults_page():
     display.faults.board.condition("video", True, "VIDEO LOST", now_s=1, wall_s=0, severity="critical")
     with patch("rpi.operator_display.render", return_value=[]) as render:
         display._draw(5.0)
-    alerts = render.call_args.kwargs["alerts"]
-    assert alerts[0] == "VIDEO LOST - CLICK: RECONNECT" and "VIDEO LOST" not in alerts[1:]
+    alerts, fault = render.call_args.kwargs["alerts"], render.call_args.kwargs["fault"]
+    assert fault.text == "VIDEO LOST - CLICK: RECONNECT" and fault.lamp == "ack"
+    assert "VIDEO LOST" not in alerts  # the fault line already says it
     items = display._fault_items()
     assert items[0].label == "Panel lights" and items[0].key == "panel_lights"
     assert items[1].label == "Acknowledge & retry fixes" and items[1].value == "1"
@@ -727,17 +728,18 @@ def test_display_acknowledges_from_the_pc_and_publishes_its_faults():
 
 
 def test_pc_draws_the_banner_and_blinks_like_the_panel_light():
-    import numpy as np
-    from pc.fault_banner import banner_text, draw_fault_banner, lamp_lit
+    from pc.fault_banner import banner_text, fault_line, lamp_lit
+    from rpi.display.render import FaultLine, render
     faults = dict(banner="VIDEO LOST - CLICK TO ACK", lamp="ack", count=1, unacknowledged=1)
     assert banner_text(faults) == "VIDEO LOST - K TO ACK"
     assert [lamp_lit("ack", t) for t in (0.0, .9, 1.1, 2.0)] == [True, True, False, True]
     assert lamp_lit("active", 0.0) and lamp_lit("active", 3.3) and not lamp_lit("clear", 0)
-    frame = np.zeros((720, 1280, 3), np.uint8)
-    assert draw_fault_banner(frame, faults, 0.0) and frame.any()
-    blank = np.zeros_like(frame)
-    assert not draw_fault_banner(blank, dict(faults, lamp="clear"), 0.0) and not blank.any()
-    assert not draw_fault_banner(blank, None, 0.0) and not blank.any()
+    assert fault_line(faults) == FaultLine("VIDEO LOST - K TO ACK", "ack")
+    assert fault_line(dict(faults, lamp="clear")) is None and fault_line(None) is None
+    assert fault_line(dict(faults, lamp="clear", maintenance=True)).maintenance
+    lit, dark = (render(1280, 720, bar=None, alerts=[], menu=None, fault=fault_line(faults), fault_lit=on)
+                 for on in (True, False))
+    assert len(lit) == len(dark) == 1 and lit[0].data != dark[0].data  # the dot blinks
 
 
 def test_quiet_mutes_the_red_pattern_and_the_yellow_relay_but_not_estop():

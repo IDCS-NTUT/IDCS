@@ -4691,3 +4691,7 @@ your work"; then "proceed".
   (`/proc/self/task`, sampled every 200 ms; 2.4 ms per sample for
   perception's 68 threads), busiest first. A busy holder shows up; a stuck
   process shows almost none.
+- Installed release 62 (`--detach`, 14:27:19, unit
+  `idcs-cutover-activate-20261104T142719`): stage 653 passed per host, CHECK
+  0, accepted, lease removed, no faults during the install. MODE LOST was
+  SIM/YOLO, left for the bench. Jetson bench scratch: `/tmp/roi-bench`.

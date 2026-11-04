@@ -4637,3 +4637,8 @@ your work"; then "proceed".
   makes `created_monotonic_ns` from float seconds, which loses 1 ns once
   monotonic time passes ~4.2e15 ns (PC up ~49 days). The Jetson (8 days) is
   not there yet. Open item: carry integer ns through.
+- Installed release 60 (`--detach`, 13:26:08, unit
+  `idcs-cutover-activate-20261104T132608`): stage 646 passed per host
+  (includes the real faulthandler dump test on each host), CHECK 0, accepted,
+  lease removed, no faults during the install. After: MODE LOST was SIM/YOLO,
+  left for the bench. No stall or slow-round line yet (nothing running).

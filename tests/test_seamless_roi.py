@@ -2338,3 +2338,19 @@ def test_evidence_follows_the_live_source(adapter):
     assert roi.evidence_root == root.parent / "camera"
     roi.rebind_source("sim", "pixels-C", "roi")
     assert roi.evidence_root == root
+
+
+def test_acquisition_steps_through_every_cached_frame(adapter):
+    # 75 ms catch-up steps let a fast target move a box width between looks
+    # (ROI bench, 2026-11-04); acquisition now tracks every cached image.
+    roi, _, _, _ = adapter
+    select(roi)
+    for index in range(7):
+        roi.begin_frame()
+        roi.process(image_frame(index), object())
+    roi.enqueue(seed(image_frame(0)).as_message())
+    assert roi.begin_frame()
+    result = roi.process(image_frame(7), object())
+    assert result.decision.state in ("acquiring", "tracking")
+    assert roi.counts["vpi_seed_steps"] == 8  # seed frame 0, then 1..7
+    roi.close()

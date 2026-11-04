@@ -373,22 +373,32 @@ def test_queued_seed_expires_without_video_and_does_not_hold_control_queue(adapt
     assert reply['reason']=='exact source frame absent or stale'
 
 
-def queued_worker(*,active=True):
+def queued_worker(*,active=True,frames=9):
     worker=RoiWorker.__new__(RoiWorker)
     reference=image_frame()
     worker.roi=NS(generation=1,active=object() if active else None,
         session=NS(lock=NS(frame=reference,gates=NS(max_gap_ns=150_000_000))))
-    worker.pending=deque((image_frame(i),Pixels(),i,1) for i in range(1,10))
+    worker.pending=deque((image_frame(i),Pixels(),i,1) for i in range(1,frames+1))
     worker.dropped=worker.coalesced=0
     return worker
 
 
-def test_tracking_backlog_samples_known_images_within_existing_gap_budget():
-    worker=queued_worker()
+def test_tracking_backlog_within_the_lag_bound_is_tracked_in_order():
+    worker=queued_worker()  # 9 frames: inside 150 ms
+    assert (worker.pending[-1][0].source_time_ns-worker.pending[0][0].source_time_ns
+            <=RoiWorker.LAG_BOUND_NS)
+    for index in range(1,10):
+        selected,retired=worker._next_frame_locked()
+        assert selected[0].frame_id==image_frame(index).frame_id and not retired
+        worker.roi.session.lock.frame=selected[0]
+    assert worker.dropped==worker.coalesced==0
+
+
+def test_a_backlog_past_the_lag_bound_is_sampled_within_the_gap_budget():
+    worker=queued_worker(frames=20)
     selected,retired=worker._next_frame_locked()
     assert selected[0].source_time_ns-image_frame().source_time_ns<=75_000_000
-    assert worker.dropped==len(retired)>0 and len(worker.pending)<8
-    assert worker.coalesced==worker.dropped
+    assert worker.dropped==len(retired)>0 and worker.coalesced==worker.dropped
     assert not any(p.closed for p in retired)  # caller releases outside mutex
 
 

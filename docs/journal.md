@@ -4642,3 +4642,31 @@ your work"; then "proceed".
   (includes the real faulthandler dump test on each host), CHECK 0, accepted,
   lease removed, no faults during the install. After: MODE LOST was SIM/YOLO,
   left for the bench. No stall or slow-round line yet (nothing running).
+
+## 2026-11-04 — ROI fast-target bench; in-order tracking (release 61)
+
+- User: tracking fast SIM targets "loses the target". Evidence: every ROI lock
+  on 11-03/04 ended on the tracker's own gates (weak DCF response, DCF/feature
+  disagreement, too few features); 3 of today's 4 never got past acquisition.
+  The lock records (`/var/lib/idcs/visual-lock/seamless/sim/session-*`) show
+  the seed on frame N, catch-up at N+4 and N+6/7 (75 ms steps,
+  `bounded_catchup`), then live tracking resuming 4 frames later, and 1 frame
+  in 20 missing while tracking (arrival gap 31 ms, tracker work normal).
+- The 4-frame resume gap is the resident worker, not a dropped frame:
+  `RoiWorker._next_frame_locked` sampled any queued backlog down to 75 ms
+  steps once seeded, and acquisition holds the worker ~100 ms.
+- New `tools/roi_bench.py` (see visual_lock.md "Fast-target bench"); clips in
+  the scratchpad (not kept), reports in `artifacts/roi_bench/20261104/`
+  (summary committed). Overshooting-operator clip, 180-frame window:
+  release 60 44% acquired / 18% held; every-frame catch-up alone 57/27;
+  in order with source gaps 100/33; no gaps 100/63. Held and mount-following
+  clips: 92-100% acquired, 70-87% held, unchanged within noise.
+- Release 61: acquisition tracks every cached image; the worker tracks queued
+  images in order and samples only a backlog over 150 ms
+  (`RoiWorker.LAG_BOUND_NS`, the SIM controller's capture-age limit); each
+  `frames.jsonl` row records `skipped_before`. Native library unchanged.
+- Measured along the way: native tracker creation 28-40 ms per lock (163 ms
+  the first), seed 21-31 ms. A pre-created tracker would shorten the backlog.
+- Next: whether the remaining 1-in-20 gaps are source drops (read
+  `skipped_before` from the next live locks), then search where the target is
+  heading (step 3) for the frames that do go missing.

@@ -22,7 +22,7 @@ from queue import Full, Queue
 from common.perception import NormalizedBoxV2, PerceptionSnapshotV2
 from common.visual_roi_seed import VisualRoiRelease, VisualRoiSeed, VisualRoiSelect, VisualRoiMode
 from jetson.visual_lock.acquisition import acquire_cached
-from jetson.visual_lock.frame_cache import ExactFrameCache, bounded_catchup
+from jetson.visual_lock.frame_cache import ExactFrameCache
 from jetson.visual_lock.managed import BoundedLog, evidence_directory
 from jetson.visual_lock.session import VisualLockSession
 
@@ -109,6 +109,7 @@ class RoiRuntime:
         self.pipeline_timings = deque(maxlen=600)
         self.frame_pipeline_ms = 0.0
         self.frame_work_ms = self.vpi_ms = 0.0
+        self.skipped_before = 0  # queued images the resident worker sampled away before this one
         self.selector_pause_ms = 0.0
         self.yolo_skipped = False
         self.last_verified_s = None
@@ -673,7 +674,8 @@ class RoiRuntime:
                     self.session.seed_diagnostics.max_writes = 64
                     box = NormalizedBoxV2(x=request.x/frame.width, y=request.y/frame.height,
                         w=request.w/frame.width, h=request.h/frame.height)
-                    replay = bounded_catchup(replay, self.session.lock.gates.max_gap_ns)
+                    # Every cached image, not 75 ms steps: a fast target moves too far
+                    # between sampled frames (ROI bench, 2026-11-04).
                     acquisition = acquire_cached(self.session, replay, box)
                     self.counts["vpi_seed_steps"] += len(acquisition.steps)
                     result = acquisition.result
@@ -705,7 +707,7 @@ class RoiRuntime:
                     frame=frame.model_dump(mode="json"), state=result.decision.state,
                     reason=result.decision.reason, box=result.decision.box,
                     selected=result.snapshot.selection is not None, vpi_ms=self.vpi_ms,
-                    yolo_skipped=self.yolo_skipped,
+                    yolo_skipped=self.yolo_skipped, skipped_before=self.skipped_before,
                     frame_work_ms=(time.perf_counter_ns()-started)/1e6)) + "\n")
                 if self.active is None:
                     self._close_lock()

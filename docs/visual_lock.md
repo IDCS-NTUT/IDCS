@@ -904,6 +904,30 @@ separately. GPU input still requires explicit opt-in until that integration pass
 The four original camera/shadow-controller/operator/recorder services were paused
 for unloaded tests and restored; all physical/HIL services remain inactive.
 
+## Fast-target bench (2026-11-04)
+
+`tools/roi_bench.py` measures operator ROI locks on fast SIM targets without
+motors or services. `render` (PC, OpenGL) makes Fast-target clips with ground
+truth: the camera held (as while locking in MANUAL), following like the SIM
+mount, or following like a slow, late operator (overshooting); frames go through
+the streamer's nvh264enc settings. `replay` (Jetson, reviewed native library,
+host-frame input) decodes with nvv4l2decoder and runs locks through
+`VisualLockSession` the way the resident path does: seed on frame N, request
+with live frame N+6, catch-up over the cached frames, then live tracking with
+the live path's frame gaps modelled by count (``--resume-gap``,
+``--skip-every``), so GPU load changes cost, not results. Truth only scores.
+
+Findings (results in `artifacts/roi_bench/20261104/summary.json`): locks fail
+when frames are skipped, not because the target is fast. On the
+overshooting-operator clip (115 px/s median, as live): 44% acquired and 18%
+held 3 s with the live gaps; 100% / 63% with none. The resident worker sampled
+its post-seed backlog down to 75 ms steps (4 frames), and catch-up stepped
+75 ms at a time. Since release 61 both track every frame in order (the worker
+samples only a backlog over 150 ms, the SIM controller's capture-age limit):
+100% acquired, 33% held 3 s while 1 frame in 20 is still missing. Each lock's
+`frames.jsonl` now records `skipped_before` (images the worker sampled away),
+to tell worker skips from frames missing at the source.
+
 ## Separation of responsibilities
 
 - Native C++: one bounded CUDA stream, DCF appearance/localization, native-pixel

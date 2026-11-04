@@ -94,12 +94,21 @@ class RoiWorker:
             self.results.clear()
             return value
 
+    # Queued images are tracked in order while the backlog is within this: a
+    # skipped image lets a fast target move twice as far between looks (ROI
+    # bench, 2026-11-04: 100% acquired in order, 62% when the post-seed backlog
+    # was sampled). An observation older than this is no use to the SIM
+    # controller (controller.sim.max_capture_age_ms), so a longer backlog is
+    # still sampled down.
+    LAG_BOUND_NS = 150_000_000
+
     def _next_frame_locked(self):
         """Bound tracking lag without skipping the exact selecting/seed image.
 
-        Once seeded, sample queued images within half the existing native gap
-        budget, as bounded_catchup does for acquisition. Never interpolate,
-        retimestamp, or cross an identity/non-monotonic/real source-gap fault.
+        Once seeded, track queued images in order; only a backlog longer than
+        ``LAG_BOUND_NS`` is sampled down, each step within half the existing
+        native gap budget. Never interpolate, retimestamp, or cross an
+        identity/non-monotonic/real source-gap fault.
         Returns retired pixels for release outside the producer mutex.
         """
         item=self.pending.popleft() if self.pending else None
@@ -116,7 +125,8 @@ class RoiWorker:
                 and frame.frame_id>previous.frame_id
                 and 0<frame.source_time_ns-previous.source_time_ns<=lock.gates.max_gap_ns)
         if not valid(item[0],item[3],reference):return item,retired
-        while self.pending:
+        newest=self.pending[-1][0] if self.pending else item[0]
+        while self.pending and newest.source_time_ns-item[0].source_time_ns>self.LAG_BOUND_NS:
             candidate=self.pending[0]
             if (not valid(candidate[0],candidate[3],item[0])
                     or candidate[0].source_time_ns-reference.source_time_ns>lock.gates.max_gap_ns//2):break
@@ -164,6 +174,7 @@ class RoiWorker:
                             if self.verifier.check(image) is not True:
                                 raise RuntimeError('resident CUDA clone differs from fresh EGL pixels')
                             self.verify_count-=1
+                        roi.skipped_before=len(retired)
                         result = (roi.process(frame,None,decoded_pts_ns=pts,owned_image=image)
                                   if roi.processing_mode == 'roi' else None)
                         if roi.processing_mode == 'roi':

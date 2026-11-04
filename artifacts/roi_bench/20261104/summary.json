@@ -1,0 +1,235 @@
+{
+ "kind": "roi_bench_summary_v1",
+ "date": "2026-11-04",
+ "library": "IDCS-releases/resident-20261026-60/build/visual-lock/libidcs_visual_lock.so (reviewed native build)",
+ "window_frames": 180,
+ "clips": {
+  "fast-hold-40s": {
+   "kind": "roi_bench_clip_v1",
+   "frames": 2400,
+   "fps": 60,
+   "resolution": [
+    1280,
+    720
+   ],
+   "scene": "configs/sim/v2_scene.yaml + configs/sim/target_fast.yaml",
+   "encoder": "nvh264enc cbr 8000 kbps gop 30 bframes 0",
+   "pixels_sha256": "d3ede08a7a66500d574176a358241ade2e5b659a29bc7052c3405433559a994b",
+   "mount": {
+    "mode": "hold"
+   },
+   "visible_frames": 2400,
+   "image_speed_px_s": {
+    "p50": 99.86929950547068,
+    "p95": 169.34420269922376,
+    "max": 176.00356837576797
+   },
+   "box_px": {
+    "w": 35.27628217431794,
+    "h": 73.98847776925673
+   }
+  },
+  "fast-manual-40s": {
+   "kind": "roi_bench_clip_v1",
+   "frames": 2400,
+   "fps": 60,
+   "resolution": [
+    1280,
+    720
+   ],
+   "scene": "configs/sim/v2_scene.yaml + configs/sim/target_fast.yaml",
+   "encoder": "nvh264enc cbr 8000 kbps gop 30 bframes 0",
+   "pixels_sha256": "11b73857dce3b7b9af886aa683964a7ec23dc405c0c9dbec705cbdce980a5608",
+   "mount": {
+    "mode": "follow",
+    "kp": 3.0,
+    "delay_frames": 18,
+    "rate_limit": 0.8,
+    "accel_limit": 4.0,
+    "f6_steps": true,
+    "tau_s": [
+     0.006,
+     0.029
+    ],
+    "signs": [
+     1.0,
+     -1.0
+    ]
+   },
+   "visible_frames": 2400,
+   "image_speed_px_s": {
+    "p50": 114.8569735753804,
+    "p95": 192.09934792625438,
+    "max": 229.74033014504843
+   },
+   "box_px": {
+    "w": 32.09294141113003,
+    "h": 67.31173853338089
+   }
+  },
+  "fast-40s": {
+   "kind": "roi_bench_clip_v1",
+   "frames": 2400,
+   "fps": 60,
+   "resolution": [
+    1280,
+    720
+   ],
+   "scene": "configs/sim/v2_scene.yaml + configs/sim/target_fast.yaml",
+   "encoder": "nvh264enc cbr 8000 kbps gop 30 bframes 0",
+   "pixels_sha256": "9e9295a8042cc1f1a1c60f122e1c360cae63bcc07429eaf12a77397a0e95e4aa",
+   "mount": {
+    "kp": 5.9,
+    "delay_frames": 6,
+    "rate_limit": 0.8,
+    "accel_limit": 4.0,
+    "f6_steps": true,
+    "tau_s": [
+     0.006,
+     0.029
+    ],
+    "signs": [
+     1.0,
+     -1.0
+    ]
+   },
+   "visible_frames": 2400,
+   "image_speed_px_s": {
+    "p50": 27.723090712575388,
+    "p95": 87.65585906235656,
+    "max": 144.76268659173618
+   },
+   "box_px": {
+    "w": 32.104093541053544,
+    "h": 67.33512901180052
+   }
+  }
+ },
+ "results": {
+  "fast-hold-40s": {
+   "release 60 (75 ms catch-up, 4 frames lost after acquisition, 1 in 20 skipped)": {
+    "locks": 39,
+    "acquired_pct": 92,
+    "held_3s_pct": 77,
+    "losses": {
+     "weak DCF response": 5,
+     "clip ended": 3,
+     "DCF/feature disagreement": 1
+    }
+   },
+   "every-frame catch-up only": {
+    "locks": 40,
+    "acquired_pct": 92,
+    "held_3s_pct": 72,
+    "losses": {
+     "DCF/feature disagreement": 5,
+     "weak DCF response": 3,
+     "clip ended": 3
+    }
+   },
+   "release 61 with source gaps (1 in 20)": {
+    "locks": 40,
+    "acquired_pct": 100,
+    "held_3s_pct": 70,
+    "losses": {
+     "DCF/feature disagreement": 6,
+     "weak DCF response": 4,
+     "clip ended": 2
+    }
+   },
+   "release 61 without gaps": {
+    "locks": 38,
+    "acquired_pct": 97,
+    "held_3s_pct": 87,
+    "losses": {
+     "clip ended": 3,
+     "DCF/feature disagreement": 2
+    }
+   }
+  },
+  "fast-manual-40s": {
+   "release 60 (75 ms catch-up, 4 frames lost after acquisition, 1 in 20 skipped)": {
+    "locks": 93,
+    "acquired_pct": 44,
+    "held_3s_pct": 18,
+    "losses": {
+     "weak DCF response": 49,
+     "DCF/feature disagreement": 24,
+     "clip ended": 2,
+     "insufficient forward/backward features": 1
+    }
+   },
+   "every-frame catch-up only": {
+    "locks": 75,
+    "acquired_pct": 57,
+    "held_3s_pct": 27,
+    "losses": {
+     "weak DCF response": 31,
+     "DCF/feature disagreement": 21,
+     "clip ended": 3
+    }
+   },
+   "release 61 with source gaps (1 in 20)": {
+    "locks": 54,
+    "acquired_pct": 100,
+    "held_3s_pct": 33,
+    "losses": {
+     "DCF/feature disagreement": 20,
+     "weak DCF response": 13,
+     "clip ended": 3
+    }
+   },
+   "release 61 without gaps": {
+    "locks": 44,
+    "acquired_pct": 100,
+    "held_3s_pct": 64,
+    "losses": {
+     "weak DCF response": 7,
+     "DCF/feature disagreement": 6,
+     "clip ended": 3
+    }
+   }
+  },
+  "fast-40s": {
+   "release 60 (75 ms catch-up, 4 frames lost after acquisition, 1 in 20 skipped)": {
+    "locks": 37,
+    "acquired_pct": 100,
+    "held_3s_pct": 78,
+    "losses": {
+     "DCF/feature disagreement": 6,
+     "clip ended": 2
+    }
+   },
+   "every-frame catch-up only": {
+    "locks": 36,
+    "acquired_pct": 100,
+    "held_3s_pct": 78,
+    "losses": {
+     "clip ended": 3,
+     "DCF/feature disagreement": 3,
+     "weak DCF response": 2
+    }
+   },
+   "release 61 with source gaps (1 in 20)": {
+    "locks": 39,
+    "acquired_pct": 100,
+    "held_3s_pct": 74,
+    "losses": {
+     "DCF/feature disagreement": 5,
+     "clip ended": 3,
+     "weak DCF response": 2
+    }
+   },
+   "release 61 without gaps": {
+    "locks": 40,
+    "acquired_pct": 98,
+    "held_3s_pct": 75,
+    "losses": {
+     "DCF/feature disagreement": 7,
+     "clip ended": 2,
+     "catch-up: insufficient feature spread": 1
+    }
+   }
+  }
+ }
+}

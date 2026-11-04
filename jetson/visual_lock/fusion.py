@@ -190,6 +190,7 @@ def robust_similarity(a, b, threshold):
 
 
 DEFAULT_DCF_HOLD = "12,30"
+DEFAULT_FEATURE_LEAD = "30"
 
 
 class VisualLock:
@@ -216,6 +217,25 @@ class VisualLock:
                 raise ValueError("IDCS_VPI_DCF_HOLD must be <psr floor>,<max frames>") from exc
             if not (math.isfinite(self.hold_psr) and self.hold_psr >= gates.min_psr and 1 <= self.hold_max <= 600):
                 raise ValueError("IDCS_VPI_DCF_HOLD needs psr floor >= min_psr and 1..600 frames")
+        # IDCS_VPI_FEATURE_LEAD="<max frames>" (default 30; "off" disables): the
+        # mirror of the DCF hold. On a fast target the DCF slid 5-12 px off while
+        # every forward/backward-checked feature still followed it (ROI bench,
+        # 2026-11-04: at each loss the features were right and the DCF wrong).
+        # A tracking lock then follows the features for a bounded run (vetoed when
+        # flow from the immutable seed image puts the target elsewhere); the DCF
+        # is re-centred there without learning.
+        self.lead_max = None
+        raw = os.environ.get("IDCS_VPI_FEATURE_LEAD", DEFAULT_FEATURE_LEAD)
+        if raw != "off":
+            try:
+                self.lead_max = int(raw)
+            except ValueError as exc:
+                raise ValueError("IDCS_VPI_FEATURE_LEAD must be <max frames> or off") from exc
+            if not 1 <= self.lead_max <= 600:
+                raise ValueError("IDCS_VPI_FEATURE_LEAD needs 1..600 frames")
+        self.lead = 0
+        self.velocity = None  # px/ns of the box centre over normal (agreeing) frames
+        self.previous_time_ns = None
         self.hold = 0
         self.state = "idle"
         self.box = None
@@ -237,7 +257,9 @@ class VisualLock:
         self.seed_frame_id = frame.frame_id
         self.box = (box.x*frame.width, box.y*frame.height, box.w*frame.width, box.h*frame.height)
         self.good = self.bad = 0
-        self.hold = 0
+        self.hold = self.lead = 0
+        self.velocity = None
+        self.previous_time_ns = frame.source_time_ns
         self.age = 1
         self.anchors = {}
         self.anchor_matrix = np.eye(2)
@@ -274,6 +296,64 @@ class VisualLock:
         return Decision(self.state, "DCF hold: " + reason, self.box, details.get("inliers", 0), None, jump,
                         True, False, sum(1 << int(i) for i in indices), False)
 
+    def _lead(self, p: Proposal, reason: str, flow_center, n: int, scale: float, kept, disagreement,
+              dcf_center=None):
+        """Follow the features, or the DCF, while the two disagree; else None.
+
+        The adjacent features already passed forward/backward, inlier, spread
+        and scale gates. Flow from the immutable seed image, when it has enough
+        points, arbitrates: the side it puts in the same place leads (the DCF
+        also re-found a target the features had drifted 7 px from). It often
+        has too few points after the camera has moved (ROI bench, 2026-11-04);
+        then the features lead.
+        """
+        if self.lead_max is None or self.state != "tracking" or self.lead >= self.lead_max:
+            return None
+        size = np.array(self.box[2:])
+        limit = max(3., min(size) * self.gates.max_disagreement_fraction)
+        center, leader = flow_center, "feature"
+        decided = False
+        if p.reference_before is not None:
+            ra, rb, rfb = (np.asarray(v) for v in (p.reference_before, p.reference_after, p.reference_fb))
+            if (ra.ndim != 2 or ra.shape[1:] != (2,) or rb.shape != ra.shape or rfb.shape != (len(ra),)
+                    or not all(np.isfinite(v).all() for v in (ra, rb, rfb))):
+                return None
+            valid = (rfb >= 0) & (rfb <= self.gates.max_fb_px)
+            fit = (robust_similarity(ra[valid], rb[valid], self.gates.max_residual_px)
+                   if valid.sum() >= self.gates.min_points else None)
+            if fit is not None:
+                matrix, offset, ok = fit
+                if int(ok.sum()) >= self.gates.min_points and ok.mean() >= self.gates.min_inlier_fraction:
+                    reference_center = matrix @ self.seed_center + offset
+                    if np.linalg.norm(reference_center - flow_center) <= limit:
+                        center = (reference_center + flow_center) / 2
+                    elif dcf_center is not None and np.linalg.norm(reference_center - dcf_center) <= limit:
+                        center, leader = (reference_center + dcf_center) / 2, "DCF"
+                    if np.linalg.norm(reference_center - center) <= limit:
+                        decided = True
+                    # Backing neither side: the seed-image flow is the one off
+                    # (it spans the whole lock); the target's motion decides.
+        if not decided and self.velocity is not None:
+            # No seed-image vote: the side whose step matches the target's own
+            # recent motion leads (features drifted 6-8 px while the DCF stayed
+            # within 2-4 px, bench 2026-11-04); a step matching neither is refused.
+            previous = np.array(self.box[:2]) + size / 2
+            expected = previous + self.velocity * (self.frame.source_time_ns - self.previous_time_ns)
+            flow_off = float(np.linalg.norm(flow_center - expected))
+            dcf_off = math.inf if dcf_center is None else float(np.linalg.norm(dcf_center - expected))
+            if min(flow_off, dcf_off) > limit:
+                return None
+            if dcf_off < flow_off:
+                center, leader = dcf_center, "DCF"
+        xy = center - size / 2
+        if np.any(xy < 0) or np.any(xy + size > [self.frame.width, self.frame.height]):
+            return None
+        self.box = tuple(float(v) for v in (*xy, *size))
+        self.lead += 1
+        self.bad = 0
+        return Decision(self.state, f"{leader} lead: {reason}", self.box, n, scale, disagreement,
+                        True, False, sum(1 << int(i) for i in kept), False)
+
     def _reject(self, reason: str, **details):
         self.bad += 1
         self.good = 0
@@ -300,6 +380,7 @@ class VisualLock:
         invalid = self.check_frame(frame)
         if invalid is not None:
             return invalid
+        self.previous_time_ns = self.frame.source_time_ns
         self.frame = frame
         self.age += 1
         arrays = (np.asarray(p.before), np.asarray(p.after), np.asarray(p.fb))
@@ -308,8 +389,8 @@ class VisualLock:
                 or len(a) > 64 or any(not np.isfinite(x).all() for x in arrays)
                 or not all(math.isfinite(x) for x in (*p.box, p.psr, p.peak))):
             return self.fail("invalid backend proposal")
-        if p.psr < self.gates.min_psr or p.peak <= 0:
-            return self._reject("weak DCF response")
+        # A weak DCF response no longer ends the frame here: strong features may lead.
+        dcf_weak = p.psr < self.gates.min_psr or p.peak <= 0
         ids = np.arange(len(a),dtype=np.int64) if p.point_ids is None else np.asarray(p.point_ids)
         if (ids.shape != (len(a),) or not np.issubdtype(ids.dtype,np.integer)
                 or len(set(ids.tolist())) != len(a) or np.any(ids < 0)):
@@ -317,20 +398,27 @@ class VisualLock:
         valid = (fb >= 0) & (fb <= self.gates.max_fb_px)
         indices = np.flatnonzero(valid)
         a, b = a[valid], b[valid]
+        if dcf_weak:
+            starved = self._reject  # no DCF to hold on
+        else:
+            starved = lambda reason, kept, **details: self._starved(p, reason, kept, **details)
         if len(a) < self.gates.min_points:
-            return self._starved(p, "insufficient forward/backward features", indices, inliers=len(a))
+            return (self._reject("weak DCF response") if dcf_weak else
+                    starved("insufficient forward/backward features", indices, inliers=len(a)))
         fit = robust_similarity(a, b, self.gates.max_residual_px)
         if fit is None:
-            return self._starved(p, "degenerate feature geometry", indices)
+            return self._reject("weak DCF response") if dcf_weak else starved("degenerate feature geometry", indices)
         matrix, offset, mask = fit
         n = int(mask.sum())
         if n < self.gates.min_points or n / len(a) < self.gates.min_inlier_fraction:
-            return self._starved(p, "inconsistent feature motion", indices[mask], inliers=n)
+            return (self._reject("weak DCF response") if dcf_weak else
+                    starved("inconsistent feature motion", indices[mask], inliers=n))
         # Require spatial support rather than eight almost coincident corners.
         inside = a[mask]
         extent = inside.max(axis=0) - inside.min(axis=0)
         if np.any(extent < np.array(self.box[2:]) * .2):
-            return self._starved(p, "insufficient feature spread", indices[mask], inliers=n)
+            return (self._reject("weak DCF response") if dcf_weak else
+                    starved("insufficient feature spread", indices[mask], inliers=n))
         scale = float(np.hypot(matrix[0, 0], matrix[1, 0]))
         rotation = float(np.arctan2(matrix[1, 0], matrix[0, 0]))
         if not self.gates.min_scale <= scale <= self.gates.max_scale or abs(rotation) > self.gates.max_rotation_rad:
@@ -339,7 +427,14 @@ class VisualLock:
         flow_center = matrix @ center + offset
         dcf_center = np.array(p.box[:2]) + np.array(p.box[2:]) / 2
         disagreement = float(np.linalg.norm(flow_center-dcf_center))
+        if dcf_weak:
+            lead = self._lead(p, "weak DCF response", flow_center, n, scale, indices[mask], None)
+            return lead if lead is not None else self._reject("weak DCF response")
         if disagreement > max(3.0, min(self.box[2:])*self.gates.max_disagreement_fraction):
+            lead = self._lead(p, "DCF/feature disagreement", flow_center, n, scale, indices[mask], disagreement,
+                              dcf_center)
+            if lead is not None:
+                return lead
             return self._reject("DCF/feature disagreement", inliers=n, scale=scale,
                                 disagreement_px=disagreement)
         # Feature scale refines DCF's fixed-size box; agreeing feature centre has
@@ -400,6 +495,9 @@ class VisualLock:
         xy = flow_center - size / 2
         if np.any(size < 12) or np.any(xy < 0) or np.any(xy+size > [frame.width, frame.height]):
             return self._reject("target reaches image boundary", inliers=n, scale=scale)
+        if self.previous_time_ns is not None and frame.source_time_ns > self.previous_time_ns:
+            step = (flow_center - center) / (frame.source_time_ns - self.previous_time_ns)
+            self.velocity = step if self.velocity is None else .5 * self.velocity + .5 * step
         self.box = tuple(float(v) for v in (*xy, *size))
         if geometry and not reference_mode:
             # Retain original references. Added features inherit this trusted
@@ -414,7 +512,7 @@ class VisualLock:
         elif geometry:
             self.anchor_matrix,self.anchor_offset = anchor_matrix,anchor_offset
         self.bad = 0
-        self.hold = 0
+        self.hold = self.lead = 0
         self.good += 1
         self.state = "tracking" if self.good >= self.gates.acquire_frames else "acquiring"
         return Decision(self.state, "appearance/flow agree" if geometry else "position agrees; scale held",

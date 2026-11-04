@@ -271,11 +271,12 @@ class Lock:
         self.tracked = 0
         self.errors = []
         self.end_index = None
+        self.trace = []  # per processed frame, with --trace
 
     def result(self):
         return dict(seed=self.seed_index, acquired=self.acquired, tracked_frames=self.tracked,
                     end=self.end_index, reason=self.reason, acquisition_ms=self.acquisition_ms,
-                    acquisition_steps=self.acquisition_steps,
+                    acquisition_steps=self.acquisition_steps, trace=self.trace or None,
                     error_px=None if not self.errors else dict(
                         p50=statistics.median(self.errors), p95=sorted(self.errors)[int(.95 * len(self.errors))],
                         max=max(self.errors)))
@@ -333,8 +334,11 @@ def replay(args):
             continue  # the live video moved on while acquisition held the frame callback
         if args.skip_every and (index - resume_at) % args.skip_every == args.skip_every - 1:
             continue
+        previous = session.lock.frame.frame_id - 1 if session.lock.frame is not None else None
         output = session.update(perception_frame(index), rgba)
         state = output.decision.state
+        if args.trace:
+            lock.trace.append(trace_row(index, previous, output, truth))
         if state == "tracking":
             lock.acquired = True
         if output.snapshot.selection is not None and output.decision.box is not None:
@@ -359,6 +363,26 @@ def replay(args):
     args.output.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(dict(settings=report["settings"], summary=summary), indent=2))
     return 0
+
+
+def _centre(box):
+    return None if box is None else (box[0] + box[2] / 2, box[1] + box[3] / 2)
+
+
+def trace_row(index, previous, output, truth):
+    """What the tracker saw on one frame, against truth (scoring only)."""
+    target = _centre(truth[index]["box"])
+    p, d = output.proposal, output.decision
+    step = None
+    if previous is not None and truth[previous]["box"] is not None and target is not None:
+        step = round(math.dist(target, _centre(truth[previous]["box"])), 2)
+    def error(box):
+        return None if box is None or target is None else round(math.dist(_centre(box), target), 2)
+    return dict(frame=index, gap=None if previous is None else index - previous, truth_step_px=step,
+                state=d.state, reason=d.reason, psr=None if p is None else round(p.psr, 2),
+                dcf_error_px=None if p is None else error(p.box), box_error_px=error(d.box),
+                disagreement_px=None if d.disagreement_px is None else round(d.disagreement_px, 2),
+                inliers=d.inliers, features=None if p is None else int(len(p.fb)))
 
 
 def summarize(locks, max_frames):
@@ -401,6 +425,7 @@ def main(argv=None):
     p.add_argument("--warmup", type=int, default=60)
     p.add_argument("--jitter", type=float, default=8., help="operator box centre offset, +-px")
     p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--trace", action="store_true", help="keep a per-frame trace of every lock")
     args = parser.parse_args(argv)
     if args.command == "render":
         return render(args)

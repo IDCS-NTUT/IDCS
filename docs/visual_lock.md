@@ -659,6 +659,20 @@ parallel flow passes, so per-frame timing in `frames.jsonl` is representative
 only on unprofiled frames. Evidence now goes to
 the live source's folder (`camera` or `sim`) after a source switch.
 
+Feature and DCF lead (default since 2026-11-04): a **tracking** lock whose
+DCF response is weak or disagrees with the features no longer counts a bad
+frame when the features are strong (forward/backward, inlier, spread and scale
+gates all passed). On fast SIM targets the DCF slid 5-12 px off while every
+feature still followed the target, and at other times the DCF re-found a
+target the features had drifted from. Who leads: flow from the immutable seed
+image, when it has enough points and agrees with one side; otherwise the side
+whose step matches the target's recent motion (box velocity over normal
+frames); a step matching neither is rejected as before. Size is held and the
+template does not learn; the DCF is re-centred on the led position; at most 30
+consecutive frames (`IDCS_VPI_FEATURE_LEAD=<frames>`, `off` disables); any
+normal frame resets the run. Acquisition and uncertain locks never lead.
+Bench: see "Fast-target bench".
+
 DCF-only hold (default since 2026-10-20): a **tracking** lock that runs short
 of feature points (insufficient forward/backward features, degenerate
 geometry, inconsistent motion or insufficient spread) stays on the DCF
@@ -927,6 +941,12 @@ samples only a backlog over 150 ms, the SIM controller's capture-age limit):
 100% acquired, 33% held 3 s while 1 frame in 20 is still missing. Each lock's
 `frames.jsonl` now records `skipped_before` (images the worker sampled away),
 to tell worker skips from frames missing at the source.
+
+With the feature/DCF lead (release 63), on five Fast-target clips (held,
+mount-following and three overshooting-operator cameras; 1 frame in 20 still
+missing): 15 whole-clip locks, about 9 minutes tracked, none lost (6 of 15
+lost without the lead); 180 fresh 3-second locks, 1 lost (6 before the motion
+rule). The box stays within p95 2.7-3.8 px of the target centre (worst 13 px).
 
 ## Separation of responsibilities
 

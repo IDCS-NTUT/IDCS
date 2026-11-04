@@ -4695,3 +4695,28 @@ your work"; then "proceed".
   `idcs-cutover-activate-20261104T142719`): stage 653 passed per host, CHECK
   0, accepted, lease removed, no faults during the install. MODE LOST was
   SIM/YOLO, left for the bench. Jetson bench scratch: `/tmp/roi-bench`.
+
+## 2026-11-04 — ROI lock: feature/DCF lead (release 63)
+
+- User: "goal should be that lock is never lost", and the ROI tracker should
+  hold a clearly visible target on its own (no YOLO).
+- Bench per-frame traces (`tools/roi_bench.py replay --trace`) against truth:
+  at every loss the DCF had slid 5-12 px off while all 17-25 FB-checked
+  features still followed the target; rejections freeze the box, the next
+  frame starts staler, three end the lock. In other cases the reverse: features
+  and box drifted ~7 px, the DCF re-found the target and was rejected for
+  disagreeing.
+- `VisualLock._lead` (`IDCS_VPI_FEATURE_LEAD`, default 30 frames, `off`): a
+  tracking lock with a weak or disagreeing DCF follows the side backed by
+  seed-image flow when that has enough points and agrees with one side, else
+  the side whose step matches the box velocity over normal frames; matching
+  neither is rejected. No template learning, size held, DCF re-centred.
+  Seed-image flow alone was too often short of points (it never fired in the
+  first version) and sometimes backed neither side when one was right.
+- Bench (release 61 timing, 1 frame in 20 missing; five clips incl. two new
+  operator styles kp 2.5/24 frames and kp 4/12 frames): whole-clip locks 15,
+  ~9 min tracked, 0 lost (lead off: 9 of 15 lost on the two hardest);
+  3-second locks 180, 1 lost (lead with seed-image veto only: 6). Box error
+  p95 2.7-3.8 px, max 13.4 px. Lead limit 60/120 changed nothing. Reports in
+  `artifacts/roi_bench/20261104-lead/` (summary committed).
+- Not yet: live confirmation; the remaining missing frames (`skipped_before`).

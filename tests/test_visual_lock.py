@@ -118,7 +118,8 @@ def test_uncertain_recovery_requires_full_acquisition_again():
     for i in range(1,4):
         assert lock.evaluate(frame(i),proposal(lock)).accepted
     assert lock.state == "tracking"
-    assert lock.evaluate(frame(4),proposal(lock,psr=0.)).state == "uncertain"
+    # Weak DCF and no usable features: nothing can lead (a weak DCF alone is led by features).
+    assert lock.evaluate(frame(4),proposal(lock,psr=0.,fb=np.ones(16)*2)).state == "uncertain"
     for i in range(5,8):
         d = lock.evaluate(frame(i),proposal(lock))
         assert (d.state == "tracking") == (i == 7)
@@ -247,3 +248,82 @@ def test_fast_fusion_helpers_match_plain_numpy_exactly():
         assert (expected is None) == (actual is None)
         if expected is not None:
             assert all(np.array_equal(x, y) and x.dtype == y.dtype for x, y in zip(expected, actual))
+
+
+def tracking_lock(monkeypatch=None, lead=None):
+    if monkeypatch is not None and lead is not None:
+        monkeypatch.setenv("IDCS_VPI_FEATURE_LEAD", lead)
+    lock = seeded()
+    for i in range(1, 4):
+        assert lock.evaluate(frame(i), proposal(lock)).accepted
+    assert lock.state == "tracking"
+    return lock
+
+
+def reference(lock, shift):
+    """Seed-image flow putting the target at the seed position + ``shift``."""
+    x, y, w, h = lock.box
+    a = np.array([(x+w*u, y+h*v) for u in (.2,.4,.6,.8) for v in (.2,.4,.6,.8)])
+    sx, sy = lock.seed_center
+    ra = a - [x+w/2, y+h/2] + [sx, sy]
+    return dict(reference_before=ra, reference_after=ra+shift, reference_fb=np.zeros(len(ra)))
+
+
+def test_strong_features_lead_while_the_dcf_is_weak_without_learning():
+    lock = tracking_lock()
+    before = lock.box
+    d = lock.evaluate(frame(4), proposal(lock, psr=2.))
+    assert d.accepted and d.state == "tracking" and d.reason == "feature lead: weak DCF response"
+    assert not d.update_template and lock.snapshot(4, d).selection is not None
+    assert d.box[:2] == pytest.approx((before[0]+2, before[1]+1))  # followed the features
+    d = lock.evaluate(frame(5), proposal(lock))
+    assert d.accepted and " lead:" not in d.reason and lock.lead == 0  # a normal frame ends the lead
+
+
+def test_the_lead_is_bounded_and_can_be_switched_off(monkeypatch):
+    lock = tracking_lock(monkeypatch, "2")
+    reasons = [lock.evaluate(frame(i), proposal(lock, psr=2.)).reason for i in range(4, 7)]
+    assert reasons[:2] == ["feature lead: weak DCF response"] * 2 and reasons[2] == "weak DCF response"
+    lock = tracking_lock(monkeypatch, "off")
+    assert lock.evaluate(frame(4), proposal(lock, psr=2.)).reason == "weak DCF response"
+
+
+def test_seed_image_flow_decides_which_side_leads_a_disagreement():
+    lock = tracking_lock()
+    x, y, w, h = lock.box
+    dcf_box = (x+12, y, w, h)  # 12 px from the features' +2 px
+    shift_to_features = np.array(lock.box[:2]) + np.array(lock.box[2:]) / 2 + [2, 1] - lock.seed_center
+    d = lock.evaluate(frame(4), proposal(lock, box=dcf_box, **reference(lock, shift_to_features)))
+    assert d.accepted and d.reason == "feature lead: DCF/feature disagreement"
+    lock = tracking_lock()
+    centre = np.array(lock.box[:2]) + np.array(lock.box[2:]) / 2
+    shift_to_dcf = centre + [12, 0] - lock.seed_center
+    d = lock.evaluate(frame(4), proposal(lock, box=(lock.box[0]+12, lock.box[1], w, h), **reference(lock, shift_to_dcf)))
+    assert d.accepted and d.reason == "DCF lead: DCF/feature disagreement"
+    assert d.box[0] == pytest.approx(lock.box[0]) and d.box[0] > x + 8  # moved to the DCF side
+    # The seed image backs neither side: the target's motion (+2, +1 per frame) decides.
+    lock = tracking_lock()
+    centre = np.array(lock.box[:2]) + np.array(lock.box[2:]) / 2
+    elsewhere = centre + [0, 30] - lock.seed_center
+    d = lock.evaluate(frame(4), proposal(lock, box=(lock.box[0]+12, lock.box[1], w, h), **reference(lock, elsewhere)))
+    assert d.accepted and d.reason == "feature lead: DCF/feature disagreement"
+    lock = tracking_lock()
+    d = lock.evaluate(frame(4), proposal(lock, dx=-10., dy=0., box=(lock.box[0]+12, lock.box[1], w, h),
+                                         **reference(lock, elsewhere)))
+    assert not d.accepted and d.reason == "DCF/feature disagreement"  # nothing matches anything
+
+
+def test_without_seed_image_points_the_target_motion_decides():
+    # Three normal frames: the target moves (+2, +1) px per frame.
+    lock = tracking_lock()
+    x, y, w, h = lock.box
+    d = lock.evaluate(frame(4), proposal(lock, box=(x+12, y, w, h)))  # DCF jumps, features keep pace
+    assert d.accepted and d.reason == "feature lead: DCF/feature disagreement"
+    lock = tracking_lock()
+    x, y, w, h = lock.box
+    d = lock.evaluate(frame(4), proposal(lock, dx=12., dy=0., box=(x+2, y+1, w, h)))  # features jump
+    assert d.accepted and d.reason == "DCF lead: DCF/feature disagreement"
+    assert d.box[:2] == pytest.approx((x+2, y+1))
+    lock = tracking_lock()
+    d = lock.evaluate(frame(4), proposal(lock, dx=12., dy=0., psr=2.))  # weak DCF, features off pace
+    assert not d.accepted and d.reason == "weak DCF response"

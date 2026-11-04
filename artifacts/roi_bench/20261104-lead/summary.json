@@ -1,0 +1,93 @@
+{
+ "kind": "roi_bench_summary_v1",
+ "date": "2026-11-04",
+ "change": "feature/DCF lead with seed-image and motion arbitration (release 63)",
+ "timing": "every-frame catch-up, in-order worker, 1 frame in 20 missing",
+ "results": {
+  "fast-hold-40s": {
+   "lead, whole clip": {
+    "locks": 3,
+    "lost": 0,
+    "tracked_s": 107
+   },
+   "lead, 3 s locks": {
+    "locks": 36,
+    "lost": 0,
+    "tracked_s": 103
+   },
+   "no lead, whole clip": {
+    "locks": 3,
+    "lost": 0,
+    "tracked_s": 107
+   }
+  },
+  "fast-manual-40s": {
+   "lead, whole clip": {
+    "locks": 3,
+    "lost": 0,
+    "tracked_s": 107
+   },
+   "lead, 3 s locks": {
+    "locks": 36,
+    "lost": 0,
+    "tracked_s": 103
+   },
+   "no lead, whole clip": {
+    "locks": 9,
+    "lost": 6,
+    "tracked_s": 105
+   }
+  },
+  "fast-40s": {
+   "lead, whole clip": {
+    "locks": 3,
+    "lost": 0,
+    "tracked_s": 107
+   },
+   "lead, 3 s locks": {
+    "locks": 36,
+    "lost": 1,
+    "tracked_s": 103
+   },
+   "no lead, whole clip": {
+    "locks": 3,
+    "lost": 0,
+    "tracked_s": 107
+   }
+  },
+  "fast-manual2-40s": {
+   "lead, whole clip": {
+    "locks": 3,
+    "lost": 0,
+    "tracked_s": 107
+   },
+   "lead, 3 s locks": {
+    "locks": 36,
+    "lost": 0,
+    "tracked_s": 103
+   },
+   "no lead, whole clip": {
+    "locks": 6,
+    "lost": 3,
+    "tracked_s": 106
+   }
+  },
+  "fast-manual3-40s": {
+   "lead, whole clip": {
+    "locks": 3,
+    "lost": 0,
+    "tracked_s": 107
+   },
+   "lead, 3 s locks": {
+    "locks": 36,
+    "lost": 0,
+    "tracked_s": 103
+   },
+   "no lead, whole clip": {
+    "locks": 3,
+    "lost": 0,
+    "tracked_s": 107
+   }
+  }
+ }
+}

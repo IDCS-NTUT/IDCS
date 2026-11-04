@@ -4720,3 +4720,7 @@ your work"; then "proceed".
   p95 2.7-3.8 px, max 13.4 px. Lead limit 60/120 changed nothing. Reports in
   `artifacts/roi_bench/20261104-lead/` (summary committed).
 - Not yet: live confirmation; the remaining missing frames (`skipped_before`).
+- Installed release 63 (`--detach`, 16:22:02, unit
+  `idcs-cutover-activate-20261104T162202`): stage 657 passed per host, CHECK
+  0, accepted, lease removed, no faults during the install. MODE LOST was
+  SIM/YOLO, left for the bench.

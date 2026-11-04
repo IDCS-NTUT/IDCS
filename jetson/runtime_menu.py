@@ -95,15 +95,24 @@ class RuntimeMenuActions:
             return None if entry is None or entry[1] is None else dict(entry[1])
 
     def run(self):
+        from common.stall_watch import StallWatch
         transaction=self.transaction
+        # Permit renewal runs here every ~10 ms. A health round may rightly wait
+        # 0.5 s on a slow owner (the round log names it), so only a stall past
+        # every owner deadline is this loop's own.
+        watch=StallWatch('resident-operator runtime',threshold_s=.75,rearm_s=.1)
         try:
             while not self.stop.is_set():
+                watch.tick('queue')
                 try:item=self.commands.get(timeout=.01)
                 except queue.Empty:item=None
                 mode_error=None
                 try:
-                    if item is None:transaction.maintain()
+                    if item is None:
+                        watch.phase='maintain'
+                        transaction.maintain()
                     else:
+                        watch.suspend()  # a transition may rightly take seconds
                         request_id,selection,profile,mode=item
                         if mode is not None:
                             # Native revision includes source retirements and
@@ -132,6 +141,7 @@ class RuntimeMenuActions:
                     self._status=dict(**transaction.status(),busy='switching runtime' if pending else None,
                         requested=requested,last_requested=self._status.get('last_requested'))
         finally:
+            watch.close()
             transaction.coordinator.inhibited=True
             transaction._stop(str(uuid.uuid4()))
             transaction.close()

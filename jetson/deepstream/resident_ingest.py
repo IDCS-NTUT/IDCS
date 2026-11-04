@@ -160,20 +160,26 @@ class ResidentIngestOwner:
         def run():
             import zmq
             from common.zmq_keepalive import keepalive_context
+            from common.stall_watch import StallWatch
             context=keepalive_context()
             socket=context.socket(zmq.REP)
             socket.setsockopt(zmq.LINGER,0)
             socket.setsockopt(zmq.MAXMSGSIZE,65536)
+            # Status replies have 0.5 s and SIM permits 0.3 s: name what stalls this loop.
+            watch=StallWatch('deepstream.ingest rpc')
             try:
                 socket.bind(endpoint);self.bound.set()
                 while not self.stop_event.is_set():
+                    watch.tick('return routes')
                     if self.return_routes is not None:
                         try:self.return_routes.poll(self.clock())
                         except Exception:pass  # Read-only route fault remains in its status, not a camera fault.
+                    watch.phase='poll'
                     if not socket.poll(20):continue
                     try:
                         payload=socket.recv()
                         message=json.loads(payload)
+                        watch.phase='handle '+str(message.get('phase') or message.get('type'))
                         if message.get('type')=='ReturnVideoDiagnostics':
                             socket.send_json(self.video_diagnostics(message));continue
                         if message.get('type')=='ReturnRouteUpdate':
@@ -202,6 +208,7 @@ class ResidentIngestOwner:
             except Exception as exc:
                 self.error=str(exc);self.bound.set()
             finally:
+                watch.close()
                 socket.close(0);context.term()
         self.thread=threading.Thread(target=run,name='resident-ingest-rpc',daemon=True)
         self.thread.start()

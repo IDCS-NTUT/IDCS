@@ -16,6 +16,7 @@ from common.runtime_ipc import OwnerCommand, loopback_endpoint,tcp_endpoint
 from common.runtime_state import MotionIntent
 from common.runtime_state import RuntimeClockMapping
 from common.shutdown import install_signal_handlers
+from common.stall_watch import StallWatch
 from jetson.motion.backends import DisabledBackend, SimulatedBackend
 from jetson.motion.bridge import ApplyReceipt,ResidentMotionBridge
 
@@ -32,9 +33,13 @@ class SoftwareMotionOwner:
         self.permit_allowed=False
         self.permit_until_ns=None
         self.last_permit_ns=-1
+        self.lapsed_ns=None  # when the last permit ran out without a renewal
 
     def poll(self, now_ns):
         if self.permit_until_ns is not None and now_ns>=self.permit_until_ns:
+            self.lapsed_ns=self.permit_until_ns
+            print('[motion] permit lapsed: no renewal %.0f ms after the last one'
+                  %((now_ns-self.last_permit_ns)/1e6),flush=True)
             self.inhibited=True
             self.permit_allowed=False
             self.permit_until_ns=None
@@ -73,9 +78,12 @@ class SoftwareMotionOwner:
             self.permit_allowed=execution=='active' and self.bridge.backend.kind!='disabled'
             self.permit_until_ns=None
             self.last_permit_ns=-1
+            self.lapsed_ns=None
         elif command.phase=='permit':
             # Same refusal policy; the reason is named so a lapse can be diagnosed.
-            reason=('permit not allowed for this selection' if not self.permit_allowed else
+            reason=(('previous permit lapsed %.0f ms before this renewal'%((now_ns-self.lapsed_ns)/1e6)
+                     if self.lapsed_ns is not None else 'permit not allowed for this selection')
+                    if not self.permit_allowed else
                 'permit token differs from the committed token' if command.token!=self.bridge.token else
                 'permit issued in the future' if now_ns<command.issued_ns else
                 'permit expired before arrival (age %.1f ms)'%((now_ns-command.issued_ns)/1e6)
@@ -139,6 +147,7 @@ def main(argv=None):
         if kind==zmq.SUB:sock.setsockopt(zmq.SUBSCRIBE,b'')
         (sock.bind if bind else sock.connect)(endpoint);sockets.append(sock);return sock
     owner=SoftwareMotionOwner(simulated=mount.build);clock=None
+    watch=StallWatch('motion')  # permits are renewed through this loop
     settings=resident_settings('jetson.motion.runtime',paths,bundle)
     try:
         if args.source_clock:
@@ -157,7 +166,9 @@ def main(argv=None):
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_tick=time.monotonic_ns()
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
+            watch.tick('settings')
             settings.tick(engaged=not owner.inhibited)
+            watch.phase='commands'
             if commands.poll(1):
                 try:reply=owner.handle(OwnerCommand.model_validate_json(commands.recv()),now_ns=time.monotonic_ns())
                 except (ValueError,RuntimeError) as exc:reply=dict(ok=False,error=str(exc))
@@ -182,6 +193,7 @@ def main(argv=None):
                 if state is not None:pose.send_string(state.model_dump_json(),flags=zmq.NOBLOCK)
                 next_tick=advance_deadline(next_tick,time.monotonic_ns(),20_000_000)
     finally:
+        watch.close()
         owner.bridge.stop(time.monotonic_ns())
         settings.close()
         if clock is not None:clock.close()

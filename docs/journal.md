@@ -4607,3 +4607,33 @@ your work"; then "proceed".
 - Before the install, 13:23:09: one "perception RPC deadline" (perception
   status RPC event plus RUNTIME error), while the panel was in MANUAL at the
   bench. Not investigated yet.
+
+## 2026-11-04 — perception RPC deadline and lapsed permits: diagnostics (release 60)
+
+- Since 11-01: four `perception RPC deadline` (11-01 16:19, 11-03 13:23,
+  11-04 11:59 and 12:03) and three `bridge refused permit` (11-02 17:30,
+  11-03 20:46, 11-04 ~11:58), about 1 in 850,000 health rounds each. Every one
+  stops controller and bridge (`RuntimeTransaction.maintain`: no permit without
+  all fresh status) until the mode is chosen again; acknowledging has no fix.
+  11-04 12:03 left SIM untracked until reselected.
+- "permit not allowed for this selection" is a lapse, not a selection
+  problem: the bridge clears `permit_allowed` when a permit expires unrenewed
+  (SIM lease 300 ms). A round whose perception status takes 300-500 ms passes
+  its 0.5 s deadline but renews too late; over 0.5 s it is the deadline. So
+  both are most likely one slow perception status reply. That reply comes from
+  a Python thread in the perception process, beside the video pipeline and the
+  ROI tracker; three of four came minutes after ROI locks.
+- The user: catch the culprit, no workaround. Release 60 adds diagnostics only:
+  `common.stall_watch.StallWatch` (faulthandler watchdog: every thread's stack
+  to the journal when a loop does not come round in 0.25 s; no GIL needed;
+  20 dumps per process) on the perception RPC loop, the bridge loop and the
+  coordinator loop (0.75 s there, since a round may rightly wait 0.5 s); the
+  coordinator logs health rounds over 150 ms with each owner's time and every
+  stop with its reason; the bridge logs each lapse and refuses with "previous
+  permit lapsed N ms before this renewal".
+- Unrelated, found here: `tests/test_resident_owners.py::
+  test_two_real_processes_keep_owners_across_profile_transition` now fails on
+  the PC (and on release 59 sources): `jetson/control_observation.py:169`
+  makes `created_monotonic_ns` from float seconds, which loses 1 ns once
+  monotonic time passes ~4.2e15 ns (PC up ~49 days). The Jetson (8 days) is
+  not there yet. Open item: carry integer ns through.

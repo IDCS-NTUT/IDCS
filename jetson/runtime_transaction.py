@@ -227,13 +227,18 @@ class RuntimeTransaction:
             # transports. Do not serialize renderer/network/native latency into
             # the 100ms permit renewal path. ALL matching replies are still
             # required before renewal; no cached health and no longer lease.
-            futures={owner:self._health_pool.submit(self._call,owner,
-                OwnerCommand(request_id=str(uuid.uuid4()),phase='status')) for owner in required}
+            round_started=self.clock();latency={}
+            def timed(owner):
+                started=self.clock()
+                try:return self._call(owner,OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
+                finally:latency[owner]=self.clock()-started
+            futures={owner:self._health_pool.submit(timed,owner) for owner in required}
             replies={};error=None
             for owner,future in futures.items():
                 try:replies[owner]=future.result()
                 except Exception as exc:
                     if error is None:error=exc
+            self._log_round(round_started,latency,error)
             if error is not None:raise error
             for owner,reply in replies.items():
                 # A confirmed departing renderer is no longer a required
@@ -255,9 +260,22 @@ class RuntimeTransaction:
             if reply.get('inhibited') is not False:
                 raise RuntimeError('bridge did not accept coordinator lease')
         except (RuntimeError,ValueError,TimeoutError) as exc:
+            print(f'[runtime] stopped: {exc}',flush=True)
             self.error=str(exc)
             state.inhibited=True
             self._stop(str(uuid.uuid4()))
+
+    SLOW_ROUND_NS=150_000_000  # half the SIM permit lease
+
+    def _log_round(self,started,latency,error):
+        """Name the owner behind a slow or failed health round (diagnostics only)."""
+        elapsed=self.clock()-started
+        now=time.monotonic()
+        if error is None and (elapsed<self.SLOW_ROUND_NS or now<getattr(self,'_round_log_s',0.0)+1.0):return
+        self._round_log_s=now
+        owners=' '.join(f'{owner}={latency[owner]/1e6:.0f}ms' for owner in sorted(latency))
+        print(f'[runtime] health round {elapsed/1e6:.0f} ms: {owners}'
+              +('' if error is None else f'; failed: {error}'),flush=True)
 
     def status(self):
         with self._timing_lock:timing={key:dict(row) for key,row in self.rpc_timing.items()}

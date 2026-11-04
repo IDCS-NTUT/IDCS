@@ -2,8 +2,9 @@
 import subprocess
 import sys
 import textwrap
+import threading
 
-from common.stall_watch import StallWatch
+from common.stall_watch import TICKS_PER_S, StallWatch, cpu_report, thread_cpu
 from tests.test_runtime_transaction import fixture, start
 
 
@@ -19,6 +20,7 @@ class Timer:
 
 
 def watch_at(clock, logs, timer, **kwargs):
+    kwargs.setdefault("cpu", None)
     return StallWatch("test", clock=lambda: clock[0], log=logs.append, dump_later=timer.dump_later,
                       cancel=timer.cancel, **kwargs)
 
@@ -56,7 +58,7 @@ def test_dumps_stop_after_the_budget_and_suspend_skips_long_work():
 def test_faulthandler_writes_every_threads_stack_when_the_loop_stops():
     script = textwrap.dedent("""
         import threading, time
-        from common.stall_watch import StallWatch
+        from common.stall_watch import TICKS_PER_S, StallWatch, cpu_report, thread_cpu
         def busy():
             time.sleep(2)
         threading.Thread(target=busy, name="worker", daemon=True).start()
@@ -103,3 +105,39 @@ def test_slow_health_round_names_the_owner(capsys):
     transaction._round_log_s = 0.0
     transaction.maintain()
     assert "[runtime] health round" not in capsys.readouterr().out  # a fast round is not logged
+
+
+def test_cpu_report_names_the_threads_that_ran_during_the_stall():
+    tick = 1000 / TICKS_PER_S
+    before = {1: ("python3", "S", 100), 2: ("nvv4l2decoder0", "S", 50)}
+    after = {1: ("python3", "S", 100), 2: ("nvv4l2decoder0", "R", 50 + round(1200 / tick)), 3: ("new", "R", 2)}
+    report = cpu_report(before, after, 1.254)
+    assert report.startswith("cpu ") and "over 1254 ms" in report
+    assert report.index("nvv4l2decoder0[2] 1200 ms R") < report.index("new[3]")
+    assert "python3[1]" not in report  # used nothing
+    assert cpu_report(before, before, .3).endswith(": none")
+    mine = thread_cpu()
+    assert threading.get_native_id() in mine and mine[threading.get_native_id()][2] >= 0
+
+
+def test_a_stall_report_says_which_thread_was_busy():
+    script = textwrap.dedent("""
+        import threading, time
+        from common.stall_watch import StallWatch
+        stop = threading.Event()
+        def spin():
+            while not stop.is_set():
+                sum(range(1000))
+        worker = threading.Thread(target=spin, name="spinner", daemon=True)
+        watch = StallWatch("probe", threshold_s=.2, rearm_s=.05, cpu_every_s=.01)
+        watch.tick("poll")
+        worker.start()
+        time.sleep(.6)  # the loop does not come round while another thread runs
+        watch.tick()
+        stop.set()
+        watch.close()
+    """)
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    line = next(line for line in result.stderr.splitlines() if "[probe] loop stalled" in line)
+    assert "cpu " in line and ": spinner[" in line  # the busiest thread comes first

@@ -4670,3 +4670,24 @@ your work"; then "proceed".
 - Next: whether the remaining 1-in-20 gaps are source drops (read
   `skipped_before` from the next live locks), then search where the target is
   heading (step 3) for the frames that do go missing.
+- Installed release 61 (`--detach`, 14:16:11, unit
+  `idcs-cutover-activate-20261104T141611`): stage 651 passed per host, CHECK
+  0, accepted, lease removed, no faults during the install. MODE LOST was
+  SIM/YOLO, left for the bench.
+
+## 2026-11-04 — first perception stall caught; CPU per thread (release 62)
+
+- 14:08:07 (Jetson clock; standby, 1.5 min after the bench's last replay):
+  `[deepstream.ingest rpc] loop stalled 1254 ms during poll`, seen on the Pi
+  as "RETURN VIDEO ROUTE: perception RPC deadline" (raised 14:08:57, recovered
+  a second later). The stack dump, 250 ms in: every Python thread idle (RPC
+  thread in zmq poll, ROI worker and mode channel waiting, snapshot transport
+  in poll), the main thread at `roi_pipeline.py:568`, a non-blocking recv in
+  the GLib ROI poll; four native threads with no Python frame. So no Python
+  code was running: either a native thread held the GIL (e.g. a GStreamer
+  callback being marshalled) or the whole process was held up in the kernel
+  or a driver.
+- Release 62: each stall line adds which threads used CPU during it
+  (`/proc/self/task`, sampled every 200 ms; 2.4 ms per sample for
+  perception's 68 threads), busiest first. A busy holder shows up; a stuck
+  process shows almost none.

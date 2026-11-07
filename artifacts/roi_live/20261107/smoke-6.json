@@ -1,0 +1,133 @@
+{
+  "type": "RoiLiveTrial",
+  "started_wall_s": 1794060777.370168,
+  "scene": "fast",
+  "hold_s": 8.0,
+  "mode_found": [
+    "standby",
+    null
+  ],
+  "locks": [
+    {
+      "index": 0,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 422,
+      "request_id": "0d4f84ca-5241-4361-b09e-03b5e89cabdb",
+      "frame_id": 1794060686125792,
+      "box": [
+        516,
+        317,
+        96,
+        72
+      ],
+      "target_px": [
+        37.4,
+        78.5
+      ],
+      "release_ms": 21,
+      "error_px": {
+        "n": 422,
+        "p50": 1.9,
+        "p95": 3.9,
+        "max": 4.8,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          496,
+          628
+        ],
+        "y": [
+          207,
+          348
+        ]
+      }
+    },
+    {
+      "index": 1,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 409,
+      "request_id": "b764a65c-24a7-4061-a96c-f93273d720cf",
+      "frame_id": 1794060686126404,
+      "box": [
+        455,
+        280,
+        96,
+        72
+      ],
+      "target_px": [
+        36.6,
+        76.9
+      ],
+      "release_ms": 26,
+      "error_px": {
+        "n": 409,
+        "p50": 2.1,
+        "p95": 2.5,
+        "max": 3.6,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          498,
+          628
+        ],
+        "y": [
+          209,
+          352
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 426,
+      "request_id": "b710afdc-8f42-461a-bd9a-692df327fd63",
+      "frame_id": 1794060686127011,
+      "box": [
+        470,
+        174,
+        96,
+        72
+      ],
+      "target_px": [
+        34.1,
+        71.6
+      ],
+      "release_ms": 24,
+      "error_px": {
+        "n": 426,
+        "p50": 1.5,
+        "p95": 2.0,
+        "max": 2.4,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          498,
+          628
+        ],
+        "y": [
+          209,
+          352
+        ]
+      }
+    }
+  ],
+  "mode_restored": true,
+  "summary": {
+    "locks": 3,
+    "acquired": 3,
+    "lost": 0,
+    "errors": 0,
+    "held_s": 24.0,
+    "reasons": [],
+    "error_p95_max": 3.9,
+    "error_max": 4.8,
+    "frames_over_24px": 0
+  },
+  "elapsed_s": 39.22662568092346
+}

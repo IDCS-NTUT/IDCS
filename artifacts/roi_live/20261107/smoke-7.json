@@ -1,0 +1,74 @@
+{
+  "type": "RoiLiveTrial",
+  "started_wall_s": 1794060866.241763,
+  "scene": "fast",
+  "hold_s": 8.0,
+  "mode_found": [
+    "standby",
+    null
+  ],
+  "locks": [
+    {
+      "index": 0,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 402,
+      "request_id": "09836ae5-589d-440b-be51-af6e9cd8a83e",
+      "frame_id": 1794060686128124,
+      "box": [
+        528,
+        318,
+        96,
+        72
+      ],
+      "target_px": [
+        37.5,
+        78.7
+      ],
+      "release_ms": 31,
+      "mount": {
+        "pan_deg": [
+          0.0,
+          0.0
+        ],
+        "tilt_deg": [
+          0.0,
+          0.0
+        ],
+        "activity": {
+          "safety_hold": 400
+        }
+      },
+      "error_px": {
+        "n": 402,
+        "p50": 5.2,
+        "p95": 5.5,
+        "max": 6.5,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          496,
+          628
+        ],
+        "y": [
+          207,
+          348
+        ]
+      }
+    }
+  ],
+  "mode_restored": true,
+  "summary": {
+    "locks": 1,
+    "acquired": 1,
+    "lost": 0,
+    "errors": 0,
+    "held_s": 8.0,
+    "reasons": [],
+    "error_p95_max": 5.5,
+    "error_max": 6.5,
+    "frames_over_24px": 0
+  },
+  "elapsed_s": 16.80869960784912
+}

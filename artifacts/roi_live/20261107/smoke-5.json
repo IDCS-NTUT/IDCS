@@ -1,0 +1,77 @@
+{
+  "type": "RoiLiveTrial",
+  "started_wall_s": 1794060730.2606616,
+  "scene": "fast",
+  "hold_s": 5.0,
+  "mode_found": [
+    "standby",
+    null
+  ],
+  "locks": [
+    {
+      "index": 0,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 251,
+      "request_id": "db48a94f-e700-415b-9b0b-4b8c12981dca",
+      "frame_id": 1794060686124071,
+      "box": [
+        544,
+        319,
+        96,
+        72
+      ],
+      "target_px": [
+        37.6,
+        78.8
+      ],
+      "error": "selection not returned within 5 s of release",
+      "error_px": {
+        "n": 251,
+        "p50": 4.2,
+        "p95": 4.7,
+        "max": 7.5,
+        "over_24": 0
+      }
+    },
+    {
+      "index": 1,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 252,
+      "request_id": "ce20f311-4d2d-474f-8550-cb97e78d6b43",
+      "frame_id": 1794060686124803,
+      "box": [
+        556,
+        182,
+        96,
+        72
+      ],
+      "target_px": [
+        32.4,
+        68.0
+      ],
+      "error": "selection not returned within 5 s of release",
+      "error_px": {
+        "n": 252,
+        "p50": 0.6,
+        "p95": 1.1,
+        "max": 2.9,
+        "over_24": 0
+      }
+    }
+  ],
+  "mode_restored": true,
+  "summary": {
+    "locks": 2,
+    "acquired": 2,
+    "lost": 0,
+    "errors": 2,
+    "held_s": 10.0,
+    "reasons": [],
+    "error_p95_max": 4.7,
+    "error_max": 7.5,
+    "frames_over_24px": 0
+  },
+  "elapsed_s": 32.00667762756348
+}

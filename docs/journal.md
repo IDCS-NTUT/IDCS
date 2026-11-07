@@ -4724,3 +4724,30 @@ your work"; then "proceed".
   `idcs-cutover-activate-20261104T162202`): stage 657 passed per host, CHECK
   0, accepted, lease removed, no faults during the install. MODE LOST was
   SIM/YOLO, left for the bench.
+
+## 2026-11-07 — live SIM ROI lock trial, seed-truth channel (release 64)
+
+- User: the Fast target's course is fixed, so the live ROI tests can run
+  without a person. Chosen seed source (asked): the SIM target box, seed only.
+- `pc.sim_runtime --seed-truth-bind tcp://127.0.0.1:25573` (XPUB; the box is
+  projected, ~0.5 ms, only while a subscriber exists) publishes the target's
+  box per rendered frame with its exact identity. `tools/roi_live_trial.py`
+  (PC) selects SIM / Fast target, switches tracking to ROI, and runs locks
+  seeded with a jittered 96x72 box on an exact return frame, scoring the
+  tracked box against the same channel and recording the SIM mount's pose
+  (`zmq_gimbal_state`). AGENTS.md records the exception. Release 64 installed
+  (`--detach`, stage 672 passed per host, CHECK 0, accepted); PC suite 7 known
+  failures + retention collection error, 2502 passed.
+- First attempt after the release 63 restart: perception refused SIM
+  ("incoming resident source not progressing": 52 parsed, 0 decoded, 0.36 s
+  after the first keyframe), exactly as on 10-28 after an install. Its SIM
+  decoder had not decoded since the process started; the next selection
+  worked. Cold-start decode vs the 1 s readiness deadline, not yet fixed.
+- The agent's `sim_scene` read `single` while the runtime selection was
+  `fast` (display field lags; not investigated).
+- Results (artifacts/roi_live/20261107/): 6 locks of 5-8 s, all acquired,
+  none lost, error p95 <= 5.5 px, max 7.5 px. But the SIM mount held at
+  pan/tilt 0: controller activity `safety_hold` for every frame (panel
+  automatic-tracking gate GPIO12 off, manual on or E-stop; read from the
+  panel, never synthesized). So these are held-camera locks; the following
+  camera case needs the panel's automatic tracking on.

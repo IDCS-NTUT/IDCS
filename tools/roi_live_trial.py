@@ -81,8 +81,10 @@ class Streams:
         self.identity = ctx.socket(zmq.SUB)
         self.perception = ctx.socket(zmq.SUB)
         self.truth = ctx.socket(zmq.SUB)
+        self.pose = ctx.socket(zmq.SUB)  # the SIM mount's pose, as the renderer reads it
         for sock, endpoint in ((self.identity, net["zmq_return_frame_identity"]),
-                               (self.perception, net["zmq_perception_v2"]), (self.truth, truth_endpoint)):
+                               (self.perception, net["zmq_perception_v2"]), (self.truth, truth_endpoint),
+                               (self.pose, net["zmq_gimbal_state"])):
             sock.setsockopt(zmq.SUBSCRIBE, b"")
             sock.setsockopt(zmq.RCVHWM, 512)
             sock.setsockopt(zmq.LINGER, 0)
@@ -94,8 +96,9 @@ class Streams:
         self.push.setsockopt(zmq.SNDTIMEO, 2000)
         self.push.connect(net["zmq_visual_roi_seed"])
         self.poller = zmq.Poller()
-        for sock in (self.identity, self.perception, self.truth):
+        for sock in (self.identity, self.perception, self.truth, self.pose):
             self.poller.register(sock, zmq.POLLIN)
+        self.poses = []  # (pan, tilt, control activity reason) since the last take
         self.status = None  # (message, monotonic s)
         self.frame = None  # newest return-frame identity (message, monotonic s)
         self.snapshots = []  # every perception snapshot since the last take
@@ -116,6 +119,17 @@ class Streams:
                     self.boxes[(m["source_session"], m["frame_id"], m["source_time_ns"])] = m["boxes"]
             while len(self.boxes) > 1200:
                 self.boxes.popitem(last=False)
+        if self.pose in events:
+            for _ in range(256):
+                try:
+                    m = self.pose.recv_json(flags=zmq.NOBLOCK)
+                except zmq.Again:
+                    break
+                state = m.get("state") or {}
+                activity = state.get("control_activity") or {}
+                if m.get("type") == "MotionPose" and "pan" in state:
+                    self.poses.append((state["pan"], state["tilt"], activity.get("reason")))
+            del self.poses[:-4096]
         if self.identity in events:
             for _ in range(256):
                 try:
@@ -148,7 +162,7 @@ class Streams:
         self.push.send_json(message)
 
     def close(self):
-        for sock in (self.identity, self.perception, self.truth, self.push):
+        for sock in (self.identity, self.perception, self.truth, self.pose, self.push):
             sock.close(0)
 
 
@@ -157,7 +171,7 @@ def inside(box, width, height, margin=8):
     return x >= margin and y >= margin and x + w <= width - margin and y + h <= height - margin
 
 
-def score(streams, request, record, errors):
+def score(streams, request, record, errors, centres=None):
     """Tracked box centre against the target's SIM box on the same frame."""
     for snap, _ in streams.snapshots:
         frame = snap.frame
@@ -171,6 +185,8 @@ def score(streams, request, record, errors):
             record["unscored_frames"] = record.get("unscored_frames", 0) + 1
             continue
         b = track.box
+        if centres is not None:
+            centres.append(((truth[0] + truth[2] / 2) * frame.width, (truth[1] + truth[3] / 2) * frame.height))
         errors.append(math.dist(((b.x + b.w / 2) * frame.width, (b.y + b.h / 2) * frame.height),
                                 ((truth[0] + truth[2] / 2) * frame.width, (truth[1] + truth[3] / 2) * frame.height)))
     streams.snapshots.clear()
@@ -179,7 +195,7 @@ def score(streams, request, record, errors):
 def one_lock(streams, args, index, rng):
     """Select, seed, hold, release. Returns the lock's record."""
     record = dict(index=index, acquired=False, lost=False, selected_frames=0)
-    errors = []
+    errors, centres = [], []
     selecting = request = None
     select_sent = seed_at = release_at = 0.
     started = time.monotonic()
@@ -220,7 +236,7 @@ def one_lock(streams, args, index, rng):
             streams.terminal.clear()
             streams.results.clear()
             if request is not None:
-                score(streams, request, record, errors)
+                score(streams, request, record, errors, centres)
             if "error" in record or record["lost"]:
                 break
             if request is None:
@@ -244,21 +260,22 @@ def one_lock(streams, args, index, rng):
                     source_clock_domain=current["source_clock_domain"], width=width, height=height,
                     x=x, y=y, w=w, h=h))
                 streams.send(request.as_message())
+                streams.poses.clear()
                 seed_at = now
                 record.update(request_id=request.request_id, frame_id=current["frame_id"], box=[x, y, w, h],
                               target_px=[round(truth[2] * width, 1), round(truth[3] * height, 1)])
                 continue
             if release_at == 0.:
                 if now - seed_at >= args.hold_s:
+                    held_poses = list(streams.poses)
                     streams.send(VisualRoiRelease(request.request_id, request.tracker_session).as_message())
                     release_at = now
                 continue
-            if any(s.roi_state is not None and not s.roi_state.owns_selection
-                   and s.frame.tracker_session == request.tracker_session for s, _ in streams.snapshots):
-                record["release_to_detector_ms"] = round((now - release_at) * 1000)
+            if status is not None and streams.status[1] > release_at and status.get("roi_active") is not True:
+                record["release_ms"] = round((now - release_at) * 1000)  # ROI mode: no detector to return to
                 break
             if now - release_at > 5:
-                record["error"] = "selection not returned within 5 s of release"
+                record["error"] = "ROI still active 5 s after release"
                 break
     finally:
         if request is not None and release_at == 0.:
@@ -271,11 +288,25 @@ def one_lock(streams, args, index, rng):
                 streams.send(VisualRoiSelect(selecting.selection_id, selecting.tracker_session, False).as_message())
             except zmq.ZMQError:
                 record["selection_cancel_delivery_failed"] = True
+    poses = locals().get("held_poses") or []
+    if poses:
+        reasons = {}
+        for *_, reason in poses:
+            reasons[str(reason)] = reasons.get(str(reason), 0) + 1
+        record["mount"] = dict(pan_deg=[round(math.degrees(min(p[0] for p in poses)), 2),
+                                        round(math.degrees(max(p[0] for p in poses)), 2)],
+                               tilt_deg=[round(math.degrees(min(p[1] for p in poses)), 2),
+                                         round(math.degrees(max(p[1] for p in poses)), 2)],
+                               activity=reasons)
     if errors:
         ordered = sorted(errors)
         record["error_px"] = dict(n=len(errors), p50=round(statistics.median(errors), 1),
                                   p95=round(ordered[int(.95 * (len(errors) - 1))], 1), max=round(ordered[-1], 1),
                                   over_24=sum(e > 24 for e in errors))
+        # Where the target sat in the image: a following camera keeps it near the middle.
+        record["target_centre_px"] = dict(
+            x=[round(min(c[0] for c in centres)), round(max(c[0] for c in centres))],
+            y=[round(min(c[1] for c in centres)), round(max(c[1] for c in centres))])
     return record
 
 

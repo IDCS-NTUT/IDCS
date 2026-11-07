@@ -150,9 +150,52 @@ class H264File:
             raise RuntimeError("encoder did not finish")
 
 
+def render_trace(args):
+    """Re-render a live lock exactly: each row's scene frame at the pose the live renderer used."""
+    from pc.sim_camera import SimCamera
+    config, profile = _scene()
+    lines = args.from_trace.read_text().splitlines()
+    head, rows = json.loads(lines[0]), [json.loads(line) for line in lines[1:]]
+    if head.get("type") != "roi_live_lock_v1" or not rows:
+        raise ValueError("not a tools.roi_live_trial lock trace")
+    args.output.mkdir(parents=True, exist_ok=False)
+    camera = SimCamera(W, H, renderer_name="opengl", renderer_opts=config["renderer_opts"],
+                       scene=config["scene"], camera=config["camera"], fps_hz=float(FPS))
+    video = H264File(args.output / "clip.h264", int(profile["bitrate_kbps"]))
+    out, mismatch = [], 0.
+    try:
+        for index, row in enumerate(rows):
+            camera._frame_id = row["scene_frame"] - 1
+            camera.apply_cam_state(pan=row["pose"][0], tilt=row["pose"][1])
+            ok, image = camera.next_frame()
+            if not ok or camera._renderer._gl is None:
+                raise RuntimeError("OpenGL rendering unavailable; no CPU fallback accepted")
+            video.write(image)
+            _, box = _target_centre(camera, index)
+            box = None if box is None else [box.x * W, box.y * H, box.w * W, box.h * H]
+            live = [v * s for v, s in zip(row["boxes"][0], (W, H, W, H))] if row["boxes"] else None
+            if box is not None and live is not None:
+                mismatch = max(mismatch, max(abs(a - b) for a, b in zip(box, live)))
+            out.append(dict(index=index, live_frame_id=row["frame_id"], source_time_ns=row["source_time_ns"],
+                            pose=dict(pan=row["pose"][0], tilt=row["pose"][1]), box=box))
+    finally:
+        video.close()
+    if mismatch > 1.:
+        raise RuntimeError(f"re-rendered target box differs from the live one by {mismatch:.2f} px")
+    (args.output / "truth.jsonl").write_text("".join(json.dumps(r) + "\n" for r in out))
+    (args.output / "clip.json").write_text(json.dumps(dict(
+        kind="roi_bench_clip_v1", frames=len(out), fps=FPS, resolution=[W, H], live=head,
+        source=str(args.from_trace), truth_mismatch_px=round(mismatch, 3),
+        encoder=f"nvh264enc cbr {profile['bitrate_kbps']} kbps gop 30 bframes 0"), indent=2) + "\n")
+    print(json.dumps(dict(frames=len(out), truth_mismatch_px=round(mismatch, 3))))
+    return 0
+
+
 def render(args):
     import cv2
     from pc.sim_camera import SimCamera
+    if args.from_trace is not None:
+        return render_trace(args)
     config, profile = _scene()
     if (profile["width"], profile["height"], profile["fps"]) != (W, H, FPS):
         raise ValueError("the SIM video profile is not 1280x720 at 60 fps")
@@ -365,6 +408,84 @@ def replay(args):
     return 0
 
 
+def live_frame(row):
+    from common.perception import PerceptionFrameV2
+    t = row["source_time_ns"]
+    return PerceptionFrameV2(tracker_session="roi-bench", frame_id=row["live_frame_id"], source_time_ns=t,
+                             observed_time_ns=t + 30_000_000, source_clock_domain="pc_monotonic",
+                             observation_clock_domain="jetson_monotonic", source_identity_verified=True,
+                             width=W, height=H)
+
+
+def replay_live(args):
+    """One live lock, frame for frame: its seed, catch-up frames and every frame the Jetson processed.
+
+    ``--live-session`` is the Jetson's session directory for the lock
+    (``frames.jsonl``, ``roi-acquisitions.jsonl``); the clip comes from
+    ``render --from-trace`` of the same lock. Reports where the replay's
+    decisions first differ from the live ones.
+    """
+    from common.perception import NormalizedBoxV2
+    from jetson.visual_lock.acquisition import acquire_cached
+    from jetson.visual_lock.backend import VPIBackend
+    from jetson.visual_lock.session import VisualLockSession
+
+    info = json.loads((args.clip / "clip.json").read_text())
+    request = info["live"]["request"]
+    truth = [json.loads(line) for line in (args.clip / "truth.jsonl").read_text().splitlines()]
+    index_of = {row["live_frame_id"]: row["index"] for row in truth}
+    acquisitions = [json.loads(line) for line in (args.live_session / "roi-acquisitions.jsonl").read_text().splitlines()]
+    acquisition = next(a for a in acquisitions if a["request"]["request_id"] == request["request_id"])
+    steps = [index_of[step["frame"]["frame_id"]] for step in acquisition["steps"]]
+    live = [json.loads(line) for line in (args.live_session / "frames.jsonl").read_text().splitlines()]
+    live = [row for row in live if row["frame"]["frame_id"] in index_of
+            and index_of[row["frame"]["frame_id"]] > steps[-1]]
+    live_by_index = {index_of[row["frame"]["frame_id"]]: row for row in live}
+    x, y, w, h = (request[k] for k in ("x", "y", "w", "h"))
+    session = VisualLockSession(lambda width, height: VPIBackend(args.library, width, height))
+    cache, rows, errors = {}, [], []
+    first_difference, end = None, None
+    try:
+        for index, rgba in enumerate(decode(args.clip / "clip.h264")):
+            if index in steps:
+                cache[index] = rgba.copy()
+                if index == steps[-1]:
+                    acq = acquire_cached(session, [(live_frame(truth[j]), cache.pop(j)) for j in steps],
+                                         NormalizedBoxV2(x=x / W, y=y / H, w=w / W, h=h / H))
+                    if not acq.accepted:
+                        end = dict(index=index, reason=acq.reason)
+                        break
+                continue
+            if index not in live_by_index:
+                continue
+            previous = session.lock.frame.frame_id if session.lock.frame is not None else None
+            output = session.update(live_frame(truth[index]), rgba)
+            trace = trace_row(index, None if previous is None else index_of.get(previous), output, truth)
+            mine, theirs = output.decision, live_by_index[index]
+            trace["live"] = dict(state=theirs["state"], reason=theirs["reason"])
+            rows.append(trace)
+            if first_difference is None and (mine.state, mine.reason) != (theirs["state"], theirs["reason"]):
+                first_difference = index
+            if output.decision.box is not None and truth[index]["box"] is not None:
+                errors.append(trace["box_error_px"])
+            if mine.state == "lost":
+                end = dict(index=index, reason=mine.reason)
+                break
+    finally:
+        session.close()
+    last_live = live[-1] if live else None
+    report = dict(kind="roi_bench_live_replay_v1", clip=str(args.clip), session=str(args.live_session),
+                  live_end=None if last_live is None else dict(state=last_live["state"], reason=last_live["reason"],
+                                                               frames=len(live)),
+                  replay_end=end or dict(reason="followed every live frame", frames=len(rows)),
+                  first_difference=first_difference, frames=len(rows),
+                  error_px=None if not errors else dict(p50=statistics.median(errors), max=max(errors)),
+                  trace=rows if args.trace else None)
+    args.output.write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps({k: v for k, v in report.items() if k != "trace"}, indent=2))
+    return 0
+
+
 def _centre(box):
     return None if box is None else (box[0] + box[2] / 2, box[1] + box[3] / 2)
 
@@ -412,6 +533,7 @@ def main(argv=None):
                         "the operator selects and locks in MANUAL")
     r.add_argument("--kp", type=float, default=5.9)  # controller.sim.yaw_kp / pitch_kp
     r.add_argument("--delay-frames", type=int, default=6)  # render -> perception -> controller -> mount
+    r.add_argument("--from-trace", type=Path, help="a tools.roi_live_trial lock trace: re-render that live lock")
     p = sub.add_parser("replay")
     p.add_argument("--clip", type=Path, required=True)
     p.add_argument("--library", required=True)
@@ -426,11 +548,15 @@ def main(argv=None):
     p.add_argument("--jitter", type=float, default=8., help="operator box centre offset, +-px")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--trace", action="store_true", help="keep a per-frame trace of every lock")
+    p.add_argument("--live-session", type=Path,
+                   help="the Jetson session directory of a live lock (clip from render --from-trace): replay it exactly")
     args = parser.parse_args(argv)
     if args.command == "render":
         return render(args)
     if args.delay < 1 or args.resume_gap < 1 or args.skip_every in (1,) or args.max_frames < 1:
         parser.error("delay, resume gap and max frames must be positive; skip-every 0 or >= 2")
+    if args.live_session is not None:
+        return replay_live(args)
     return replay(args)
 
 

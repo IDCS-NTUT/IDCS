@@ -104,7 +104,7 @@ class Streams:
         self.snapshots = []  # every perception snapshot since the last take
         self.terminal = []  # status messages naming a terminal request/selection
         self.results = []
-        self.boxes = OrderedDict()  # (session, frame_id, source_time_ns) -> [[x, y, w, h], ...] normalized
+        self.boxes = OrderedDict()  # (session, frame_id, source_time_ns) -> seed-truth message
 
     def pump(self, timeout_ms=20):
         events = dict(self.poller.poll(timeout_ms))
@@ -116,8 +116,8 @@ class Streams:
                 except zmq.Again:
                     break
                 if m.get("type") == "sim_seed_truth_v1":
-                    self.boxes[(m["source_session"], m["frame_id"], m["source_time_ns"])] = m["boxes"]
-            while len(self.boxes) > 1200:
+                    self.boxes[(m["source_session"], m["frame_id"], m["source_time_ns"])] = m
+            while len(self.boxes) > 8000:  # > 120 s at 60 fps: a whole lock's trace
                 self.boxes.popitem(last=False)
         if self.pose in events:
             for _ in range(256):
@@ -155,8 +155,12 @@ class Streams:
         return now
 
     def truth_for(self, session, frame_id, source_time_ns):
-        boxes = self.boxes.get((session, frame_id, source_time_ns))
-        return boxes[0] if boxes else None
+        message = self.boxes.get((session, frame_id, source_time_ns))
+        return message["boxes"][0] if message and message["boxes"] else None
+
+    def trace_from(self, session, frame_id):
+        """Seed-truth messages from the seed frame on: re-renders the lock (roi_bench --from-trace)."""
+        return [m for (s, f, _), m in self.boxes.items() if s == session and f >= frame_id]
 
     def send(self, message):
         self.push.send_json(message)
@@ -307,6 +311,12 @@ def one_lock(streams, args, index, rng):
         record["target_centre_px"] = dict(
             x=[round(min(c[0] for c in centres)), round(max(c[0] for c in centres))],
             y=[round(min(c[1] for c in centres)), round(max(c[1] for c in centres))])
+    if request is not None and args.traces is not None:
+        args.traces.mkdir(parents=True, exist_ok=True)
+        rows = streams.trace_from(request.tracker_session, request.frame_id)
+        head = dict(type="roi_live_lock_v1", index=index, request=request.as_message(), record=record)
+        (args.traces / f"lock-{index:03}.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in [head, *rows]), encoding="utf-8")
     return record
 
 
@@ -353,6 +363,7 @@ def main(argv=None):
     p.add_argument("--jitter", type=float, default=8., help="operator box centre offset, +-px")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--truth", default="tcp://127.0.0.1:25573", help="pc.sim_runtime --seed-truth-bind")
+    p.add_argument("--traces", type=Path, help="directory for each lock's seed-truth trace (for roi_bench)")
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args(argv)
     if args.output.exists():

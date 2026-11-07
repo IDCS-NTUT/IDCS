@@ -193,9 +193,11 @@ class ResidentSimRenderer:
                 or self.selection.scene not in ('single','fast')
                 or (frame_id,source_time_ns)!=self.last_rendered_frame):return None
         snapshot=self.camera.build_ground_truth_snapshot(frame_id,source_time_ns)
+        pose=self.camera.get_pose()
+        # scene_frame and pose re-render this exact image offline (tools/roi_bench.py render --from-trace).
         return dict(type='sim_seed_truth_v1',source_session=self.token.source_session,frame_id=frame_id,
-            source_time_ns=source_time_ns,scene=self.selection.scene,
-            boxes=[[t.box.x,t.box.y,t.box.w,t.box.h] for t in snapshot.tracks])
+            source_time_ns=source_time_ns,scene=self.selection.scene,scene_frame=self.camera._frame_id,
+            pose=[pose['pan'],pose['tilt']],boxes=[[t.box.x,t.box.y,t.box.w,t.box.h] for t in snapshot.tracks])
 
     def feedback(self,envelope,*,now_ns):
         """Read-only visual results enter scoring only, never mount control."""

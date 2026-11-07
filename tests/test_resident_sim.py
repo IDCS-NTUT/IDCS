@@ -196,6 +196,7 @@ def test_seed_truth_names_the_rendered_frame_and_only_for_single_target_scenes()
     assert truth['type']=='sim_seed_truth_v1' and truth['source_session']==token.source_session
     assert (truth['frame_id'],truth['source_time_ns'],truth['scene'])==(frame_id,source_ns,'single')
     assert len(truth['boxes'])==1 and all(0<=v<=1 for v in truth['boxes'][0])
+    assert truth['scene_frame']==owner.camera._frame_id and truth['pose']==pytest.approx([.1,.2])
     # Only the frame just rendered: an older identity would pair a box with the wrong image.
     assert owner.seed_truth(frame_id-1,source_ns) is None
     assert owner.seed_truth(frame_id,source_ns+1) is None

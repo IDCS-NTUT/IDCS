@@ -4751,3 +4751,12 @@ your work"; then "proceed".
   automatic-tracking gate GPIO12 off, manual on or E-stop; read from the
   panel, never synthesized). So these are held-camera locks; the following
   camera case needs the panel's automatic tracking on.
+- Correction: Codex has had lab access since 2026-10-21 (`codex-bridge/RULES.md`);
+  the earlier remark that its rules forbid lab hosts was wrong.
+- Endurance (held camera, panel automatic tracking off), 22:16-22:38: 10 locks
+  x 120 s on Fast target, all acquired, none lost (20 min, ~64,000 scored
+  frames). Error p50 0.4-4.8 px per lock, p95 <= 5.1 px, max 5.7 px, no frame
+  over 24 px; mount pan/tilt 0 throughout (`safety_hold`). Jetson: no loop
+  stall >= 250 ms, no permit lapse; three slow health rounds 150-192 ms
+  (perception), under the 0.5 s deadline. Report
+  `artifacts/roi_live/20261107/endurance-held-10x120.json`.

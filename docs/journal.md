@@ -4774,3 +4774,19 @@ your work"; then "proceed".
   refined boxes). The bench did not show this: its mount differs from the
   live controller, which slews hard right after the lock. Held camera: 10/10
   for 120 s. Report `artifacts/roi_live/20261107/endurance-follow-20x60.json`.
+
+## 2026-11-07 — exact live-lock replay (release 65)
+
+- Seed-truth messages carry `scene_frame` and the applied pose;
+  `roi_live_trial --traces DIR` saves each lock's truth stream;
+  `roi_bench render --from-trace` re-renders those frames (aborts if the
+  re-rendered target box differs from the live one by > 1 px) and `replay
+  --live-session` runs the lock's seed, catch-up and every frame the Jetson
+  processed, reporting the first decision that differs from live.
+- First stage: Pi `test_seamless_roi::test_five_back_to_back_lease_windows_
+  with_real_retirement[True-0.1]` TimeoutError (passed 5/5 reruns, 40 cases:
+  a timing flake under Pi load). Renamed the attempt `*.failed-flaky-1`
+  (stage folders and release checkouts on all hosts) and the aborted clone's
+  PC folder `*.failed-clone-1`. Restage: 672 passed per host, CHECK 0.
+  Installed (`--detach`, 23:21), accepted. The install dropped PC panel
+  control (the PC UI restarted with PC CONTROL off).

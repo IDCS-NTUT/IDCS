@@ -186,3 +186,26 @@ def test_session_change_still_waits_for_a_current_epoch_pose():
     owner.frame(now_ns=2_011_000_000)
     _commit_session(owner,2,'b','roi')
     assert owner.frame(now_ns=2_012_000_000) is None
+
+
+def test_seed_truth_names_the_rendered_frame_and_only_for_single_target_scenes():
+    owner=renderer();token=commit(owner,1)
+    assert owner.pose(pose(token,1_000_000_000),now_ns=2_010_000_000)
+    frame_id,source_ns,_=owner.frame(now_ns=2_011_000_000)
+    truth=owner.seed_truth(frame_id,source_ns)
+    assert truth['type']=='sim_seed_truth_v1' and truth['source_session']==token.source_session
+    assert (truth['frame_id'],truth['source_time_ns'],truth['scene'])==(frame_id,source_ns,'single')
+    assert len(truth['boxes'])==1 and all(0<=v<=1 for v in truth['boxes'][0])
+    # Only the frame just rendered: an older identity would pair a box with the wrong image.
+    assert owner.seed_truth(frame_id-1,source_ns) is None
+    assert owner.seed_truth(frame_id,source_ns+1) is None
+    token2=commit(owner,2,scene='swarm')
+    assert owner.pose(pose(token2,1_020_000_000),now_ns=2_030_000_000)
+    frame_id,source_ns,_=owner.frame(now_ns=2_031_000_000)
+    assert owner.seed_truth(frame_id,source_ns) is None
+
+
+def test_seed_truth_endpoint_is_loopback_only():
+    from pc.sim_runtime import main
+    with pytest.raises(SystemExit):
+        main(['--headers','tcp://127.0.0.1:1','--port','5000','--seed-truth-bind','tcp://0.0.0.0:25573','--check'])

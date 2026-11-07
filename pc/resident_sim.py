@@ -182,6 +182,21 @@ class ResidentSimRenderer:
         return RuntimeSceneTelemetry(token=self.token,frame_id=frame_id,source_time_ns=source_time_ns,
             scene=self.selection.scene,score=score)
 
+    def seed_truth(self,frame_id,source_time_ns):
+        """The target's box on the frame just rendered, for a test's operator seed only.
+
+        Published on a loopback-only channel to tools.roi_live_trial, which
+        places one jittered seed box from it (the operator's eye) and scores
+        the live error. It never reaches the Jetson or a tracker update.
+        """
+        if (self.token is None or self.selection is None or self.selection.source!='sim'
+                or self.selection.scene not in ('single','fast')
+                or (frame_id,source_time_ns)!=self.last_rendered_frame):return None
+        snapshot=self.camera.build_ground_truth_snapshot(frame_id,source_time_ns)
+        return dict(type='sim_seed_truth_v1',source_session=self.token.source_session,frame_id=frame_id,
+            source_time_ns=source_time_ns,scene=self.selection.scene,
+            boxes=[[t.box.x,t.box.y,t.box.w,t.box.h] for t in snapshot.tracks])
+
     def feedback(self,envelope,*,now_ns):
         """Read-only visual results enter scoring only, never mount control."""
         frame=envelope.snapshot.frame

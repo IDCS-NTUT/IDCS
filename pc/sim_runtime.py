@@ -49,6 +49,9 @@ def main(argv=None):
     parser.add_argument('--feedback',type=tcp_endpoint,help='read-only RuntimePerception for exact-frame Swarm scoring only')
     parser.add_argument('--scene-bind',type=lambda value:tcp_endpoint(value,bind=True),
         help='read-only scene/counters publication; no truth targets or control')
+    parser.add_argument('--seed-truth-bind',type=loopback_endpoint,
+        help='loopback-only target box per rendered frame, computed only while subscribed: '
+             'the operator seed and live scoring of tools.roi_live_trial; never a tracker input')
     parser.add_argument('--headers',type=tcp_endpoint,required=True)
     parser.add_argument('--host',type=network_host,default='127.0.0.1')
     parser.add_argument('--port',type=int,required=True)
@@ -96,6 +99,8 @@ def main(argv=None):
         pose=socket(zmq.SUB,args.pose,False)
         feedback=None if args.feedback is None else socket(zmq.SUB,args.feedback,False)
         scene=None if args.scene_bind is None else socket(zmq.PUB,args.scene_bind,True)
+        seed_truth=None if args.seed_truth_bind is None else socket(zmq.XPUB,args.seed_truth_bind,True)
+        seed_subscribers=0
         clock=ClockSyncResponder(args.clock);clock.start()
         writer,_=create_video_writer_with_auto_encoder(w=width,h=height,fps=fps,
             br=int(video['bitrate_kbps']),host=args.host,port=args.port,verified_rtp_headers=True,
@@ -153,6 +158,17 @@ def main(argv=None):
                     owner.loop_timing['last_write_ns']=write_elapsed
                     owner.loop_timing['max_write_ns']=max(owner.loop_timing['max_write_ns'],write_elapsed)
                     serve(0)
+                    if seed_truth is not None:
+                        # XPUB reports (un)subscriptions: no projection cost unless a trial listens.
+                        while True:
+                            try:event=seed_truth.recv(zmq.NOBLOCK)
+                            except zmq.Again:break
+                            if event[:1] in (b'\x00',b'\x01'):seed_subscribers+=1 if event[:1]==b'\x01' else -1
+                        if seed_subscribers>0:
+                            message=owner.seed_truth(frame_id,source_ns)
+                            if message is not None:
+                                try:seed_truth.send_json(message,flags=zmq.NOBLOCK)
+                                except zmq.Again:pass
                     if scene is not None:
                         message=owner.scene_telemetry(frame_id,source_ns)
                         if message is not None:

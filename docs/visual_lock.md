@@ -948,6 +948,21 @@ missing): 15 whole-clip locks, about 9 minutes tracked, none lost (6 of 15
 lost without the lead); 180 fresh 3-second locks, 1 lost (6 before the motion
 rule). The box stays within p95 2.7-3.8 px of the target centre (worst 13 px).
 
+## Live SIM lock trial (2026-11-07)
+
+`tools/roi_live_trial.py` (PC) runs back-to-back operator ROI locks on the
+live system in SIM: it selects Simulator / Fast target through the operator
+agent, switches tracking to ROI as the Pi toggle does, and per lock opens the
+selection, seeds a 96x72 box (centre jittered +-8 px) on an exact return
+frame, holds it while the SIM mount follows, and releases. The SIM mount only
+follows while the panel's automatic-tracking switch allows it (GPIO12); the
+script reads nothing from and sends nothing to the panel. The seed box comes
+from the target's SIM box on that frame, published by `pc.sim_runtime
+--seed-truth-bind` (loopback only, computed only while subscribed); the same
+box scores the tracked box afterwards. The tracker sees only video
+(AGENTS.md exception, user-approved 2026-11-07). The mode found at start is
+restored at the end.
+
 ## Separation of responsibilities
 
 - Native C++: one bounded CUDA stream, DCF appearance/localization, native-pixel

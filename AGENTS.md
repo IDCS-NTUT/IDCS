@@ -48,6 +48,9 @@
   no simulated fallback. HIL remains prohibited above.
 - PC/Pi HUD is display-only. Latest telemetry is not an exact return-frame join;
   transit age remains unqualified. Never feed SIM truth to a visual tracker.
+  One user-approved exception (2026-11-07): `tools.roi_live_trial` places the
+  operator's seed box from the loopback-only SIM seed-truth channel; after
+  the seed the tracker sees only video, and truth only scores the result.
 - GPIO12 gates automatic tracking; GPIO5 independently selects manual authority;
   GPIO16 gates fire-button indication only (no effector). Only GPIO12/16 share
   lamp power. Lamp-off means unreadable input, not switch-off; preserve fresh

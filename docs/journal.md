@@ -4815,3 +4815,6 @@ your work"; then "proceed".
   held lock unchanged; synthetic clips (`--catchup every`) equal release 63
   (whole-clip 0 lost; one fast-40s short loss in both), fast-manual p95 11.5 ->
   4.0 px. Live confirmation next.
+- Installed release 66 (`--detach`), stage 675 passed per host, CHECK 0,
+  accepted; PC suite 7 known failures + retention collection error, 2505
+  passed.

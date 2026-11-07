@@ -4760,3 +4760,17 @@ your work"; then "proceed".
   stall >= 250 ms, no permit lapse; three slow health rounds 150-192 ms
   (perception), under the 0.5 s deadline. Report
   `artifacts/roi_live/20261107/endurance-held-10x120.json`.
+- Following camera (user took PC panel control, F4 then F1 AUTO TRACK),
+  22:46-22:57: 20 locks x 60 s on Fast target. Mount followed (pan to about
+  -29 deg; controller `tracking` ~98% of frames, the rest clock_unavailable /
+  capture_age_out_of_bounds / idle_return). All 20 acquired; 8 held 60 s;
+  12 lost: 8 within 0.5-1.5 s, then 5.0, 7.3, 41.3 and 48.4 s. Reasons: weak
+  DCF response (8), DCF/feature disagreement (2), insufficient
+  forward/backward features (2). Every lost lock was on the drone when it
+  ended (scored error max 4.2 px, no frame over 24 px): these are false
+  losses. Early ones: 'tracking' with the box right, then three rejected
+  frames in a row; the feature/DCF lead did not take them (it runs only in
+  'tracking', and its motion check limit is ~3-5 px for these 45x21-49x31 px
+  refined boxes). The bench did not show this: its mount differs from the
+  live controller, which slews hard right after the lock. Held camera: 10/10
+  for 120 s. Report `artifacts/roi_live/20261107/endurance-follow-20x60.json`.

@@ -666,12 +666,25 @@ gates all passed). On fast SIM targets the DCF slid 5-12 px off while every
 feature still followed the target, and at other times the DCF re-found a
 target the features had drifted from. Who leads: flow from the immutable seed
 image, when it has enough points and agrees with one side; otherwise the side
-whose step matches the target's recent motion (box velocity over normal
-frames); a step matching neither is rejected as before. Size is held and the
-template does not learn; the DCF is re-centred on the led position; at most 30
-consecutive frames (`IDCS_VPI_FEATURE_LEAD=<frames>`, `off` disables); any
-normal frame resets the run. Acquisition and uncertain locks never lead.
-Bench: see "Fast-target bench".
+whose step matches the target's recent motion; a step matching neither is
+rejected as before. Size is held and the template does not learn; the DCF is
+re-centred on the led position; at most 30 consecutive frames
+(`IDCS_VPI_FEATURE_LEAD=<frames>`, `off` disables); any normal frame resets the
+run. Bench: see "Fast-target bench".
+
+Since release 66 (live SIM with the camera following, 2026-11-08): a
+following camera's pose reaches the image unevenly, so the target's image step
+skips, then doubles or more (1-2 px, then 11-14 px, at 3-7 px/frame). Recent
+motion is the box velocity over the last 8 accepted positions (not a 50/50
+running average a single short step halves), and the expected step runs from
+the frame the box was measured on (after a rejected frame the features measure
+two frames' motion). Rivals within max(box limit, 1.5 expected steps) are
+compared; a confident DCF (psr >= 1.5 min_psr) within it wins, since features
+only carry forward an offset an earlier lead left. Strong features (>= 90% of
+tracked points pass forward/backward and the rigid fit) with no rival (DCF weak,
+or marginal psr < 1.5 min_psr) may step up to max(3 expected steps, 3/4 of the
+box's short side). A lock that has reached tracking may also lead while
+uncertain or re-acquiring; one that never tracked may not.
 
 DCF-only hold (default since 2026-10-20): a **tracking** lock that runs short
 of feature points (insufficient forward/backward features, degenerate
@@ -947,6 +960,13 @@ mount-following and three overshooting-operator cameras; 1 frame in 20 still
 missing): 15 whole-clip locks, about 9 minutes tracked, none lost (6 of 15
 lost without the lead); 180 fresh 3-second locks, 1 lost (6 before the motion
 rule). The box stays within p95 2.7-3.8 px of the target centre (worst 13 px).
+
+Live locks re-rendered exactly (release 65: `roi_live_trial --traces`, then
+`render --from-trace` and `replay --live-session`): 7 locks lost live 0.7-1.1 s
+after the seed with the SIM camera following all hold with release 66's lead,
+box within 3.5 px; the five synthetic clips match release 63 (whole-clip locks
+none lost; the fast-40s short-lock loss remains) and the operator-camera clip's
+error p95 drops from 11.5 to 4.0 px (`--catchup every`, the live catch-up).
 
 ## Live SIM lock trial (2026-11-07)
 

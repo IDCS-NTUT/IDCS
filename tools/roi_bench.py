@@ -499,7 +499,22 @@ def trace_row(index, previous, output, truth):
         step = round(math.dist(target, _centre(truth[previous]["box"])), 2)
     def error(box):
         return None if box is None or target is None else round(math.dist(_centre(box), target), 2)
-    return dict(frame=index, gap=None if previous is None else index - previous, truth_step_px=step,
+    flow = None
+    if p is not None and len(p.fb):
+        import numpy as np
+        fb = np.asarray(p.fb)
+        valid = (fb >= 0) & (fb <= 1.)  # the default max_fb_px gate
+        if valid.any():
+            moved = np.median(np.asarray(p.after)[valid] - np.asarray(p.before)[valid], axis=0)
+            truth_vec = None
+            if previous is not None and truth[previous]["box"] is not None and target is not None:
+                before = _centre(truth[previous]["box"])
+                truth_vec = (target[0] - before[0], target[1] - before[1])
+            flow = dict(valid=int(valid.sum()), step=[round(float(v), 2) for v in moved],
+                        error_px=None if truth_vec is None else round(math.dist(moved, truth_vec), 2))
+        else:
+            flow = dict(valid=0)
+    return dict(frame=index, gap=None if previous is None else index - previous, truth_step_px=step, flow=flow,
                 state=d.state, reason=d.reason, psr=None if p is None else round(p.psr, 2),
                 dcf_error_px=None if p is None else error(p.box), box_error_px=error(d.box),
                 disagreement_px=None if d.disagreement_px is None else round(d.disagreement_px, 2),

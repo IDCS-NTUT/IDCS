@@ -4790,3 +4790,28 @@ your work"; then "proceed".
   PC folder `*.failed-clone-1`. Restage: 672 passed per host, CHECK 0.
   Installed (`--detach`, 23:21), accepted. The install dropped PC panel
   control (the PC UI restarted with PC CONTROL off).
+
+## 2026-11-08 — ROI lead for a following camera (release 66)
+
+- Traced live run (PC panel control, F4/F1 by the user), 23:33-23:54: 20 x 60 s,
+  8 lost, all 0.7-1.1 s after the seed, box <= 7 px from the drone; 12 held
+  60 s. Report `artifacts/roi_live/20261107/endurance-follow-traced-20x60.json`.
+- Re-rendered 8 locks (7 lost, 1 held) from their traces: target box matched
+  the live one exactly (0.0 px); replays end the way the live locks did.
+- Cause: the SIM mount slews ~0.85 deg/frame after the lock; its pose reaches
+  the renderer unevenly, so the image step skips (1 px) then doubles (11-14 px)
+  at 3-7 px/frame. On the jump the DCF lost the target (psr 4-6.7, 11-24 px
+  off) while all 22-23 features passed FB with step error <= 0.3 px. The lead
+  refused them (velocity tolerance ~3 px; a 50/50 velocity average halved by the
+  preceding 1 px step); the frozen box then made the next frames worse.
+- Fix (`jetson/visual_lock/fusion.py`): windowed velocity (last 8 accepted
+  positions), expected step from the box's own frame, tolerance max(box limit,
+  1.5 steps); strong unrivalled features up to max(3 steps, 3/4 box); marginal
+  DCF (psr < 9) is no rival for strong features; a confident DCF within
+  tolerance wins a tie; lead also while uncertain/re-acquiring once tracking
+  was reached. An intermediate version lost a synthetic fast-manual2 short lock
+  (features carried a 6 px offset over a psr-10 DCF); the tie rule fixed it.
+- Bench: 7/7 live losses now hold (no rejected frame, error <= 3.5 px), the
+  held lock unchanged; synthetic clips (`--catchup every`) equal release 63
+  (whole-clip 0 lost; one fast-40s short loss in both), fast-manual p95 11.5 ->
+  4.0 px. Live confirmation next.

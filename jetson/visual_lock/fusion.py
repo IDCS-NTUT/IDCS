@@ -12,6 +12,7 @@ from functools import lru_cache
 from itertools import combinations
 import math
 import os
+from collections import deque
 
 import numpy as np
 
@@ -234,7 +235,11 @@ class VisualLock:
             if not 1 <= self.lead_max <= 600:
                 raise ValueError("IDCS_VPI_FEATURE_LEAD needs 1..600 frames")
         self.lead = 0
-        self.velocity = None  # px/ns of the box centre over normal (agreeing) frames
+        self.was_tracking = False  # reached tracking since the seed: the lead may then cover 'uncertain'
+        # (source ns, box centre) of the last accepted frames: velocity over this
+        # window, so one skipped-then-doubled image step does not halve it.
+        self.history = deque(maxlen=8)
+        self.box_time_ns = None  # source time of the frame the current box was measured on
         self.previous_time_ns = None
         self.hold = 0
         self.state = "idle"
@@ -258,7 +263,9 @@ class VisualLock:
         self.box = (box.x*frame.width, box.y*frame.height, box.w*frame.width, box.h*frame.height)
         self.good = self.bad = 0
         self.hold = self.lead = 0
-        self.velocity = None
+        self.was_tracking = False
+        self.history = deque([(frame.source_time_ns, self._centre())], maxlen=8)
+        self.box_time_ns = frame.source_time_ns
         self.previous_time_ns = frame.source_time_ns
         self.age = 1
         self.anchors = {}
@@ -291,13 +298,29 @@ class VisualLock:
         if np.any(xy < 0) or np.any(xy + size > [self.frame.width, self.frame.height]):
             return self._reject("target reaches image boundary", **details)
         self.box = tuple(float(v) for v in (*xy, *size))
+        self._accepted_position()
         self.hold += 1
         # Keep every point that still passed FB so replenishment refills around them.
         return Decision(self.state, "DCF hold: " + reason, self.box, details.get("inliers", 0), None, jump,
                         True, False, sum(1 << int(i) for i in indices), False)
 
+    def _centre(self):
+        return np.array(self.box[:2]) + np.array(self.box[2:]) / 2
+
+    def _accepted_position(self):
+        self.box_time_ns = self.frame.source_time_ns
+        self.history.append((self.box_time_ns, self._centre()))
+
+    @property
+    def velocity(self):
+        """px/ns of the box centre across the recent accepted frames; None before two."""
+        if len(self.history) < 2 or self.history[-1][0] <= self.history[0][0]:
+            return None
+        (t0, c0), (t1, c1) = self.history[0], self.history[-1]
+        return (c1 - c0) / (t1 - t0)
+
     def _lead(self, p: Proposal, reason: str, flow_center, n: int, scale: float, kept, disagreement,
-              dcf_center=None):
+              dcf_center=None, strong=False):
         """Follow the features, or the DCF, while the two disagree; else None.
 
         The adjacent features already passed forward/backward, inlier, spread
@@ -307,7 +330,11 @@ class VisualLock:
         has too few points after the camera has moved (ROI bench, 2026-11-04);
         then the features lead.
         """
-        if self.lead_max is None or self.state != "tracking" or self.lead >= self.lead_max:
+        # Once tracking was reached, also while uncertain or re-acquiring: one
+        # rejected frame freezes the box, and the next frames then measure a
+        # doubled step (live SIM, 2026-11-07).
+        if (self.lead_max is None or self.lead >= self.lead_max or not self.was_tracking
+                or self.state == "lost"):
             return None
         size = np.array(self.box[2:])
         limit = max(3., min(size) * self.gates.max_disagreement_fraction)
@@ -338,17 +365,34 @@ class VisualLock:
             # recent motion leads (features drifted 6-8 px while the DCF stayed
             # within 2-4 px, bench 2026-11-04); a step matching neither is refused.
             previous = np.array(self.box[:2]) + size / 2
-            expected = previous + self.velocity * (self.frame.source_time_ns - self.previous_time_ns)
+            # From the frame the box was measured on: after a rejected frame the
+            # features measure two frames' motion.
+            step = self.velocity * (self.frame.source_time_ns - self.box_time_ns)
+            expected = previous + step
             flow_off = float(np.linalg.norm(flow_center - expected))
             dcf_off = math.inf if dcf_center is None else float(np.linalg.norm(dcf_center - expected))
-            if min(flow_off, dcf_off) > limit:
+            # A following camera's pose reaches the renderer/gimbal unevenly: an
+            # image step can be skipped, then doubled or more (live SIM: 1-2 px,
+            # then 11-14 px, at 3-7 px/frame). Choosing between two rivals allows
+            # 1.5 steps; features with no rival (DCF weak or marginal) that nearly
+            # all pass forward/backward and fit one rigid motion are wrong only by
+            # slow drift, not by a jump: they may step up to 3 steps or 3/4 box.
+            tolerance = max(limit, 1.5 * float(np.linalg.norm(step)))
+            if strong and dcf_center is None:
+                tolerance = max(tolerance, 3 * float(np.linalg.norm(step)), .75 * float(min(size)))
+            if min(flow_off, dcf_off) > tolerance:
                 return None
-            if dcf_off < flow_off:
+            # A confident DCF within tolerance wins a tie: the features only carry
+            # forward an offset an earlier lead left (bench fast-manual2: box 6 px
+            # off for 6 frames while the DCF sat 2 px from the target, psr ~10).
+            confident = dcf_center is not None and p.psr >= 1.5 * self.gates.min_psr
+            if dcf_off < flow_off or confident and dcf_off <= tolerance:
                 center, leader = dcf_center, "DCF"
         xy = center - size / 2
         if np.any(xy < 0) or np.any(xy + size > [self.frame.width, self.frame.height]):
             return None
         self.box = tuple(float(v) for v in (*xy, *size))
+        self._accepted_position()
         self.lead += 1
         self.bad = 0
         return Decision(self.state, f"{leader} lead: {reason}", self.box, n, scale, disagreement,
@@ -427,12 +471,16 @@ class VisualLock:
         flow_center = matrix @ center + offset
         dcf_center = np.array(p.box[:2]) + np.array(p.box[2:]) / 2
         disagreement = float(np.linalg.norm(flow_center-dcf_center))
+        strong = n / len(fb) >= .9  # nearly every tracked feature passed FB and the rigid fit
         if dcf_weak:
-            lead = self._lead(p, "weak DCF response", flow_center, n, scale, indices[mask], None)
+            lead = self._lead(p, "weak DCF response", flow_center, n, scale, indices[mask], None, strong=strong)
             return lead if lead is not None else self._reject("weak DCF response")
         if disagreement > max(3.0, min(self.box[2:])*self.gates.max_disagreement_fraction):
+            # A marginal DCF peak is no rival for features that nearly all pass
+            # forward/backward and fit one rigid motion: features alone may lead.
+            marginal = p.psr < 1.5 * self.gates.min_psr and strong
             lead = self._lead(p, "DCF/feature disagreement", flow_center, n, scale, indices[mask], disagreement,
-                              dcf_center)
+                              None if marginal else dcf_center, strong=strong)
             if lead is not None:
                 return lead
             return self._reject("DCF/feature disagreement", inliers=n, scale=scale,
@@ -495,10 +543,8 @@ class VisualLock:
         xy = flow_center - size / 2
         if np.any(size < 12) or np.any(xy < 0) or np.any(xy+size > [frame.width, frame.height]):
             return self._reject("target reaches image boundary", inliers=n, scale=scale)
-        if self.previous_time_ns is not None and frame.source_time_ns > self.previous_time_ns:
-            step = (flow_center - center) / (frame.source_time_ns - self.previous_time_ns)
-            self.velocity = step if self.velocity is None else .5 * self.velocity + .5 * step
         self.box = tuple(float(v) for v in (*xy, *size))
+        self._accepted_position()
         if geometry and not reference_mode:
             # Retain original references. Added features inherit this trusted
             # transform; existing anchors are NEVER replaced every frame.
@@ -515,6 +561,7 @@ class VisualLock:
         self.hold = self.lead = 0
         self.good += 1
         self.state = "tracking" if self.good >= self.gates.acquire_frames else "acquiring"
+        self.was_tracking |= self.state == "tracking"
         return Decision(self.state, "appearance/flow agree" if geometry else "position agrees; scale held",
                         self.box, n, scale, disagreement, True, self.state == "tracking" and geometry,
                         sum(1 << int(i) for i in kept),geometry,absolute_scale,residual)

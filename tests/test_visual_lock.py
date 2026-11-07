@@ -324,6 +324,46 @@ def test_without_seed_image_points_the_target_motion_decides():
     d = lock.evaluate(frame(4), proposal(lock, dx=12., dy=0., box=(x+2, y+1, w, h)))  # features jump
     assert d.accepted and d.reason == "DCF lead: DCF/feature disagreement"
     assert d.box[:2] == pytest.approx((x+2, y+1))
+    # Weak DCF, features off pace: strong features (all pass FB and the fit) may
+    # jump (a camera's uneven pose), up to 3/4 of the box; weaker ones may not.
     lock = tracking_lock()
-    d = lock.evaluate(frame(4), proposal(lock, dx=12., dy=0., psr=2.))  # weak DCF, features off pace
+    d = lock.evaluate(frame(4), proposal(lock, dx=12., dy=0., psr=2.))
+    assert d.accepted and d.reason == "feature lead: weak DCF response"
+    lock = tracking_lock()
+    d = lock.evaluate(frame(4), proposal(lock, dx=50., dy=0., psr=2.))  # 50 px > 3/4 of 60
     assert not d.accepted and d.reason == "weak DCF response"
+    lock = tracking_lock()
+    fb = np.zeros(16); fb[:3] = 2  # 13 of 16 pass: not strong
+    d = lock.evaluate(frame(4), proposal(lock, dx=12., dy=0., psr=2., fb=fb))
+    assert not d.accepted and d.reason == "weak DCF response"
+
+
+def test_camera_jerks_follow_strong_features_through_a_weak_dcf():
+    # A following camera's uneven pose: the image step skips, then doubles.
+    lock = tracking_lock()  # moving (+2, +1) px per frame
+    x, y, w, h = lock.box
+    d = lock.evaluate(frame(4), proposal(lock, dx=4., dy=2., psr=2.))  # doubled step, DCF lost it
+    assert d.accepted and d.reason == "feature lead: weak DCF response"
+    assert d.box[:2] == pytest.approx((x+4, y+2))
+    # The DCF peak is marginal (psr < 9) and 12 px off: strong features still lead.
+    lock = tracking_lock()
+    x, y, w, h = lock.box
+    d = lock.evaluate(frame(4), proposal(lock, dx=4., dy=2., psr=7., box=(x-8, y, w, h)))
+    assert d.accepted and d.reason == "feature lead: DCF/feature disagreement"
+
+
+def test_after_a_rejected_frame_the_lead_still_follows():
+    lock = tracking_lock()
+    x, y, w, h = lock.box
+    d = lock.evaluate(frame(4), proposal(lock, fb=np.ones(16)*2, psr=2.))  # nothing usable
+    assert not d.accepted and lock.state == "uncertain"
+    d = lock.evaluate(frame(5), proposal(lock, dx=4., dy=2., psr=2.))  # two frames' motion at once
+    assert d.accepted and d.reason == "feature lead: weak DCF response"
+
+
+def test_a_lock_that_never_tracked_gets_no_lead():
+    lock = seeded()
+    for i in range(1, 4):
+        d = lock.evaluate(frame(i), proposal(lock, psr=2.))
+        assert not d.accepted
+    assert d.state == "lost"

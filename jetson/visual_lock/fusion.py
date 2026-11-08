@@ -373,13 +373,15 @@ class VisualLock:
             dcf_off = math.inf if dcf_center is None else float(np.linalg.norm(dcf_center - expected))
             # A following camera's pose reaches the renderer/gimbal unevenly: an
             # image step can be skipped, then doubled or more (live SIM: 1-2 px,
-            # then 11-14 px, at 3-7 px/frame). Choosing between two rivals allows
-            # 1.5 steps; features with no rival (DCF weak or marginal) that nearly
-            # all pass forward/backward and fit one rigid motion are wrong only by
-            # slow drift, not by a jump: they may step up to 3 steps or 3/4 box.
+            # then 11-14 px, at 3-7 px/frame; held 1-2 frames, then 13-30 px at
+            # once). Choosing between two rivals allows 1.5 steps; features with
+            # no rival (DCF weak or marginal) that nearly all pass forward/backward
+            # and fit one rigid motion move with the whole patch, as a camera jump
+            # does; they are wrong only by slow drift: up to 3 steps or the box's
+            # longer side.
             tolerance = max(limit, 1.5 * float(np.linalg.norm(step)))
             if strong and dcf_center is None:
-                tolerance = max(tolerance, 3 * float(np.linalg.norm(step)), .75 * float(min(size)))
+                tolerance = max(tolerance, 3 * float(np.linalg.norm(step)), float(max(size)))
             if min(flow_off, dcf_off) > tolerance:
                 return None
             # A confident DCF within tolerance wins a tie: the features only carry
@@ -471,7 +473,7 @@ class VisualLock:
         flow_center = matrix @ center + offset
         dcf_center = np.array(p.box[:2]) + np.array(p.box[2:]) / 2
         disagreement = float(np.linalg.norm(flow_center-dcf_center))
-        strong = n / len(fb) >= .9  # nearly every tracked feature passed FB and the rigid fit
+        strong = n / len(fb) >= .8  # nearly every tracked feature passed FB and the rigid fit
         if dcf_weak:
             lead = self._lead(p, "weak DCF response", flow_center, n, scale, indices[mask], None, strong=strong)
             return lead if lead is not None else self._reject("weak DCF response")

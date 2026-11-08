@@ -325,15 +325,18 @@ def test_without_seed_image_points_the_target_motion_decides():
     assert d.accepted and d.reason == "DCF lead: DCF/feature disagreement"
     assert d.box[:2] == pytest.approx((x+2, y+1))
     # Weak DCF, features off pace: strong features (all pass FB and the fit) may
-    # jump (a camera's uneven pose), up to 3/4 of the box; weaker ones may not.
+    # jump (a camera's uneven pose), up to the box's longer side; weaker ones may not.
     lock = tracking_lock()
     d = lock.evaluate(frame(4), proposal(lock, dx=12., dy=0., psr=2.))
     assert d.accepted and d.reason == "feature lead: weak DCF response"
     lock = tracking_lock()
-    d = lock.evaluate(frame(4), proposal(lock, dx=50., dy=0., psr=2.))  # 50 px > 3/4 of 60
+    d = lock.evaluate(frame(4), proposal(lock, dx=50., dy=0., psr=2.))  # a held pose caught up at once
+    assert d.accepted and d.reason == "feature lead: weak DCF response"
+    lock = tracking_lock()
+    d = lock.evaluate(frame(4), proposal(lock, dx=90., dy=0., psr=2.))  # 90 px > 80 px box
     assert not d.accepted and d.reason == "weak DCF response"
     lock = tracking_lock()
-    fb = np.zeros(16); fb[:3] = 2  # 13 of 16 pass: not strong
+    fb = np.zeros(16); fb[:4] = 2  # 12 of 16 pass: not strong
     d = lock.evaluate(frame(4), proposal(lock, dx=12., dy=0., psr=2., fb=fb))
     assert not d.accepted and d.reason == "weak DCF response"
 

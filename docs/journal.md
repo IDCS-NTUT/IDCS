@@ -4818,3 +4818,32 @@ your work"; then "proceed".
 - Installed release 66 (`--detach`), stage 675 passed per host, CHECK 0,
   accepted; PC suite 7 known failures + retention collection error, 2505
   passed.
+
+## 2026-11-08 — release 66 live check; SIM pose holds and catch-up jumps
+
+- Traced live run on release 66 (PC panel control, F4/F1 by the user): 20 x
+  60 s, all acquired, 13 held 60 s, 7 lost (1.0, 0.9, 1.4, 1.0, 2.5, 20.0,
+  52.1 s), every one on the drone when it ended (scored error max 12.5 px, no
+  frame over 24 px). Earlier runs: 12/20 and 8/20 lost. The release 66 lead
+  now carries the 11-14 px doubled steps live. Report
+  `artifacts/roi_live/20261108/endurance-follow-r66-20x60.json`.
+- Exact replays of the 7 (re-render mismatch 0.0 px) end as live. New cause:
+  the SIM renderer holds the last received mount pose; pose messages arrive
+  unevenly, so the rendered pose stays still for 1-2 frames and then catches
+  up 3 steps (0.045 rad) at once: image steps of ~2 px, then 13-30 px in one
+  frame, while the mount turns ~0.015 rad/frame. A real gimbal moves
+  continuously; this is a SIM delivery artifact. Rendering at the pose
+  extrapolated to frame time would remove it, but the resident design says
+  "no extrapolation" (docs/resident_runtime_implementation.md); left for the
+  user to decide.
+- Tracker (`jetson/visual_lock/fusion.py`): strong unrivalled features (now
+  >= 80% of tracked features pass FB and the rigid fit, was 90%) may follow a
+  coherent jump up to the box's longer side (was 3/4 of the shorter side):
+  the whole patch moving together is the camera, not drift. Bench: 5/7 new
+  losses hold (006, 008, 009, 017, 019); 005 and 016 jump 24-27 px and the
+  LK flow itself fails (no valid points). 019 holds but settles ~9 px off:
+  after the jumps the windowed velocity points elsewhere and a psr-9.3 DCF
+  9 px off out-ranks exact features. Limiting the confident-DCF tie to the
+  normal disagreement limit fixed that but brought back the fast-manual2 short
+  loss, so it was kept as is. The 8 release-65 live locks still follow every
+  frame; synthetic clips (`--catchup every`) equal release 66.

@@ -4920,3 +4920,26 @@ your work"; then "proceed".
   2509 passed.
 - Smoke (SIM Fast, 20 s): 1130 frames, 19 held (1.7%, was 3%); a 2 s capture
   wrote 92 access units from a keyframe.
+
+## 2026-11-09 — release 68 live endurance; renderer readback fix
+
+- Live, SIM Fast, follow, 20 x 60 s with `--capture`
+  (`artifacts/roi_live/20261109/endurance-follow-r68-20x60.json`): 19/20
+  held (r66 13, r67 17), worst error p95 3.5 px, max 7.9, none over 24 px.
+  The first lock after the mode switch held this time.
+- Lock 6 lost at 0.97 s, "weak DCF response", box within 2.2 px until then.
+  Exact replay from the captured bitstream (`roi_bench render --from-trace
+  --capture`, then `replay --live-session`) reproduces it: frame 186 has
+  66.8 ms of source time after frame 185 (frame ids consecutive), the target
+  steps 32 px, flow keeps 1 of 24 features, DCF PSR 5 and lost two frames
+  later. Not a tracker decision on normal video; the SIM skipped 3 periods.
+- Across all 20 captures: of 54938 frame intervals 16342 were 2 periods
+  (33 ms), 210 were 3, 65 were 4 or more; the uplink ran ~46 fps, not 60.
+  Pose holds were only 561 (1%): the render loop itself overran. Offline
+  profile of `SimCamera.next_frame`: p50 10.4, p95 14.1, max 17.2 ms, half
+  of it the readback `frame[:] = img[::-1, :, ::-1]` (numpy byte-wise
+  reversed-stride copy, 6.2 ms). `cv2.cvtColor(img[::-1], COLOR_RGB2BGR,
+  dst=frame)` gives identical bytes in 0.6 ms: frame step p50 5.2, p95 6.5,
+  max 7.7 ms. Test pins the readback orientation and channel order.
+- Open: whether the tracker should also ride out a multi-period frame gap
+  (real cameras drop frames too); first confirm the SIM at a steady 60 fps.

@@ -37,6 +37,30 @@ def test_opengl_renderer_smoke():
     assert np.any(frame != 0)
 
 
+
+def test_opengl_readback_is_top_down_bgr():
+    ctx = _FakeContext()
+    renderer = OpenGLRenderer(context=ctx)
+    if renderer._fbo is None:
+        pytest.skip("OpenGL unavailable")
+    rgb = np.random.default_rng(1).integers(0, 256, (ctx.height, ctx.width, 3), dtype=np.uint8)
+
+    class Readback:
+        def __init__(self, fbo):
+            self.fbo = fbo
+
+        def __getattr__(self, name):
+            return getattr(self.fbo, name)
+
+        def read(self, **_):
+            return rgb.tobytes()
+
+    renderer._fbo = Readback(renderer._fbo)
+    frame = np.zeros((ctx.height, ctx.width, 3), dtype=np.uint8)
+    renderer.render(frame, frame_id=0)
+
+    assert np.array_equal(frame, rgb[::-1, :, ::-1])
+
 def test_build_unit_box_has_uvs_for_each_face():
     vertices, indices = _build_unit_box()
 

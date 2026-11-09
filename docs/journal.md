@@ -4894,3 +4894,29 @@ your work"; then "proceed".
     time", more than the 7.4 ms p99 pose gap explains; probably the ~9 ms
     render holding the GIL so the receiver thread appends late. Processed
     frames per 60 s lock fell from ~3190 to ~2950.
+
+## 2026-11-09 — release 68: 18 ms SIM pose delay, exact uplink capture
+
+- Probe (receiver thread as in sim_runtime, 60 Hz render instants): newest
+  pose sample age p50 2.7, p99 9.4-12.7, max 14.9-17.7 ms, idle or with a
+  9 ms GIL-holding main thread: Jetson publication is bursty, not the GIL.
+  `POSE_DELAY_NS` 12 -> 18 ms; poses are taken again just before render.
+- Re-rendered replays no longer reproduce some live losses (release 67 locks
+  4 and 7 follow every frame on the bench): the live encoder's state and
+  timing differ. `pc.video_writer` gets an optional leaky tee into an
+  appsink drained by a writer thread (on in `pc.sim_runtime`); the loopback
+  `SimUplinkCapture` command copies the exact sent access units from the next
+  keyframe with their frame ids (`--capture-root`, default
+  `~/.local/share/idcs/uplink-capture`, 256 MB cap each).
+  `tools.roi_live_trial --capture` records each lock (gap first so the clip
+  starts at a keyframe before the seed); `roi_bench render --from-trace T
+  --capture DIR` builds the replay clip from those bytes.
+- First stage attempt given a wrong commit id (47b8e0b9, not 1b1b7033):
+  refused at checkout before any test. Kept as
+  `IDCS-releases/resident-20261026-68.failed-commit-1` and
+  `deployments/resident-stage-20261026-68-pc.failed-commit-1` (PC only; no
+  Jetson/Pi folders were created). Restage: 698 passed per host, CHECK 0,
+  installed (`--detach`), accepted. PC suite: known 7 + retention error,
+  2509 passed.
+- Smoke (SIM Fast, 20 s): 1130 frames, 19 held (1.7%, was 3%); a 2 s capture
+  wrote 92 access units from a keyframe.

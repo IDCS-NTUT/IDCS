@@ -4943,3 +4943,33 @@ your work"; then "proceed".
   max 7.7 ms. Test pins the readback orientation and channel order.
 - Open: whether the tracker should also ride out a multi-period frame gap
   (real cameras drop frames too); first confirm the SIM at a steady 60 fps.
+
+## 2026-11-09 — release 69 installed; remaining SIM frame gaps traced to the PC's 100 Mbit/s link
+
+- Release 69 (7f579979, readback fix): first stage call passed the test list
+  space-separated (the script splits on commas); no tests ran. Kept as
+  `IDCS-releases/resident-20261026-69.failed-testlist-1` and
+  `deployments/resident-stage-20261026-69-pc.failed-testlist-1` (PC only).
+  Restage 698 passed per host, CHECK 0, installed, accepted. PC suite: known
+  7 + retention error, 2510 passed.
+- Live smoke (SIM Fast, 15 s capture): 57.4 fps, 820/847 intervals on time
+  (r68 endurance ~70%); still 14 double and 12 triple-or-longer gaps, spread
+  evenly (~1 per second). Renderer: 47 holds "pose not bracketing", max
+  render 17.3 ms (one).
+- Pose stream on the wire is clean (210 Hz, all axes, max gap 8.1 ms). The
+  holds come from poses that carry no clock mapping: running the renderer's
+  `pose_age_bounds` on every live pose, ~6% fail "mapping unavailable" in runs
+  of 5-18 poses (25-90 ms), ~1.4 runs per second (plus a 0.8 s stale mapping
+  right after the mode switch). The Jetson `ClockPoller` resets the watchdog on
+  any exchange wider than 15 ms and needs two fresh samples (~40 ms) to
+  requalify (deliberate fail-closed policy; not relaxed).
+- Exchange width through the relay (Jetson loopback -> operator relay ->
+  PC mode-agent long poll): standby p50 2.3, max 8 ms; SIM mode p50 6.1, p95
+  14.7, p99 22.2, 44/913 over 15 ms. PC renderer's own responder alone: p99 3.3,
+  max 10.3, 0-1 over 15 ms. Relay threads are idle (<3% CPU each). In SIM
+  mode plain ping PC<->Jetson reaches 10.5 ms (idle < 1 ms).
+- Cause: the PC's LAN adapter `enx00e04c36aba5` is a USB 2.0 RTL8152 (0bda:8152),
+  100 Mbit/s only (Jetson 1000). SIM load averages 17.9 Mbit/s in and 6.4 out,
+  but 10 ms windows hit 90-107 Mbit/s ~2 times per second each way (video
+  keyframe bursts); clock and pose packets queue behind them. The onboard
+  `enp4s0` supports 1000baseT but carries the campus network (140.124.39.x).

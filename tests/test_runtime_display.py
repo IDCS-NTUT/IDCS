@@ -145,10 +145,10 @@ def test_scene_counters_are_token_scoped_and_relay_cannot_refresh_frozen_samples
 
 
 def test_scene_producer_only_labels_an_actual_rendered_frame_without_truth_targets():
-    from tests.test_resident_sim import renderer,commit,pose
+    from tests.test_resident_sim import renderer,commit,posed
     owner=renderer();token=commit(owner,1,scene='swarm')
     assert owner.scene_telemetry(1,2_000_000_000) is None
-    owner.pose(pose(token,1_000_000_000),now_ns=2_010_000_000)
+    posed(owner,token,1_000_000_000,2_010_000_000)
     frame_id,stamp,_image=owner.frame(now_ns=2_011_000_000)
     message=owner.scene_telemetry(frame_id,stamp)
     assert message.token==token and message.score.active>0

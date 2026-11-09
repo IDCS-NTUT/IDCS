@@ -6,7 +6,9 @@ control intents, integrate a plant or generate an armed panel publisher.
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import json
+import threading
 import time
 
 import zmq
@@ -20,7 +22,7 @@ from common.runtime_state import MotionPose,RuntimePerception
 from common.runtime_frame_tags import CapturedFrameTags
 from common.shutdown import install_signal_handlers
 from pc.clock_sync_service import ClockSyncResponder
-from pc.resident_sim import ResidentSimRenderer
+from pc.resident_sim import POSE_DELAY_NS,ResidentSimRenderer
 from pc.sim_camera import SimCamera
 from pc.runtime_header_sender import RuntimeHeaderSender
 
@@ -36,6 +38,35 @@ def warm_renderer(camera,*,clock=time.perf_counter_ns):
     return dict(unpublished_frames=1,render_ns=elapsed)
 
 
+class PoseReceiver(threading.Thread):
+    """Receives pose on its own thread so each message's receipt time is not
+    delayed by render/encode; the main loop applies them in order."""
+    def __init__(self,context,endpoint):
+        super().__init__(name='pose-receiver',daemon=True)
+        self.context,self.endpoint=context,endpoint
+        self.received=deque(maxlen=256)  # (receipt monotonic ns, payload)
+        self.stop=threading.Event()
+
+    def run(self):
+        sock=self.context.socket(zmq.SUB)
+        try:
+            sock.setsockopt(zmq.LINGER,0);sock.setsockopt(zmq.RCVHWM,64)
+            sock.setsockopt(zmq.MAXMSGSIZE,1_048_576);sock.setsockopt(zmq.SUBSCRIBE,b'')
+            sock.connect(self.endpoint)
+            while not self.stop.is_set():
+                if not sock.poll(100):continue
+                while True:
+                    try:payload=sock.recv(zmq.NOBLOCK)
+                    except zmq.Again:break
+                    self.received.append((time.monotonic_ns(),payload))
+        finally:sock.close(0)
+
+    def take(self):
+        while True:
+            try:yield self.received.popleft()
+            except IndexError:return
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',default='configs/base')
@@ -45,6 +76,8 @@ def main(argv=None):
         help='overlay for the Fast target scene (the single drone, faster and on both axes)')
     parser.add_argument('--commands',type=loopback_endpoint,default='tcp://127.0.0.1:25562')
     parser.add_argument('--pose',type=tcp_endpoint,default='tcp://127.0.0.1:25558',help='read-only selected-backend pose')
+    parser.add_argument('--pose-delay-ms',type=float,default=POSE_DELAY_NS/1e6,
+        help='each frame shows and is stamped with the mount pose this long ago, interpolated between samples')
     parser.add_argument('--clock',type=loopback_endpoint,default='tcp://127.0.0.1:25563')
     parser.add_argument('--feedback',type=tcp_endpoint,help='read-only RuntimePerception for exact-frame Swarm scoring only')
     parser.add_argument('--scene-bind',type=lambda value:tcp_endpoint(value,bind=True),
@@ -60,6 +93,7 @@ def main(argv=None):
     args=parser.parse_args(argv)
     if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
     if not 1<=args.port<=65535:parser.error('invalid destination port')
+    if not 0<=args.pose_delay_ms<=50:parser.error('pose delay must be 0..50 ms')
     paths=resolve_config_paths(args.config,args.extra_config)
     bundle=runtime_bundle(paths);config=bundle.mutable_copy()
     swarm=runtime_bundle([*paths,*resolve_config_paths(args.swarm_config)]).mutable_copy()
@@ -69,7 +103,7 @@ def main(argv=None):
         parser.error('software resident renderer requires explicit non-HIL configuration')
     if args.check:
         print(json.dumps(dict(real_capable=False,local_plant=False,resident_encoder=True,
-            scenes=['single','fast','swarm'],private_control=True,pose=args.pose,video_host=args.host,headers=args.headers)))
+            scenes=['single','fast','swarm'],private_control=True,pose=args.pose,pose_delay_ms=args.pose_delay_ms,video_host=args.host,headers=args.headers)))
         return 0
     # Keep GI/native writer import out of pure state-machine tests.
     from pc.video_writer import Gst,create_video_writer_with_auto_encoder
@@ -81,11 +115,11 @@ def main(argv=None):
     if sim.get('renderer')=='opengl' and getattr(camera._renderer,'_gl',None) is None:
         raise RuntimeError('configured OpenGL renderer is unavailable; CPU fallback is not qualified')
     owner=ResidentSimRenderer(camera,dict(single=sim.get('scene') or {},fast=fast['sim']['scene'],
-        swarm=swarm['sim']['scene']))
+        swarm=swarm['sim']['scene']),pose_delay_ns=int(round(args.pose_delay_ms*1e6)))
     owner.startup_warmup=warm_renderer(camera)
     print('[resident-sim] unpublished render warmup '+json.dumps(owner.startup_warmup),flush=True)
     frame_tags=CapturedFrameTags()
-    stop=install_signal_handlers();context=keepalive_context();sockets=[];writer=None;clock=None;header_sender=None
+    stop=install_signal_handlers();context=keepalive_context();sockets=[];writer=None;clock=None;header_sender=None;pose=None
     settings=resident_settings('pc.sim_runtime',paths,bundle)
     try:
         def socket(kind,endpoint,bind):
@@ -96,7 +130,7 @@ def main(argv=None):
             if kind==zmq.SUB:sock.setsockopt(zmq.SUBSCRIBE,b'')
             (sock.bind if bind else sock.connect)(endpoint);sockets.append(sock);return sock
         commands=socket(zmq.REP,args.commands,True)
-        pose=socket(zmq.SUB,args.pose,False)
+        pose=PoseReceiver(context,args.pose);pose.start()
         feedback=None if args.feedback is None else socket(zmq.SUB,args.feedback,False)
         scene=None if args.scene_bind is None else socket(zmq.PUB,args.scene_bind,True)
         seed_truth=None if args.seed_truth_bind is None else socket(zmq.XPUB,args.seed_truth_bind,True)
@@ -128,10 +162,8 @@ def main(argv=None):
             if owner.header_sender_status['error']:raise RuntimeError(owner.header_sender_status['error'])
             settings.tick(engaged=owner.selection is not None and owner.selection.source=='sim')
             serve(1)
-            for _ in range(8):
-                try:payload=pose.recv(zmq.NOBLOCK)
-                except zmq.Again:break
-                try:owner.pose(MotionPose.model_validate_json(payload),now_ns=time.monotonic_ns())
+            for received,payload in pose.take():
+                try:owner.pose(MotionPose.model_validate_json(payload),now_ns=time.monotonic_ns(),received_ns=received)
                 except (ValueError,TypeError):pass
             now=time.monotonic_ns()
             if feedback is not None:
@@ -179,6 +211,10 @@ def main(argv=None):
         errors=[]
         cleanups=[('headers',None if header_sender is None else header_sender.close),('settings',settings.close),
             ('writer',None if writer is None else writer.release),('clock',None if clock is None else clock.close)]
+        def stop_pose():
+            pose.stop.set();pose.join(2)
+            if pose.is_alive():raise RuntimeError('pose receiver did not stop')
+        if pose is not None:cleanups.append(('pose',stop_pose))
         cleanups.extend(('socket',lambda sock=sock:sock.close(0)) for sock in sockets)
         cleanups.append(('context',context.term))
         for name,close in cleanups:

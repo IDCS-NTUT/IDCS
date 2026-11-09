@@ -1,12 +1,14 @@
 """Resident renderer session. No PID, plant integration or motor interface.
 
 One SimCamera/context serves all scenes. Only epoch-matching, clock-qualified
-Jetson pose may move it. SIM truth remains available solely through the existing
+Jetson pose may move it. Each frame shows the mount at ``now - pose_delay``,
+interpolated between two received samples and stamped with that time; never
+extrapolated (a frame with no later sample yet is held). SIM truth remains available solely through the existing
 camera's explicit scoring/test APIs, never an operational controller input.
 """
 from __future__ import annotations
 
-from collections import OrderedDict,Counter
+from collections import OrderedDict,Counter,deque
 import math
 import os
 
@@ -50,8 +52,13 @@ def mapped_age_bounds(samples,mapping,*,pc_now_ns,max_age_ns,received_pc_ns=None
     return pc_now_ns-latest,pc_now_ns-earliest
 
 
+# Render delay behind the newest pose: above the 5 ms SIM pose period plus its
+# arrival jitter, so a frame instant almost always has a sample on each side.
+POSE_DELAY_NS=12_000_000
+
+
 class ResidentSimRenderer:
-    def __init__(self,camera,scenes):
+    def __init__(self,camera,scenes,*,pose_delay_ns=POSE_DELAY_NS):
         if camera.get_plant_model_info()['mode']!='ideal':
             raise ValueError('resident renderer must not own a motion plant')
         self.camera=camera
@@ -66,6 +73,10 @@ class ResidentSimRenderer:
         self.last_pose=None
         self.last_pose_ns=-1
         self.last_pose_received_ns=None
+        # (PC-clock sample time, pan, tilt) of the current epoch's poses.
+        if not 0<=pose_delay_ns<=50_000_000:raise ValueError('pose delay must be 0..50 ms')
+        self.pose_delay_ns=int(pose_delay_ns)
+        self.pose_samples=deque(maxlen=256)
         self.last_source_ns=-1
         self.last_rendered_frame=None
         self.pose_reason='pose unavailable'
@@ -127,6 +138,7 @@ class ResidentSimRenderer:
                 self.last_pose=None
                 self.last_pose_ns=-1
                 self.last_pose_received_ns=None
+                self.pose_samples.clear()
                 self.pose_reason='waiting for current-epoch pose'
             self.score_frames.clear();self.last_feedback_frame=-1;self.last_feedback_ns=None
             if self.selection.backend=='disabled':
@@ -147,6 +159,7 @@ class ResidentSimRenderer:
             prepared=None if self.prepared is None else self.prepared[0].token.model_dump(),
             frames=self.frame_ids.frames_sent,scene_generation=self.camera.scene_generation,
             pose_reason=self.pose_reason,local_plant=False,video_holds=dict(self.video_holds),
+            pose_delay_ns=self.pose_delay_ns,
             render_inhibited=self.render_inhibited,
             uplink_encoder=None if self.encoder_status is None else dict(self.encoder_status),
             startup_warmup=self.startup_warmup,loop_timing=dict(self.loop_timing),
@@ -212,25 +225,48 @@ class ResidentSimRenderer:
         self.last_feedback_frame=frame.frame_id;self.last_feedback_ns=frame.source_time_ns
         return self.camera.apply_score_sample(envelope.snapshot,cached[1],reset_dwell=reset)
 
-    def pose(self,pose,*,now_ns):
+    def pose(self,pose,*,now_ns,received_ns=None):
+        """Qualify one pose; ``received_ns`` is its socket receipt (default ``now_ns``)."""
+        received_ns=now_ns if received_ns is None else received_ns
         if self.render_inhibited or pose.token!=self.token:return False
-        try:pose_age_bounds(pose,pc_now_ns=now_ns,received_pc_ns=now_ns)
+        try:pose_age_bounds(pose,pc_now_ns=now_ns,received_pc_ns=received_ns)
         except ValueError as exc:
             self.pose_reason=str(exc)
             return False
-        sampled=min(pose.state.pan_sample_monotonic_ns,pose.state.tilt_sample_monotonic_ns)
-        if sampled<=self.last_pose_ns:return False
-        self.last_pose_ns=sampled
-        self.last_pose_received_ns=now_ns
-        self.last_pose=pose
         state=pose.state
-        self.camera.apply_cam_state(pan=state.pan,tilt=state.tilt,
-            pan_rate=state.pan_rate,tilt_rate=state.tilt_rate)
+        sampled=min(state.pan_sample_monotonic_ns,state.tilt_sample_monotonic_ns)
+        if sampled<=self.last_pose_ns:return False
+        if state.state_monotonic_ns is None or state.state_monotonic_ns<sampled:return False
+        self.last_pose_ns=sampled
+        self.last_pose_received_ns=received_ns
+        self.last_pose=pose
+        # This host's time of the sample: receipt minus the exact Jetson-clock
+        # interval from sample to publication; only LAN delay (~1 ms) remains.
+        local_ns=received_ns-(state.state_monotonic_ns-sampled)
+        if not self.pose_samples or local_ns>self.pose_samples[-1][0]:
+            self.pose_samples.append((local_ns,float(state.pan),float(state.tilt)))
         self.pose_reason='qualified'
         return True
 
+    def pose_at(self,t_ns):
+        """(pan, tilt, pan_rate, tilt_rate) between the two samples around ``t_ns``; None if not bracketed."""
+        samples=self.pose_samples
+        if len(samples)<2 or not samples[0][0]<=t_ns<=samples[-1][0]:return None
+        later=samples[-1]
+        for earlier in reversed(samples):  # the frame instant is near the newest samples
+            if earlier[0]<=t_ns:break
+            later=earlier
+        (t0,pan0,tilt0),(t1,pan1,tilt1)=earlier,later
+        if t1==t0:return pan0,tilt0,0.,0.
+        dt=(t1-t0)/1e9
+        dpan=math.atan2(math.sin(pan1-pan0),math.cos(pan1-pan0))
+        f=(t_ns-t0)/(t1-t0)
+        return pan0+f*dpan,tilt0+f*(tilt1-tilt0),dpan/dt,(tilt1-tilt0)/dt
+
     def frame(self,*,now_ns):
         if self.render_inhibited or self.selection is None or self.selection.source!='sim':return None
+        # The frame shows, and is stamped with, an instant pose_delay ago.
+        source_ns=now_ns-self.pose_delay_ns
         if self.selection.backend!='disabled':
             if self.last_pose is None:
                 self.video_holds['pose unavailable']+=1
@@ -240,12 +276,20 @@ class ResidentSimRenderer:
                 self.pose_reason=str(exc)
                 self.video_holds[self.pose_reason]+=1
                 return None
-        if now_ns<=self.last_source_ns:raise ValueError('render source clock did not advance')
+            pose=self.pose_at(source_ns)
+            if pose is None:
+                self.video_holds['pose not bracketing frame time']+=1
+                return None
+            pan,tilt,pan_rate,tilt_rate=pose
+            self.camera.apply_cam_state(pan=pan,tilt=tilt,pan_rate=pan_rate,tilt_rate=tilt_rate)
+        if source_ns<=self.last_source_ns:
+            self.video_holds['source time not advanced']+=1
+            return None
         ok,image=self.camera.next_frame()
         if not ok:raise RuntimeError('renderer failed')
-        self.last_source_ns=now_ns
+        self.last_source_ns=source_ns
         frame_id=self.frame_ids.next()
-        self.last_rendered_frame=(frame_id,now_ns)
+        self.last_rendered_frame=(frame_id,source_ns)
         if self.selection.scene=='swarm':
             activity=None if self.last_pose is None else self.last_pose.state.control_activity
             applied=(activity is not None and activity.applied and activity.mode=='live'
@@ -254,6 +298,6 @@ class ResidentSimRenderer:
                 try:mapped_age_bounds((activity.created_monotonic_ns,),self.last_pose.clock_mapping,
                     pc_now_ns=now_ns,max_age_ns=50_000_000,received_pc_ns=self.last_pose_received_ns)
                 except ValueError:applied=False
-            self.score_frames[frame_id]=(now_ns,self.camera.capture_score_sample(tracking_applied=applied))
+            self.score_frames[frame_id]=(source_ns,self.camera.capture_score_sample(tracking_applied=applied))
             while len(self.score_frames)>256:self.score_frames.popitem(last=False)
-        return frame_id,now_ns,image
+        return frame_id,source_ns,image

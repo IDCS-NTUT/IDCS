@@ -47,24 +47,30 @@ def pose(token,now,yaw=.1):
             observed_jetson_ns=now,max_drift_ppm=1500.))
 
 
+def posed(owner,token,jetson_ns,receipt_ns,yaw=.1):
+    """A pose and one 15 ms before it: a frame instant needs a sample on each side."""
+    assert owner.pose(pose(token,jetson_ns-15_000_000,yaw),now_ns=receipt_ns-15_000_000)
+    return owner.pose(pose(token,jetson_ns,yaw),now_ns=receipt_ns)
+
+
 def test_scene_and_processing_switch_preserve_renderer_context_pose_and_wire_frame_counter():
     owner=renderer();gpu=owner.camera._renderer
     token=commit(owner,1)
     assert owner.frame(now_ns=2_010_000_000) is None
-    assert owner.pose(pose(token,1_000_000_000),now_ns=2_010_000_000)
+    assert posed(owner,token,1_000_000_000,2_010_000_000)
     first=owner.frame(now_ns=2_011_000_000)
     scene_generation=owner.camera.scene_generation
     token2=commit(owner,2,processing='roi')
     assert owner.camera.scene_generation==scene_generation
     assert not owner.pose(pose(token,1_020_000_000),now_ns=2_030_000_000)
-    assert owner.pose(pose(token2,1_020_000_000,.2),now_ns=2_030_000_000)
+    assert posed(owner,token2,1_020_000_000,2_030_000_000,.2)
     second=owner.frame(now_ns=2_031_000_000)
     assert second[0]==first[0]+1
     assert owner.camera.get_pose()['pan']==pytest.approx(.2)
     token3=commit(owner,3,scene='swarm')
     assert owner.camera.scene_generation==scene_generation+1
     assert owner.camera._renderer is gpu and owner.camera.planner_eval_enabled()
-    assert owner.pose(pose(token3,1_040_000_000,.3),now_ns=2_050_000_000)
+    assert posed(owner,token3,1_040_000_000,2_050_000_000,.3)
     third=owner.frame(now_ns=2_051_000_000)
     assert third[0]==second[0]+1 and owner.camera._frame_id==1
     commit(owner,4,source='camera')
@@ -99,6 +105,7 @@ def test_causal_receipt_qualifies_a_fresh_pose_when_mapping_straddles_receive_ti
         pose_age_bounds(sample,pc_now_ns=2_000_000_000)
     low,high=pose_age_bounds(sample,pc_now_ns=2_000_000_000,received_pc_ns=2_000_000_000)
     assert low==0 and 1_000_000<=high<1_100_000
+    assert owner.pose(pose(token,985_000_000),now_ns=1_985_000_000)
     assert owner.pose(sample,now_ns=2_000_000_000)
     assert owner.frame(now_ns=2_001_000_000) is not None
     later=pose_age_bounds(sample,pc_now_ns=2_020_000_000,received_pc_ns=2_000_000_000)
@@ -130,7 +137,7 @@ def test_invalid_scene_preparation_does_not_mutate_live_world():
 
 def test_abort_after_applied_commit_stops_render_until_a_new_commit():
     owner=renderer();token=commit(owner,1)
-    assert owner.pose(pose(token,1_000_000_000),now_ns=2_010_000_000)
+    assert posed(owner,token,1_000_000_000,2_010_000_000)
     assert owner.frame(now_ns=2_011_000_000) is not None
     request=owner.committed_request
     owner.handle(OwnerCommand(request_id=request,phase='abort'),now_ns=2_012_000_000)
@@ -144,7 +151,7 @@ def test_abort_after_applied_commit_stops_render_until_a_new_commit():
     fresh=commit(owner,2)
     owner.handle(OwnerCommand(request_id=request,phase='abort'),now_ns=2_032_000_000)
     assert not owner.render_inhibited  # A late old abort cannot stop the new epoch.
-    assert owner.pose(pose(fresh,1_040_000_000),now_ns=2_050_000_000)
+    assert posed(owner,fresh,1_040_000_000,2_050_000_000)
     assert owner.frame(now_ns=2_051_000_000) is not None
 
 
@@ -172,7 +179,7 @@ def _commit_session(owner,epoch,session,processing):
 def test_processing_only_switch_keeps_rendering_with_the_retained_fresh_pose():
     owner=renderer()
     token=_commit_session(owner,1,'same','yolo')
-    assert owner.pose(pose(token,1_000_000_000),now_ns=2_010_000_000)
+    assert posed(owner,token,1_000_000_000,2_010_000_000)
     first=owner.frame(now_ns=2_011_000_000)
     _commit_session(owner,2,'same','roi')          # same SIM session/scene/backend
     second=owner.frame(now_ns=2_012_000_000)        # no wait for a new-epoch pose
@@ -182,7 +189,7 @@ def test_processing_only_switch_keeps_rendering_with_the_retained_fresh_pose():
 def test_session_change_still_waits_for_a_current_epoch_pose():
     owner=renderer()
     token=_commit_session(owner,1,'a','yolo')
-    assert owner.pose(pose(token,1_000_000_000),now_ns=2_010_000_000)
+    assert posed(owner,token,1_000_000_000,2_010_000_000)
     owner.frame(now_ns=2_011_000_000)
     _commit_session(owner,2,'b','roi')
     assert owner.frame(now_ns=2_012_000_000) is None
@@ -190,7 +197,7 @@ def test_session_change_still_waits_for_a_current_epoch_pose():
 
 def test_seed_truth_names_the_rendered_frame_and_only_for_single_target_scenes():
     owner=renderer();token=commit(owner,1)
-    assert owner.pose(pose(token,1_000_000_000),now_ns=2_010_000_000)
+    assert posed(owner,token,1_000_000_000,2_010_000_000)
     frame_id,source_ns,_=owner.frame(now_ns=2_011_000_000)
     truth=owner.seed_truth(frame_id,source_ns)
     assert truth['type']=='sim_seed_truth_v1' and truth['source_session']==token.source_session
@@ -201,7 +208,7 @@ def test_seed_truth_names_the_rendered_frame_and_only_for_single_target_scenes()
     assert owner.seed_truth(frame_id-1,source_ns) is None
     assert owner.seed_truth(frame_id,source_ns+1) is None
     token2=commit(owner,2,scene='swarm')
-    assert owner.pose(pose(token2,1_020_000_000),now_ns=2_030_000_000)
+    assert posed(owner,token2,1_020_000_000,2_030_000_000)
     frame_id,source_ns,_=owner.frame(now_ns=2_031_000_000)
     assert owner.seed_truth(frame_id,source_ns) is None
 
@@ -210,3 +217,27 @@ def test_seed_truth_endpoint_is_loopback_only():
     from pc.sim_runtime import main
     with pytest.raises(SystemExit):
         main(['--headers','tcp://127.0.0.1:1','--port','5000','--seed-truth-bind','tcp://0.0.0.0:25573','--check'])
+
+
+def test_frame_shows_the_mount_interpolated_at_its_own_earlier_capture_time():
+    owner=renderer();token=commit(owner,1)
+    assert owner.pose(pose(token,1_000_000_000,.1),now_ns=2_000_000_000)
+    assert owner.pose(pose(token,1_020_000_000,.2),now_ns=2_020_000_000)
+    frame_id,source_ns,_=owner.frame(now_ns=2_022_000_000)
+    assert source_ns==2_022_000_000-owner.pose_delay_ns==2_010_000_000
+    state=owner.camera.get_pose()
+    assert state['pan']==pytest.approx(.15) and state['pan_rate']==pytest.approx(5.)
+    assert state['tilt']==pytest.approx(.2) and state['tilt_rate']==pytest.approx(0.)
+    # No sample after the frame instant yet: hold, never extrapolate.
+    assert owner.frame(now_ns=2_040_000_000) is None
+    assert owner.video_holds['pose not bracketing frame time']==1
+    assert owner.camera.get_pose()['pan']==pytest.approx(.15)
+
+
+def test_sample_time_is_receipt_minus_the_exact_jetson_publication_interval():
+    owner=renderer();token=commit(owner,1)
+    late=pose(token,1_000_000_000)
+    late=late.model_copy(update={'state':late.state.model_copy(update={'state_monotonic_ns':1_004_000_000})})
+    # Drained at 2.009 s, received by the socket at 2.006 s, published 4 ms after sampling.
+    assert owner.pose(late,now_ns=2_009_000_000,received_ns=2_006_000_000)
+    assert owner.pose_samples[-1][0]==2_002_000_000 and owner.last_pose_received_ns==2_006_000_000

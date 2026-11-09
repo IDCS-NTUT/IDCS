@@ -126,11 +126,16 @@ def main(argv=None):
         help='optional read-only LAN pose PUB; command and intent endpoints stay private')
     parser.add_argument('--source-clock',type=loopback_endpoint,
         help='PC clock responder for software-only cross-clock pose mapping')
+    # The PC renderer interpolates each frame between two pose samples, so its
+    # render delay must exceed this period; 5 ms keeps that delay ~12 ms.
+    parser.add_argument('--pose-period-ms',type=float,default=5.,
+        help='pose publication period (the controller still ticks at 50 Hz)')
     parser.add_argument('--config',default='configs/base')
     parser.add_argument('--duration-s',type=float)
     parser.add_argument('--check',action='store_true')
     args=parser.parse_args(argv)
     if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
+    if not 1<=args.pose_period_ms<=20:parser.error('pose period must be 1..20 ms')
     from common.config import resolve_config_paths
     from common.live_config import runtime_bundle,resident_settings
     paths=resolve_config_paths(args.config);bundle=runtime_bundle(paths)
@@ -191,7 +196,7 @@ def main(argv=None):
                             offset_min_ns=bounds.offset_min_ns,offset_max_ns=bounds.offset_max_ns,
                             observed_jetson_ns=bounds.observed_jetson_ns,max_drift_ppm=bounds.max_drift_ppm)})
                 if state is not None:pose.send_string(state.model_dump_json(),flags=zmq.NOBLOCK)
-                next_tick=advance_deadline(next_tick,time.monotonic_ns(),20_000_000)
+                next_tick=advance_deadline(next_tick,time.monotonic_ns(),int(args.pose_period_ms*1e6))
     finally:
         watch.close()
         owner.bridge.stop(time.monotonic_ns())

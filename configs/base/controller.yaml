@@ -34,7 +34,9 @@ controller:
     predict: 0.5
     feedforward_accel_sigma_rad_s2: 2.0
     max_travel_rad: 3.0
-    max_capture_age_ms: 150
+    # SIM frames show the mount ~12 ms ago (interpolated between pose samples,
+    # stamped with that instant): observed age was p50 134 / p95 148 ms before.
+    max_capture_age_ms: 175
     coast_s: 0.5
     idle_return_s: 1.0
     idle_return_rate_rad_s: 0.3

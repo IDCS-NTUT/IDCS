@@ -7,7 +7,7 @@ from common.runtime_state import RuntimePerception
 from common.control_activity import AppliedControlActivity
 from common.sim_score import ScoreResetRequest
 from pc.sim_camera import PlannerScoreSample
-from tests.test_resident_sim import renderer,commit,pose
+from tests.test_resident_sim import renderer,commit,pose,posed
 
 
 def snapshot(token,frame_id,stamp,*,selected=True):
@@ -45,7 +45,7 @@ def test_scoring_uses_frozen_geometry_and_applied_tracking_not_current_pose():
 
 def test_resident_feedback_requires_exact_recent_frame_token_and_no_replay():
     owner=renderer();token=commit(owner,1,scene='swarm')
-    assert owner.pose(pose(token,1_000_000_000),now_ns=2_010_000_000)
+    assert posed(owner,token,1_000_000_000,2_010_000_000)
     frame_id,stamp,_=owner.frame(now_ns=2_011_000_000)
     score=Mock(return_value=True);owner.camera.apply_score_sample=score
     message=RuntimePerception(token=token,snapshot=snapshot(token,frame_id,stamp))
@@ -56,7 +56,7 @@ def test_resident_feedback_requires_exact_recent_frame_token_and_no_replay():
     assert owner.feedback(message,now_ns=stamp+20_000_000)
     assert not owner.feedback(message,now_ns=stamp+21_000_000)
     score.assert_called_once()
-    assert owner.pose(pose(token,1_020_000_000),now_ns=2_030_000_000)
+    assert posed(owner,token,1_020_000_000,2_030_000_000)
     next_id,next_stamp,_=owner.frame(now_ns=2_031_000_000)
     late=RuntimePerception(token=token,snapshot=snapshot(token,next_id,next_stamp))
     assert not owner.feedback(late,now_ns=next_stamp+250_000_001)
@@ -73,9 +73,14 @@ def test_scoring_applied_tracking_is_clock_qualified_not_held_forever_with_pose(
     activity=AppliedControlActivity(backend='sim',session='sink',sequence=1,
         created_monotonic_ns=1_000_000_000,mode='live',reason='tracking',applied=True)
     state=state.model_copy(update={'state':state.state.model_copy(update={'control_activity':activity})})
+    assert owner.pose(pose(token,985_000_000),now_ns=1_995_000_000)
     assert owner.pose(state,now_ns=2_010_000_000)
     frame_id,_,_=owner.frame(now_ns=2_011_000_000)
     assert owner.score_frames[frame_id][1].tracking_applied
     # Pose remains within100ms but applied tracking evidence is over50ms old.
+    later=state.model_copy(update={'state':state.state.model_copy(update={
+        'pan_sample_monotonic_ns':1_060_000_000,'tilt_sample_monotonic_ns':1_060_000_000,
+        'state_monotonic_ns':1_060_000_000})})
+    assert owner.pose(later,now_ns=2_070_000_000)
     frame_id,_,_=owner.frame(now_ns=2_080_000_000)
     assert not owner.score_frames[frame_id][1].tracking_applied

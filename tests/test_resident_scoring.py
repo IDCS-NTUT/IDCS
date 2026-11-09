@@ -73,7 +73,7 @@ def test_scoring_applied_tracking_is_clock_qualified_not_held_forever_with_pose(
     activity=AppliedControlActivity(backend='sim',session='sink',sequence=1,
         created_monotonic_ns=1_000_000_000,mode='live',reason='tracking',applied=True)
     state=state.model_copy(update={'state':state.state.model_copy(update={'control_activity':activity})})
-    assert owner.pose(pose(token,985_000_000),now_ns=1_995_000_000)
+    assert owner.pose(pose(token,980_000_000),now_ns=1_990_000_000)
     assert owner.pose(state,now_ns=2_010_000_000)
     frame_id,_,_=owner.frame(now_ns=2_011_000_000)
     assert owner.score_frames[frame_id][1].tracking_applied

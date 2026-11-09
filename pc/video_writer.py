@@ -1,7 +1,10 @@
 """Shared persistent H.264/RTP writer; no controller or hardware imports."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import queue
+import threading
 import time
 from typing import Optional,Tuple
 import gi
@@ -17,11 +20,22 @@ PIPELINE_TEMPLATE = (
     "videoconvert ! "
     "{pre_encode_caps} ! "
     "{encoder_chain} ! "
-    "h264parse ! "
+    "h264parse ! {capture_tee}"
     "queue leaky=downstream max-size-buffers=120 max-size-bytes=0 max-size-time=0 ! "  # <-- drop if downstream slow
     "rtph264pay name=rtp_pay pt=96 config-interval=1 aggregate-mode=none ! "
     "udpsink {udp_bind}host={host} port={port} sync=false async=false"
+    "{capture_branch}"
 )
+# Optional copy of the exact access units sent (tools.roi_live_trial --capture):
+# a leaky branch into an appsink drained by a writer thread, so the send path
+# never waits for Python or the disk.
+CAPTURE_TEE = "tee name=au_tee ! "
+CAPTURE_BRANCH = (
+    " au_tee. ! queue leaky=downstream max-size-buffers=240 max-size-bytes=0 max-size-time=0 ! "
+    "h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! "
+    "appsink name=au_copy emit-signals=false sync=false async=false drop=true max-buffers=240"
+)
+CAPTURE_MAX_BYTES = 256 * 1024 * 1024
 
 
 ENCODER_CANDIDATES = (
@@ -54,6 +68,7 @@ def build_uplink_pipeline(
     bind_ip: Optional[str] = None,
     pre_encode_caps: str,
     encoder_chain: str,
+    capture: bool = False,
 ) -> str:
     pre_encode_caps_resolved = pre_encode_caps.format(br=br)
     encoder_chain_resolved = encoder_chain.format(br=br)
@@ -66,6 +81,8 @@ def build_uplink_pipeline(
         host=host,
         port=port,
         udp_bind=udp_bind,
+        capture_tee=CAPTURE_TEE if capture else "",
+        capture_branch=CAPTURE_BRANCH if capture else "",
         pre_encode_caps=pre_encode_caps_resolved,
         encoder_chain=encoder_chain_resolved,
     )
@@ -82,6 +99,7 @@ def create_video_writer_with_auto_encoder(
     bind_ip: Optional[str] = None,
     verified_rtp_headers: bool = False,
     continuous_clock: bool = False,
+    capture: bool = False,
 ) -> Tuple["GstVideoWriter", str]:
     last_error: Optional[Exception] = None
     for candidate in ENCODER_CANDIDATES:
@@ -98,6 +116,7 @@ def create_video_writer_with_auto_encoder(
             bind_ip=bind_ip,
             pre_encode_caps=str(candidate["pre_encode_caps"]),
             encoder_chain=str(candidate["encoder_chain"]),
+            capture=capture,
         )
         try:
             writer = GstVideoWriter(pipeline, fps=fps, verified_rtp_headers=verified_rtp_headers,
@@ -150,8 +169,16 @@ class GstVideoWriter:
             payloader.get_static_pad("src").add_probe(
                 Gst.PadProbeType.BUFFER | Gst.PadProbeType.BUFFER_LIST, self._rtp_probe
             )
+        self._capture_sink = self._pipeline.get_by_name("au_copy")
+        self._capture_lock = threading.Lock()
+        self._capture = None  # dict(path, video, index, bytes, frames, started) while on
+        self._capture_stop = threading.Event()
+        self._capture_thread = None
         self._pipeline.set_state(Gst.State.PLAYING)
         self._opened = True
+        if self._capture_sink is not None:
+            self._capture_thread = threading.Thread(target=self._drain_capture, name="au-capture", daemon=True)
+            self._capture_thread.start()
 
     def _rtp_probe(self, _pad, info):
         if info.type & Gst.PadProbeType.BUFFER_LIST:
@@ -257,11 +284,66 @@ class GstVideoWriter:
             return False
         return True
 
+    def start_capture(self, directory: Path) -> dict:
+        """Write each sent access unit, from the next keyframe, to ``directory``."""
+        if self._capture_sink is None:
+            raise RuntimeError("writer was built without the capture branch")
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=False)
+        with self._capture_lock:
+            if self._capture is not None:
+                raise RuntimeError("capture already running")
+            self._capture = dict(path=str(directory), video=open(directory / "clip.h264", "wb"),
+                                 index=open(directory / "index.jsonl", "w"), bytes=0, frames=0,
+                                 started=False, truncated=False)
+        return dict(path=str(directory))
+
+    def stop_capture(self) -> dict | None:
+        with self._capture_lock:
+            capture, self._capture = self._capture, None
+        if capture is None:
+            return None
+        capture["video"].close()
+        capture["index"].close()
+        return {k: capture[k] for k in ("path", "bytes", "frames", "truncated")}
+
+    def _drain_capture(self) -> None:
+        while not self._capture_stop.is_set():
+            sample = self._capture_sink.emit("try-pull-sample", 100 * Gst.MSECOND)
+            if sample is None:
+                continue
+            buffer = sample.get_buffer()
+            with self._capture_lock:
+                capture = self._capture
+                if capture is None or capture["truncated"]:
+                    continue
+                keyframe = not buffer.has_flags(Gst.BufferFlags.DELTA_UNIT)
+                if not capture["started"] and not keyframe:
+                    continue  # a decoder needs the clip to begin at a keyframe
+                frame_meta = buffer.get_reference_timestamp_meta(self._frame_id_caps)
+                time_meta = buffer.get_reference_timestamp_meta(self._source_time_caps)
+                data = buffer.extract_dup(0, buffer.get_size())
+                if capture["bytes"] + len(data) > CAPTURE_MAX_BYTES:
+                    capture["truncated"] = True
+                    continue
+                capture["started"] = True
+                capture["video"].write(data)
+                capture["index"].write(json.dumps(dict(
+                    frame_id=None if frame_meta is None else int(frame_meta.timestamp),
+                    source_time_ns=None if time_meta is None else int(time_meta.timestamp),
+                    size=len(data), keyframe=keyframe)) + "\n")
+                capture["bytes"] += len(data)
+                capture["frames"] += 1
+
     def end_of_stream(self) -> None:
         if self._appsrc is not None:
             self._appsrc.emit("end-of-stream")
 
     def release(self) -> None:
+        self._capture_stop.set()
+        if self._capture_thread is not None:
+            self._capture_thread.join(1)
+        self.stop_capture()
         if self._pipeline is not None:
             self._pipeline.set_state(Gst.State.NULL)
         self._opened = False

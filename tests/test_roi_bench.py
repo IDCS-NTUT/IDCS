@@ -36,3 +36,28 @@ def test_summary_counts_acquired_held_and_why_the_rest_were_lost():
     assert (summary["locks"], summary["acquired"], summary["held_full_window"]) == (3, 2, 1)
     assert summary["error_p95_px_median"] == pytest.approx(2.5)
     assert summary["losses"] == {"weak DCF response": 1, "catch-up: weak DCF response": 1}
+
+
+def test_capture_clip_keeps_the_live_bytes_and_maps_every_frame_to_its_live_id(tmp_path):
+    import json
+    from types import SimpleNamespace
+    from tools.roi_bench import capture_clip
+    capture = tmp_path / "cap"
+    capture.mkdir()
+    (capture / "clip.h264").write_bytes(b"\x00\x00\x00\x01AU")
+    (capture / "index.jsonl").write_text("".join(json.dumps(dict(frame_id=i, source_time_ns=1000 + i, size=1,
+                                                             keyframe=i == 10)) + "\n" for i in (10, 11, 12)))
+    head = dict(type="roi_live_lock_v1", index=0, request=dict(frame_id=11), record={})
+    rows = [dict(frame_id=i, pose=[.1, .2], boxes=[[.5, .5, .1, .1]]) for i in (11, 12)]
+    trace = tmp_path / "lock-000.jsonl"
+    trace.write_text("".join(json.dumps(r) + "\n" for r in [head, *rows]))
+    args = SimpleNamespace(from_trace=trace, capture=capture, output=tmp_path / "clip")
+    assert capture_clip(args) == 0
+    truth = [json.loads(line) for line in (args.output / "truth.jsonl").read_text().splitlines()]
+    assert [r["live_frame_id"] for r in truth] == [10, 11, 12]
+    assert truth[0]["box"] is None and truth[1]["box"] == pytest.approx([W * .5, H * .5, W * .1, H * .1])
+    assert (args.output / "clip.h264").read_bytes() == b"\x00\x00\x00\x01AU"
+    head["request"]["frame_id"] = 99  # the seed is not in the capture
+    trace.write_text("".join(json.dumps(r) + "\n" for r in [head, *rows]))
+    with pytest.raises(ValueError, match="seed"):
+        capture_clip(SimpleNamespace(from_trace=trace, capture=capture, output=tmp_path / "clip2"))

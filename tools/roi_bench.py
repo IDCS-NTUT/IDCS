@@ -191,9 +191,45 @@ def render_trace(args):
     return 0
 
 
+def capture_clip(args):
+    """A live lock's clip from the exact access units the PC sent (tools.roi_live_trial --capture).
+
+    Bit-exact live input: the re-render reproduces the scene and pose but not
+    the live encoder's state and timing. Target boxes come from the trace.
+    """
+    lines = args.from_trace.read_text().splitlines()
+    head, rows = json.loads(lines[0]), [json.loads(line) for line in lines[1:]]
+    if head.get("type") != "roi_live_lock_v1":
+        raise ValueError("not a tools.roi_live_trial lock trace")
+    traced = {row["frame_id"]: row for row in rows}
+    index = [json.loads(line) for line in (args.capture / "index.jsonl").read_text().splitlines()]
+    if not index or not index[0]["keyframe"] or any(r["frame_id"] is None for r in index):
+        raise ValueError("capture must start at a keyframe and name every frame")
+    if head["request"]["frame_id"] not in {r["frame_id"] for r in index}:
+        raise ValueError("the capture does not contain the seed frame")
+    args.output.mkdir(parents=True, exist_ok=False)
+    (args.output / "clip.h264").write_bytes((args.capture / "clip.h264").read_bytes())
+    out = []
+    for i, r in enumerate(index):
+        row = traced.get(r["frame_id"])
+        box = None if row is None or not row["boxes"] else [v * s for v, s in zip(row["boxes"][0], (W, H, W, H))]
+        out.append(dict(index=i, live_frame_id=r["frame_id"], source_time_ns=r["source_time_ns"],
+                        pose=None if row is None else dict(pan=row["pose"][0], tilt=row["pose"][1]), box=box))
+    (args.output / "truth.jsonl").write_text("".join(json.dumps(r) + "\n" for r in out))
+    (args.output / "clip.json").write_text(json.dumps(dict(
+        kind="roi_bench_clip_v1", frames=len(out), fps=FPS, resolution=[W, H], live=head,
+        source=str(args.from_trace), capture=str(args.capture), encoder="live uplink capture"), indent=2) + "\n")
+    print(json.dumps(dict(frames=len(out), traced=sum(r["box"] is not None for r in out))))
+    return 0
+
+
 def render(args):
     import cv2
     from pc.sim_camera import SimCamera
+    if args.capture is not None:
+        if args.from_trace is None:
+            raise SystemExit("--capture needs --from-trace (the target boxes)")
+        return capture_clip(args)
     if args.from_trace is not None:
         return render_trace(args)
     config, profile = _scene()
@@ -549,6 +585,8 @@ def main(argv=None):
     r.add_argument("--kp", type=float, default=5.9)  # controller.sim.yaw_kp / pitch_kp
     r.add_argument("--delay-frames", type=int, default=6)  # render -> perception -> controller -> mount
     r.add_argument("--from-trace", type=Path, help="a tools.roi_live_trial lock trace: re-render that live lock")
+    r.add_argument("--capture", type=Path,
+                   help="with --from-trace: use that lock's captured live H.264 instead of re-rendering")
     p = sub.add_parser("replay")
     p.add_argument("--clip", type=Path, required=True)
     p.add_argument("--library", required=True)

@@ -54,7 +54,9 @@ def mapped_age_bounds(samples,mapping,*,pc_now_ns,max_age_ns,received_pc_ns=None
 
 # Render delay behind the newest pose: above the 5 ms SIM pose period plus its
 # arrival jitter, so a frame instant almost always has a sample on each side.
-POSE_DELAY_NS=12_000_000
+# 12 ms held 3% of frames live; the newest sample's age reached p99 12.7, max
+# 15-18 ms at render instants (release 67, bursty Jetson publication).
+POSE_DELAY_NS=18_000_000
 
 
 class ResidentSimRenderer:

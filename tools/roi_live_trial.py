@@ -320,6 +320,32 @@ def one_lock(streams, args, index, rng):
     return record
 
 
+class Capture:
+    """Asks pc.sim_runtime (loopback) to copy the exact sent H.264 per lock."""
+
+    def __init__(self, ctx, endpoint, prefix):
+        self.ctx, self.endpoint, self.prefix = ctx, endpoint, prefix
+
+    def _send(self, message):
+        sock = self.ctx.socket(zmq.REQ)
+        sock.setsockopt(zmq.LINGER, 0)
+        sock.setsockopt(zmq.RCVTIMEO, 3000)
+        try:
+            sock.connect(self.endpoint)
+            sock.send_string(json.dumps(dict(type="SimUplinkCapture", **message)))
+            return json.loads(sock.recv())
+        except zmq.Again:
+            return dict(ok=False, error="renderer not answering")
+        finally:
+            sock.close(0)
+
+    def start(self, index):
+        return self._send(dict(on=True, name=f"{self.prefix}-lock-{index:03}"))
+
+    def stop(self):
+        return self._send(dict(on=False))
+
+
 def set_processing(streams, mode, timeout_s=10):
     """Switch tracking (yolo|roi) as the Pi's toggle does; returns when status shows it."""
     deadline = time.monotonic() + timeout_s
@@ -364,6 +390,9 @@ def main(argv=None):
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--truth", default="tcp://127.0.0.1:25573", help="pc.sim_runtime --seed-truth-bind")
     p.add_argument("--traces", type=Path, help="directory for each lock's seed-truth trace (for roi_bench)")
+    p.add_argument("--capture", action="store_true",
+                   help="copy each lock's exact sent H.264 (pc.sim_runtime --capture-root) for roi_bench replay")
+    p.add_argument("--renderer", default="tcp://127.0.0.1:25562", help="pc.sim_runtime --commands")
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args(argv)
     if args.output.exists():
@@ -388,15 +417,21 @@ def main(argv=None):
         while time.monotonic() < settle:
             streams.pump()
         set_processing(streams, "roi")
+        capture = Capture(ctx, args.renderer, args.output.stem + time.strftime("-%Y%m%d-%H%M%S")) \
+            if args.capture else None
         for index in range(args.locks):
+            # The gap comes first, so a capture begins at a keyframe (GOP 0.5 s) before the seed.
+            started = None if capture is None else capture.start(index)
+            gap_end = time.monotonic() + (max(args.gap_s, 1.) if capture else args.gap_s if index else 0.)
+            while time.monotonic() < gap_end:
+                streams.pump()
             record = one_lock(streams, args, index, rng)
+            if capture is not None:
+                record["capture"] = dict(start=started, stop=capture.stop())
             report["locks"].append(record)
             print(json.dumps(record), flush=True)
             if "error" in record and record["error"].startswith("normal SIM"):
                 break
-            gap_end = time.monotonic() + args.gap_s
-            while time.monotonic() < gap_end:
-                streams.pump()
     except KeyboardInterrupt:
         report["error"] = "interrupted"
     except Exception as exc:

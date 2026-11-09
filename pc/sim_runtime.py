@@ -8,6 +8,8 @@ from __future__ import annotations
 import argparse
 from collections import deque
 import json
+from pathlib import Path
+import re
 import threading
 import time
 
@@ -67,6 +69,21 @@ class PoseReceiver(threading.Thread):
             except IndexError:return
 
 
+CAPTURE_NAME=re.compile(r'[A-Za-z0-9_-]{1,80}')
+
+
+def uplink_capture(writer,root,message):
+    """Loopback command: on with a new name under root, or off. Never a control input."""
+    try:
+        if message.get('on'):
+            name=str(message.get('name',''))
+            if not CAPTURE_NAME.fullmatch(name):raise ValueError('capture name must match [A-Za-z0-9_-]{1,80}')
+            return dict(type='SimUplinkCaptureReply',ok=True,**writer.start_capture(Path(root)/name))
+        return dict(type='SimUplinkCaptureReply',ok=True,summary=writer.stop_capture())
+    except (OSError,RuntimeError,ValueError) as exc:
+        return dict(type='SimUplinkCaptureReply',ok=False,error=str(exc))
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',default='configs/base')
@@ -85,6 +102,9 @@ def main(argv=None):
     parser.add_argument('--seed-truth-bind',type=loopback_endpoint,
         help='loopback-only target box per rendered frame, computed only while subscribed: '
              'the operator seed and live scoring of tools.roi_live_trial; never a tracker input')
+    parser.add_argument('--capture-root',type=Path,default=Path.home()/'.local/share/idcs/uplink-capture',
+        help='directory for SimUplinkCapture: a copy of the exact sent H.264 access units, for '
+             'tools.roi_bench replay of a live lock (on only while a trial asks, size capped)')
     parser.add_argument('--headers',type=tcp_endpoint,required=True)
     parser.add_argument('--host',type=network_host,default='127.0.0.1')
     parser.add_argument('--port',type=int,required=True)
@@ -138,7 +158,7 @@ def main(argv=None):
         clock=ClockSyncResponder(args.clock);clock.start()
         writer,_=create_video_writer_with_auto_encoder(w=width,h=height,fps=fps,
             br=int(video['bitrate_kbps']),host=args.host,port=args.port,verified_rtp_headers=True,
-            continuous_clock=True)
+            continuous_clock=True,capture=True)
         header_sender=RuntimeHeaderSender(writer,frame_tags,args.headers);header_sender.start()
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_frame=time.monotonic_ns()
@@ -153,18 +173,21 @@ def main(argv=None):
                 message=json.loads(payload)
                 if not isinstance(message,dict):raise ValueError('renderer command must be an object')
                 if message.get('type')=='SimScoreReset':reply=owner.clear_score(payload)
+                elif message.get('type')=='SimUplinkCapture':reply=uplink_capture(writer,args.capture_root,message)
                 else:reply=owner.handle(OwnerCommand.model_validate_json(payload),now_ns=time.monotonic_ns())
             except (ValueError,RuntimeError,TypeError) as exc:reply=dict(ok=False,error=str(exc))
             commands.send_json(reply)
+        def take_poses():
+            for received,payload in pose.take():
+                try:owner.pose(MotionPose.model_validate_json(payload),now_ns=time.monotonic_ns(),received_ns=received)
+                except (ValueError,TypeError):pass
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
             owner.header_sender_status=header_sender.status()
             owner.encoder_status=writer.identity_report()
             if owner.header_sender_status['error']:raise RuntimeError(owner.header_sender_status['error'])
             settings.tick(engaged=owner.selection is not None and owner.selection.source=='sim')
             serve(1)
-            for received,payload in pose.take():
-                try:owner.pose(MotionPose.model_validate_json(payload),now_ns=time.monotonic_ns(),received_ns=received)
-                except (ValueError,TypeError):pass
+            take_poses()
             now=time.monotonic_ns()
             if feedback is not None:
                 for _ in range(8):
@@ -173,6 +196,8 @@ def main(argv=None):
                     try:owner.feedback(RuntimePerception.model_validate_json(payload),now_ns=now)
                     except (ValueError,TypeError):pass
             if now>=next_frame:
+                take_poses()  # anything that arrived during feedback handling
+                now=time.monotonic_ns()
                 render_started=time.perf_counter_ns()
                 frame=owner.frame(now_ns=now)
                 render_elapsed=time.perf_counter_ns()-render_started

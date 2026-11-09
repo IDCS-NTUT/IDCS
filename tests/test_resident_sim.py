@@ -48,8 +48,9 @@ def pose(token,now,yaw=.1):
 
 
 def posed(owner,token,jetson_ns,receipt_ns,yaw=.1):
-    """A pose and one 15 ms before it: a frame instant needs a sample on each side."""
-    assert owner.pose(pose(token,jetson_ns-15_000_000,yaw),now_ns=receipt_ns-15_000_000)
+    """A pose and one 25 ms before it (refused if not newer than the last): a
+    frame instant needs a sample on each side."""
+    owner.pose(pose(token,jetson_ns-25_000_000,yaw),now_ns=receipt_ns-25_000_000)
     return owner.pose(pose(token,jetson_ns,yaw),now_ns=receipt_ns)
 
 
@@ -105,7 +106,7 @@ def test_causal_receipt_qualifies_a_fresh_pose_when_mapping_straddles_receive_ti
         pose_age_bounds(sample,pc_now_ns=2_000_000_000)
     low,high=pose_age_bounds(sample,pc_now_ns=2_000_000_000,received_pc_ns=2_000_000_000)
     assert low==0 and 1_000_000<=high<1_100_000
-    assert owner.pose(pose(token,985_000_000),now_ns=1_985_000_000)
+    assert owner.pose(pose(token,975_000_000),now_ns=1_975_000_000)
     assert owner.pose(sample,now_ns=2_000_000_000)
     assert owner.frame(now_ns=2_001_000_000) is not None
     later=pose_age_bounds(sample,pc_now_ns=2_020_000_000,received_pc_ns=2_000_000_000)
@@ -223,8 +224,8 @@ def test_frame_shows_the_mount_interpolated_at_its_own_earlier_capture_time():
     owner=renderer();token=commit(owner,1)
     assert owner.pose(pose(token,1_000_000_000,.1),now_ns=2_000_000_000)
     assert owner.pose(pose(token,1_020_000_000,.2),now_ns=2_020_000_000)
-    frame_id,source_ns,_=owner.frame(now_ns=2_022_000_000)
-    assert source_ns==2_022_000_000-owner.pose_delay_ns==2_010_000_000
+    frame_id,source_ns,_=owner.frame(now_ns=2_010_000_000+owner.pose_delay_ns)
+    assert source_ns==2_010_000_000
     state=owner.camera.get_pose()
     assert state['pan']==pytest.approx(.15) and state['pan_rate']==pytest.approx(5.)
     assert state['tilt']==pytest.approx(.2) and state['tilt_rate']==pytest.approx(0.)
@@ -241,3 +242,17 @@ def test_sample_time_is_receipt_minus_the_exact_jetson_publication_interval():
     # Drained at 2.009 s, received by the socket at 2.006 s, published 4 ms after sampling.
     assert owner.pose(late,now_ns=2_009_000_000,received_ns=2_006_000_000)
     assert owner.pose_samples[-1][0]==2_002_000_000 and owner.last_pose_received_ns==2_006_000_000
+
+
+def test_uplink_capture_command_only_names_a_new_directory_under_its_root(tmp_path):
+    from pc.sim_runtime import uplink_capture
+    class Writer:
+        def __init__(self):self.started=[]
+        def start_capture(self,path):self.started.append(path);return dict(path=str(path))
+        def stop_capture(self):return dict(frames=3)
+    writer=Writer()
+    reply=uplink_capture(writer,tmp_path,dict(type='SimUplinkCapture',on=True,name='run-lock-000'))
+    assert reply['ok'] and writer.started==[tmp_path/'run-lock-000']
+    for name in ('../escape','a/b','',' x','x'*81):
+        assert not uplink_capture(writer,tmp_path,dict(on=True,name=name))['ok']
+    assert uplink_capture(writer,tmp_path,dict(on=False))['summary']==dict(frames=3)

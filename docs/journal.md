@@ -4875,3 +4875,22 @@ your work"; then "proceed".
   observation age p50 108, p95 144, p99 156, max 179 ms. One-off verify
   fixtures (`tools/verify_resident_renderer.py`, `resident_pose_fixture.py`,
   ...) still feed 50 Hz poses and would hold more frames at the 12 ms delay.
+- Traced live run on release 67 (PC panel control by the user): 20 x 60 s,
+  all acquired, **17 held 60 s**, 3 lost (earlier runs 12, 8, 7 of 20).
+  Controller `capture_age_out_of_bounds` fell to 0-28 frames per lock (was
+  21-355). Report `artifacts/roi_live/20261109/endurance-follow-r67-20x60.json`.
+  - Lock 0 (first after the mode switch), 0.5 s: "source frame gap", 151 ms
+    of source time between two processed frames (frame ids 8 apart): frames
+    rendered but not processed in time on the Jetson (open perception-stall
+    item), not a tracker decision.
+  - Lock 4, 5.7 s: live feature lead over a DCF that disagreed for many
+    frames, box ~18 px off at the end; lock 7, 1.1 s: box kept the 95x71 seed
+    size, "insufficient feature spread". Neither reproduces from the trace
+    re-render (truth mismatch 0.0 px): both replays follow every live frame
+    and the replay DCF never disagrees in lock 4. Likely the live H.264
+    encode (bitrate during fast pans) differs from the bench re-encode; an
+    exact replay needs the live bitstream recorded.
+  - Renderer holds: 1862 of 62736 frames (3%) "pose not bracketing frame
+    time", more than the 7.4 ms p99 pose gap explains; probably the ~9 ms
+    render holding the GIL so the receiver thread appends late. Processed
+    frames per 60 s lock fell from ~3190 to ~2950.

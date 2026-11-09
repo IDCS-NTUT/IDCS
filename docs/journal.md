@@ -4847,3 +4847,31 @@ your work"; then "proceed".
   normal disagreement limit fixed that but brought back the fast-manual2 short
   loss, so it was kept as is. The 8 release-65 live locks still follow every
   frame; synthetic clips (`--catchup every`) equal release 66.
+
+## 2026-11-09 — SIM renders the mount interpolated at frame time (release 67)
+
+- Why "no extrapolation" (user asked): the old bridge render predictor drew
+  the camera from commands assumed executed and nominal F6 speeds (0.019 rad
+  mismatch, up to 2x speed error), and a predicting SIM could hide controller
+  lag. User chose: interpolate between real samples at a fixed render delay
+  (as the pre-resident `MeasuredPoseTimeline`), faster SIM pose, higher SIM
+  capture-age limit.
+- Measured before (SIM Fast, 30 s): pose 52 Hz (20 ms period), gaps p99 30 ms,
+  max 33 ms; Jetson observation age p50 134, p95 148, p99 163 ms against the
+  150 ms SIM limit. The renderer held the last pose, so frames were also
+  stamped fresher than the pose they showed (0-33 ms).
+- Change: `jetson.motion.runtime --pose-period-ms 5`; `pc.resident_sim`
+  stamps each sample at receipt - (Jetson publish - sample) (receipt on a
+  receiver thread), renders and stamps each frame at now - 12 ms
+  interpolated between two samples, holds a frame with no later sample
+  (`video_holds['pose not bracketing frame time']`); SIM `max_capture_age_ms`
+  150 -> 175.
+- Release 67: stage 696 passed per host (adds test_resident_scoring,
+  test_runtime_display), CHECK 0, installed (`--detach`), accepted. PC suite:
+  7 known failures + retention collection error, 2504 passed. First SIM
+  selection after install refused (known cold-start "not progressing", 52
+  parsed / 0 decoded); retry fine.
+- Measured after: pose 207 Hz, gaps p50 5.0, p99 7.4, max 16.6 ms;
+  observation age p50 108, p95 144, p99 156, max 179 ms. One-off verify
+  fixtures (`tools/verify_resident_renderer.py`, `resident_pose_fixture.py`,
+  ...) still feed 50 Hz poses and would hold more frames at the 12 ms delay.

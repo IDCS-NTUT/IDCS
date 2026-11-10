@@ -5236,3 +5236,9 @@ your work"; then "proceed".
   760 passed per host, CHECK 0, installed. Live 2 min vs truth: YOLO-missed
   drone frames bridged 48.7% (r76) -> 73.7%, ghosts 0.1%; tracks without a
   selection 0.7%.
+- Longer coasts (bench, same clip, each at its own gate 0.2/age): shadow 120
+  63.1% bridged / 5.0% ghosts; 300 79.3% / 9.7%; 600 85.7% / 13.4%. Retention
+  keeps rising with diminishing gains while ghosts roughly double from 2 s to
+  5 s and keep climbing; unlimited coasting would leave a box behind every
+  eliminated, breached or departed drone. 120 stays deployed (fewest ghosts).
+  Resident perception afterwards: 0 restarts; no bench process left.

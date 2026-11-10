@@ -63,6 +63,8 @@ VARIANTS = {
                     "DataAssociator.minMatchingScore4VisualSimilarity": 0.4},
     "probation1": {"TargetManagement.probationAge": 1},
     "shadow120_lr0.15": {"TargetManagement.maxShadowTrackingAge": 120, "VisualTracker.filterLr": 0.15},
+    "shadow300": {"TargetManagement.maxShadowTrackingAge": 300},
+    "shadow600": {"TargetManagement.maxShadowTrackingAge": 600},
 }
 
 
@@ -102,7 +104,7 @@ def run_variant(name: str, clip: Path, work: Path, nvinfer: str) -> dict:
     # decoded frame, so every snapshot names its clip index exactly.
     cmd = [sys.executable, "-m", "jetson.deepstream.pipeline", str(clip / "clip.mp4"), "--paced",
            "--nvinfer-config", nvinfer, "--tracker", "nvdcf", "--tracker-config", str(tracker),
-           "--shadow-min-confidence", "0.0", "--shadow-max-age", "255",
+           "--shadow-min-confidence", "0.0", "--shadow-max-age", "1000",
            "--header-bind", HEADERS, "--snapshot-result-bind", ENDPOINT,
            "--report", str(work / f"pipeline-{name}.json")]
     t0 = time.monotonic()

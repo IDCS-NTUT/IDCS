@@ -1,0 +1,475 @@
+{
+ "clip": "/tmp/roi-bench/nvdcf/swarm-bench-01",
+ "variants": {
+  "baseline": {
+   "overrides": {},
+   "returncode": null,
+   "seconds": null,
+   "frames": 6763,
+   "score": {
+    "frames": 6759,
+    "drone_frames": 15078,
+    "detected": 7391,
+    "yolo_missed": 7687,
+    "gates": [
+     {
+      "min_confidence": 0.0,
+      "max_age_frames": 51,
+      "bridged": 3337,
+      "bridged_share": 0.434,
+      "coasting_published": 3992,
+      "ghosts": 655,
+      "ghost_share": 0.164
+     },
+     {
+      "min_confidence": 0.1,
+      "max_age_frames": 51,
+      "bridged": 3284,
+      "bridged_share": 0.427,
+      "coasting_published": 3569,
+      "ghosts": 285,
+      "ghost_share": 0.08
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 51,
+      "bridged": 3253,
+      "bridged_share": 0.423,
+      "coasting_published": 3460,
+      "ghosts": 207,
+      "ghost_share": 0.06
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 30,
+      "bridged": 2697,
+      "bridged_share": 0.351,
+      "coasting_published": 2877,
+      "ghosts": 180,
+      "ghost_share": 0.063
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 30,
+      "bridged": 2433,
+      "bridged_share": 0.317,
+      "coasting_published": 2561,
+      "ghosts": 128,
+      "ghost_share": 0.05
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 51,
+      "bridged": 2874,
+      "bridged_share": 0.374,
+      "coasting_published": 3024,
+      "ghosts": 150,
+      "ghost_share": 0.05
+     },
+     {
+      "min_confidence": 0.4,
+      "max_age_frames": 30,
+      "bridged": 1526,
+      "bridged_share": 0.199,
+      "coasting_published": 1576,
+      "ghosts": 50,
+      "ghost_share": 0.032
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 120,
+      "bridged": 3253,
+      "bridged_share": 0.423,
+      "coasting_published": 3460,
+      "ghosts": 207,
+      "ghost_share": 0.06
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 120,
+      "bridged": 2874,
+      "bridged_share": 0.374,
+      "coasting_published": 3024,
+      "ghosts": 150,
+      "ghost_share": 0.05
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 300,
+      "bridged": 3253,
+      "bridged_share": 0.423,
+      "coasting_published": 3460,
+      "ghosts": 207,
+      "ghost_share": 0.06
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 600,
+      "bridged": 3253,
+      "bridged_share": 0.423,
+      "coasting_published": 3460,
+      "ghosts": 207,
+      "ghost_share": 0.06
+     }
+    ],
+    "frame_offset": -194,
+    "frames_scored": 6759,
+    "frames_missing": 190
+   }
+  },
+  "shadow120": {
+   "overrides": {
+    "TargetManagement.maxShadowTrackingAge": 120
+   },
+   "returncode": null,
+   "seconds": null,
+   "frames": 6759,
+   "score": {
+    "frames": 6755,
+    "drone_frames": 15070,
+    "detected": 7369,
+    "yolo_missed": 7701,
+    "gates": [
+     {
+      "min_confidence": 0.0,
+      "max_age_frames": 51,
+      "bridged": 3603,
+      "bridged_share": 0.468,
+      "coasting_published": 4275,
+      "ghosts": 672,
+      "ghost_share": 0.157
+     },
+     {
+      "min_confidence": 0.1,
+      "max_age_frames": 51,
+      "bridged": 3550,
+      "bridged_share": 0.461,
+      "coasting_published": 3863,
+      "ghosts": 313,
+      "ghost_share": 0.081
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 51,
+      "bridged": 3514,
+      "bridged_share": 0.456,
+      "coasting_published": 3741,
+      "ghosts": 227,
+      "ghost_share": 0.061
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 30,
+      "bridged": 2844,
+      "bridged_share": 0.369,
+      "coasting_published": 3048,
+      "ghosts": 204,
+      "ghost_share": 0.067
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 30,
+      "bridged": 2518,
+      "bridged_share": 0.327,
+      "coasting_published": 2680,
+      "ghosts": 162,
+      "ghost_share": 0.06
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 51,
+      "bridged": 3034,
+      "bridged_share": 0.394,
+      "coasting_published": 3217,
+      "ghosts": 183,
+      "ghost_share": 0.057
+     },
+     {
+      "min_confidence": 0.4,
+      "max_age_frames": 30,
+      "bridged": 1528,
+      "bridged_share": 0.198,
+      "coasting_published": 1595,
+      "ghosts": 67,
+      "ghost_share": 0.042
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 120,
+      "bridged": 4857,
+      "bridged_share": 0.631,
+      "coasting_published": 5113,
+      "ghosts": 256,
+      "ghost_share": 0.05
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 120,
+      "bridged": 4070,
+      "bridged_share": 0.529,
+      "coasting_published": 4280,
+      "ghosts": 210,
+      "ghost_share": 0.049
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 300,
+      "bridged": 4857,
+      "bridged_share": 0.631,
+      "coasting_published": 5113,
+      "ghosts": 256,
+      "ghost_share": 0.05
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 600,
+      "bridged": 4857,
+      "bridged_share": 0.631,
+      "coasting_published": 5113,
+      "ghosts": 256,
+      "ghost_share": 0.05
+     }
+    ],
+    "frame_offset": -198,
+    "frames_scored": 6755,
+    "frames_missing": 194
+   }
+  },
+  "shadow300": {
+   "overrides": {
+    "TargetManagement.maxShadowTrackingAge": 300
+   },
+   "returncode": null,
+   "seconds": null,
+   "frames": 6761,
+   "score": {
+    "frames": 6757,
+    "drone_frames": 15074,
+    "detected": 7385,
+    "yolo_missed": 7689,
+    "gates": [
+     {
+      "min_confidence": 0.0,
+      "max_age_frames": 51,
+      "bridged": 3649,
+      "bridged_share": 0.475,
+      "coasting_published": 4535,
+      "ghosts": 886,
+      "ghost_share": 0.195
+     },
+     {
+      "min_confidence": 0.1,
+      "max_age_frames": 51,
+      "bridged": 3586,
+      "bridged_share": 0.466,
+      "coasting_published": 4058,
+      "ghosts": 472,
+      "ghost_share": 0.116
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 51,
+      "bridged": 3548,
+      "bridged_share": 0.461,
+      "coasting_published": 3941,
+      "ghosts": 393,
+      "ghost_share": 0.1
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 30,
+      "bridged": 2880,
+      "bridged_share": 0.375,
+      "coasting_published": 3224,
+      "ghosts": 344,
+      "ghost_share": 0.107
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 30,
+      "bridged": 2507,
+      "bridged_share": 0.326,
+      "coasting_published": 2773,
+      "ghosts": 266,
+      "ghost_share": 0.096
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 51,
+      "bridged": 3016,
+      "bridged_share": 0.392,
+      "coasting_published": 3318,
+      "ghosts": 302,
+      "ghost_share": 0.091
+     },
+     {
+      "min_confidence": 0.4,
+      "max_age_frames": 30,
+      "bridged": 1497,
+      "bridged_share": 0.195,
+      "coasting_published": 1605,
+      "ghosts": 108,
+      "ghost_share": 0.067
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 120,
+      "bridged": 4839,
+      "bridged_share": 0.629,
+      "coasting_published": 5336,
+      "ghosts": 497,
+      "ghost_share": 0.093
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 120,
+      "bridged": 4005,
+      "bridged_share": 0.521,
+      "coasting_published": 4391,
+      "ghosts": 386,
+      "ghost_share": 0.088
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 300,
+      "bridged": 6100,
+      "bridged_share": 0.793,
+      "coasting_published": 6759,
+      "ghosts": 659,
+      "ghost_share": 0.097
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 600,
+      "bridged": 6100,
+      "bridged_share": 0.793,
+      "coasting_published": 6759,
+      "ghosts": 659,
+      "ghost_share": 0.097
+     }
+    ],
+    "frame_offset": -196,
+    "frames_scored": 6757,
+    "frames_missing": 192
+   }
+  },
+  "shadow600": {
+   "overrides": {
+    "TargetManagement.maxShadowTrackingAge": 600
+   },
+   "returncode": null,
+   "seconds": null,
+   "frames": 6761,
+   "score": {
+    "frames": 6757,
+    "drone_frames": 15074,
+    "detected": 7389,
+    "yolo_missed": 7685,
+    "gates": [
+     {
+      "min_confidence": 0.0,
+      "max_age_frames": 51,
+      "bridged": 3710,
+      "bridged_share": 0.483,
+      "coasting_published": 4599,
+      "ghosts": 889,
+      "ghost_share": 0.193
+     },
+     {
+      "min_confidence": 0.1,
+      "max_age_frames": 51,
+      "bridged": 3647,
+      "bridged_share": 0.475,
+      "coasting_published": 4127,
+      "ghosts": 480,
+      "ghost_share": 0.116
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 51,
+      "bridged": 3605,
+      "bridged_share": 0.469,
+      "coasting_published": 3998,
+      "ghosts": 393,
+      "ghost_share": 0.098
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 30,
+      "bridged": 2934,
+      "bridged_share": 0.382,
+      "coasting_published": 3279,
+      "ghosts": 345,
+      "ghost_share": 0.105
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 30,
+      "bridged": 2517,
+      "bridged_share": 0.328,
+      "coasting_published": 2785,
+      "ghosts": 268,
+      "ghost_share": 0.096
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 51,
+      "bridged": 3027,
+      "bridged_share": 0.394,
+      "coasting_published": 3330,
+      "ghosts": 303,
+      "ghost_share": 0.091
+     },
+     {
+      "min_confidence": 0.4,
+      "max_age_frames": 30,
+      "bridged": 1497,
+      "bridged_share": 0.195,
+      "coasting_published": 1606,
+      "ghosts": 109,
+      "ghost_share": 0.068
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 120,
+      "bridged": 4877,
+      "bridged_share": 0.635,
+      "coasting_published": 5393,
+      "ghosts": 516,
+      "ghost_share": 0.096
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 120,
+      "bridged": 4008,
+      "bridged_share": 0.522,
+      "coasting_published": 4404,
+      "ghosts": 396,
+      "ghost_share": 0.09
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 300,
+      "bridged": 6111,
+      "bridged_share": 0.795,
+      "coasting_published": 6816,
+      "ghosts": 705,
+      "ghost_share": 0.103
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 600,
+      "bridged": 6585,
+      "bridged_share": 0.857,
+      "coasting_published": 7603,
+      "ghosts": 1018,
+      "ghost_share": 0.134
+     }
+    ],
+    "frame_offset": -196,
+    "frames_scored": 6757,
+    "frames_missing": 192
+   }
+  }
+ }
+}

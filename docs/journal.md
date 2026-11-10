@@ -5161,3 +5161,33 @@ your work"; then "proceed".
   capture `pc 0`, `jetson 0`, `pi 0`, CHECK 0; installed, accepted.
 - Smoke (SIM Swarm, 1 min): every selector frame had a mount pose, `[intent]`
   reports escalations and no reprioritisation; trial restored the mode.
+
+## 2026-11-10 — SIM demo issues: building cover, NvDCF retention, acting on coasts (releases 75/76)
+
+- Building: the base scene's building (x -5, z -9, 6 m) stood in the swarm
+  sector; drones in front of it were dark specks on a textured wall. The
+  swarm scene now places it behind the camera (x 5, z 9), out of view for pan
+  -60..60 deg (renders in `artifacts/threat_intent/20261110/renders/`).
+- Swarm truth now on the PC-loopback scoring channel (sim_seed_truth_v1 with
+  drone ids; scoring only). `tools/swarm_track_probe.py` joins it with
+  published tracks, selection and mount activity.
+- Release 75 (20ff0b42, measurement build: resident perception gate 0.0/51;
+  first stage hit the Pi `test_seamless_roi` lease-window flake again, kept as
+  `*.failed-flaky-1`, retry 733 per host): 3 min SIM Swarm, 7,537 drone frames,
+  YOLO missed 30%. Of the misses: 20% before the drone's first detection, 47%
+  bridged by a coasting box (conf >= 0.2), 33% with no NvDCF box at all (42% of
+  the misses after first detection). Gate sweep: 0.3/30 bridged 41.3% (ghosts
+  4.0%), 0.2/51 47.7% (4.1%), 0.0/51 47.9% (31.9%).
+- Release 76 (ad9aa19c): base gate 0.2/51, measurement overlay removed; 733 per
+  host, CHECK 0, installed. Live 2 min: 48.7% of YOLO-missed drone frames
+  bridged, 0.1% of published coasting boxes off a drone.
+- Acting on coasts (release 76, AUTO, 3 min, `coasting-action-r76-auto.json`):
+  a coasting selected target stays selected and the mount keeps tracking it
+  (tracking 75% of those frames vs 70% when detected; aim error vs truth p50
+  68 px vs 71 px). Ghost selections: 16 frames. But no target was selected in
+  58% of frames: 737 with drones in view and nothing detected or tracked,
+  601 with no drone in view, 365 detected but not yet tracked, and 597 (15% of
+  all frames) with tracks present but no selection — open.
+- Open: NvDCF loses 42% of post-detection misses (needs a record/replay
+  tracker bench); YOLO recall on small drones; the selection gap; the Pi
+  lease-window test flake (stages 71, 74, 75).

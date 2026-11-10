@@ -1,0 +1,236 @@
+{
+ "rules": {
+  "attacks": 701,
+  "attack_missed": 1,
+  "lead_s_p10": 1.33,
+  "lead_s_p50": 2.93,
+  "nonattack_tracks": 699,
+  "false_alarm_tracks": 468,
+  "false_alarm_track_rate": 0.67,
+  "false_alarm_time_rate": 0.235,
+  "flagged_by_behaviour": {
+   "attack_direct": "234/234",
+   "attack_dogleg": "234/234",
+   "attack_popup": "232/233",
+   "decoy": "182/233",
+   "flyby": "157/233",
+   "loiter": "129/233"
+  }
+ },
+ "rules+cpa": {
+  "attacks": 701,
+  "attack_missed": 0,
+  "lead_s_p10": 2.07,
+  "lead_s_p50": 4.7,
+  "nonattack_tracks": 699,
+  "false_alarm_tracks": 619,
+  "false_alarm_track_rate": 0.886,
+  "false_alarm_time_rate": 0.352,
+  "flagged_by_behaviour": {
+   "attack_direct": "234/234",
+   "attack_dogleg": "234/234",
+   "attack_popup": "233/233",
+   "decoy": "228/233",
+   "flyby": "166/233",
+   "loiter": "225/233"
+  }
+ },
+ "cpa_only": {
+  "attacks": 701,
+  "attack_missed": 0,
+  "lead_s_p10": 1.77,
+  "lead_s_p50": 4.5,
+  "nonattack_tracks": 699,
+  "false_alarm_tracks": 530,
+  "false_alarm_track_rate": 0.758,
+  "false_alarm_time_rate": 0.181,
+  "flagged_by_behaviour": {
+   "attack_direct": "234/234",
+   "attack_dogleg": "234/234",
+   "attack_popup": "233/233",
+   "decoy": "225/233",
+   "flyby": "82/233",
+   "loiter": "223/233"
+  }
+ },
+ "model@0.5": {
+  "attacks": 701,
+  "attack_missed": 0,
+  "lead_s_p10": 1.97,
+  "lead_s_p50": 4.43,
+  "nonattack_tracks": 699,
+  "false_alarm_tracks": 301,
+  "false_alarm_track_rate": 0.431,
+  "false_alarm_time_rate": 0.098,
+  "flagged_by_behaviour": {
+   "attack_direct": "234/234",
+   "attack_dogleg": "234/234",
+   "attack_popup": "233/233",
+   "decoy": "212/233",
+   "flyby": "6/233",
+   "loiter": "83/233"
+  }
+ },
+ "rules|model@0.5": {
+  "attacks": 701,
+  "attack_missed": 0,
+  "lead_s_p10": 2.17,
+  "lead_s_p50": 4.7,
+  "nonattack_tracks": 699,
+  "false_alarm_tracks": 541,
+  "false_alarm_track_rate": 0.774,
+  "false_alarm_time_rate": 0.308,
+  "flagged_by_behaviour": {
+   "attack_direct": "234/234",
+   "attack_dogleg": "234/234",
+   "attack_popup": "233/233",
+   "decoy": "222/233",
+   "flyby": "158/233",
+   "loiter": "161/233"
+  }
+ },
+ "model@0.7": {
+  "attacks": 701,
+  "attack_missed": 0,
+  "lead_s_p10": 1.63,
+  "lead_s_p50": 3.57,
+  "nonattack_tracks": 699,
+  "false_alarm_tracks": 173,
+  "false_alarm_track_rate": 0.247,
+  "false_alarm_time_rate": 0.04,
+  "flagged_by_behaviour": {
+   "attack_direct": "234/234",
+   "attack_dogleg": "234/234",
+   "attack_popup": "233/233",
+   "decoy": "152/233",
+   "flyby": "0/233",
+   "loiter": "21/233"
+  }
+ },
+ "rules|model@0.7": {
+  "attacks": 701,
+  "attack_missed": 0,
+  "lead_s_p10": 1.93,
+  "lead_s_p50": 4.03,
+  "nonattack_tracks": 699,
+  "false_alarm_tracks": 490,
+  "false_alarm_track_rate": 0.701,
+  "false_alarm_time_rate": 0.26,
+  "flagged_by_behaviour": {
+   "attack_direct": "234/234",
+   "attack_dogleg": "234/234",
+   "attack_popup": "233/233",
+   "decoy": "198/233",
+   "flyby": "157/233",
+   "loiter": "135/233"
+  }
+ },
+ "model@0.8": {
+  "attacks": 701,
+  "attack_missed": 0,
+  "lead_s_p10": 1.3,
+  "lead_s_p50": 3.13,
+  "nonattack_tracks": 699,
+  "false_alarm_tracks": 103,
+  "false_alarm_track_rate": 0.147,
+  "false_alarm_time_rate": 0.019,
+  "flagged_by_behaviour": {
+   "attack_direct": "234/234",
+   "attack_dogleg": "234/234",
+   "attack_popup": "233/233",
+   "decoy": "95/233",
+   "flyby": "0/233",
+   "loiter": "8/233"
+  }
+ },
+ "rules|model@0.8": {
+  "attacks": 701,
+  "attack_missed": 0,
+  "lead_s_p10": 1.77,
+  "lead_s_p50": 3.77,
+  "nonattack_tracks": 699,
+  "false_alarm_tracks": 479,
+  "false_alarm_track_rate": 0.685,
+  "false_alarm_time_rate": 0.244,
+  "flagged_by_behaviour": {
+   "attack_direct": "234/234",
+   "attack_dogleg": "234/234",
+   "attack_popup": "233/233",
+   "decoy": "189/233",
+   "flyby": "157/233",
+   "loiter": "133/233"
+  }
+ },
+ "model@0.9": {
+  "attacks": 701,
+  "attack_missed": 0,
+  "lead_s_p10": 1.0,
+  "lead_s_p50": 2.5,
+  "nonattack_tracks": 699,
+  "false_alarm_tracks": 34,
+  "false_alarm_track_rate": 0.049,
+  "false_alarm_time_rate": 0.005,
+  "flagged_by_behaviour": {
+   "attack_direct": "234/234",
+   "attack_dogleg": "234/234",
+   "attack_popup": "233/233",
+   "decoy": "30/233",
+   "flyby": "0/233",
+   "loiter": "4/233"
+  }
+ },
+ "rules|model@0.9": {
+  "attacks": 701,
+  "attack_missed": 0,
+  "lead_s_p10": 1.7,
+  "lead_s_p50": 3.53,
+  "nonattack_tracks": 699,
+  "false_alarm_tracks": 471,
+  "false_alarm_track_rate": 0.674,
+  "false_alarm_time_rate": 0.236,
+  "flagged_by_behaviour": {
+   "attack_direct": "234/234",
+   "attack_dogleg": "234/234",
+   "attack_popup": "233/233",
+   "decoy": "183/233",
+   "flyby": "157/233",
+   "loiter": "131/233"
+  }
+ },
+ "model@0.95": {
+  "attacks": 701,
+  "attack_missed": 0,
+  "lead_s_p10": 0.8,
+  "lead_s_p50": 2.1,
+  "nonattack_tracks": 699,
+  "false_alarm_tracks": 12,
+  "false_alarm_track_rate": 0.017,
+  "false_alarm_time_rate": 0.002,
+  "flagged_by_behaviour": {
+   "attack_direct": "234/234",
+   "attack_dogleg": "234/234",
+   "attack_popup": "233/233",
+   "decoy": "9/233",
+   "flyby": "0/233",
+   "loiter": "3/233"
+  }
+ },
+ "rules|model@0.95": {
+  "attacks": 701,
+  "attack_missed": 0,
+  "lead_s_p10": 1.67,
+  "lead_s_p50": 3.47,
+  "nonattack_tracks": 699,
+  "false_alarm_tracks": 470,
+  "false_alarm_track_rate": 0.672,
+  "false_alarm_time_rate": 0.235,
+  "flagged_by_behaviour": {
+   "attack_direct": "234/234",
+   "attack_dogleg": "234/234",
+   "attack_popup": "233/233",
+   "decoy": "182/233",
+   "flyby": "157/233",
+   "loiter": "131/233"
+  }
+ }
+}

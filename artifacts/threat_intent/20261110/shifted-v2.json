@@ -1,0 +1,249 @@
+{
+ "rules": {
+  "attacks": 800,
+  "attack_missed": 30,
+  "lead_s_p10": 0.47,
+  "lead_s_p50": 1.5,
+  "nonattack_tracks": 600,
+  "false_alarm_tracks": 449,
+  "false_alarm_track_rate": 0.748,
+  "false_alarm_time_rate": 0.312,
+  "flagged_by_behaviour": {
+   "attack_direct": "199/200",
+   "attack_dogleg": "198/200",
+   "attack_popup": "173/200",
+   "attack_weave": "200/200",
+   "decoy": "175/200",
+   "flyby": "140/200",
+   "loiter": "134/200"
+  }
+ },
+ "rules+cpa": {
+  "attacks": 800,
+  "attack_missed": 7,
+  "lead_s_p10": 0.7,
+  "lead_s_p50": 2.0,
+  "nonattack_tracks": 600,
+  "false_alarm_tracks": 529,
+  "false_alarm_track_rate": 0.882,
+  "false_alarm_time_rate": 0.425,
+  "flagged_by_behaviour": {
+   "attack_direct": "200/200",
+   "attack_dogleg": "199/200",
+   "attack_popup": "194/200",
+   "attack_weave": "200/200",
+   "decoy": "192/200",
+   "flyby": "143/200",
+   "loiter": "194/200"
+  }
+ },
+ "cpa_only": {
+  "attacks": 800,
+  "attack_missed": 22,
+  "lead_s_p10": 0.53,
+  "lead_s_p50": 1.67,
+  "nonattack_tracks": 600,
+  "false_alarm_tracks": 428,
+  "false_alarm_track_rate": 0.713,
+  "false_alarm_time_rate": 0.218,
+  "flagged_by_behaviour": {
+   "attack_direct": "200/200",
+   "attack_dogleg": "191/200",
+   "attack_popup": "191/200",
+   "attack_weave": "196/200",
+   "decoy": "178/200",
+   "flyby": "60/200",
+   "loiter": "190/200"
+  }
+ },
+ "model@0.5": {
+  "attacks": 800,
+  "attack_missed": 45,
+  "lead_s_p10": 0.53,
+  "lead_s_p50": 1.63,
+  "nonattack_tracks": 600,
+  "false_alarm_tracks": 232,
+  "false_alarm_track_rate": 0.387,
+  "false_alarm_time_rate": 0.071,
+  "flagged_by_behaviour": {
+   "attack_direct": "200/200",
+   "attack_dogleg": "199/200",
+   "attack_popup": "196/200",
+   "attack_weave": "160/200",
+   "decoy": "161/200",
+   "flyby": "6/200",
+   "loiter": "65/200"
+  }
+ },
+ "rules|model@0.5": {
+  "attacks": 800,
+  "attack_missed": 3,
+  "lead_s_p10": 0.79,
+  "lead_s_p50": 2.0,
+  "nonattack_tracks": 600,
+  "false_alarm_tracks": 497,
+  "false_alarm_track_rate": 0.828,
+  "false_alarm_time_rate": 0.355,
+  "flagged_by_behaviour": {
+   "attack_direct": "200/200",
+   "attack_dogleg": "199/200",
+   "attack_popup": "198/200",
+   "attack_weave": "200/200",
+   "decoy": "193/200",
+   "flyby": "144/200",
+   "loiter": "160/200"
+  }
+ },
+ "model@0.7": {
+  "attacks": 800,
+  "attack_missed": 69,
+  "lead_s_p10": 0.43,
+  "lead_s_p50": 1.3,
+  "nonattack_tracks": 600,
+  "false_alarm_tracks": 97,
+  "false_alarm_track_rate": 0.162,
+  "false_alarm_time_rate": 0.028,
+  "flagged_by_behaviour": {
+   "attack_direct": "198/200",
+   "attack_dogleg": "199/200",
+   "attack_popup": "196/200",
+   "attack_weave": "138/200",
+   "decoy": "75/200",
+   "flyby": "2/200",
+   "loiter": "20/200"
+  }
+ },
+ "rules|model@0.7": {
+  "attacks": 800,
+  "attack_missed": 3,
+  "lead_s_p10": 0.67,
+  "lead_s_p50": 1.83,
+  "nonattack_tracks": 600,
+  "false_alarm_tracks": 458,
+  "false_alarm_track_rate": 0.763,
+  "false_alarm_time_rate": 0.325,
+  "flagged_by_behaviour": {
+   "attack_direct": "200/200",
+   "attack_dogleg": "199/200",
+   "attack_popup": "198/200",
+   "attack_weave": "200/200",
+   "decoy": "180/200",
+   "flyby": "142/200",
+   "loiter": "136/200"
+  }
+ },
+ "model@0.8": {
+  "attacks": 800,
+  "attack_missed": 83,
+  "lead_s_p10": 0.37,
+  "lead_s_p50": 1.17,
+  "nonattack_tracks": 600,
+  "false_alarm_tracks": 47,
+  "false_alarm_track_rate": 0.078,
+  "false_alarm_time_rate": 0.014,
+  "flagged_by_behaviour": {
+   "attack_direct": "194/200",
+   "attack_dogleg": "199/200",
+   "attack_popup": "196/200",
+   "attack_weave": "128/200",
+   "decoy": "32/200",
+   "flyby": "2/200",
+   "loiter": "13/200"
+  }
+ },
+ "rules|model@0.8": {
+  "attacks": 800,
+  "attack_missed": 3,
+  "lead_s_p10": 0.63,
+  "lead_s_p50": 1.77,
+  "nonattack_tracks": 600,
+  "false_alarm_tracks": 451,
+  "false_alarm_track_rate": 0.752,
+  "false_alarm_time_rate": 0.317,
+  "flagged_by_behaviour": {
+   "attack_direct": "200/200",
+   "attack_dogleg": "199/200",
+   "attack_popup": "198/200",
+   "attack_weave": "200/200",
+   "decoy": "175/200",
+   "flyby": "141/200",
+   "loiter": "135/200"
+  }
+ },
+ "model@0.9": {
+  "attacks": 800,
+  "attack_missed": 101,
+  "lead_s_p10": 0.27,
+  "lead_s_p50": 1.03,
+  "nonattack_tracks": 600,
+  "false_alarm_tracks": 21,
+  "false_alarm_track_rate": 0.035,
+  "false_alarm_time_rate": 0.006,
+  "flagged_by_behaviour": {
+   "attack_direct": "190/200",
+   "attack_dogleg": "197/200",
+   "attack_popup": "196/200",
+   "attack_weave": "116/200",
+   "decoy": "14/200",
+   "flyby": "1/200",
+   "loiter": "6/200"
+  }
+ },
+ "rules|model@0.9": {
+  "attacks": 800,
+  "attack_missed": 4,
+  "lead_s_p10": 0.63,
+  "lead_s_p50": 1.73,
+  "nonattack_tracks": 600,
+  "false_alarm_tracks": 451,
+  "false_alarm_track_rate": 0.752,
+  "false_alarm_time_rate": 0.314,
+  "flagged_by_behaviour": {
+   "attack_direct": "199/200",
+   "attack_dogleg": "199/200",
+   "attack_popup": "198/200",
+   "attack_weave": "200/200",
+   "decoy": "175/200",
+   "flyby": "141/200",
+   "loiter": "135/200"
+  }
+ },
+ "model@0.95": {
+  "attacks": 800,
+  "attack_missed": 120,
+  "lead_s_p10": 0.2,
+  "lead_s_p50": 0.93,
+  "nonattack_tracks": 600,
+  "false_alarm_tracks": 11,
+  "false_alarm_track_rate": 0.018,
+  "false_alarm_time_rate": 0.003,
+  "flagged_by_behaviour": {
+   "attack_direct": "181/200",
+   "attack_dogleg": "195/200",
+   "attack_popup": "196/200",
+   "attack_weave": "108/200",
+   "decoy": "6/200",
+   "flyby": "1/200",
+   "loiter": "4/200"
+  }
+ },
+ "rules|model@0.95": {
+  "attacks": 800,
+  "attack_missed": 4,
+  "lead_s_p10": 0.63,
+  "lead_s_p50": 1.68,
+  "nonattack_tracks": 600,
+  "false_alarm_tracks": 451,
+  "false_alarm_track_rate": 0.752,
+  "false_alarm_time_rate": 0.313,
+  "flagged_by_behaviour": {
+   "attack_direct": "199/200",
+   "attack_dogleg": "199/200",
+   "attack_popup": "198/200",
+   "attack_weave": "200/200",
+   "decoy": "175/200",
+   "flyby": "141/200",
+   "loiter": "135/200"
+  }
+ }
+}

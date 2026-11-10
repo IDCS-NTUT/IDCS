@@ -5034,3 +5034,30 @@ your work"; then "proceed".
   8-272). Observation age, same probe: p50 152.9 / p95 187.0 / p99 205.3 ms
   vs r69 110.8 / 143.4 / 153.0 (limit 175). The only release 70 change is
   the return encoder `vbv-size=666667`; unconfirmed as the cause until A/B.
+
+## 2026-11-10 — release 71: mount-follow trial guard; return VBV A/B
+
+- `tools/roi_live_trial` now records mount activity tick totals and the
+  `tracking` + `coasting` fraction for every lock. In default follow mode it
+  fails a lock as `mount not tracking` below 0.5 (or with no activity), does
+  not count it held, reports the mount-failure count/minimum fraction, and
+  stops after two consecutive such failures. This makes release 70 locks 10-19
+  fail (0%) while its 77-94% tracking locks pass. Unit coverage adds pass,
+  below-threshold, missing-activity and early-stop cases.
+- Set `deepstream.return_vbv_bits: 0` (encoder default) for the A/B; the
+  plumbing/validation remains. The prior 666667 cap constrained return bursts
+  to 9.4 ms but reduced Y PSNR median 49.7 -> 46.4 dB and keyframe PSNR
+  53.8 -> 38.0 dB.
+- PC suite: expected 7 failures plus the `test_visual_lock_retention.py`
+  collection error, 2516 passed, 16 skipped. First native stage: PC/Jetson
+  713 passed, Pi 712 passed + the known timing-sensitive seamless-ROI lease
+  window failure; preserved all three hosts' release/stage folders as
+  `.failed-flaky-1`. Retry: 713 passed per host; capture `pc 0`, `jetson 0`,
+  `pi 0`, `CHECK 0`; installed with detached resident cutover, accepted
+  (`hardware_qualified: false`).
+- SIM Fast observation-age probes (both restored standby): 1797 frames,
+  p50/p95/p99/max 114.8/158.0/166.6/173.8 ms; 1813 frames,
+  113.9/149.5/163.2/173.0 ms. First post-install SIM selection timed out and
+  restored; retry succeeded. Both p95 results are below the 175 ms limit and
+  are substantially improved from r70 152.9/187.0/205.3 ms, though p95 remains
+  above r69's 143.4 ms.

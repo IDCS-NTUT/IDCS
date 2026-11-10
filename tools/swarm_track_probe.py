@@ -16,6 +16,12 @@ coasting (mount activity, aim error against truth).
 
     PYTHONPATH=. python3 tools/swarm_track_probe.py record --seconds 180 --output rec.json
     python3 tools/swarm_track_probe.py analyze rec.json
+    PYTHONPATH=. python3 tools/swarm_track_probe.py capture --seconds 120 --name swarm-bench-01
+
+``capture``: the exact H.264 the PC sends (pc.sim_runtime SimUplinkCapture,
+under ~/.local/share/idcs/uplink-capture/<name>) plus ``truth.jsonl`` (truth
+boxes and drone ids per captured access unit, by frame id), for replaying the
+same video through DeepStream offline with different tracker settings.
 """
 
 from __future__ import annotations
@@ -57,6 +63,79 @@ def match(truth_boxes, tracks):
             used_j.add(j)
             out[i] = j
     return out
+
+
+def capture(args) -> int:
+    import zmq
+    from common.config import load_config_bundle, resolve_config_paths
+    from common.operator_commands import OperatorCommand
+    from tools.roi_live_trial import Agent, selected_mode, wait_mode
+    net = load_config_bundle(resolve_config_paths("configs/base")).data["net"]
+    ctx = zmq.Context()
+    agent = Agent(ctx, net["zmq_operator_command"])
+    state = agent.state()
+    found, found_selection = selected_mode(state), state.get("selection_mode")
+
+    def renderer(message):
+        sock = ctx.socket(zmq.REQ)
+        sock.setsockopt(zmq.LINGER, 0)
+        sock.setsockopt(zmq.RCVTIMEO, 5000)
+        sock.connect("tcp://127.0.0.1:25562")
+        try:
+            sock.send_string(json.dumps(dict(type="SimUplinkCapture", **message)))
+            return json.loads(sock.recv())
+        finally:
+            sock.close(0)
+
+    truth_sock = ctx.socket(zmq.SUB)
+    truth_sock.setsockopt(zmq.SUBSCRIBE, b"")
+    truth_sock.setsockopt(zmq.RCVHWM, 16384)
+    truth_sock.setsockopt(zmq.LINGER, 0)
+    truth_sock.connect(TRUTH)
+    truth, started = {}, None
+    try:
+        for _ in range(3):
+            agent.send(OperatorCommand("set_mode", mode="sim", scene="swarm"))
+            try:
+                wait_mode(agent, "sim", "swarm", timeout_s=40)
+                break
+            except RuntimeError as exc:
+                print("retry:", exc, flush=True)
+                time.sleep(2)
+        agent.send(OperatorCommand("selection_mode", mode="planner"))
+        time.sleep(3)
+        started = renderer(dict(on=True, name=args.name))
+        if not started.get("ok"):
+            raise RuntimeError(f"capture refused: {started}")
+        end = time.monotonic() + args.seconds
+        while time.monotonic() < end:
+            if truth_sock.poll(50):
+                while True:
+                    try:
+                        m = truth_sock.recv_json(zmq.NOBLOCK)
+                    except zmq.Again:
+                        break
+                    if m.get("type") == "sim_seed_truth_v1" and m.get("scene") == "swarm":
+                        truth[m["frame_id"]] = dict(source_time_ns=m["source_time_ns"], boxes=m["boxes"], ids=m.get("ids") or [])
+    finally:
+        stopped = renderer(dict(on=False)) if started and started.get("ok") else None
+        if found_selection in ("planner", "operator"):
+            agent.send(OperatorCommand("selection_mode", mode=found_selection))
+        if found and found[0]:
+            agent.send(OperatorCommand("set_mode", mode=found[0], scene=found[1]))
+    directory = Path(stopped["summary"]["path"])
+    index = [json.loads(line) for line in (directory / "index.jsonl").read_text().splitlines()]
+    matched = 0
+    with open(directory / "truth.jsonl", "w") as out:
+        for row in index:
+            t = truth.get(row["frame_id"])
+            ok = t is not None and t["source_time_ns"] == row["source_time_ns"]
+            matched += ok
+            out.write(json.dumps(dict(frame_id=row["frame_id"], boxes=t["boxes"] if ok else None,
+                                      ids=t["ids"] if ok else None)) + "\n")
+    print(json.dumps(dict(path=str(directory), access_units=len(index), truth_matched=matched,
+                          bytes=stopped["summary"]["bytes"], truncated=stopped["summary"].get("truncated"))))
+    return 0
 
 
 def record(args) -> int:
@@ -150,9 +229,16 @@ def record(args) -> int:
     return 0
 
 
-def analyze(path: Path, gates=((0.0, 51), (0.1, 51), (0.2, 51), (0.2, 30), (0.3, 30), (0.3, 51), (0.4, 30))) -> dict:
+GATES = ((0.0, 51), (0.1, 51), (0.2, 51), (0.2, 30), (0.3, 30), (0.3, 51), (0.4, 30))
+
+
+def analyze(path: Path, gates=GATES) -> dict:
     rec = json.loads(Path(path).read_text())
-    rows = rec["rows"]
+    return analyze_rows(rec["rows"], rec.get("activity", []), gates)
+
+
+def analyze_rows(rows, activity, gates=GATES) -> dict:
+    """Score rows (truth_boxes, tracks, selected) — shared with tools/nvdcf_replay_bench.py."""
     out = dict(frames=len(rows))
     # Drone frames and what covers them.
     drone_frames = detected = 0
@@ -197,7 +283,7 @@ def analyze(path: Path, gates=((0.0, 51), (0.1, 51), (0.2, 51), (0.2, 30), (0.3,
         if idx is not None:
             cx, cy = _centre(r["truth_boxes"][idx])
             aim[kind].append(math.hypot(cx - WIDTH / 2, cy - HEIGHT / 2))
-    acts = Counter(reason for _, reason in rec.get("activity", []))
+    acts = Counter(reason for _, reason in activity)
     q = lambda v, p: round(sorted(v)[int(p * (len(v) - 1))], 1) if v else None  # noqa: E731
     out["selection"] = dict(
         frames_with_selection=len(sel_rows), selected_coasting=coasting_sel,
@@ -213,11 +299,16 @@ def main(argv=None) -> int:
     r = sub.add_parser("record")
     r.add_argument("--seconds", type=float, default=180)
     r.add_argument("--output", type=Path, required=True)
+    c = sub.add_parser("capture")
+    c.add_argument("--seconds", type=float, default=120)
+    c.add_argument("--name", required=True)
     a = sub.add_parser("analyze")
     a.add_argument("recording", type=Path)
     args = p.parse_args(argv)
     if args.cmd == "record":
         return record(args)
+    if args.cmd == "capture":
+        return capture(args)
     print(json.dumps(analyze(args.recording), indent=1))
     return 0
 

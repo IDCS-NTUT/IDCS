@@ -4973,3 +4973,17 @@ your work"; then "proceed".
   but 10 ms windows hit 90-107 Mbit/s ~2 times per second each way (video
   keyframe bursts); clock and pose packets queue behind them. The onboard
   `enp4s0` supports 1000baseT but carries the campus network (140.124.39.x).
+
+## 2026-11-10 — release 69 live endurance: 20/20
+
+- Live, SIM Fast, follow, 20 x 60 s with `--capture`
+  (`artifacts/roi_live/20261110/endurance-follow-r69-20x60.json`): 20/20
+  held the full 60 s (r66 13, r67 17, r68 19), worst error p95 3.5 px, max
+  7.3, none over 24 px.
+- Uplink frames (all 20 captures, 73551 frames): 98.0% of intervals on time
+  (r68 ~70%); 1079 double, 381 triple-or-longer (clock-mapping holds from the
+  100 Mbit/s PC link, still present). Mount activity per lock still shows
+  84-315 `clock_unavailable` and 8-272 `capture_age_out_of_bounds` ticks.
+- Not yet proof that losses are gone: one run of 20 locks. Remaining known
+  cause of frame gaps is the PC's RTL8152 link (gigabit adapter, or capped
+  keyframe bursts, would remove it).

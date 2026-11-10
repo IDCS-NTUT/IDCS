@@ -1,0 +1,1390 @@
+{
+  "type": "RoiLiveTrial",
+  "started_wall_s": 1794282137.785537,
+  "scene": "fast",
+  "hold_s": 60.0,
+  "mode_found": [
+    "standby",
+    null
+  ],
+  "locks": [
+    {
+      "index": 0,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3155,
+      "request_id": "37ba243a-f3ff-4a14-aead-f132c2b5fec3",
+      "frame_id": 1794236557467265,
+      "box": [
+        619,
+        253,
+        96,
+        72
+      ],
+      "target_px": [
+        31.3,
+        65.7
+      ],
+      "release_ms": 19,
+      "mount": {
+        "pan_deg": [
+          -28.18,
+          -2.35
+        ],
+        "tilt_deg": [
+          0.98,
+          16.33
+        ],
+        "activity": {
+          "tracking": 3911,
+          "clock_unavailable": 149,
+          "capture_age_out_of_bounds": 36
+        }
+      },
+      "error_px": {
+        "n": 3155,
+        "p50": 2.5,
+        "p95": 3.0,
+        "max": 5.4,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          614,
+          679
+        ],
+        "y": [
+          286,
+          403
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-000"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-000",
+            "bytes": 60897839,
+            "frames": 3649,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 1,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3241,
+      "request_id": "bc9de16a-2a79-4aa8-9f97-c36dba0eb4db",
+      "frame_id": 1794236557470941,
+      "box": [
+        642,
+        360,
+        96,
+        72
+      ],
+      "target_px": [
+        37.1,
+        77.7
+      ],
+      "release_ms": 38,
+      "mount": {
+        "pan_deg": [
+          -29.21,
+          -1.82
+        ],
+        "tilt_deg": [
+          0.7,
+          16.08
+        ],
+        "activity": {
+          "tracking": 3875,
+          "clock_unavailable": 199,
+          "inactive": 2,
+          "capture_age_out_of_bounds": 20
+        }
+      },
+      "error_px": {
+        "n": 3241,
+        "p50": 0.7,
+        "p95": 1.6,
+        "max": 4.0,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          614,
+          685
+        ],
+        "y": [
+          317,
+          412
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-001"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-001",
+            "bytes": 62751525,
+            "frames": 3687,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 2,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3247,
+      "request_id": "181e506f-ee86-499b-91c3-308c63312cb1",
+      "frame_id": 1794236557474636,
+      "box": [
+        506,
+        394,
+        96,
+        72
+      ],
+      "target_px": [
+        35.3,
+        74.0
+      ],
+      "release_ms": 27,
+      "mount": {
+        "pan_deg": [
+          -28.42,
+          -2.04
+        ],
+        "tilt_deg": [
+          0.33,
+          16.84
+        ],
+        "activity": {
+          "tracking": 3793,
+          "capture_age_out_of_bounds": 138,
+          "clock_unavailable": 165
+        }
+      },
+      "error_px": {
+        "n": 3247,
+        "p50": 0.5,
+        "p95": 1.5,
+        "max": 5.8,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          543,
+          663
+        ],
+        "y": [
+          314,
+          418
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-002"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-002",
+            "bytes": 62440786,
+            "frames": 3675,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 3,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3219,
+      "request_id": "d9c50d5f-ba13-4c7e-85fd-fcd48978101c",
+      "frame_id": 1794236557478321,
+      "box": [
+        509,
+        239,
+        96,
+        72
+      ],
+      "target_px": [
+        31.5,
+        66.1
+      ],
+      "release_ms": 21,
+      "mount": {
+        "pan_deg": [
+          -28.56,
+          -2.14
+        ],
+        "tilt_deg": [
+          0.49,
+          16.63
+        ],
+        "activity": {
+          "tracking": 3893,
+          "clock_unavailable": 195,
+          "capture_age_out_of_bounds": 8
+        }
+      },
+      "error_px": {
+        "n": 3219,
+        "p50": 0.9,
+        "p95": 1.3,
+        "max": 3.1,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          568,
+          659
+        ],
+        "y": [
+          273,
+          391
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-003"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-003",
+            "bytes": 62061135,
+            "frames": 3664,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 4,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3213,
+      "request_id": "b040a43c-56ef-439a-a723-5081a801e225",
+      "frame_id": 1794236557481997,
+      "box": [
+        638,
+        228,
+        96,
+        72
+      ],
+      "target_px": [
+        31.8,
+        66.6
+      ],
+      "release_ms": 19,
+      "mount": {
+        "pan_deg": [
+          -28.74,
+          -1.92
+        ],
+        "tilt_deg": [
+          -0.63,
+          16.92
+        ],
+        "activity": {
+          "tracking": 3675,
+          "clock_unavailable": 149,
+          "capture_age_out_of_bounds": 272
+        }
+      },
+      "error_px": {
+        "n": 3213,
+        "p50": 0.9,
+        "p95": 1.9,
+        "max": 4.0,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          617,
+          693
+        ],
+        "y": [
+          262,
+          431
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-004"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-004",
+            "bytes": 62604928,
+            "frames": 3691,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 5,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3284,
+      "request_id": "d0a804f1-3c1a-43c7-b5df-c23a539fae6c",
+      "frame_id": 1794236557485713,
+      "box": [
+        600,
+        389,
+        96,
+        72
+      ],
+      "target_px": [
+        36.9,
+        77.4
+      ],
+      "release_ms": 27,
+      "mount": {
+        "pan_deg": [
+          -31.69,
+          -0.82
+        ],
+        "tilt_deg": [
+          0.8,
+          16.57
+        ],
+        "activity": {
+          "tracking": 3942,
+          "clock_unavailable": 84,
+          "capture_age_out_of_bounds": 70
+        }
+      },
+      "error_px": {
+        "n": 3284,
+        "p50": 1.6,
+        "p95": 2.7,
+        "max": 4.5,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          575,
+          667
+        ],
+        "y": [
+          326,
+          431
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-005"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-005",
+            "bytes": 62408893,
+            "frames": 3671,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 6,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3202,
+      "request_id": "66ad0ad7-adce-40a6-99a5-cbc28972dc04",
+      "frame_id": 1794236557489414,
+      "box": [
+        505,
+        297,
+        96,
+        72
+      ],
+      "target_px": [
+        32.4,
+        67.9
+      ],
+      "release_ms": 29,
+      "mount": {
+        "pan_deg": [
+          -28.77,
+          -2.07
+        ],
+        "tilt_deg": [
+          0.45,
+          16.78
+        ],
+        "activity": {
+          "tracking": 3966,
+          "capture_age_out_of_bounds": 8,
+          "clock_unavailable": 122
+        }
+      },
+      "error_px": {
+        "n": 3202,
+        "p50": 1.4,
+        "p95": 1.9,
+        "max": 4.0,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          556,
+          661
+        ],
+        "y": [
+          300,
+          395
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-006"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-006",
+            "bytes": 62461962,
+            "frames": 3681,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 7,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3239,
+      "request_id": "e73a25f6-2956-40c3-b35e-a5db91b2176d",
+      "frame_id": 1794236557493110,
+      "box": [
+        623,
+        226,
+        96,
+        72
+      ],
+      "target_px": [
+        31.7,
+        66.5
+      ],
+      "release_ms": 22,
+      "mount": {
+        "pan_deg": [
+          -29.05,
+          -2.14
+        ],
+        "tilt_deg": [
+          0.54,
+          17.1
+        ],
+        "activity": {
+          "tracking": 3846,
+          "clock_unavailable": 191,
+          "capture_age_out_of_bounds": 59
+        }
+      },
+      "error_px": {
+        "n": 3239,
+        "p50": 0.7,
+        "p95": 1.4,
+        "max": 3.0,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          591,
+          693
+        ],
+        "y": [
+          261,
+          393
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-007"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-007",
+            "bytes": 62682952,
+            "frames": 3709,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 8,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3289,
+      "request_id": "347556f1-94f5-499d-81b3-a9916e3d1fa7",
+      "frame_id": 1794236557496828,
+      "box": [
+        595,
+        391,
+        96,
+        72
+      ],
+      "target_px": [
+        37.3,
+        78.1
+      ],
+      "release_ms": 24,
+      "mount": {
+        "pan_deg": [
+          -29.08,
+          -1.8
+        ],
+        "tilt_deg": [
+          0.93,
+          16.57
+        ],
+        "activity": {
+          "tracking": 3971,
+          "clock_unavailable": 104,
+          "capture_age_out_of_bounds": 17,
+          "target_invalid": 4
+        }
+      },
+      "error_px": {
+        "n": 3289,
+        "p50": 0.9,
+        "p95": 2.1,
+        "max": 2.9,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          574,
+          660
+        ],
+        "y": [
+          315,
+          430
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-008"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-008",
+            "bytes": 62891134,
+            "frames": 3696,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 9,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3267,
+      "request_id": "d64d8259-898b-4bed-b84a-dc9781070102",
+      "frame_id": 1794236557500541,
+      "box": [
+        505,
+        293,
+        96,
+        72
+      ],
+      "target_px": [
+        31.9,
+        66.9
+      ],
+      "release_ms": 17,
+      "mount": {
+        "pan_deg": [
+          -28.51,
+          -1.47
+        ],
+        "tilt_deg": [
+          -0.15,
+          16.42
+        ],
+        "activity": {
+          "tracking": 3829,
+          "clock_unavailable": 100,
+          "capture_age_out_of_bounds": 167
+        }
+      },
+      "error_px": {
+        "n": 3267,
+        "p50": 0.7,
+        "p95": 1.3,
+        "max": 2.3,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          558,
+          683
+        ],
+        "y": [
+          265,
+          409
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-009"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-009",
+            "bytes": 62464811,
+            "frames": 3685,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 10,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3191,
+      "request_id": "b1eac000-9c76-43c4-8a1a-86799941d369",
+      "frame_id": 1794236557504244,
+      "box": [
+        642,
+        220,
+        96,
+        72
+      ],
+      "target_px": [
+        31.9,
+        66.9
+      ],
+      "release_ms": 19,
+      "mount": {
+        "pan_deg": [
+          -28.75,
+          -2.44
+        ],
+        "tilt_deg": [
+          0.8,
+          16.82
+        ],
+        "activity": {
+          "tracking": 3959,
+          "clock_unavailable": 120,
+          "capture_age_out_of_bounds": 13,
+          "target_invalid": 4
+        }
+      },
+      "error_px": {
+        "n": 3191,
+        "p50": 2.1,
+        "p95": 2.6,
+        "max": 5.2,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          611,
+          693
+        ],
+        "y": [
+          264,
+          381
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-010"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-010",
+            "bytes": 62293700,
+            "frames": 3669,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 11,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3272,
+      "request_id": "08b5e3a3-e53a-4197-90ee-fea416b05549",
+      "frame_id": 1794236557507920,
+      "box": [
+        640,
+        378,
+        96,
+        72
+      ],
+      "target_px": [
+        37.6,
+        78.9
+      ],
+      "release_ms": 36,
+      "mount": {
+        "pan_deg": [
+          -29.14,
+          -2.51
+        ],
+        "tilt_deg": [
+          0.04,
+          16.52
+        ],
+        "activity": {
+          "tracking": 3893,
+          "clock_unavailable": 187,
+          "capture_age_out_of_bounds": 16
+        }
+      },
+      "error_px": {
+        "n": 3272,
+        "p50": 0.6,
+        "p95": 1.5,
+        "max": 7.3,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          601,
+          682
+        ],
+        "y": [
+          302,
+          435
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-011"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-011",
+            "bytes": 62680580,
+            "frames": 3685,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 12,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3152,
+      "request_id": "bb38ce83-4616-49dd-a16a-1a76f2043a93",
+      "frame_id": 1794236557511630,
+      "box": [
+        497,
+        357,
+        96,
+        72
+      ],
+      "target_px": [
+        34.3,
+        71.9
+      ],
+      "release_ms": 35,
+      "mount": {
+        "pan_deg": [
+          -28.5,
+          -2.24
+        ],
+        "tilt_deg": [
+          0.2,
+          16.5
+        ],
+        "activity": {
+          "tracking": 3917,
+          "inactive": 4,
+          "clock_unavailable": 144,
+          "capture_age_out_of_bounds": 31
+        }
+      },
+      "error_px": {
+        "n": 3152,
+        "p50": 0.6,
+        "p95": 1.5,
+        "max": 3.2,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          544,
+          704
+        ],
+        "y": [
+          266,
+          406
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-012"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-012",
+            "bytes": 62735542,
+            "frames": 3696,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 13,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3160,
+      "request_id": "0aa9f378-c15c-47f5-a0ce-35d264bb1866",
+      "frame_id": 1794236557515327,
+      "box": [
+        553,
+        227,
+        96,
+        72
+      ],
+      "target_px": [
+        31.6,
+        66.2
+      ],
+      "release_ms": 16,
+      "mount": {
+        "pan_deg": [
+          -29.02,
+          -2.54
+        ],
+        "tilt_deg": [
+          0.88,
+          16.48
+        ],
+        "activity": {
+          "tracking": 3847,
+          "clock_unavailable": 221,
+          "capture_age_out_of_bounds": 28
+        }
+      },
+      "error_px": {
+        "n": 3160,
+        "p50": 1.6,
+        "p95": 2.6,
+        "max": 4.5,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          616,
+          671
+        ],
+        "y": [
+          258,
+          394
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-013"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-013",
+            "bytes": 61787976,
+            "frames": 3642,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 14,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3183,
+      "request_id": "93ba9f71-74a5-4259-9ada-86b973b477c9",
+      "frame_id": 1794236557518987,
+      "box": [
+        638,
+        228,
+        96,
+        72
+      ],
+      "target_px": [
+        32.2,
+        67.6
+      ],
+      "release_ms": 36,
+      "mount": {
+        "pan_deg": [
+          -28.45,
+          -1.86
+        ],
+        "tilt_deg": [
+          0.25,
+          16.41
+        ],
+        "activity": {
+          "tracking": 3718,
+          "clock_unavailable": 172,
+          "capture_age_out_of_bounds": 194,
+          "target_invalid": 12
+        }
+      },
+      "error_px": {
+        "n": 3183,
+        "p50": 0.7,
+        "p95": 1.6,
+        "max": 5.2,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          617,
+          693
+        ],
+        "y": [
+          264,
+          387
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-014"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-014",
+            "bytes": 62424194,
+            "frames": 3661,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 15,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3314,
+      "request_id": "96950ab3-69b0-4274-8a86-757c6c171b7f",
+      "frame_id": 1794236557522673,
+      "box": [
+        625,
+        403,
+        96,
+        72
+      ],
+      "target_px": [
+        37.8,
+        79.4
+      ],
+      "release_ms": 27,
+      "mount": {
+        "pan_deg": [
+          -28.83,
+          -1.94
+        ],
+        "tilt_deg": [
+          0.25,
+          17.63
+        ],
+        "activity": {
+          "tracking": 3881,
+          "capture_age_out_of_bounds": 127,
+          "clock_unavailable": 88
+        }
+      },
+      "error_px": {
+        "n": 3314,
+        "p50": 1.3,
+        "p95": 2.3,
+        "max": 3.5,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          584,
+          664
+        ],
+        "y": [
+          320,
+          433
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-015"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-015",
+            "bytes": 62530840,
+            "frames": 3671,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 16,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3156,
+      "request_id": "b3673365-5170-45f2-8e30-4e1134c4bc2b",
+      "frame_id": 1794236557526377,
+      "box": [
+        503,
+        337,
+        96,
+        72
+      ],
+      "target_px": [
+        33.0,
+        69.3
+      ],
+      "release_ms": 29,
+      "mount": {
+        "pan_deg": [
+          -29.73,
+          -2.4
+        ],
+        "tilt_deg": [
+          0.57,
+          17.56
+        ],
+        "activity": {
+          "tracking": 3731,
+          "clock_unavailable": 144,
+          "capture_age_out_of_bounds": 221
+        }
+      },
+      "error_px": {
+        "n": 3156,
+        "p50": 1.3,
+        "p95": 1.7,
+        "max": 3.2,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          557,
+          665
+        ],
+        "y": [
+          300,
+          417
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-016"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-016",
+            "bytes": 62437499,
+            "frames": 3688,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 17,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3154,
+      "request_id": "4781f5ef-6d57-4ee7-98c7-eedb3e13fdc0",
+      "frame_id": 1794236557530085,
+      "box": [
+        621,
+        228,
+        96,
+        72
+      ],
+      "target_px": [
+        31.7,
+        66.4
+      ],
+      "release_ms": 34,
+      "mount": {
+        "pan_deg": [
+          -29.0,
+          -2.71
+        ],
+        "tilt_deg": [
+          0.47,
+          16.25
+        ],
+        "activity": {
+          "tracking": 3927,
+          "clock_unavailable": 160,
+          "capture_age_out_of_bounds": 9
+        }
+      },
+      "error_px": {
+        "n": 3154,
+        "p50": 2.5,
+        "p95": 3.5,
+        "max": 5.0,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          622,
+          689
+        ],
+        "y": [
+          262,
+          405
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-017"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-017",
+            "bytes": 62467112,
+            "frames": 3689,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 18,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3198,
+      "request_id": "6b0cfe1b-8a75-434f-bdd3-e92563a3e62c",
+      "frame_id": 1794236557533768,
+      "box": [
+        632,
+        365,
+        96,
+        72
+      ],
+      "target_px": [
+        37.0,
+        77.6
+      ],
+      "release_ms": 38,
+      "mount": {
+        "pan_deg": [
+          -28.8,
+          -1.94
+        ],
+        "tilt_deg": [
+          1.02,
+          16.41
+        ],
+        "activity": {
+          "tracking": 3928,
+          "clock_unavailable": 148,
+          "capture_age_out_of_bounds": 20
+        }
+      },
+      "error_px": {
+        "n": 3198,
+        "p50": 0.7,
+        "p95": 1.4,
+        "max": 3.4,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          612,
+          684
+        ],
+        "y": [
+          318,
+          419
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-018"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-018",
+            "bytes": 62531815,
+            "frames": 3670,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "index": 19,
+      "acquired": true,
+      "lost": false,
+      "selected_frames": 3258,
+      "request_id": "f2f2976b-1633-40c7-9770-5bc07a364347",
+      "frame_id": 1794236557537443,
+      "box": [
+        561,
+        398,
+        96,
+        72
+      ],
+      "target_px": [
+        35.4,
+        74.2
+      ],
+      "release_ms": 31,
+      "mount": {
+        "pan_deg": [
+          -28.68,
+          -2.39
+        ],
+        "tilt_deg": [
+          0.26,
+          16.59
+        ],
+        "activity": {
+          "tracking": 3765,
+          "clock_unavailable": 315,
+          "capture_age_out_of_bounds": 16
+        }
+      },
+      "error_px": {
+        "n": 3258,
+        "p50": 1.1,
+        "p95": 2.0,
+        "max": 4.5,
+        "over_24": 0
+      },
+      "target_centre_px": {
+        "x": [
+          573,
+          671
+        ],
+        "y": [
+          317,
+          426
+        ]
+      },
+      "capture": {
+        "start": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-019"
+        },
+        "stop": {
+          "type": "SimUplinkCaptureReply",
+          "ok": true,
+          "summary": {
+            "path": "/home/idcs/.local/share/idcs/uplink-capture/endurance-follow-r69-20x60-20261110-114223-lock-019",
+            "bytes": 62403421,
+            "frames": 3672,
+            "truncated": false
+          }
+        }
+      }
+    }
+  ],
+  "mode_restored": true,
+  "summary": {
+    "locks": 20,
+    "acquired": 20,
+    "lost": 0,
+    "errors": 0,
+    "held_s": 1200.0,
+    "reasons": [],
+    "error_p95_max": 3.5,
+    "error_max": 7.3,
+    "frames_over_24px": 0
+  },
+  "elapsed_s": 1270.2475571632385
+}

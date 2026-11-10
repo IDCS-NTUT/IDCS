@@ -160,8 +160,12 @@ class DeepStreamTargetSelector:
         snapshot: PerceptionSnapshotV2,
         *,
         now_s: float | None = None,
+        intent_pose: tuple[float, float, float] | None = None,
     ) -> PerceptionSnapshotV2:
-        """Select from guaranteed V2 tracks without invoking detector/tracker code."""
+        """Select from guaranteed V2 tracks without invoking detector/tracker code.
+
+        ``intent_pose``: (frame time s, mount pan, tilt) for the flight-intent model.
+        """
 
         selected_at_s = time.monotonic() if now_s is None else float(now_s)
         self.bind_source_session(snapshot.frame.tracker_session)
@@ -192,6 +196,7 @@ class DeepStreamTargetSelector:
             ranged,
             current_time_s=selected_at_s,
             previous_target_id=self._previous_target_id,
+            intent_pose=intent_pose,
         )
         selection = None
         if result.selected_track_id is not None:

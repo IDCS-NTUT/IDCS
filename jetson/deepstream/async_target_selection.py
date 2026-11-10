@@ -59,6 +59,11 @@ def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: An
         # The service itself provides scheduling; avoid another nested worker.
         learned["async_worker"] = False
         selector = DeepStreamTargetSelector(config)
+        # Mount pose for the flight-intent model (read-only pose subscriber).
+        mount_pose = None
+        if (config.get("swarm_eval", {}).get("intent_model") or {}).get("enabled"):
+            from jetson.deepstream.mount_pose import MountPoseHistory
+            mount_pose = MountPoseHistory(str(config["net"]["zmq_gimbal_state"]))
         rate_hz = float(learned.get("max_update_rate_hz") or 10.0)
         interval_s = 1.0 / max(rate_hz, 0.1)
         next_run_s = 0.0
@@ -116,7 +121,11 @@ def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: An
                 selector.bind_source_session(source.frame.tracker_session)
                 selector.set_operator(target_classes=operator.get("target_classes"),
                                       lock_track_id=operator.get("lock_track_id"))
-                selected = selector.select_snapshot(source, now_s=time.monotonic())
+                intent_pose = None
+                if mount_pose is not None:
+                    mount_pose.poll()
+                    intent_pose = mount_pose.pose_at(source.frame.source_time_ns, source.frame.source_clock_domain)
+                selected = selector.select_snapshot(source, now_s=time.monotonic(), intent_pose=intent_pose)
             _put_latest(
                 results,
                 {

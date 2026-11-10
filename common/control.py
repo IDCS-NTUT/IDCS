@@ -179,6 +179,24 @@ class SwarmLearnedModelConfig:
 
 
 @dataclass(frozen=True)
+class SwarmIntentModelConfig:
+    """Per-track flight-intent model (jetson.threat_intent), advisory only.
+
+    It may escalate a track to "threatening" (probability >= escalate_threshold)
+    and, with ``prioritize``, scale planner damage weights by
+    ``priority_floor + (1 - priority_floor) * p(threatening)``. It never lowers
+    a rule-based threat level.
+    """
+
+    enabled: bool = False
+    model_path: Optional[str] = None
+    escalate_threshold: float = 0.8
+    prioritize: bool = False
+    priority_floor: float = 0.25
+    camera_height_m: float = 1.0
+
+
+@dataclass(frozen=True)
 class SwarmEvalConfig:
     """Configuration for live swarm threat evaluation and scheduling."""
 
@@ -196,6 +214,7 @@ class SwarmEvalConfig:
     learned_model: SwarmLearnedModelConfig = field(
         default_factory=SwarmLearnedModelConfig
     )
+    intent_model: SwarmIntentModelConfig = field(default_factory=SwarmIntentModelConfig)
 
     @classmethod
     def disabled(cls) -> "SwarmEvalConfig":
@@ -553,6 +572,20 @@ def _parse_swarm_eval_config(cfg: Mapping[str, Any]) -> SwarmEvalConfig:
     if not isinstance(learned_raw, Mapping):
         raise ControlConfigError("swarm_eval.learned_model must be a mapping")
 
+    intent_raw = raw.get("intent_model", {}) or {}
+    if not isinstance(intent_raw, Mapping):
+        raise ControlConfigError("swarm_eval.intent_model must be a mapping")
+    intent_model = SwarmIntentModelConfig(
+        enabled=bool(intent_raw.get("enabled", False)),
+        model_path=(str(intent_raw["model_path"]).strip() or None) if intent_raw.get("model_path") is not None else None,
+        escalate_threshold=_parse_optional_bounded_float(intent_raw, "escalate_threshold", 0.8, 0.5, 1.0),
+        prioritize=bool(intent_raw.get("prioritize", False)),
+        priority_floor=_parse_optional_bounded_float(intent_raw, "priority_floor", 0.25, 0.0, 1.0),
+        camera_height_m=_parse_optional_bounded_float(intent_raw, "camera_height_m", 1.0, 0.0, 50.0),
+    )
+    if intent_model.enabled and not intent_model.model_path:
+        raise ControlConfigError("swarm_eval.intent_model enabled without model_path")
+
     learned_enabled = bool(learned_raw.get("enabled", False))
     learned_backend = str(learned_raw.get("backend", "auto")).strip().lower() or "auto"
     if learned_backend not in {"auto", "torch", "tensorrt"}:
@@ -646,6 +679,7 @@ def _parse_swarm_eval_config(cfg: Mapping[str, Any]) -> SwarmEvalConfig:
             max_targets_tensor=learned_max_targets_tensor,
             normalization=normalization,
         ),
+        intent_model=intent_model,
     )
 
 

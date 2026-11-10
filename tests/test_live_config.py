@@ -146,6 +146,9 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
             assert after["deepstream"].pop("seamless_roi") is True
             # Encoder default while release 71 A/Bs the observation-age regression.
             assert after["deepstream"].pop("return_vbv_bits") == 0
+        # Flight-intent model (System 1, 2026-11-10), restart tier, off by default.
+        if "swarm_eval" in after:
+            assert after["swarm_eval"].pop("intent_model")["enabled"] is False
         # Pi return-video recording (2026-10-20), a restart-tier addition.
         display = (after.get("rpi") or {}).get("operator_display") or {}
         if "recording" in display:

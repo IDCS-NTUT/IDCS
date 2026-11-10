@@ -11,6 +11,7 @@ import logging
 import math
 import multiprocessing as mp
 import time
+from collections import Counter, deque
 from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Empty, Full
@@ -51,6 +52,8 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - optional dependency
     SwarmPolicyTensorRTEngine = None  # type: ignore[assignment]
     TensorRTRuntimeUnavailableError = RuntimeError  # type: ignore[assignment]
+
+from jetson.threat_intent import STEP_S, ThreatIntentModel, TrackObservation, WINDOW_S, track_features
 
 _EPS = 1e-9
 _LOG = logging.getLogger("jetson.swarm_planner")
@@ -835,6 +838,12 @@ def _is_order_better(
 class SwarmPlannerRuntime:
     """Live runtime adapter that annotates boxes and chooses one target."""
 
+    # Flight-intent model state (set up in __init__; defaults keep partially
+    # constructed runtimes and source resets safe).
+    _intent_model: Optional[ThreatIntentModel] = None
+    _intent_history: Dict[int, list] = {}
+    latest_intent: Dict[int, np.ndarray] = {}
+
     def __init__(self, control_config: ControlConfig):
         self._control_config = control_config
         self._swarm_config: SwarmEvalConfig = control_config.swarm_eval
@@ -870,6 +879,18 @@ class SwarmPlannerRuntime:
         self._async_worker_process: Optional[mp.Process] = None
         self._load_learned_model()
         self._start_async_worker_if_needed()
+        # System 1 flight-intent model: escalation / prioritisation only.
+        self._intent_model: Optional[ThreatIntentModel] = None
+        # track -> [first seen s, observation deque, last inference s]
+        self._intent_history: Dict[int, list] = {}
+        self.latest_intent: Dict[int, np.ndarray] = {}
+        self.intent_stats: Counter = Counter()
+        intent_cfg = self._swarm_config.intent_model
+        if intent_cfg.enabled:
+            path = Path(intent_cfg.model_path).expanduser()
+            if not path.is_absolute():
+                path = Path(__file__).resolve().parents[1] / path
+            self._intent_model = ThreatIntentModel.load(path)
 
     @property
     def enabled(self) -> bool:
@@ -885,6 +906,7 @@ class SwarmPlannerRuntime:
     def reset_source_history(self) -> None:
         """Retire scene evidence while preserving loaded model/worker handles."""
         self._track_history.clear()
+        self._intent_history={};self.latest_intent={}
         self._last_choice=None
         self._latest_model_class_predictions.clear()
         self._async_latest_result=self._sync_latest_result=None
@@ -943,6 +965,7 @@ class SwarmPlannerRuntime:
         cam_state: Optional[CamState],
         previous_target_id: Optional[int],
         candidates: Optional[Sequence[Tuple[int, Any]]] = None,
+        intent_pose: Optional[Tuple[float, float, float]] = None,
     ) -> PlannerDecision:
         enumerated = list(candidates if candidates is not None else enumerate(msg.boxes))
         active_track_ids: set[int] = set()
@@ -980,6 +1003,9 @@ class SwarmPlannerRuntime:
             ang_err = angular_error_from_pixel_delta(px_err, self._control_config)
             damage_weight = self._damage_weight_for_box(box)
             distance_m = self._distance_for_box(box)
+            intent = self._observe_intent(track_key, box, current_time_s=current_time_s, cam_state=cam_state,
+                                          yaw_error_rad=ang_err.yaw, pitch_error_rad=ang_err.pitch,
+                                          distance_m=distance_m, intent_pose=intent_pose)
             threat_level = self._classify_live_threat_level(
                 distance_m=distance_m,
                 radial_closing_speed_m_s=history.radial_closing_speed_m_s,
@@ -993,6 +1019,7 @@ class SwarmPlannerRuntime:
                 current_yaw_rate_rad_s=current_rates.yaw,
                 current_pitch_rate_rad_s=current_rates.pitch,
             )
+            threat_level, damage_weight = self._apply_intent(threat_level, damage_weight, intent)
             self._apply_rule_based_threat_annotation(box, threat_level)
             box.damage_weight = damage_weight
 
@@ -1037,6 +1064,9 @@ class SwarmPlannerRuntime:
         self._track_history = {
             key: value for key, value in self._track_history.items() if key in active_track_ids
         }
+        if self._intent_history:
+            self._intent_history = {k: v for k, v in self._intent_history.items() if k in active_track_ids}
+            self.latest_intent = {k: v for k, v in self.latest_intent.items() if k in active_track_ids}
         previous_target_id = self._carry_over_previous(
             previous_target_id, planner_targets, current_time_s
         )
@@ -1101,6 +1131,7 @@ class SwarmPlannerRuntime:
         *,
         current_time_s: float,
         previous_target_id: Optional[int],
+        intent_pose: Optional[Tuple[float, float, float]] = None,
     ) -> PlannerObservationResult:
         """Evaluate immutable planner observations and return immutable results."""
 
@@ -1131,6 +1162,7 @@ class SwarmPlannerRuntime:
             current_time_s=current_time_s,
             cam_state=None,
             previous_target_id=previous_target_id,
+            intent_pose=intent_pose,
         )
         return PlannerObservationResult(
             decision=decision,
@@ -1163,8 +1195,13 @@ class SwarmPlannerRuntime:
         *,
         current_time_s: float,
         previous_target_id: Optional[int],
+        intent_pose: Optional[Tuple[float, float, float]] = None,
     ) -> PlannerSnapshotResult:
-        """Evaluate a V2 snapshot without materializing legacy message types."""
+        """Evaluate a V2 snapshot without materializing legacy message types.
+
+        ``intent_pose`` (frame time s, mount pan, tilt) feeds only the
+        flight-intent model; the rules' inputs are unchanged.
+        """
 
         assessments_by_id = {item.track_id: item for item in snapshot.assessments}
         observation = PlannerFrameObservation(
@@ -1208,6 +1245,7 @@ class SwarmPlannerRuntime:
             observation,
             current_time_s=current_time_s,
             previous_target_id=previous_target_id,
+            intent_pose=intent_pose,
         )
         selected_track_id = (
             None
@@ -2175,6 +2213,59 @@ class SwarmPlannerRuntime:
             return float(self._swarm_config.damage_by_class[box.cls])
         return float(self._swarm_config.default_damage_weight)
 
+    def _observe_intent(self, track_key: int, box: Any, *, current_time_s: float, cam_state: Optional[CamState],
+                        yaw_error_rad: float, pitch_error_rad: float, distance_m: float,
+                        intent_pose: Optional[Tuple[float, float, float]] = None) -> Optional[np.ndarray]:
+        """Append this frame to the track's history; intent probabilities, or None.
+
+        The mount pose comes from ``intent_pose`` (frame time, pan, tilt) or,
+        failing that, ``cam_state`` at ``current_time_s``.
+        """
+        if intent_pose is not None:
+            current_time_s, pan, tilt = intent_pose
+        elif cam_state is not None:
+            pan, tilt = float(cam_state.pan), float(cam_state.tilt)
+        else:
+            return None
+        if self._intent_model is None or track_key <= 0 or not math.isfinite(distance_m) or distance_m <= 0.0:
+            return None
+        entry = self._intent_history.setdefault(track_key, [current_time_s, deque(), -math.inf])
+        first, history = entry[0], entry[1]
+        if history and current_time_s <= history[-1].time_s:
+            return self.latest_intent.get(track_key)
+        # Bearing = mount pose + the target's angular offset (yaw right, pitch up).
+        history.append(TrackObservation(current_time_s, pan + yaw_error_rad, tilt + pitch_error_rad,
+                                        distance_m, float(box.conf)))
+        while history and current_time_s - history[0].time_s > WINDOW_S + 0.2:
+            history.popleft()
+        # The history is resampled every STEP_S: infer at that rate per track,
+        # not every frame (feature cost ~0.2-0.4 ms per track in Python).
+        if current_time_s - entry[2] < STEP_S - 1e-6:
+            return self.latest_intent.get(track_key)
+        entry[2] = current_time_s
+        features = track_features(history, camera_height_m=self._swarm_config.intent_model.camera_height_m,
+                                  first_time_s=first)
+        if features is None:
+            self.latest_intent.pop(track_key, None)
+            return None
+        probs = self._intent_model.predict(features)[0]
+        self.latest_intent[track_key] = probs
+        return probs
+
+    def _apply_intent(self, threat_level: str, damage_weight: float,
+                      intent: Optional[np.ndarray]) -> Tuple[str, float]:
+        """Escalate only; optional damage-weight prioritisation. Rules stay the floor."""
+        if intent is None:
+            return threat_level, damage_weight
+        cfg = self._swarm_config.intent_model
+        p_threat = float(intent[2])
+        if p_threat >= cfg.escalate_threshold and threat_level != "threatening":
+            self.intent_stats["escalated"] += 1
+            threat_level = "threatening"
+        if cfg.prioritize:
+            damage_weight = damage_weight * (cfg.priority_floor + (1.0 - cfg.priority_floor) * p_threat)
+        return threat_level, damage_weight
+
     def _distance_for_box(self, box: Any) -> float:
         if box.distance_m is not None and math.isfinite(float(box.distance_m)):
             return max(0.0, float(box.distance_m))
@@ -2363,6 +2454,7 @@ class SwarmPlannerRuntime:
         rule_level = box.threat_level
         if rule_level in THREAT_CLASS_NAMES and threat_level in THREAT_CLASS_NAMES:
             if THREAT_CLASS_NAMES.index(threat_level) < THREAT_CLASS_NAMES.index(rule_level):
+                self.intent_stats["policy_downgrade_blocked"] += 1
                 threat_level, confidence = rule_level, box.threat_confidence
         box.threat_level = threat_level
         box.threat_confidence = confidence

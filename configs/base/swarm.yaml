@@ -39,6 +39,20 @@ swarm_eval:
     max_update_rate_hz: null
     max_result_age_ms: 150.0
     max_targets_tensor: 8
+  # Per-track flight-intent model (System 1, jetson.threat_intent): sees the
+  # last 1.5 s of each track (heading, turns, dives, orbits) and may only
+  # ESCALATE a track to threatening (p >= escalate_threshold) or, with
+  # prioritize, scale planner damage weights; the rules stay the floor.
+  # Offline (tools/threat_intent_sim.py, 2026-11-10): rules OR model @0.8 cut
+  # missed attacks 22-23 -> 1-5 of 800 under shifted conditions, +0.2-0.9 s
+  # median warning, +0.5-1.8 pts false alarms. Off until a live SIM trial.
+  intent_model:
+    enabled: false
+    model_path: assets/models/threat_intent/threat_intent.npz
+    escalate_threshold: 0.8
+    prioritize: false
+    priority_floor: 0.25
+    camera_height_m: 1.0
   timing:
     base_track_lock_s: 0.15
     search_track_lock_s: 0.25

@@ -69,10 +69,10 @@ def test_edge_aspect_tracker_only_and_new_session_do_not_publish_suspect_range()
     aspect = NormalizedBoxV2(x=0.4, y=0.4, w=0.1, h=0.02)
     assert _distance(guard.apply(_frame(source, box=aspect), now_s=1.2)).distance_quality == "held"
     # A coasting (tracker-only) box is never measured; it keeps the last
-    # measured range for coast_hold_s (2.0 s), not hold_s.
+    # measured range for coast_hold_s (5.0 s), not hold_s.
     assert _distance(guard.apply(_frame(source, missed=1), now_s=1.3)).distance_quality == "held"
-    assert _distance(guard.apply(_frame(source, missed=110), now_s=3.05)) is None
-    assert _distance(guard.apply(_frame(source, box=edge, session="new-session"), now_s=3.06)) is None
+    assert _distance(guard.apply(_frame(source, missed=290), now_s=6.05)) is None
+    assert _distance(guard.apply(_frame(source, box=edge, session="new-session"), now_s=6.06)) is None
 
 
 def test_old_worker_range_is_requalified_against_current_clipped_frame():
@@ -126,9 +126,9 @@ def test_parallax_uses_held_range_but_never_silent_default_after_expiry():
 def test_coasting_track_keeps_its_range_for_the_coast_then_none():
     _, source, guard = _setup()
     measured = _distance(guard.apply(_frame(source), now_s=1.0))
-    held = _distance(guard.apply(_frame(source, missed=100), now_s=2.9))
+    held = _distance(guard.apply(_frame(source, missed=280), now_s=5.9))
     assert (held.distance_m, held.distance_quality) == (measured.distance_m, "held")
-    assert _distance(guard.apply(_frame(source, missed=121), now_s=3.01)) is None
+    assert _distance(guard.apply(_frame(source, missed=301), now_s=6.01)) is None
 
 
 def test_redetection_at_a_new_range_requalifies_after_agreeing_detections():

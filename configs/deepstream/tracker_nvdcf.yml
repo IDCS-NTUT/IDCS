@@ -41,7 +41,7 @@ TargetManagement:
   minIouDiff4NewTarget: 0.7418    # If the IOU between the newly detected object and any of the existing targets is higher than this threshold, this newly detected object will be discarded.
   minTrackerConfidence: 0.2000    # IDCS: 0.40 in NVIDIA's profile; the small low-texture drone scores below it, so NvDCF bridged no YOLO miss (2026-09-27). Below this the target is tracked in hidden shadow mode
   probationAge: 2    # If the target's age exceeds this, the target will be considered to be valid.
-  maxShadowTrackingAge: 120    # IDCS: 51 before 2026-11-10. NvDCF replay bench (SIM Swarm clip vs truth, tools/nvdcf_replay_bench.py): with a 120-frame publication gate it bridges 63% of YOLO misses instead of 42%, ghosts 5.0% instead of 6.0%
+  maxShadowTrackingAge: 300    # IDCS TRIAL (release 79, 2026-11-10): 5 s coasts for a live swarm demo. Bench: 300 bridges 79% of YOLO misses with ~10% ghosts (120: 63% / 5%; 51: 42% / 6%)
   outputShadowTracks: 1    # IDCS: attach shadow-tracked targets as NVDS_TRACKER_SHADOW_LIST_META; the pipeline publishes those passing deepstream.shadow_tracks
   earlyTerminationAge: 1    # If the shadowTrackingAge reaches this threshold while in TENTATIVE period, the target will be terminated prematurely.
 

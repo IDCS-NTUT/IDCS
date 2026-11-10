@@ -24,7 +24,7 @@ class RangeGuardPolicy:
     # range the rules call a drone benign and the planner cannot engage it
     # (15% of SIM Swarm frames had tracks but no selection, 2026-11-10). The
     # held range ages over the coast; aim follows the box bearing, not range.
-    coast_hold_s: float = 2.0
+    coast_hold_s: float = 5.0  # TRIAL (release 79): follows the 5 s coast; 2.0 with 2 s coasts
     # After the accepted range expires, this many consecutive detections that
     # agree with each other, and keep the accepted box's aspect ratio (a real
     # range change scales width and height together; partial obstruction

@@ -49,8 +49,10 @@ deepstream:
     # on no drone; 0.2/51 bridges 47.7% with 4.1%; 0.0 lets in 32% ghosts.
     # NvDCF replay bench (2026-11-10, release 78): with NvDCF coasting up to
     # 120 frames, publishing them bridges 63% of misses vs 42%, ghosts 5.0%.
+    # TRIAL (release 79): 5 s coasts for a live swarm demo; ghosts ~10% on the
+    # bench (2 s: 5%). Revert to 120 unless the trial says otherwise.
     min_confidence: 0.2
-    max_age_frames: 120      # NvDCF maxShadowTrackingAge (2 s at 60 fps)
+    max_age_frames: 300      # NvDCF maxShadowTrackingAge (5 s at 60 fps)
   # One track id per drone across NvDCF re-identification (it gave a swarm
   # drone 2.7 ids on average when detections dropped out, 2026-09-28): a new
   # tracker id continues a track lost within max_gap_frames near its

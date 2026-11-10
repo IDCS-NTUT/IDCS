@@ -5061,3 +5061,41 @@ your work"; then "proceed".
   restored; retry succeeded. Both p95 results are below the 175 ms limit and
   are substantially improved from r70 152.9/187.0/205.3 ms, though p95 remains
   above r69's 143.4 ms.
+
+## 2026-11-10 — Flight-intent model (System 1): offline training, releases 72/73
+
+- Asked: make the learned threat model a real System 1 model with benefits,
+  measure performance impact, train and trial. Worktree `IDCS-wt-system1`,
+  branch `claude/system1-threat` (on release 71).
+- Finding: the deployed policy net (`assets/models/swarm`, 21 snapshot
+  features) learns script-assigned labels from single instants and cannot see
+  behaviour; its annotation also overwrote the rule threat level (could
+  downgrade). Fixed first: the policy model may raise, never lower (afbf3433).
+- `common/drone_behaviours.py` (attack direct/dogleg/pop-up/weave, fly-by,
+  loiter, decoy; intent from the script), `tools/threat_intent_sim.py`
+  (sensor model: range bias 0.5-1.1, correlated range noise, bearing jitter,
+  dropouts, size-limited detection; scores the deployed rule classifier
+  through `SwarmPlannerRuntime`), `jetson/threat_intent.py` (1.5 s track
+  history in the asset frame, rotation/mirror invariant, rate independent;
+  numpy MLP 8,963 parameters), `tools/train_threat_intent.py` (domain
+  randomised "broad" world; the weaving attack is never trained on).
+  Evidence `artifacts/threat_intent/20261110/` (final-*.json, report-final).
+- Results (1,400-track test sets, rules OR model at 0.8; the model may only
+  escalate): missed attacks nominal 0-2 -> 0-1 of 701, shifted 22-23 -> 1-5
+  of 800; median warning +0.2-0.9 s; non-attack false alarms +0.5-1.8 pts.
+  Model alone: false alarms 13-16% vs rules 64-71% (nominal) but misses 54-91
+  of 800 unseen/shifted attacks, so it must not clear targets.
+- Cost (Jetson CPU): model 0.1 ms; Python features ~0.3 ms per track. The
+  planner runs in the selector process (outside the video path) at <= 10 Hz;
+  with per-track 10 Hz inference, 8 tracks ~2.5 ms per selector run.
+- Live path: perception frames carry no mount pose, so the selector worker
+  now subscribes to `net.zmq_gimbal_state` (`jetson/deepstream/mount_pose.py`)
+  and interpolates pan/tilt at each frame's source time via the clock mapping.
+  `swarm_eval.intent_model` (restart tier) escalates at p >= 0.8 and with
+  `prioritize` scales damage weights. SIM `planner_eval.behaviours` scripts the
+  swarm scene; `tools/swarm_intent_trial.py` scores per-intent outcomes from
+  the renderer's loopback status (`swarm_stats`).
+- Release 72 (4b25d9a9, arm A: behaviours on, intent off) and 73 (b192220d,
+  arm B: intent + prioritise, `[intent]` journal line every 10 s): 730 passed
+  per host each, CHECK 0. 72 installed and accepted; trial smoke OK (stats,
+  restore), invalid as expected without panel control (`safety_hold`).

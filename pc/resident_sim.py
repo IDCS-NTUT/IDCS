@@ -202,21 +202,24 @@ class ResidentSimRenderer:
             scene=self.selection.scene,score=score)
 
     def seed_truth(self,frame_id,source_time_ns):
-        """The target's box on the frame just rendered, for a test's operator seed only.
+        """The target boxes on the frame just rendered, for a test's seed and scoring only.
 
         Published on a loopback-only channel to tools.roi_live_trial, which
         places one jittered seed box from it (the operator's eye) and scores
-        the live error. It never reaches the Jetson or a tracker update.
+        the live error, and to tools.swarm_track_probe, which scores track
+        retention per Swarm drone (``ids``). It never reaches the Jetson or a
+        tracker update.
         """
         if (self.token is None or self.selection is None or self.selection.source!='sim'
-                or self.selection.scene not in ('single','fast')
+                or self.selection.scene not in ('single','fast','swarm')
                 or (frame_id,source_time_ns)!=self.last_rendered_frame):return None
         snapshot=self.camera.build_ground_truth_snapshot(frame_id,source_time_ns)
         pose=self.camera.get_pose()
         # scene_frame and pose re-render this exact image offline (tools/roi_bench.py render --from-trace).
         return dict(type='sim_seed_truth_v1',source_session=self.token.source_session,frame_id=frame_id,
             source_time_ns=source_time_ns,scene=self.selection.scene,scene_frame=self.camera._frame_id,
-            pose=[pose['pan'],pose['tilt']],boxes=[[t.box.x,t.box.y,t.box.w,t.box.h] for t in snapshot.tracks])
+            pose=[pose['pan'],pose['tilt']],boxes=[[t.box.x,t.box.y,t.box.w,t.box.h] for t in snapshot.tracks],
+            ids=[t.track_id for t in snapshot.tracks])
 
     def feedback(self,envelope,*,now_ns):
         """Read-only visual results enter scoring only, never mount control."""

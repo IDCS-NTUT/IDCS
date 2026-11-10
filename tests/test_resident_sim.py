@@ -196,7 +196,7 @@ def test_session_change_still_waits_for_a_current_epoch_pose():
     assert owner.frame(now_ns=2_012_000_000) is None
 
 
-def test_seed_truth_names_the_rendered_frame_and_only_for_single_target_scenes():
+def test_seed_truth_names_the_rendered_frame_and_its_target_ids():
     owner=renderer();token=commit(owner,1)
     assert posed(owner,token,1_000_000_000,2_010_000_000)
     frame_id,source_ns,_=owner.frame(now_ns=2_011_000_000)
@@ -211,7 +211,9 @@ def test_seed_truth_names_the_rendered_frame_and_only_for_single_target_scenes()
     token2=commit(owner,2,scene='swarm')
     assert posed(owner,token2,1_020_000_000,2_030_000_000)
     frame_id,source_ns,_=owner.frame(now_ns=2_031_000_000)
-    assert owner.seed_truth(frame_id,source_ns) is None
+    swarm=owner.seed_truth(frame_id,source_ns)
+    # Swarm truth scores track retention per drone (tools.swarm_track_probe).
+    assert swarm['scene']=='swarm' and len(swarm['ids'])==len(swarm['boxes'])
 
 
 def test_seed_truth_endpoint_is_loopback_only():

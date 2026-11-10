@@ -5242,3 +5242,28 @@ your work"; then "proceed".
   5 s and keep climbing; unlimited coasting would leave a box behind every
   eliminated, breached or departed drone. 120 stays deployed (fewest ghosts).
   Resident perception afterwards: 0 restarts; no bench process left.
+
+## 2026-11-10 — 5 s coast trial (release 79), rollbacks, release 80
+
+- Release 79 (1c02e0bc, trial 5 s coasts) live swarm demo with AUTO, 5 min
+  (`demo-r79-coast5s.json`): the controller refused 59% of detected-target
+  frames as too old (`capture_age_out_of_bounds`; release 76 run: 13%);
+  coasting boxes 61-64% off a drone with the camera moving; selected targets
+  coasting 2-5 s were never on a drone.
+- Frame age p50/p95 (ms): Fast r79 138/182, r78 112/154 (r71 114/150-158);
+  swarm r79 134/197, r78 143/192, r77 154/189. 5 s coasts add ~25 ms of
+  Jetson pipeline time (NvDCF keeps processing stale shadow tracks). The swarm
+  scene is over the 175 ms limit on every release measured (transit ~106 vs 84
+  ms, Jetson ~38 vs 27 ms vs Fast) — open. (A renderer-fps reading of 36 fps
+  from the status counter was wrong; frame ids show 57 fps.)
+- Rollback 79 -> 78 clean. Rollback 78 -> 77 switched every service to 77
+  (verify_previous passed) but stopped at publish_restored/jetson: the hosts'
+  manifests were the cohort-79 restore publication, which cohort 78 does not
+  own ("preserve external edit"); not forced.
+- Release 80 (3cd45415, reverts the trial = release 78 configuration): first
+  stage hit the Pi `test_seamless_roi` lease-window flake (4th time), kept as
+  `*.failed-flaky-1`; retry 760 per host; capture CHECK 0 from the mismatched
+  state; installed, accepted. All manifests `resident-20261026-80`
+  software-verified, all hosts run 80, serial inactive. Fast frame age 116/158;
+  swarm vs truth 73.6% of YOLO misses bridged, 0.1% ghosts, 0.7% without
+  selection; swarm frame age 137/187 (open).

@@ -12,3 +12,9 @@ deepstream:
     snapshot_bind: tcp://127.0.0.1:25564
     snapshot_export: tcp://0.0.0.0:25568
     mode_connect: tcp://127.0.0.1:25566
+  # MEASUREMENT BUILD (release 75, 2026-11-10): shadow gate opened so every
+  # coasting box NvDCF holds is published and scored against SIM truth
+  # (tools/swarm_track_probe.py). Remove in release 76 (tuned base gate).
+  shadow_tracks:
+    min_confidence: 0.0
+    max_age_frames: 51

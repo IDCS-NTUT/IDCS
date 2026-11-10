@@ -153,6 +153,12 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
         planner_eval = ((after.get("sim") or {}).get("scene") or {}).get("planner_eval") or {}
         if "behaviours" in planner_eval:
             assert set(planner_eval.pop("behaviours")) == {"attack_direct", "attack_dogleg", "flyby", "loiter", "decoy"}
+        # Release 75 measurement build: resident perception publishes every coasting box.
+        shadow = (after.get("deepstream") or {}).get("shadow_tracks") or {}
+        if shadow.get("min_confidence") == 0.0:
+            assert shadow.get("max_age_frames") == 51
+            before_shadow = (before.get("deepstream") or {}).get("shadow_tracks") or {}
+            shadow.update(min_confidence=before_shadow.get("min_confidence"), max_age_frames=before_shadow.get("max_age_frames"))
         # Swarm scene building moved behind the camera (out of the defended view, 2026-11-10).
         scene = (after.get("sim") or {}).get("scene") or {}
         if scene.get("mode") == "planner_eval" and scene.get("buildings"):

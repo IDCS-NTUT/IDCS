@@ -265,8 +265,21 @@ def test_gpu_osd_h264_udp_tail_uses_idcs_return_payload_type(tmp_path):
     assert "framerate=30/1" in pipeline
     assert "bitrate=7000000" in pipeline
     assert "iframeinterval=1 idrinterval=1" in pipeline
+    assert "vbv-size" not in pipeline  # 0 keeps the encoder default
     assert "queue leaky=downstream max-size-buffers=1" in pipeline
 
+
+
+def test_return_vbv_caps_the_encoder_buffer(tmp_path):
+    pipeline = _pipeline_description(
+        input_file=None, live_argus=True, rtp_input_port=None, argus_sensor_id=0, argus_sensor_mode=4,
+        argus_width=1280, argus_height=720, argus_fps=60, nvinfer_config=tmp_path / "nvinfer.txt",
+        paced=False, tracker="none", gpu_osd=True, return_h264=True, return_udp_host="127.0.0.1",
+        return_udp_port=5601, return_h264_file=None, return_width=1280, return_height=720,
+        return_fps=30, return_bitrate_kbps=20000, return_iframe_interval=30, return_vbv_bits=666667,
+    )
+
+    assert "iframeinterval=30 idrinterval=30 vbv-size=666667 num-B-Frames=0" in pipeline
 
 def test_return_video_mirrors_share_one_encode(tmp_path):
     pipeline = _pipeline_description(

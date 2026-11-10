@@ -144,6 +144,8 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
         # Resident ROI is the one new DeepStream restart-tier capability flag.
         if "deepstream" in after:
             assert after["deepstream"].pop("seamless_roi") is True
+            # Return encoder VBV cap for the PC's 100 Mbit/s link (2026-11-10), restart tier.
+            assert after["deepstream"].pop("return_vbv_bits") == 666667
         # Pi return-video recording (2026-10-20), a restart-tier addition.
         display = (after.get("rpi") or {}).get("operator_display") or {}
         if "recording" in display:

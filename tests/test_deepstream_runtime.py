@@ -121,6 +121,22 @@ def test_runtime_resolves_independent_return_video_profile(tmp_path):
     assert settings.return_bitrate_kbps == 7000
     assert argv[argv.index("--return-fps") + 1] == "30"
     assert argv[argv.index("--return-bitrate-kbps") + 1] == "7000"
+    assert argv[argv.index("--return-vbv-bits") + 1] == "0"
+
+
+def test_runtime_return_vbv_bits_is_bounded(tmp_path):
+    model = tmp_path / "model.txt"; model.write_text("x", encoding="utf-8")
+    net = {"rtp_port": 5000, "header_push": "tcp://jetson:5555", "zmq_perception_v2": "tcp://jetson:5564",
+           "return_ip": "pc", "rtp_return_port": 5002}
+    def settings(vbv):
+        return load_settings({"net": net, "deepstream": {"input_mode": "rtp", "nvinfer_config": model.name,
+                                                         "return_vbv_bits": vbv}}, base_dir=tmp_path)
+
+    argv = build_pipeline_argv(settings(666667), [])
+    assert argv[argv.index("--return-vbv-bits") + 1] == "666667"
+    for bad in (50_000, 5_000_000, -1):
+        with pytest.raises(ValueError, match="return_vbv_bits"):
+            settings(bad)
 
 
 def test_runtime_rejects_non_tcp_metadata_endpoint(tmp_path):

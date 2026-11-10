@@ -413,6 +413,7 @@ def _pipeline_description(
     argus_flip_method: int = 0,
     argus_wb_mode: int = 1,
     return_iframe_interval: int = 1,
+    return_vbv_bits: int = 0,
     return_feedback_port: int = 5003,
     return_sender_report_port: int = 5004,
     seamless_roi: bool = False,
@@ -503,7 +504,8 @@ def _pipeline_description(
             f"framerate={return_fps}/1 ! queue leaky=downstream max-size-buffers=1 ! "
             f"nvv4l2h264enc name=encoder maxperf-enable=1 control-rate=1 bitrate={return_bitrate_kbps * 1000} "
             f"iframeinterval={return_iframe_interval} idrinterval={return_iframe_interval} "
-            "num-B-Frames=0 num-Ref-Frames=1 "
+            + (f"vbv-size={return_vbv_bits} " if return_vbv_bits else "")
+            + "num-B-Frames=0 num-Ref-Frames=1 "
             "insert-sps-pps=true insert-aud=true insert-vui=true copy-timestamp=true preset-level=1 ! "
             f"h264parse name=h264parse config-interval=-1 ! {encoded_sink}"
         )
@@ -1216,6 +1218,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     parser.add_argument("--argus-fps", type=int, default=60)
     parser.add_argument("--return-iframe-interval", type=int, default=1,
                         help="return video keyframe interval in frames (1 = every frame intra)")
+    parser.add_argument("--return-vbv-bits", type=int, default=0,
+                        help="return encoder VBV buffer in bits, caps one frame's burst (0 = encoder default)")
     parser.add_argument("--argus-wb-mode", type=int, default=1, choices=range(0, 10),
                         help="nvarguscamerasrc white balance: 1 auto, 3 fluorescent, 5 daylight, ...")
     parser.add_argument("--argus-flip-method", type=int, default=0, choices=(0, 2, 4, 6),
@@ -1435,6 +1439,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                 argus_flip_method=args.argus_flip_method,
                 argus_wb_mode=args.argus_wb_mode,
                 return_iframe_interval=args.return_iframe_interval,
+                return_vbv_bits=args.return_vbv_bits,
                 nvinfer_config=args.nvinfer_config,
                 paced=args.paced,
                 tracker=args.tracker,

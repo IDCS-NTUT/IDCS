@@ -59,6 +59,7 @@ class RuntimeSettings:
     resident_mode_connect: str | None = None
     runtime_snapshot_export: str | None = None
     resident_return_register: bool = False
+    return_vbv_bits: int = 0
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -264,6 +265,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         *endpoints,
         runtime_export,
         dynamic_return,
+        _return_vbv_bits(ds),
     )
 
 
@@ -284,6 +286,13 @@ def _return_iframe_interval(ds: Mapping[str, Any]) -> int:
     value = int(ds.get("return_iframe_interval", 1))
     if not 1 <= value <= 300:
         raise ValueError("deepstream.return_iframe_interval must be in [1, 300] frames")
+    return value
+
+
+def _return_vbv_bits(ds: Mapping[str, Any]) -> int:
+    value = int(ds.get("return_vbv_bits", 0))
+    if value != 0 and not 100_000 <= value <= 4_000_000:
+        raise ValueError("deepstream.return_vbv_bits must be 0 (encoder default) or in [100000, 4000000]")
     return value
 
 
@@ -324,6 +333,7 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
         "--return-fps", str(settings.return_fps),
         "--return-bitrate-kbps", str(settings.return_bitrate_kbps),
         "--return-iframe-interval", str(settings.return_iframe_interval),
+        "--return-vbv-bits", str(settings.return_vbv_bits),
         '--return-feedback-port',str(settings.return_feedback_port),
         '--return-sender-report-port',str(settings.return_sender_report_port),
     ]

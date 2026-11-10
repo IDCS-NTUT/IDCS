@@ -5151,3 +5151,13 @@ your work"; then "proceed".
   Branch config: escalation on, prioritisation off (`priority_mode`
   on_change kept for later experiments). Installed release 73 still runs the
   first prioritisation (damage-weight scaling).
+
+## 2026-11-10 — Release 74 installed: flight-intent escalation only
+
+- Release 74 (5eec03d6): intent model on, prioritisation off. First stage:
+  Pi failed `test_seamless_roi::test_five_back_to_back_lease_windows_with_real_retirement[True-0.1]`
+  (the known Pi timing flake, also seen at release 71); all hosts' folders and
+  the captured plan kept as `*.failed-flaky-1`. Retry: 731 passed per host,
+  capture `pc 0`, `jetson 0`, `pi 0`, CHECK 0; installed, accepted.
+- Smoke (SIM Swarm, 1 min): every selector frame had a mount pose, `[intent]`
+  reports escalations and no reprioritisation; trial restored the mode.

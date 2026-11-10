@@ -5212,3 +5212,27 @@ your work"; then "proceed".
 - Release 77: 758 passed per host, CHECK 0, installed. Live 60 s
   (`raw77.jsonl.gz`): frames with tracks but no selection 544/2,559 (21.3%) ->
   33/3,402 (1.0%); tracks without range 8.7% -> 7.7%.
+
+## 2026-11-10 — NvDCF replay bench; release 78: coasts up to 2 s
+
+- Bench (`tools/nvdcf_replay_bench.py`): `swarm_track_probe capture` saved 116 s
+  of the exact SIM Swarm uplink (6,953 AUs, all with truth); replayed on the
+  Jetson through the pipeline (release 77 engine/parser via
+  `materialize_nvinfer_config`) once per NvDCF variant, shadow gate open,
+  scored against truth. File replay publishes only with frame identity, so the
+  bench feeds headers (frame_id = clip index); startup-withheld frames shift
+  pairing by a constant, recovered from detections (-190..-202).
+- Ran beside the resident perception in standby: user-approved exception to
+  "do not stack GPU owners" for offline tests only (never during operation).
+  Resident perception afterwards: 0 restarts, no CUDA/exception errors.
+- Results (gate 0.2/51; YOLO missed 51% in this clip): deployed 42.3% bridged,
+  6.0% ghosts; maxShadowTrackingAge 120 45.6% / 6.1%; minTrackerConfidence
+  0.1 adds ghosts (7.3%); probationAge 1 45.8% / 10.0%; looser association no
+  effect; filterLr 0.15 halves ghosts (2.8%) at equal retention. At gate
+  0.2/120: shadow 120 bridges 63.1% with 5.0% ghosts (deployed unchanged at
+  42.3%); filterLr on top adds nothing (63.7% / 5.1%).
+- Release 78 (59e7ba6c): maxShadowTrackingAge 120, shadow_tracks 0.2/120,
+  range guard coast hold 2.0 s (coasting drones stay ranged and selectable).
+  760 passed per host, CHECK 0, installed. Live 2 min vs truth: YOLO-missed
+  drone frames bridged 48.7% (r76) -> 73.7%, ghosts 0.1%; tracks without a
+  selection 0.7%.

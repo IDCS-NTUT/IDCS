@@ -44,8 +44,11 @@ deepstream:
     # Swarm recording (2026-09-28): coasting boxes with tracker confidence
     # < 0.2 were on a drone 1-7% of the time, >= 0.3 87-100%; ungated they
     # were 52-57% of all selected targets.
-    min_confidence: 0.3
-    max_age_frames: 30       # 0.5 s at 60 fps
+    # SIM Swarm against truth (release 75, 3 min, 7,537 drone frames, YOLO
+    # missed 30%): 0.3/30 bridged 41.3% of misses with 4.0% of coasting boxes
+    # on no drone; 0.2/51 bridges 47.7% with 4.1%; 0.0 lets in 32% ghosts.
+    min_confidence: 0.2
+    max_age_frames: 51       # NvDCF maxShadowTrackingAge (0.85 s at 60 fps)
   # One track id per drone across NvDCF re-identification (it gave a swarm
   # drone 2.7 ids on average when detections dropped out, 2026-09-28): a new
   # tracker id continues a track lost within max_gap_frames near its

@@ -153,10 +153,10 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
         planner_eval = ((after.get("sim") or {}).get("scene") or {}).get("planner_eval") or {}
         if "behaviours" in planner_eval:
             assert set(planner_eval.pop("behaviours")) == {"attack_direct", "attack_dogleg", "flyby", "loiter", "decoy"}
-        # Release 75 measurement build: resident perception publishes every coasting box.
+        # Shadow gate retuned against SIM truth (release 76, 2026-11-10): 0.3/30 -> 0.2/51.
         shadow = (after.get("deepstream") or {}).get("shadow_tracks") or {}
-        if shadow.get("min_confidence") == 0.0:
-            assert shadow.get("max_age_frames") == 51
+        if shadow:
+            assert (shadow.get("min_confidence"), shadow.get("max_age_frames")) == (0.2, 51)
             before_shadow = (before.get("deepstream") or {}).get("shadow_tracks") or {}
             shadow.update(min_confidence=before_shadow.get("min_confidence"), max_age_frames=before_shadow.get("max_age_frames"))
         # Swarm scene building moved behind the camera (out of the defended view, 2026-11-10).
@@ -442,7 +442,7 @@ def test_deepstream_probe_update_preserves_stitch_history_without_gpu():
                                          stitch_factory=TrackIdStitcher)
     apply_pipeline_settings(stats, selector, prepared)
     assert stats.stitcher is stitcher and stitcher._frame == 123
-    assert stitcher._max_gap == 20 and stats.shadow_policy == (0.6, 30)
+    assert stitcher._max_gap == 20 and stats.shadow_policy == (0.6, 51)
     selector.prepare_settings.assert_called_once_with(values, digest(values))
     selector.apply_settings.assert_called_once_with(prepared[-1])
 

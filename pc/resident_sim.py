@@ -165,6 +165,9 @@ class ResidentSimRenderer:
             render_inhibited=self.render_inhibited,
             uplink_encoder=None if self.encoder_status is None else dict(self.encoder_status),
             startup_warmup=self.startup_warmup,loop_timing=dict(self.loop_timing),
+            # Loopback-only scoring for tools.swarm_intent_trial (per-intent outcomes).
+            swarm_stats=(self.camera.get_planner_eval_stats() if self.selection is not None
+                         and self.selection.scene=='swarm' else None),
             uplink_headers=None if self.header_sender_status is None else dict(self.header_sender_status))
         if command.phase!='status':
             self.receipts[key]=(command,reply)
@@ -193,7 +196,8 @@ class ResidentSimRenderer:
         if self.selection.scene=='swarm':
             stats=self.camera.get_planner_eval_stats()
             if stats is not None:
-                score=SwarmScore.model_validate({key:value for key,value in stats.items() if key!='breach_radius_m'})
+                score=SwarmScore.model_validate({key:value for key,value in stats.items()
+                    if key not in ('breach_radius_m','outcomes')})
         return RuntimeSceneTelemetry(token=self.token,frame_id=frame_id,source_time_ns=source_time_ns,
             scene=self.selection.scene,score=score)
 

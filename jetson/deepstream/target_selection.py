@@ -161,10 +161,13 @@ class DeepStreamTargetSelector:
         *,
         now_s: float | None = None,
         intent_pose: tuple[float, float, float] | None = None,
+        range_qualified: bool = False,
     ) -> PerceptionSnapshotV2:
         """Select from guaranteed V2 tracks without invoking detector/tracker code.
 
         ``intent_pose``: (frame time s, mount pan, tilt) for the flight-intent model.
+        ``range_qualified``: the snapshot's ranges were already qualified on every
+        frame by the caller (async selector); use them instead of this sparse view.
         """
 
         selected_at_s = time.monotonic() if now_s is None else float(now_s)
@@ -188,7 +191,7 @@ class DeepStreamTargetSelector:
 
         self._ensure_runtime(normalized)
         assert self._planner is not None
-        ranged = self._with_range_assessments(normalized, now_s=selected_at_s)
+        ranged = normalized if range_qualified else self._with_range_assessments(normalized, now_s=selected_at_s)
         locked = self._lock_track_id
         if locked is not None and any(track.track_id == locked for track in ranged.tracks):
             self._previous_target_id = locked

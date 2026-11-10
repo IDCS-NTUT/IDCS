@@ -68,8 +68,11 @@ def test_edge_aspect_tracker_only_and_new_session_do_not_publish_suspect_range()
     assert _distance(guard.apply(_frame(source, box=edge), now_s=1.1)).distance_quality == "held"
     aspect = NormalizedBoxV2(x=0.4, y=0.4, w=0.1, h=0.02)
     assert _distance(guard.apply(_frame(source, box=aspect), now_s=1.2)).distance_quality == "held"
-    assert _distance(guard.apply(_frame(source, missed=1), now_s=1.3)) is None
-    assert _distance(guard.apply(_frame(source, box=edge, session="new-session"), now_s=1.31)) is None
+    # A coasting (tracker-only) box is never measured; it keeps the last
+    # measured range for coast_hold_s (0.85 s), not hold_s.
+    assert _distance(guard.apply(_frame(source, missed=1), now_s=1.3)).distance_quality == "held"
+    assert _distance(guard.apply(_frame(source, missed=30), now_s=1.9)) is None
+    assert _distance(guard.apply(_frame(source, box=edge, session="new-session"), now_s=1.91)) is None
 
 
 def test_old_worker_range_is_requalified_against_current_clipped_frame():
@@ -118,3 +121,49 @@ def test_parallax_uses_held_range_but_never_silent_default_after_expiry():
     assert expired.distance_source is None
     assert not expired.parallax_active
     assert expired.aim_px == (control.cx_px, control.cy_px)
+
+
+def test_coasting_track_keeps_its_range_for_the_coast_then_none():
+    _, source, guard = _setup()
+    measured = _distance(guard.apply(_frame(source), now_s=1.0))
+    held = _distance(guard.apply(_frame(source, missed=20), now_s=1.8))
+    assert (held.distance_m, held.distance_quality) == (measured.distance_m, "held")
+    assert _distance(guard.apply(_frame(source, missed=52), now_s=1.86)) is None
+
+
+def test_redetection_at_a_new_range_requalifies_after_agreeing_detections():
+    _, source, guard = _setup()
+    base = source.tracks[0].box
+    first = _distance(guard.apply(_frame(source), now_s=1.0)).distance_m
+    # The drone comes back at a clearly different size (range) after a long gap.
+    farther = base.model_copy(update={"w": base.w * 0.6, "h": base.h * 0.6})
+    assert _distance(guard.apply(_frame(source, box=farther), now_s=3.0)) is None
+    assert _distance(guard.apply(_frame(source, box=farther), now_s=3.02)) is None
+    third = _distance(guard.apply(_frame(source, box=farther), now_s=3.04))
+    assert third.distance_quality == "measured" and third.distance_m == pytest.approx(first / 0.6, rel=0.05)
+
+
+def test_one_odd_box_still_cannot_replace_a_held_range():
+    _, source, guard = _setup()
+    base = source.tracks[0].box
+    first = _distance(guard.apply(_frame(source), now_s=1.0)).distance_m
+    odd = base.model_copy(update={"w": base.w * 0.5, "h": base.h * 0.5})
+    assert _distance(guard.apply(_frame(source, box=odd), now_s=1.1)).distance_m == first   # held, not replaced
+    assert _distance(guard.apply(_frame(source), now_s=1.12)).distance_m == pytest.approx(first)
+    # Disagreeing rejected boxes after expiry do not requalify either.
+    for i, scale in enumerate((0.5, 0.7, 0.5)):
+        box = base.model_copy(update={"w": base.w * scale, "h": base.h * scale})
+        assert _distance(guard.apply(_frame(source, box=box), now_s=2.0 + 0.02 * i)) is None
+
+
+def test_second_pass_on_the_same_frame_reuses_the_first():
+    _, source, guard = _setup()
+    base = source.tracks[0].box
+    guard.apply(_frame(source), now_s=1.0)
+    farther = base.model_copy(update={"w": base.w * 0.6, "h": base.h * 0.6})
+    # Each frame qualified twice (selector submit + published copy) counts once.
+    for i in range(2):
+        for _ in range(2):
+            assert _distance(guard.apply(_frame(source, box=farther, frame_id=100 + i), now_s=3.0 + 0.02 * i)) is None
+    third = _distance(guard.apply(_frame(source, box=farther, frame_id=102), now_s=3.04))
+    assert third.distance_quality == "measured"

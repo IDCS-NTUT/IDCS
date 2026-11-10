@@ -459,3 +459,43 @@ def test_async_publication_drops_old_worker_range_on_current_edge_box(monkeypatc
     assert result.assessments[0].priority_score == 0.75
     assert result.assessments[0].distance_m is None
     assert result.assessments[0].distance_quality is None
+
+
+def _carry_selector():
+    from jetson.deepstream.async_target_selection import AsyncDeepStreamTargetSelector
+    sel = object.__new__(AsyncDeepStreamTargetSelector)
+    sel.carried, sel._planner_carry = 0, None
+    return sel
+
+
+def _carry_snapshot(track_ids, *, session="s1", selected=None, policy="swarm_planner", class_id="drone", frame_id=10):
+    from common.perception import (NormalizedBoxV2, PerceptionFrameV2, PerceptionSnapshotV2, PerceptionTrackV2,
+                                   TargetSelectionV2)
+    frame = PerceptionFrameV2(tracker_session=session, frame_id=frame_id, source_time_ns=frame_id, observed_time_ns=frame_id,
+                              source_clock_domain="pc_monotonic", observation_clock_domain="jetson_monotonic",
+                              width=1280, height=720)
+    tracks = tuple(PerceptionTrackV2(track_id=t, box=NormalizedBoxV2(x=0.4, y=0.4, w=0.02, h=0.03), class_id=class_id,
+                                     confidence=0.9, missed_frames=0) for t in track_ids)
+    selection = None if selected is None else TargetSelectionV2(
+        track_id=selected, source_frame_id=frame_id, applied_frame_id=frame_id, selected_time_ns=1,
+        selection_clock_domain="jetson_monotonic", policy=policy)
+    return PerceptionSnapshotV2(sequence=frame_id, frame=frame, detections=(), tracks=tracks, assessments=(),
+                                selection=selection)
+
+
+def test_planner_choice_carries_over_an_empty_worker_decision_while_its_track_is_present():
+    sel = _carry_selector()
+    sel._carry_planner_choice(_carry_snapshot([3, 4], selected=3), None, 1.0)
+    carried = sel._carry_planner_choice(_carry_snapshot([3, 4], frame_id=11), None, 1.3)
+    assert carried.selection.track_id == 3 and carried.selection.applied_frame_id == 11 and sel.carried == 1
+    assert sel._carry_planner_choice(_carry_snapshot([3, 4], frame_id=12), None, 1.6).selection is None   # > 0.5 s
+    assert sel._carry_planner_choice(_carry_snapshot([4], frame_id=13), None, 1.1).selection is None      # track gone
+
+
+def test_carry_respects_session_target_classes_and_operator_lock():
+    sel = _carry_selector()
+    sel._carry_planner_choice(_carry_snapshot([3], selected=3), None, 1.0)
+    assert sel._carry_planner_choice(_carry_snapshot([3], session="s2"), None, 1.1).selection is None
+    assert sel._carry_planner_choice(_carry_snapshot([3]), ("person",), 1.1).selection is None
+    sel._carry_planner_choice(_carry_snapshot([3], selected=3, policy="operator_lock"), None, 1.2)
+    assert sel._carry_planner_choice(_carry_snapshot([3]), None, 1.3).selection is None

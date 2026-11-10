@@ -35,6 +35,13 @@ from jetson.deepstream.range_guard import KnownSizeRangeGuard
 
 
 OPERATOR_LOCK_POLICY = "operator_lock"
+# The worker decides on about one frame in six (10 Hz, latest only). When its
+# latest decision selects nothing, keep the previous planner choice while that
+# track is still present and the choice is this recent: one unlucky sampled
+# frame otherwise blanked ~100 ms of selection (SIM Swarm 2026-11-10: tracks
+# present but nothing selected on 21% of frames; replay 393 -> 149 frames with
+# per-frame ranges for the worker, 0.5 s carry).
+PLANNER_CARRY_S = 0.5
 # Silence removes the applied lock, but preserves Operator mode (no planner
 # fallback). The last target classes are kept; the agent persists them.
 OPERATOR_STALE_S = 2.0
@@ -127,7 +134,8 @@ def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: An
                 if mount_pose is not None:
                     mount_pose.poll()
                     intent_pose = mount_pose.pose_at(source.frame.source_time_ns, source.frame.source_clock_domain)
-                selected = selector.select_snapshot(source, now_s=time.monotonic(), intent_pose=intent_pose)
+                selected = selector.select_snapshot(source, now_s=time.monotonic(), intent_pose=intent_pose,
+                                                    range_qualified=bool(snapshot.get("range_qualified")))
                 if mount_pose is not None:
                     # Evidence that the intent model runs live: journal every 10 s.
                     intent_log["frames"] += 1
@@ -250,6 +258,8 @@ class AsyncDeepStreamTargetSelector:
         self._session_lock=threading.RLock()
         self._source='camera'
         self.operator_locked_frames = 0
+        self.carried = 0
+        self._planner_carry = None  # (tracker session, selection, chosen at s)
         if operator_endpoint:
             self._operator_ctx = keepalive_context()
             self._operator_sub = self._operator_ctx.socket(zmq.SUB)
@@ -315,6 +325,7 @@ class AsyncDeepStreamTargetSelector:
         frame clears policy history without unloading its inference engine.
         Operator sockets remain exclusively owned by the metadata thread.
         """
+        self._planner_carry=None
         if source not in ('camera','sim') or processing_mode not in ('yolo','roi'):
             raise ValueError('invalid selection source/mode')
         if self._roi_gate is None:raise RuntimeError('resident source reset needs worker fencing')
@@ -362,10 +373,14 @@ class AsyncDeepStreamTargetSelector:
         current = normalize_snapshot_class_labels(snapshot, self._labels)
         now_s = time.monotonic()
         lock, classes = self._poll_operator()
+        # Range is qualified here on every frame (the worker sees one in six);
+        # the worker uses these ranges, and the published copy below reuses
+        # this frame's qualification.
+        qualified = self._range_guard.apply(current, now_s=now_s)
         _put_latest(self._requests, {
             "roi_epoch": self._roi_epoch(),
             "config": self._config, "config_digest": self._config_digest,
-            "snapshot": current.model_dump(mode="json"),
+            "snapshot": qualified.model_dump(mode="json"), "range_qualified": True,
             "operator": {"lock_track_id": lock, "target_classes": None if classes is None else list(classes)},
         })
         self.submitted += 1
@@ -405,7 +420,7 @@ class AsyncDeepStreamTargetSelector:
         source=getattr(self,'_source','camera')
         foreign_source = self._operator is not None and self._operator.source != source
         if result is None and lock is None and not operator_mode and not foreign_source:
-            return self._range_guard.apply(current, now_s=now_s)
+            return self._carry_planner_choice(self._range_guard.apply(current, now_s=now_s), classes, now_s)
         applied, selected = _apply_completed_snapshot(current, completed, lock_track_id=lock,
                                                       target_classes=classes,
                                                       selection_mode="operator" if operator_mode or foreign_source else "planner")
@@ -422,7 +437,31 @@ class AsyncDeepStreamTargetSelector:
                 self.operator_locked_frames += 1
         # Worker assessments can predate this video frame. Requalify range on
         # the actual published track box, while keeping worker threat/rank.
-        return self._range_guard.apply(applied, now_s=now_s)
+        applied = self._range_guard.apply(applied, now_s=now_s)
+        if operator_mode or foreign_source:
+            return applied
+        return self._carry_planner_choice(applied, classes, now_s)
+
+    def _carry_planner_choice(self, applied, classes, now_s):
+        """Record a planner choice; re-apply the last one when the worker's latest selects nothing."""
+        selection = applied.selection
+        session = applied.frame.tracker_session
+        if selection is not None:
+            if selection.policy != OPERATOR_LOCK_POLICY:
+                self._planner_carry = (session, selection, now_s)
+            else:
+                self._planner_carry = None
+            return applied
+        carry = getattr(self, "_planner_carry", None)
+        if carry is None or carry[0] != session or now_s - carry[2] > PLANNER_CARRY_S:
+            return applied
+        wanted = None if classes is None else {str(c).strip().lower() for c in classes}
+        track = next((t for t in applied.tracks if t.track_id == carry[1].track_id), None)
+        if track is None or (wanted is not None and track.class_id.strip().lower() not in wanted):
+            return applied
+        self.carried += 1
+        return applied.model_copy(update={"selection": carry[1].model_copy(update={
+            "applied_frame_id": applied.frame.frame_id})})
 
     def _poll_operator(self) -> tuple[int | None, tuple[str, ...] | None]:
         """(lock, target classes) from the operator agent; lock None when it is silent."""
@@ -458,6 +497,7 @@ class AsyncDeepStreamTargetSelector:
             "operator_connected": self._operator is not None,
             "operator_target_classes": None if self._operator is None else list(self._operator.target_classes),
             "operator_locked_frames": self.operator_locked_frames,
+            "carried": self.carried,
         }
 
     def close(self) -> None:

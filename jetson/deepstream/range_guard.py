@@ -18,6 +18,18 @@ from common.ranging import KnownSizeRangingConfig, estimate_normalized_distance
 @dataclass(frozen=True)
 class RangeGuardPolicy:
     hold_s: float = 0.25
+    # A coasting track (YOLO missed it, NvDCF holds it) keeps its last
+    # measured range this long: the published coast lasts up to
+    # deepstream.shadow_tracks.max_age_frames (51 = 0.85 s at 60 fps). Without
+    # range the rules call a drone benign and the planner cannot engage it
+    # (15% of SIM Swarm frames had tracks but no selection, 2026-11-10).
+    coast_hold_s: float = 0.85
+    # After the accepted range expires, this many consecutive detections that
+    # agree with each other, and keep the accepted box's aspect ratio (a real
+    # range change scales width and height together; partial obstruction
+    # does not), replace it. One odd box still cannot. Without this a drone
+    # re-detected at a new range was never ranged again.
+    requalify_detections: float = 3.0
     edge_margin_px: float = 2.0
     jump_slack_fraction: float = 0.10
     max_fractional_change_per_s: float = 1.0
@@ -30,8 +42,8 @@ class RangeGuardPolicy:
         if not isinstance(raw, Mapping):
             raise ValueError("camera.known_size_ranging.quality must be a mapping")
         values = {}
-        for name in ("hold_s", "edge_margin_px", "jump_slack_fraction",
-                     "max_fractional_change_per_s"):
+        for name in ("hold_s", "coast_hold_s", "requalify_detections", "edge_margin_px",
+                     "jump_slack_fraction", "max_fractional_change_per_s"):
             try:
                 value = float(raw.get(name, getattr(cls, name)))
             except (TypeError, ValueError) as exc:
@@ -48,6 +60,10 @@ class _QualifiedSample:
     distance_m: float
     source: str
     accepted_s: float
+    aspect: float = 0.0  # box width/height (pixels) when measured
+
+
+_RANGE_FIELDS = ("distance_m", "distance_src", "distance_quality", "distance_age_ms")
 
 
 class KnownSizeRangeGuard:
@@ -60,7 +76,13 @@ class KnownSizeRangeGuard:
         self._source: tuple[str, str | None] | None = None
         self._intrinsics: CameraIntrinsics | None = None
         self._samples: dict[int, _QualifiedSample] = {}
+        self._rejected: dict[int, list[tuple[float, float]]] = {}  # consecutive rejected (distance, aspect)
         self._last_now_s: float | None = None
+        # The async selector qualifies a frame before submitting it and again
+        # on the published copy: the second pass reuses the first (one frame,
+        # one piece of evidence).
+        self._frame_key: tuple | None = None
+        self._frame_ranges: dict[int, dict] = {}
 
     def _reset_if_source_changed(self, snapshot: PerceptionSnapshotV2, now_s: float) -> None:
         frame = snapshot.frame
@@ -69,10 +91,28 @@ class KnownSizeRangeGuard:
         if (frame_size != self._frame_size or source != self._source or
                 (self._last_now_s is not None and now_s < self._last_now_s)):
             self._samples.clear()
+            self._rejected.clear()
             self._intrinsics = CameraIntrinsics.from_raw_config(self._config, frame_size)
             self._frame_size = frame_size
             self._source = source
         self._last_now_s = now_s
+
+    @staticmethod
+    def _with_ranges(snapshot: PerceptionSnapshotV2, ranges: dict[int, dict]) -> PerceptionSnapshotV2:
+        """``snapshot`` with exactly the given range fields (other assessment fields kept)."""
+        assessments = {item.track_id: item.model_dump(mode="json", exclude_none=True) for item in snapshot.assessments}
+        live_ids = {track.track_id for track in snapshot.tracks}
+        out = []
+        for track_id in live_ids:
+            values = assessments.get(track_id, {"track_id": track_id})
+            for field in _RANGE_FIELDS:
+                values.pop(field, None)
+            values.update(ranges.get(track_id, {}))
+            if len(values) > 1:
+                out.append(values)
+        payload = snapshot.model_dump(mode="json")
+        payload["assessments"] = out
+        return PerceptionSnapshotV2.model_validate(payload)
 
     def _touches_edge(self, box: Any, frame_size: tuple[int, int]) -> bool:
         width, height = frame_size
@@ -90,6 +130,10 @@ class KnownSizeRangeGuard:
             return snapshot
         self._reset_if_source_changed(snapshot, now_s)
         assert self._intrinsics is not None and self._frame_size is not None
+        frame_key = (now_s, snapshot.frame.tracker_session, snapshot.frame.frame_id, snapshot.frame.source_time_ns,
+                     tuple((t.track_id, t.missed_frames, t.box.x, t.box.y, t.box.w, t.box.h) for t in snapshot.tracks))
+        if frame_key == self._frame_key:
+            return self._with_ranges(snapshot, self._frame_ranges)
         assessments = {
             item.track_id: item.model_dump(mode="json", exclude_none=True)
             for item in snapshot.assessments
@@ -103,6 +147,7 @@ class KnownSizeRangeGuard:
                 previous = None
                 self._samples.pop(track.track_id, None)
             candidate = None
+            aspect = (track.box.w * self._frame_size[0]) / max(track.box.h * self._frame_size[1], 1e-9)
             if track.missed_frames == 0 and not self._touches_edge(track.box, self._frame_size):
                 candidate = estimate_normalized_distance(
                     class_id=track.class_id,
@@ -120,14 +165,27 @@ class KnownSizeRangeGuard:
                 permitted = (self.policy.jump_slack_fraction +
                              self.policy.max_fractional_change_per_s * elapsed)
                 if abs(candidate.distance_m / previous.distance_m - 1.0) > permitted:
-                    candidate = None
+                    rejected = self._rejected.setdefault(track.track_id, [])
+                    rejected.append((candidate.distance_m, aspect))
+                    del rejected[:-int(self.policy.requalify_detections)]
+                    expired = now_s - previous.accepted_s > self.policy.hold_s
+                    distances = [d for d, _ in rejected]
+                    slack = self.policy.jump_slack_fraction
+                    agree = (len(rejected) >= self.policy.requalify_detections
+                             and max(distances) / min(distances) - 1.0 <= slack
+                             and previous.aspect > 0
+                             and all(abs(a / previous.aspect - 1.0) <= slack for _, a in rejected))
+                    if not (expired and agree):
+                        candidate = None
             if candidate is not None:
+                self._rejected.pop(track.track_id, None)
                 previous = _QualifiedSample(track.class_id, candidate.distance_m,
-                                            candidate.source, now_s)
+                                            candidate.source, now_s, aspect)
                 self._samples[track.track_id] = previous
                 values.update(distance_m=previous.distance_m, distance_src=previous.source,
                               distance_quality="measured", distance_age_ms=0.0)
-            elif previous is not None and 0.0 <= now_s - previous.accepted_s <= self.policy.hold_s:
+            elif previous is not None and 0.0 <= now_s - previous.accepted_s <= (
+                    self.policy.coast_hold_s if track.missed_frames > 0 else self.policy.hold_s):
                 values.update(distance_m=previous.distance_m, distance_src=previous.source,
                               distance_quality="held",
                               distance_age_ms=(now_s - previous.accepted_s) * 1000.0)
@@ -137,10 +195,14 @@ class KnownSizeRangeGuard:
                 assessments.pop(track.track_id, None)
         live_ids = {track.track_id for track in snapshot.tracks}
         assessments = {track_id: item for track_id, item in assessments.items() if track_id in live_ids}
+        self._frame_key = frame_key
+        self._frame_ranges = {track_id: {k: item[k] for k in _RANGE_FIELDS if k in item}
+                              for track_id, item in assessments.items()}
         # Keep an expired sample only while its track is still present; it
         # remains a continuity reference but never becomes a held range again.
         self._samples = {track_id: item for track_id, item in self._samples.items()
                          if track_id in live_ids}
+        self._rejected = {track_id: item for track_id, item in self._rejected.items() if track_id in live_ids}
         payload = snapshot.model_dump(mode="json")
         payload["assessments"] = list(assessments.values())
         return PerceptionSnapshotV2.model_validate(payload)

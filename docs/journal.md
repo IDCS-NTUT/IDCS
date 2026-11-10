@@ -5099,3 +5099,24 @@ your work"; then "proceed".
   arm B: intent + prioritise, `[intent]` journal line every 10 s): 730 passed
   per host each, CHECK 0. 72 installed and accepted; trial smoke OK (stats,
   restore), invalid as expected without panel control (`safety_hold`).
+
+## 2026-11-10 — Flight-intent live SIM A/B: no measurable effect
+
+- Arm A, release 72 (rules), 10 min, valid (mount tracking 0.44):
+  `artifacts/threat_intent/20261110/live-armA-rules-r72.json` — 114 spawned;
+  attacks 11 eliminated / 31 breached (breach 73.8%); non-attacks engaged
+  18/73 (24.7%).
+- Arm B, release 73 (intent escalation + prioritise), 10 min, valid (0.48):
+  `live-armB-intent-r73.json` — 125 spawned; attacks 18 / 36 (breach 66.7%);
+  non-attacks engaged 22/72 (30.6%). The model ran live: every selector frame
+  had a mount pose (~9.7/s), 383 escalations over the run (`[intent]` journal).
+- Neither difference is significant (two-proportion z 0.76 and -0.79); the
+  non-attack engagement moved the wrong way. ~50 attacks per arm cannot show
+  a few-point change. Engaging a non-attack is also free whenever no attack is
+  in view, so the share-engaged metric does not isolate prioritisation; the
+  right live measure is the choice when an attack and a non-attack compete.
+- Confounds: separate releases and sessions (tracking 0.44 vs 0.48); this
+  scene's mount loses most attacks either way (engage dwell 0.35 s, 3 drones).
+- Installed: release 73 (intent on, prioritise on). The offline benefit
+  (earlier and fewer-missed attack flags) stands; the live engagement benefit
+  is unproven.

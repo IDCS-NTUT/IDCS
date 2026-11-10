@@ -1,0 +1,64 @@
+{
+ "arm": "intent-r73",
+ "minutes": 10.0,
+ "started": "2026-11-10T15:39:37",
+ "score_start": {
+  "active": 3,
+  "spawned": 7,
+  "eliminated": 1,
+  "breached": 2,
+  "breach_radius_m": 2.0,
+  "epoch": 0,
+  "outcomes": {
+   "threatening_breached": 2,
+   "suspicious_exited": 1,
+   "threatening_eliminated": 1
+  }
+ },
+ "score_end": {
+  "active": 2,
+  "spawned": 132,
+  "eliminated": 41,
+  "breached": 38,
+  "breach_radius_m": 2.0,
+  "epoch": 0,
+  "outcomes": {
+   "threatening_breached": 38,
+   "suspicious_exited": 37,
+   "threatening_eliminated": 19,
+   "benign_exited": 14,
+   "suspicious_eliminated": 16,
+   "benign_eliminated": 6
+  }
+ },
+ "delta": {
+  "spawned": 125,
+  "eliminated": 40,
+  "breached": 36,
+  "outcomes": {
+   "benign_eliminated": 6,
+   "benign_exited": 14,
+   "suspicious_eliminated": 16,
+   "suspicious_exited": 36,
+   "threatening_breached": 36,
+   "threatening_eliminated": 18
+  }
+ },
+ "attacks_resolved": 54,
+ "attack_breach_rate": 0.667,
+ "nonattacks_resolved": 72,
+ "nonattack_engaged_rate": 0.306,
+ "mount_activity": {
+  "capture_age_out_of_bounds": 8959,
+  "tracking": 36952,
+  "clock_unavailable": 4171,
+  "target_switch_hold": 326,
+  "target_invalid": 27872,
+  "idle_return": 20602,
+  "coasting": 21062,
+  "inactive": 16
+ },
+ "mount_tracking_fraction": 0.484,
+ "valid": true,
+ "restored": true
+}

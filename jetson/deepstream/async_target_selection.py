@@ -9,6 +9,7 @@ most recent completed result for matching NvDCF IDs while it remains fresh.
 from __future__ import annotations
 
 import copy
+import json
 import math
 import multiprocessing as mp
 import queue
@@ -64,6 +65,7 @@ def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: An
         if (config.get("swarm_eval", {}).get("intent_model") or {}).get("enabled"):
             from jetson.deepstream.mount_pose import MountPoseHistory
             mount_pose = MountPoseHistory(str(config["net"]["zmq_gimbal_state"]))
+        intent_log = {"frames": 0, "posed": 0, "next_s": time.monotonic() + 10.0}
         rate_hz = float(learned.get("max_update_rate_hz") or 10.0)
         interval_s = 1.0 / max(rate_hz, 0.1)
         next_run_s = 0.0
@@ -126,6 +128,17 @@ def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: An
                     mount_pose.poll()
                     intent_pose = mount_pose.pose_at(source.frame.source_time_ns, source.frame.source_clock_domain)
                 selected = selector.select_snapshot(source, now_s=time.monotonic(), intent_pose=intent_pose)
+                if mount_pose is not None:
+                    # Evidence that the intent model runs live: journal every 10 s.
+                    intent_log["frames"] += 1
+                    intent_log["posed"] += intent_pose is not None
+                    if time.monotonic() >= intent_log["next_s"]:
+                        planner = getattr(selector, "_planner", None)
+                        print("[intent] " + json.dumps(dict(
+                            frames=intent_log["frames"], posed=intent_log["posed"],
+                            tracks=len(getattr(planner, "latest_intent", {}) or {}),
+                            stats=dict(getattr(planner, "intent_stats", {}) or {}))), flush=True)
+                        intent_log.update(frames=0, posed=0, next_s=time.monotonic() + 10.0)
             _put_latest(
                 results,
                 {

@@ -45,12 +45,13 @@ swarm_eval:
   # prioritize, scale planner damage weights; the rules stay the floor.
   # Offline (tools/threat_intent_sim.py, 2026-11-10): rules OR model @0.8 cut
   # missed attacks 22-23 -> 1-5 of 800 under shifted conditions, +0.2-0.9 s
-  # median warning, +0.5-1.8 pts false alarms. Off until a live SIM trial.
+  # median warning, +0.5-1.8 pts false alarms. Release 73: on with
+  # prioritisation for the live SIM trial (arm B; arm A = release 72, off).
   intent_model:
-    enabled: false
+    enabled: true
     model_path: assets/models/threat_intent/threat_intent.npz
     escalate_threshold: 0.8
-    prioritize: false
+    prioritize: true
     priority_floor: 0.25
     camera_height_m: 1.0
   timing:

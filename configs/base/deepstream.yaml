@@ -22,9 +22,11 @@ deepstream:
   # LAN adapter is 100 Mbit/s (USB RTL8152): uncapped return frames reached
   # 218-356 KB, 18-28 ms of line time, and delayed the PC<->Jetson clock
   # exchange past its 15 ms limit (mapping dropped ~40 ms, SIM frames held).
-  # 666667 = one frame at 20 Mbps/30 fps: worst burst 9.4 ms; Y PSNR median
-  # 49.7 -> 46.4 dB, keyframes 53.8 -> 38.0 dB (offline sweep 2026-11-10).
-  return_vbv_bits: 666667
+  # 0 uses the encoder default: release 71 A/B for the observation-age
+  # regression.  666667 = one frame at 20 Mbps/30 fps: worst burst 9.4 ms;
+  # Y PSNR median 49.7 -> 46.4 dB, keyframes 53.8 -> 38.0 dB (offline sweep
+  # 2026-11-10).
+  return_vbv_bits: 0
   # White balance (nvarguscamerasrc wbmode): 1 auto, 3 fluorescent, 5 daylight,
   # 6 cloudy daylight. Auto balance is unreliable on this IMX219 (magenta
   # under the lab's fluorescent light, 2026-09-29): prefer a fixed preset.

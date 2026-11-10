@@ -35,6 +35,11 @@ from common.visual_roi_seed import VisualRoiMode, VisualRoiRelease, VisualRoiSee
 
 OPERATOR_BOX = (96, 72)
 SOURCE_CLOCK = "pc_monotonic"
+# A following mount must be actively applying the ROI lock for at least half
+# of its observed activity ticks.  Tracking and bounded tracker coasting are
+# both legitimate following states; clock/capture qualification holds are not.
+MOUNT_TRACKING_MIN_FRACTION = .5
+MOUNT_TRACKING_REASONS = frozenset(("tracking", "coasting"))
 
 
 class Agent:
@@ -196,6 +201,39 @@ def score(streams, request, record, errors, centres=None):
     streams.snapshots.clear()
 
 
+def summarize_mount(record, poses, follow=True):
+    """Add per-lock mount evidence and reject a supposedly-following still mount."""
+    reasons = {}
+    for *_, reason in poses:
+        reasons[str(reason)] = reasons.get(str(reason), 0) + 1
+    activity_ticks = sum(reasons.values())
+    tracking_ticks = sum(count for reason, count in reasons.items()
+                         if reason in MOUNT_TRACKING_REASONS)
+    fraction = tracking_ticks / activity_ticks if activity_ticks else None
+    mount = dict(activity=reasons, activity_ticks=activity_ticks,
+                 tracking_ticks=tracking_ticks, tracking_fraction=fraction)
+    if poses:
+        mount.update(pan_deg=[round(math.degrees(min(p[0] for p in poses)), 2),
+                              round(math.degrees(max(p[0] for p in poses)), 2)],
+                     tilt_deg=[round(math.degrees(min(p[1] for p in poses)), 2),
+                               round(math.degrees(max(p[1] for p in poses)), 2)])
+    record["mount"] = mount
+    if follow and (fraction is None or fraction < MOUNT_TRACKING_MIN_FRACTION):
+        record.update(lost=True, reason="mount not tracking")
+        record.setdefault("lost_after_s", None)
+
+
+def mount_failure_streak(locks):
+    """Number of consecutive terminal mount-follow failures in *locks*."""
+    streak = 0
+    for record in reversed(locks):
+        if record.get("lost") and record.get("reason") == "mount not tracking":
+            streak += 1
+        else:
+            break
+    return streak
+
+
 def one_lock(streams, args, index, rng):
     """Select, seed, hold, release. Returns the lock's record."""
     record = dict(index=index, acquired=False, lost=False, selected_frames=0)
@@ -292,16 +330,9 @@ def one_lock(streams, args, index, rng):
                 streams.send(VisualRoiSelect(selecting.selection_id, selecting.tracker_session, False).as_message())
             except zmq.ZMQError:
                 record["selection_cancel_delivery_failed"] = True
-    poses = locals().get("held_poses") or []
-    if poses:
-        reasons = {}
-        for *_, reason in poses:
-            reasons[str(reason)] = reasons.get(str(reason), 0) + 1
-        record["mount"] = dict(pan_deg=[round(math.degrees(min(p[0] for p in poses)), 2),
-                                        round(math.degrees(max(p[0] for p in poses)), 2)],
-                               tilt_deg=[round(math.degrees(min(p[1] for p in poses)), 2),
-                                         round(math.degrees(max(p[1] for p in poses)), 2)],
-                               activity=reasons)
+    # Pose collection starts exactly with the seed, and stays available for
+    # tracker losses too (the former held_poses snapshot missed both cases).
+    summarize_mount(record, streams.poses, args.follow)
     if errors:
         ordered = sorted(errors)
         record["error_px"] = dict(n=len(errors), p50=round(statistics.median(errors), 1),
@@ -386,6 +417,8 @@ def main(argv=None):
     p.add_argument("--hold-s", type=float, default=10.)
     p.add_argument("--gap-s", type=float, default=3., help="detector time between locks")
     p.add_argument("--scene", choices=("single", "fast"), default="fast")
+    p.add_argument("--follow", action=argparse.BooleanOptionalAction, default=True,
+                   help="require mount tracking/coasting for >= 50%% of activity ticks (default: true)")
     p.add_argument("--jitter", type=float, default=8., help="operator box centre offset, +-px")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--truth", default="tcp://127.0.0.1:25573", help="pc.sim_runtime --seed-truth-bind")
@@ -432,6 +465,9 @@ def main(argv=None):
             print(json.dumps(record), flush=True)
             if "error" in record and record["error"].startswith("normal SIM"):
                 break
+            if mount_failure_streak(report["locks"]) >= 2:
+                report["stopped_early"] = "2 consecutive locks failed: mount not tracking"
+                break
     except KeyboardInterrupt:
         report["error"] = "interrupted"
     except Exception as exc:
@@ -443,11 +479,18 @@ def main(argv=None):
         if mode in ("camera", "sim", "standby"):
             report["mode_restored"] = agent.send(OperatorCommand("set_mode", mode=mode, scene=scene)).get("ok")
         locks = report["locks"]
+        held = [r for r in locks if r["acquired"] and not r["lost"]]
+        tracking_fractions = [r["mount"]["tracking_fraction"] for r in locks
+                              if r.get("mount", {}).get("tracking_fraction") is not None]
         report["summary"] = dict(
             locks=len(locks), acquired=sum(r["acquired"] for r in locks), lost=sum(r["lost"] for r in locks),
+            held=len(held),
             errors=sum("error" in r for r in locks),
-            held_s=round(sum(r.get("lost_after_s", args.hold_s) for r in locks if r["acquired"]), 1),
+            held_s=round(sum(r.get("lost_after_s", args.hold_s) for r in held), 1),
             reasons=sorted({r.get("reason") for r in locks if r["lost"]} - {None}),
+            mount_failed=sum(r.get("reason") == "mount not tracking" for r in locks),
+            mount_tracking_min_fraction_required=MOUNT_TRACKING_MIN_FRACTION,
+            mount_tracking_fraction_min=min(tracking_fractions, default=None),
             error_p95_max=max((r["error_px"]["p95"] for r in locks if "error_px" in r), default=None),
             error_max=max((r["error_px"]["max"] for r in locks if "error_px" in r), default=None),
             frames_over_24px=sum(r["error_px"]["over_24"] for r in locks if "error_px" in r))

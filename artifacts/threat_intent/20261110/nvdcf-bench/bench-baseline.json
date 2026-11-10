@@ -1,0 +1,85 @@
+{
+ "clip": "/tmp/roi-bench/nvdcf/swarm-bench-01",
+ "variants": {
+  "baseline": {
+   "overrides": {},
+   "returncode": null,
+   "seconds": null,
+   "frames": 6763,
+   "score": {
+    "frames": 6759,
+    "drone_frames": 15078,
+    "detected": 7391,
+    "yolo_missed": 7687,
+    "gates": [
+     {
+      "min_confidence": 0.0,
+      "max_age_frames": 51,
+      "bridged": 3337,
+      "bridged_share": 0.434,
+      "coasting_published": 3992,
+      "ghosts": 655,
+      "ghost_share": 0.164
+     },
+     {
+      "min_confidence": 0.1,
+      "max_age_frames": 51,
+      "bridged": 3284,
+      "bridged_share": 0.427,
+      "coasting_published": 3569,
+      "ghosts": 285,
+      "ghost_share": 0.08
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 51,
+      "bridged": 3253,
+      "bridged_share": 0.423,
+      "coasting_published": 3460,
+      "ghosts": 207,
+      "ghost_share": 0.06
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 30,
+      "bridged": 2697,
+      "bridged_share": 0.351,
+      "coasting_published": 2877,
+      "ghosts": 180,
+      "ghost_share": 0.063
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 30,
+      "bridged": 2433,
+      "bridged_share": 0.317,
+      "coasting_published": 2561,
+      "ghosts": 128,
+      "ghost_share": 0.05
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 51,
+      "bridged": 2874,
+      "bridged_share": 0.374,
+      "coasting_published": 3024,
+      "ghosts": 150,
+      "ghost_share": 0.05
+     },
+     {
+      "min_confidence": 0.4,
+      "max_age_frames": 30,
+      "bridged": 1526,
+      "bridged_share": 0.199,
+      "coasting_published": 1576,
+      "ghosts": 50,
+      "ghost_share": 0.032
+     }
+    ],
+    "frame_offset": -194,
+    "frames_scored": 6759,
+    "frames_missing": 190
+   }
+  }
+ }
+}

@@ -62,6 +62,7 @@ VARIANTS = {
     "assoc_loose": {"DataAssociator.minMatchingScore4Overall": 0.3,
                     "DataAssociator.minMatchingScore4VisualSimilarity": 0.4},
     "probation1": {"TargetManagement.probationAge": 1},
+    "shadow120_lr0.15": {"TargetManagement.maxShadowTrackingAge": 120, "VisualTracker.filterLr": 0.15},
 }
 
 

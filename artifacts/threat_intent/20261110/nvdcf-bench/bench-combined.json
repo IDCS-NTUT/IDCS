@@ -1,0 +1,106 @@
+{
+ "clip": "/tmp/roi-bench/nvdcf/swarm-bench-01",
+ "variants": {
+  "shadow120_lr0.15": {
+   "overrides": {
+    "TargetManagement.maxShadowTrackingAge": 120,
+    "VisualTracker.filterLr": 0.15
+   },
+   "returncode": 0,
+   "seconds": 120.7,
+   "frames": 6756,
+   "score": {
+    "frames": 6752,
+    "drone_frames": 15064,
+    "detected": 7367,
+    "yolo_missed": 7697,
+    "gates": [
+     {
+      "min_confidence": 0.0,
+      "max_age_frames": 51,
+      "bridged": 3608,
+      "bridged_share": 0.469,
+      "coasting_published": 4280,
+      "ghosts": 672,
+      "ghost_share": 0.157
+     },
+     {
+      "min_confidence": 0.1,
+      "max_age_frames": 51,
+      "bridged": 3550,
+      "bridged_share": 0.461,
+      "coasting_published": 3881,
+      "ghosts": 331,
+      "ghost_share": 0.085
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 51,
+      "bridged": 3527,
+      "bridged_share": 0.458,
+      "coasting_published": 3750,
+      "ghosts": 223,
+      "ghost_share": 0.059
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 30,
+      "bridged": 2852,
+      "bridged_share": 0.371,
+      "coasting_published": 3056,
+      "ghosts": 204,
+      "ghost_share": 0.067
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 30,
+      "bridged": 2576,
+      "bridged_share": 0.335,
+      "coasting_published": 2735,
+      "ghosts": 159,
+      "ghost_share": 0.058
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 51,
+      "bridged": 3111,
+      "bridged_share": 0.404,
+      "coasting_published": 3289,
+      "ghosts": 178,
+      "ghost_share": 0.054
+     },
+     {
+      "min_confidence": 0.4,
+      "max_age_frames": 30,
+      "bridged": 1760,
+      "bridged_share": 0.229,
+      "coasting_published": 1836,
+      "ghosts": 76,
+      "ghost_share": 0.041
+     },
+     {
+      "min_confidence": 0.2,
+      "max_age_frames": 120,
+      "bridged": 4902,
+      "bridged_share": 0.637,
+      "coasting_published": 5163,
+      "ghosts": 261,
+      "ghost_share": 0.051
+     },
+     {
+      "min_confidence": 0.3,
+      "max_age_frames": 120,
+      "bridged": 4191,
+      "bridged_share": 0.544,
+      "coasting_published": 4404,
+      "ghosts": 213,
+      "ghost_share": 0.048
+     }
+    ],
+    "frame_offset": -201,
+    "frames_scored": 6752,
+    "frames_missing": 197
+   }
+  }
+ }
+}

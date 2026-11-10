@@ -20,10 +20,11 @@ class RangeGuardPolicy:
     hold_s: float = 0.25
     # A coasting track (YOLO missed it, NvDCF holds it) keeps its last
     # measured range this long: the published coast lasts up to
-    # deepstream.shadow_tracks.max_age_frames (51 = 0.85 s at 60 fps). Without
+    # deepstream.shadow_tracks.max_age_frames (120 = 2 s at 60 fps). Without
     # range the rules call a drone benign and the planner cannot engage it
-    # (15% of SIM Swarm frames had tracks but no selection, 2026-11-10).
-    coast_hold_s: float = 0.85
+    # (15% of SIM Swarm frames had tracks but no selection, 2026-11-10). The
+    # held range ages over the coast; aim follows the box bearing, not range.
+    coast_hold_s: float = 2.0
     # After the accepted range expires, this many consecutive detections that
     # agree with each other, and keep the accepted box's aspect ratio (a real
     # range change scales width and height together; partial obstruction

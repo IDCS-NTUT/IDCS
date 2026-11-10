@@ -28,3 +28,14 @@ sim:
       spawn_view: home
       sprite: drone
       width: 0.35
+      # Scripted behaviours with ground-truth intent (common.drone_behaviours)
+      # for the flight-intent trial (2026-11-10): attacks breach, fly-bys and
+      # decoys leave, loiters time out; breaches count attacks only. Pop-up
+      # attacks start above this camera's view and are left out. Remove the
+      # key to restore straight-in drones.
+      behaviours:
+        attack_direct: 1.0
+        attack_dogleg: 1.0
+        flyby: 1.0
+        loiter: 1.0
+        decoy: 1.0

@@ -5018,3 +5018,19 @@ your work"; then "proceed".
   over 15 ms (r69 44/913). The network share is now <= ~7 ms; the rest is in
   the relay hops (Jetson operator REP thread -> long-poll channel -> PC
   mode-agent -> receipt poll) under SIM load. Next: timestamp each hop.
+
+## 2026-11-10 — release 70 live endurance: not a pass
+
+- `artifacts/roi_live/20261110/endurance-follow-r70-20x60.json`: 18/20 by the
+  trial's count, but invalid. Lock 0 lost at 0.52 s "source frame gap" (the
+  first-lock-after-mode-switch stall); lock 4 lost at 52 s "weak DCF
+  response". From lock 10 the mount was `inactive` for every tick (pan fixed
+  -13.65 deg): agent `bridge/permit` failure "previous permit lapsed 86 ms
+  before this renewal" latched the bridge off until the next commit, so
+  locks 10-19 ran with a still camera.
+- Uplink frames 99.7% on time (r69 98.0%); `clock_unavailable` 291 ticks over
+  the run (r69 ~3000).
+- Regression: `capture_age_out_of_bounds` 224-951 ticks per tracking lock (r69
+  8-272). Observation age, same probe: p50 152.9 / p95 187.0 / p99 205.3 ms
+  vs r69 110.8 / 143.4 / 153.0 (limit 175). The only release 70 change is
+  the return encoder `vbv-size=666667`; unconfirmed as the cause until A/B.

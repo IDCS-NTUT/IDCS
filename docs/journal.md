@@ -5191,3 +5191,24 @@ your work"; then "proceed".
 - Open: NvDCF loses 42% of post-detection misses (needs a record/replay
   tracker bench); YOLO recall on small drones; the selection gap; the Pi
   lease-window test flake (stages 71, 74, 75).
+
+## 2026-11-10 — Release 77: selection gap closed (21% -> 1% of frames)
+
+- Raw perception snapshots (release 76, 60 s SIM Swarm, `raw76.jsonl.gz`): 544
+  of 2,559 frames with tracks had no selection. Most carried tracks rated
+  "benign" without range (the rules call an unranged drone benign; the
+  planner cannot engage it beyond max_engage_distance).
+- Offline replay through the selector code separated the causes: the range
+  guard held a coasting range only 0.25 s (coasts now last up to 0.85 s); a
+  drone re-detected at a new range was never ranged again (jump check against
+  a stale sample); the worker saw ~1 frame in 6, starving its own guard and
+  history; and one empty worker decision blanked ~100 ms.
+- Fixes (f0972fca): `coast_hold_s` 0.85 s for coasting tracks; requalification
+  after 3 detections agreeing in range and box aspect (a partial obstruction
+  changes aspect, so it still cannot requalify); the per-frame guard qualifies
+  range before submission and the worker uses it (second pass per frame reuses
+  the first); the previous planner choice carries 0.5 s while its track is
+  present (same session, wanted class, no operator lock).
+- Release 77: 758 passed per host, CHECK 0, installed. Live 60 s
+  (`raw77.jsonl.gz`): frames with tracks but no selection 544/2,559 (21.3%) ->
+  33/3,402 (1.0%); tracks without range 8.7% -> 7.7%.

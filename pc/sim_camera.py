@@ -85,6 +85,12 @@ class _PlannerEvalTarget:
     color: Tuple[int, int, int]
     aim_dwell_s: float = 0.0
     last_aim_frame_id: Optional[int] = None
+    # Scripted behaviour (planner_eval.behaviours): precomputed world
+    # trajectory sampled at the frame rate; None flies straight at the asset.
+    behaviour: Optional[str] = None
+    intent: Optional[int] = None
+    trajectory: Optional[np.ndarray] = None
+    breach_index: Optional[int] = None
 
 
 class _PlannerEvalScenario:
@@ -159,6 +165,17 @@ class _PlannerEvalScenario:
             height_default = self.width / aspect
         self.height = max(self._coerce_float(cfg.get("height"), height_default), 1e-3)
         self.color = self._coerce_color(cfg.get("color", cfg.get("colour")), (32, 32, 32))
+        # Optional behaviour mix {name: weight} from common.drone_behaviours
+        # (attacks, fly-bys, loiters, decoys with ground-truth intent); empty
+        # keeps every drone flying straight at the asset.
+        raw_behaviours = cfg.get("behaviours") or {}
+        if not isinstance(raw_behaviours, Mapping):
+            raise ValueError("planner_eval.behaviours must map behaviour names to weights")
+        from common.drone_behaviours import INTENTS
+        self.behaviours = {str(k): float(v) for k, v in raw_behaviours.items() if float(v) > 0.0}
+        unknown = sorted(set(self.behaviours) - set(INTENTS))
+        if unknown:
+            raise ValueError(f"planner_eval.behaviours: unknown {unknown}")
 
         self.asset_position, self.zone_radii = self._resolve_protected_area(scene, threat_eval)
         self.asset_xz = (
@@ -177,6 +194,8 @@ class _PlannerEvalScenario:
         self.total_spawned = 0
         self.eliminated_count = 0
         self.breach_count = 0
+        # Per-intent outcome counts when behaviours are scripted.
+        self.outcomes: Dict[str, int] = {}
         self.score_epoch = 0
         # Spawn / eliminated / breach events for the flight recorder.
         self.events: list[Dict[str, Any]] = []
@@ -193,6 +212,7 @@ class _PlannerEvalScenario:
             "breached": self.breach_count,
             "breach_radius_m": self.breach_radius_m,
             "epoch": self.score_epoch,
+            **({"outcomes": dict(self.outcomes)} if self.behaviours else {}),
         }
 
     def clear_score(self) -> int:
@@ -201,6 +221,7 @@ class _PlannerEvalScenario:
         self.score_epoch += 1
         self.total_spawned = len(self.active)
         self.eliminated_count = self.breach_count = 0
+        self.outcomes = {}
         self.events.append({'event': 'score_reset', 'epoch': self.score_epoch,
                             'active': len(self.active), 'frame': self._last_frame_id,
                             'time_s': self._time_for_frame(self._last_frame_id)})
@@ -254,9 +275,19 @@ class _PlannerEvalScenario:
         for target in self.active:
             elapsed_s = max(0.0, time_s - float(target.spawn_time_s))
             previous_position = np.asarray(target.position, dtype=np.float32).copy()
-            next_position = (
-                target.spawn_position + target.velocity * elapsed_s
-            ).astype(np.float32, copy=False)
+            if target.trajectory is not None:
+                index = int(round(elapsed_s * self._fps_hz))
+                if index >= len(target.trajectory) and target.breach_index is None:
+                    self._count(target, "exited")
+                    self.events.append({"event": "exit", "target_id": target.target_id,
+                                        "behaviour": target.behaviour, "frame": requested_frame,
+                                        "time_s": time_s})
+                    continue
+                next_position = target.trajectory[min(index, len(target.trajectory) - 1)]
+            else:
+                next_position = (
+                    target.spawn_position + target.velocity * elapsed_s
+                ).astype(np.float32, copy=False)
             target.position = next_position
             if (
                 self._planar_distance_to_asset(target.position) <= self.breach_radius_m
@@ -267,7 +298,9 @@ class _PlannerEvalScenario:
                 <= self.breach_radius_m
             ):
                 self.breach_count += 1
+                self._count(target, "breached")
                 self.events.append({"event": "breach", "target_id": target.target_id,
+                                    "behaviour": target.behaviour,
                                     "frame": requested_frame, "time_s": time_s,
                                     "position": [float(v) for v in target.position]})
                 continue
@@ -304,10 +337,19 @@ class _PlannerEvalScenario:
         if target.aim_dwell_s + 1e-9 >= self.engage_dwell_s:
             self.active = [item for item in self.active if item.target_id != target_id]
             self.eliminated_count += 1
+            self._count(target, "eliminated")
             self.events.append({"event": "eliminated", "target_id": target_id, "frame": frame_id,
+                                "behaviour": target.behaviour,
                                 "time_s": self._time_for_frame(frame_id),
                                 "position": [float(v) for v in target.position],
                                 "distance_to_asset_m": self._planar_distance_to_asset(target.position)})
+
+    def _count(self, target: _PlannerEvalTarget, outcome: str) -> None:
+        if target.intent is None:
+            return
+        from jetson.threat_intent import INTENT_CLASSES
+        key = f"{INTENT_CLASSES[target.intent]}_{outcome}"
+        self.outcomes[key] = self.outcomes.get(key, 0) + 1
 
     def nearest_projected_target(
         self,
@@ -353,6 +395,21 @@ class _PlannerEvalScenario:
             travel_direction = travel_delta / travel_norm
         velocity = (travel_direction * float(speed)).astype(np.float32, copy=False)
 
+        behaviour = intent = trajectory = breach_index = None
+        if self.behaviours:
+            from common.drone_behaviours import INTENTS, fly
+            names = sorted(self.behaviours)
+            weights = np.array([self.behaviours[n] for n in names])
+            behaviour = names[int(self._rng.choice(len(names), p=weights / weights.sum()))]
+            intent = INTENTS[behaviour]
+            start = np.asarray(spawn_position, dtype=np.float64)
+            times, track, breach = fly(
+                self._rng, behaviour, (start[0] - asset_x, start[2] - asset_z), float(start[1]), float(speed),
+                1.0 / self._fps_hz, breach_radius_m=self.breach_radius_m)
+            trajectory = np.column_stack((track[:, 0] + asset_x, track[:, 1], track[:, 2] + asset_z)).astype(np.float32)
+            breach_index = None if breach is None else len(trajectory) - 1
+            if len(trajectory) > 1:
+                velocity = ((trajectory[1] - trajectory[0]) * self._fps_hz).astype(np.float32)
         target = _PlannerEvalTarget(
             target_id=self._next_target_id,
             spawn_position=spawn_position,
@@ -363,11 +420,16 @@ class _PlannerEvalScenario:
             width=self.width,
             height=self.height,
             color=self.color,
+            behaviour=behaviour,
+            intent=intent,
+            trajectory=trajectory,
+            breach_index=breach_index,
         )
         self._next_target_id += 1
         self.total_spawned += 1
         self.active.append(target)
         self.events.append({"event": "spawn", "target_id": target.target_id,
+                            "behaviour": behaviour, "intent": intent,
                             "time_s": float(spawn_time_s),
                             "position": [float(v) for v in spawn_position],
                             "velocity": [float(v) for v in velocity]})

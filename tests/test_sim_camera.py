@@ -233,6 +233,32 @@ class SimCameraStateTests(unittest.TestCase):
         self.assertLess(float(moved_centre[1]), float(first_centre[1]))
         self.assertEqual(cam.get_planner_eval_stats()["spawned"], 2)
 
+    def _run_behaviour(self, behaviour, frames=600):
+        scene = self._planner_eval_scene(behaviours={behaviour: 1.0}, speed_m_s=[2.0, 2.0])
+        cam = SimCamera(width=320, height=240, renderer_name="cpu", debug=False, scene=scene, fps_hz=10.0)
+        scenario = cam._planner_eval
+        for frame in range(1, frames):
+            scenario.update(frame)
+        return scenario
+
+    def test_planner_eval_scripted_attack_breaches_and_is_counted_by_intent(self) -> None:
+        scenario = self._run_behaviour("attack_direct")
+        self.assertGreaterEqual(scenario.breach_count, 1)
+        self.assertEqual(scenario.stats["outcomes"].get("threatening_breached"), scenario.breach_count)
+        spawn = next(e for e in scenario.events if e["event"] == "spawn")
+        self.assertEqual((spawn["behaviour"], spawn["intent"]), ("attack_direct", 2))
+
+    def test_planner_eval_scripted_flyby_exits_without_breach(self) -> None:
+        scenario = self._run_behaviour("flyby")
+        self.assertEqual(scenario.breach_count, 0)
+        self.assertGreaterEqual(scenario.stats["outcomes"].get("benign_exited", 0), 1)
+        self.assertTrue(any(e["event"] == "exit" and e["behaviour"] == "flyby" for e in scenario.events))
+
+    def test_planner_eval_rejects_unknown_behaviour(self) -> None:
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            SimCamera(width=320, height=240, renderer_name="cpu", debug=False,
+                      scene=self._planner_eval_scene(behaviours={"barrel_roll": 1.0}), fps_hz=10.0)
+
     def test_planner_eval_flies_toward_configured_asset_height(self) -> None:
         scene = self._planner_eval_scene(
             altitude_m=[4.0, 4.0],

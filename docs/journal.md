@@ -4987,3 +4987,34 @@ your work"; then "proceed".
 - Not yet proof that losses are gone: one run of 20 locks. Remaining known
   cause of frame gaps is the PC's RTL8152 link (gigabit adapter, or capped
   keyframe bursts, would remove it).
+
+## 2026-11-10 — release 70: return encoder VBV cap
+
+- PC NIC bursts in SIM (1 ms sampling, release 69): the uplink is fine (max
+  46 KB, 3 ms); the return video is not: every 20 Mbps/30 fps return frame
+  arrived as a line-rate burst (median 63 KB, 5 ms), keyframes up to 218 KB
+  (18 ms).
+- Offline sweep on the Jetson (240 SIM frames, return encoder settings,
+  decoded and scored on the PC):
+
+  | vbv-size bits | worst frame | at 100 Mbit/s | Y PSNR p50 / p5 | key PSNR |
+  |---|---|---|---|---|
+  | default 4000000 | 356 KB | 28.5 ms | 49.7 / 45.6 | 53.8 |
+  | 2000000 | 228 KB | 18.3 ms | 49.5 / 46.0 | 49.9 |
+  | 1000000 | 204 KB | 16.4 ms | 48.7 / 43.7 | 43.2 |
+  | 666667 | 117 KB | 9.4 ms | 46.4 / 40.8 | 38.0 |
+
+- `deepstream.return_vbv_bits` (0 = encoder default, else 100k-4M; restart
+  tier, registered in `common/config_fields.json`) -> `--return-vbv-bits` ->
+  `vbv-size` on `nvv4l2h264enc`; base config 666667. Release 70 (28740494):
+  709 passed per host, CHECK 0, installed, accepted. PC suite: known 7 +
+  retention error, 2512 passed.
+- Live, SIM Fast (release 70 vs 69): return bursts >= 30 KB 43 vs 299 per 10 s,
+  max 115 vs 218 KB, longest 10 vs 18 ms; Jetson->PC ping max 6.8 vs 10.5 ms
+  (Jetson->Pi max 1.0 ms). Poses without a clock mapping (20 s): 12 runs of
+  5-10 poses vs ~28 runs of 5-18. Uplink smoke: 59.2 fps, 874/884 intervals
+  on time, 2 triple gaps (r69 smoke 820/847, 12).
+- Not fixed: relayed clock exchange widths stay p50 6.0, p95 14.2 ms, 36/926
+  over 15 ms (r69 44/913). The network share is now <= ~7 ms; the rest is in
+  the relay hops (Jetson operator REP thread -> long-poll channel -> PC
+  mode-agent -> receipt poll) under SIM load. Next: timestamp each hop.

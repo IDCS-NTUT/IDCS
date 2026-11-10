@@ -1086,6 +1086,7 @@ class SwarmPlannerRuntime:
                 current_yaw_rate_rad_s=current_rates.yaw,
                 current_pitch_rate_rad_s=current_rates.pitch,
             )
+        decision = self._intent_priority(decision, previous_target_id)
         if decision.chosen_target_id is not None and decision.chosen_target_id in self._track_history:
             self._last_choice = (
                 decision.chosen_target_id,
@@ -2262,9 +2263,32 @@ class SwarmPlannerRuntime:
         if p_threat >= cfg.escalate_threshold and threat_level != "threatening":
             self.intent_stats["escalated"] += 1
             threat_level = "threatening"
-        if cfg.prioritize:
-            damage_weight = damage_weight * (cfg.priority_floor + (1.0 - cfg.priority_floor) * p_threat)
         return threat_level, damage_weight
+
+    def _intent_priority(self, decision: PlannerDecision, previous_target_id: Optional[int] = None) -> PlannerDecision:
+        """With ``prioritize``: engage the candidate the intent model rates clearly most threatening.
+
+        The planner's own choice stands unless another candidate's
+        p(threatening) exceeds the chosen one's by ``priority_margin``. A track
+        too young for an estimate counts as 0.5 (neutral). Threat levels are
+        not touched; this only orders engagement. ``priority_mode: on_change``
+        keeps an engagement in progress: the model only picks the next target
+        when the planner moves off the previous one (switching mid-engagement
+        discards the aim dwell and costs slew time).
+        """
+        cfg = self._swarm_config.intent_model
+        if (self._intent_model is None or not cfg.prioritize or decision.chosen_target_id is None
+                or len(decision.candidate_results) < 2):
+            return decision
+        if (cfg.priority_mode == "on_change" and previous_target_id is not None
+                and decision.chosen_target_id == previous_target_id):
+            return decision
+        p = lambda tid: float(self.latest_intent[tid][2]) if tid in self.latest_intent else 0.5  # noqa: E731
+        best = max(decision.candidate_results, key=lambda c: p(c.target_id))
+        if best.target_id == decision.chosen_target_id or p(best.target_id) - p(decision.chosen_target_id) < cfg.priority_margin:
+            return decision
+        self.intent_stats["reprioritised"] += 1
+        return replace(decision, chosen_target_id=best.target_id, chosen_box_index=best.box_index)
 
     def _distance_for_box(self, box: Any) -> float:
         if box.distance_m is not None and math.isfinite(float(box.distance_m)):

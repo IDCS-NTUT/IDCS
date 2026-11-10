@@ -1,0 +1,95 @@
+{
+ "learned/rules": {
+  "attacks": 3480,
+  "attack_breached": 1034,
+  "attack_eliminated": 2446,
+  "attack_breach_rate": 0.2971,
+  "nonattacks": 5159,
+  "nonattack_eliminated": 3349,
+  "contested_decisions": 31101,
+  "contested_attack_chosen_rate": 0.5974,
+  "mount_time_on_nonattacks_s": 4644.3,
+  "escalations": 0,
+  "reprioritised": 0
+ },
+ "learned/prioritize": {
+  "attacks": 3322,
+  "attack_breached": 1062,
+  "attack_eliminated": 2260,
+  "attack_breach_rate": 0.3197,
+  "nonattacks": 4922,
+  "nonattack_eliminated": 2786,
+  "contested_decisions": 29304,
+  "contested_attack_chosen_rate": 0.6595,
+  "mount_time_on_nonattacks_s": 4391.1,
+  "escalations": 176,
+  "reprioritised": 9575,
+  "breaches_per_scene_vs_rules": {
+   "mean": 0.28,
+   "ci95": [
+    -0.68,
+    1.32
+   ]
+  }
+ },
+ "learned/prio_onchange": {
+  "attacks": 3406,
+  "attack_breached": 1098,
+  "attack_eliminated": 2308,
+  "attack_breach_rate": 0.3224,
+  "nonattacks": 5072,
+  "nonattack_eliminated": 3115,
+  "contested_decisions": 28646,
+  "contested_attack_chosen_rate": 0.6199,
+  "mount_time_on_nonattacks_s": 4347.4,
+  "escalations": 188,
+  "reprioritised": 2663,
+  "breaches_per_scene_vs_rules": {
+   "mean": 0.64,
+   "ci95": [
+    -0.28,
+    1.65
+   ]
+  }
+ },
+ "learned/prio_onchange_m05": {
+  "attacks": 3449,
+  "attack_breached": 1061,
+  "attack_eliminated": 2388,
+  "attack_breach_rate": 0.3076,
+  "nonattacks": 5153,
+  "nonattack_eliminated": 3337,
+  "contested_decisions": 30714,
+  "contested_attack_chosen_rate": 0.598,
+  "mount_time_on_nonattacks_s": 4628.5,
+  "escalations": 203,
+  "reprioritised": 487,
+  "breaches_per_scene_vs_rules": {
+   "mean": 0.27,
+   "ci95": [
+    -0.46,
+    1.02
+   ]
+  }
+ },
+ "learned/prio_override_m05": {
+  "attacks": 3404,
+  "attack_breached": 999,
+  "attack_eliminated": 2405,
+  "attack_breach_rate": 0.2935,
+  "nonattacks": 5123,
+  "nonattack_eliminated": 3226,
+  "contested_decisions": 30121,
+  "contested_attack_chosen_rate": 0.6095,
+  "mount_time_on_nonattacks_s": 4629.2,
+  "escalations": 183,
+  "reprioritised": 1265,
+  "breaches_per_scene_vs_rules": {
+   "mean": -0.35,
+   "ci95": [
+    -1.12,
+    0.39
+   ]
+  }
+ }
+}

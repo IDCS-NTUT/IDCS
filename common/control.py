@@ -183,16 +183,17 @@ class SwarmIntentModelConfig:
     """Per-track flight-intent model (jetson.threat_intent), advisory only.
 
     It may escalate a track to "threatening" (probability >= escalate_threshold)
-    and, with ``prioritize``, scale planner damage weights by
-    ``priority_floor + (1 - priority_floor) * p(threatening)``. It never lowers
-    a rule-based threat level.
+    and, with ``prioritize``, switch engagement to the candidate whose
+    p(threatening) exceeds the planner's choice by ``priority_margin``. It
+    never lowers a rule-based threat level.
     """
 
     enabled: bool = False
     model_path: Optional[str] = None
     escalate_threshold: float = 0.8
     prioritize: bool = False
-    priority_floor: float = 0.25
+    priority_margin: float = 0.3
+    priority_mode: str = "on_change"  # on_change | override
     camera_height_m: float = 1.0
 
 
@@ -580,9 +581,12 @@ def _parse_swarm_eval_config(cfg: Mapping[str, Any]) -> SwarmEvalConfig:
         model_path=(str(intent_raw["model_path"]).strip() or None) if intent_raw.get("model_path") is not None else None,
         escalate_threshold=_parse_optional_bounded_float(intent_raw, "escalate_threshold", 0.8, 0.5, 1.0),
         prioritize=bool(intent_raw.get("prioritize", False)),
-        priority_floor=_parse_optional_bounded_float(intent_raw, "priority_floor", 0.25, 0.0, 1.0),
+        priority_margin=_parse_optional_bounded_float(intent_raw, "priority_margin", 0.3, 0.0, 1.0),
+        priority_mode=str(intent_raw.get("priority_mode", "on_change")),
         camera_height_m=_parse_optional_bounded_float(intent_raw, "camera_height_m", 1.0, 0.0, 50.0),
     )
+    if intent_model.priority_mode not in ("on_change", "override"):
+        raise ControlConfigError("swarm_eval.intent_model.priority_mode must be on_change or override")
     if intent_model.enabled and not intent_model.model_path:
         raise ControlConfigError("swarm_eval.intent_model enabled without model_path")
 

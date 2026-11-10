@@ -101,10 +101,24 @@ def test_intent_only_escalates_and_never_lowers_a_rule_level():
     assert runtime.intent_stats["escalated"] == 1
 
 
-def test_prioritize_scales_damage_weight_by_threat_probability():
-    runtime = _runtime(prioritize=True, priority_floor=0.25)
-    assert runtime._apply_intent("threatening", 2.0, np.array([1.0, 0.0, 0.0]))[1] == pytest.approx(0.5)
-    assert runtime._apply_intent("threatening", 2.0, np.array([0.0, 0.0, 1.0]))[1] == pytest.approx(2.0)
+def _decision(chosen, *ids):
+    from jetson.swarm_planner import PlannerDecision
+    results = tuple(SimpleNamespace(target_id=i, box_index=i) for i in ids)
+    return PlannerDecision(chosen_target_id=chosen, chosen_box_index=chosen, expected_total_damage=0.0,
+                           candidate_results=results)
+
+
+def test_prioritize_switches_only_on_a_clear_intent_margin():
+    runtime = _runtime(prioritize=True, priority_margin=0.35, priority_mode="override")
+    runtime.latest_intent = {1: np.array([0.8, 0.1, 0.1]), 2: np.array([0.1, 0.1, 0.8]), 3: np.array([0.25, 0.2, 0.55])}
+    assert runtime._intent_priority(_decision(1, 1, 2)).chosen_target_id == 2      # 0.8 vs 0.1
+    assert runtime._intent_priority(_decision(3, 3, 2)).chosen_target_id == 3      # 0.8 vs 0.55: under margin
+    assert runtime._intent_priority(_decision(4, 4, 2)).chosen_target_id == 4      # unscored counts 0.5
+    assert runtime._intent_priority(_decision(1, 1, 4)).chosen_target_id == 4      # unknown 0.5 beats benign 0.1
+    assert runtime.intent_stats["reprioritised"] == 2
+    off = _runtime(prioritize=False)
+    off.latest_intent = runtime.latest_intent
+    assert off._intent_priority(_decision(1, 1, 2)).chosen_target_id == 1
 
 
 def _feed(runtime, track_key, start, velocity, seconds=2.0, hz=60.0):
@@ -162,3 +176,12 @@ def test_intent_config_requires_a_model_path_when_enabled():
     cfg = _parse_swarm_eval_config({"swarm_eval": {"intent_model": {
         "enabled": True, "model_path": SHIPPED, "escalate_threshold": 0.9}}})
     assert (cfg.intent_model.enabled, cfg.intent_model.escalate_threshold) == (True, 0.9)
+
+
+def test_on_change_mode_keeps_an_engagement_in_progress():
+    runtime = _runtime(prioritize=True, priority_margin=0.35, priority_mode="on_change")
+    runtime.latest_intent = {1: np.array([0.8, 0.1, 0.1]), 2: np.array([0.1, 0.1, 0.8])}
+    assert runtime._intent_priority(_decision(1, 1, 2), previous_target_id=1).chosen_target_id == 1
+    assert runtime._intent_priority(_decision(1, 1, 2), previous_target_id=7).chosen_target_id == 2
+    with pytest.raises(ControlConfigError, match="priority_mode"):
+        _parse_swarm_eval_config({"swarm_eval": {"intent_model": {"priority_mode": "always"}}})

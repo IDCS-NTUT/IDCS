@@ -5120,3 +5120,34 @@ your work"; then "proceed".
 - Installed: release 73 (intent on, prioritise on). The offline benefit
   (earlier and fewer-missed attack flags) stands; the live engagement benefit
   is unproven.
+
+## 2026-11-10 — Flight-intent offline engagement simulation: no engagement benefit
+
+- `tools/swarm_engagement_sim.py`: paired arms over identical seeded scenes;
+  behaviours and sensor model as the intent simulator; the deployed
+  SwarmPlannerRuntime (learned policy via the torch checkpoint of the Jetson
+  engine, and the search planner) selects at 10 Hz with 0.15 s latency; a
+  mount model (P 5.9/s, 0.8 rad/s, 4 rad/s^2) engages after 0.35 s within
+  40 px. Scenes: "sim" (the live swarm scene) and "saturated" (spawns every
+  0.8-1.6 s, up to 5 alive, 1-2.5 m/s).
+- SIM-like scene: drones rarely overlap (93-94% of attacks eliminated); no
+  room for ordering to matter. This is why the live A/B could not show it.
+- Saturated, 200 scenes x 2 min x 3 arms x 2 policies (~6,900 attacks/arm,
+  `engage-saturated.json`): escalation alone changes no engagement (labels do
+  not drive selection). First prioritisation (damage-weight scaling) changed
+  nothing: the planner's expected damage was 0 for every candidate, and young
+  tracks without an estimate kept full weight. Replaced by a margin override
+  (switch to a candidate >= 0.3 more threatening; unscored = 0.5): attacker
+  chosen in contests 58.8 -> 66.0% (learned) / 51.2 -> 63.0% (planner),
+  non-attacks eliminated 6,851 -> 5,520, but breaches per scene +0.07
+  (95% CI -0.64..0.78) / -0.23 (-0.87..0.48); ~1 switch/s per scene.
+- Variants, 100 scenes (`engage-saturated-variants.json`): override 0.3,
+  on-change 0.3/0.5, override 0.5: breach rate 29.3-32.2% vs rules 29.7%,
+  every 95% CI includes zero. The planner's breakthrough ranking already uses
+  closing speed (the main attack signature here) and switches cost slew and
+  dwell.
+- Conclusion: the model's measured value is threat flagging (earlier, fewer
+  missed attack flags offline); it does not improve engagement outcomes.
+  Branch config: escalation on, prioritisation off (`priority_mode`
+  on_change kept for later experiments). Installed release 73 still runs the
+  first prioritisation (damage-weight scaling).

@@ -1,0 +1,108 @@
+{
+ "learned/rules": {
+  "attacks": 1600,
+  "attack_breached": 89,
+  "attack_eliminated": 1511,
+  "attack_breach_rate": 0.0556,
+  "nonattacks": 2325,
+  "nonattack_eliminated": 2195,
+  "contested_decisions": 2255,
+  "contested_attack_chosen_rate": 0.6918,
+  "mount_time_on_nonattacks_s": 2159.9,
+  "escalations": 0,
+  "reprioritised": 0
+ },
+ "learned/escalate": {
+  "attacks": 1600,
+  "attack_breached": 89,
+  "attack_eliminated": 1511,
+  "attack_breach_rate": 0.0556,
+  "nonattacks": 2325,
+  "nonattack_eliminated": 2195,
+  "contested_decisions": 2255,
+  "contested_attack_chosen_rate": 0.6918,
+  "mount_time_on_nonattacks_s": 2159.9,
+  "escalations": 4,
+  "reprioritised": 0,
+  "breaches_per_scene_vs_rules": {
+   "mean": 0.0,
+   "ci95": [
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "learned/prioritize": {
+  "attacks": 1602,
+  "attack_breached": 95,
+  "attack_eliminated": 1507,
+  "attack_breach_rate": 0.0593,
+  "nonattacks": 2308,
+  "nonattack_eliminated": 2155,
+  "contested_decisions": 2458,
+  "contested_attack_chosen_rate": 0.7164,
+  "mount_time_on_nonattacks_s": 2220.4,
+  "escalations": 0,
+  "reprioritised": 829,
+  "breaches_per_scene_vs_rules": {
+   "mean": 0.06,
+   "ci95": [
+    -0.06,
+    0.18
+   ]
+  }
+ },
+ "planner/rules": {
+  "attacks": 1606,
+  "attack_breached": 89,
+  "attack_eliminated": 1517,
+  "attack_breach_rate": 0.0554,
+  "nonattacks": 2335,
+  "nonattack_eliminated": 2223,
+  "contested_decisions": 1673,
+  "contested_attack_chosen_rate": 0.5368,
+  "mount_time_on_nonattacks_s": 2113.2,
+  "escalations": 0,
+  "reprioritised": 0
+ },
+ "planner/escalate": {
+  "attacks": 1606,
+  "attack_breached": 89,
+  "attack_eliminated": 1517,
+  "attack_breach_rate": 0.0554,
+  "nonattacks": 2335,
+  "nonattack_eliminated": 2223,
+  "contested_decisions": 1673,
+  "contested_attack_chosen_rate": 0.5368,
+  "mount_time_on_nonattacks_s": 2113.2,
+  "escalations": 1,
+  "reprioritised": 0,
+  "breaches_per_scene_vs_rules": {
+   "mean": 0.0,
+   "ci95": [
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "planner/prioritize": {
+  "attacks": 1601,
+  "attack_breached": 106,
+  "attack_eliminated": 1495,
+  "attack_breach_rate": 0.0662,
+  "nonattacks": 2312,
+  "nonattack_eliminated": 2162,
+  "contested_decisions": 2116,
+  "contested_attack_chosen_rate": 0.6588,
+  "mount_time_on_nonattacks_s": 2165.8,
+  "escalations": 0,
+  "reprioritised": 496,
+  "breaches_per_scene_vs_rules": {
+   "mean": 0.17,
+   "ci95": [
+    -0.03,
+    0.36
+   ]
+  }
+ }
+}

@@ -13,6 +13,15 @@
 sim:
   scene:
     mode: planner_eval
+    # The base scene's building (v2_scene.yaml, x -5 z -9, 6 m) sat in the
+    # defended sector: drones in front of it were dark specks on a textured
+    # wall (render 2026-11-10). Here it stands behind the camera, out of view
+    # for pan -60..60 deg; Single/Fast keep theirs.
+    buildings:
+      - base_centre: [5.0, 9.0]
+        footprint: [4.0, 3.0]
+        height: 6.0
+        color: [150, 170, 180]
     planner_eval:
       seed: 7
       max_active_targets: 3

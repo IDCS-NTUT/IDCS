@@ -153,6 +153,13 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
         planner_eval = ((after.get("sim") or {}).get("scene") or {}).get("planner_eval") or {}
         if "behaviours" in planner_eval:
             assert set(planner_eval.pop("behaviours")) == {"attack_direct", "attack_dogleg", "flyby", "loiter", "decoy"}
+        # Swarm scene building moved behind the camera (out of the defended view, 2026-11-10).
+        scene = (after.get("sim") or {}).get("scene") or {}
+        if scene.get("mode") == "planner_eval" and scene.get("buildings"):
+            moved = scene.pop("buildings")
+            assert [b["base_centre"] for b in moved] == [[5.0, 9.0]]
+            before_scene = (before.get("sim") or {}).get("scene") or {}
+            before_scene.pop("buildings", None)
         # Pi return-video recording (2026-10-20), a restart-tier addition.
         display = (after.get("rpi") or {}).get("operator_display") or {}
         if "recording" in display:

@@ -2358,6 +2358,12 @@ class SwarmPlannerRuntime:
         if prediction is None:
             return
         threat_level, confidence, probs = prediction
+        # The rule level (already on the box) is a floor: the policy model may
+        # raise it, never lower it.
+        rule_level = box.threat_level
+        if rule_level in THREAT_CLASS_NAMES and threat_level in THREAT_CLASS_NAMES:
+            if THREAT_CLASS_NAMES.index(threat_level) < THREAT_CLASS_NAMES.index(rule_level):
+                threat_level, confidence = rule_level, box.threat_confidence
         box.threat_level = threat_level
         box.threat_confidence = confidence
         box.threat_score_benign = float(probs[0]) if probs.shape[0] > 0 else None

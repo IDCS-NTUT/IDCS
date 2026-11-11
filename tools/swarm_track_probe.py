@@ -95,9 +95,9 @@ def capture(args) -> int:
     truth, started = {}, None
     try:
         for _ in range(3):
-            agent.send(OperatorCommand("set_mode", mode="sim", scene="swarm"))
+            agent.send(OperatorCommand("set_mode", mode="sim", scene=args.scene))
             try:
-                wait_mode(agent, "sim", "swarm", timeout_s=40)
+                wait_mode(agent, "sim", args.scene, timeout_s=40)
                 break
             except RuntimeError as exc:
                 print("retry:", exc, flush=True)
@@ -115,7 +115,7 @@ def capture(args) -> int:
                         m = truth_sock.recv_json(zmq.NOBLOCK)
                     except zmq.Again:
                         break
-                    if m.get("type") == "sim_seed_truth_v1" and m.get("scene") == "swarm":
+                    if m.get("type") == "sim_seed_truth_v1" and m.get("scene") == args.scene:
                         truth[m["frame_id"]] = dict(source_time_ns=m["source_time_ns"], boxes=m["boxes"], ids=m.get("ids") or [])
     finally:
         stopped = renderer(dict(on=False)) if started and started.get("ok") else None
@@ -302,6 +302,7 @@ def main(argv=None) -> int:
     c = sub.add_parser("capture")
     c.add_argument("--seconds", type=float, default=120)
     c.add_argument("--name", required=True)
+    c.add_argument("--scene", choices=("swarm", "fast", "single"), default="swarm")
     a = sub.add_parser("analyze")
     a.add_argument("recording", type=Path)
     args = p.parse_args(argv)

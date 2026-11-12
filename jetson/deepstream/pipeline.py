@@ -212,6 +212,7 @@ class VerificationStats:
     latest_source_frame: Any = None
     resident_ingest: Any = None
     video_trace: Any = None  # Optional resident-only, bounded read-only pad receipts.
+    frame_trace: Any = None  # Explicit opt-in JSONL timing capture.
 
     def current_pipeline_fps(self) -> float:
         return self.frames / max(time.monotonic() - self.started_at_s, 1e-9)
@@ -646,6 +647,8 @@ def _detector_probe(pad: Any, info: Any, user_data: tuple[Any, "VerificationStat
     buffer = info.get_buffer()
     if buffer is None:
         return _gst.PadProbeReturn.OK
+    if stats.frame_trace is not None:
+        stats.frame_trace.mark('nvinfer_src',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
     batch_meta = pyds.gst_buffer_get_nvds_batch_meta(hash(buffer))
     if batch_meta is None:
         return _gst.PadProbeReturn.OK
@@ -697,10 +700,13 @@ def _metadata_probe_impl(pad,info,user_data):
     buffer = info.get_buffer()
     if buffer is None:
         return _gst.PadProbeReturn.OK
+    trace=getattr(stats,'frame_trace',None)
+    if trace is not None:trace.mark('nvtracker_src',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
     batch_meta = pyds.gst_buffer_get_nvds_batch_meta(hash(buffer))
     if batch_meta is None:
         return _gst.PadProbeReturn.OK
     for frame_meta in _iterate_meta(pyds, batch_meta.frame_meta_list, pyds.NvDsFrameMeta.cast):
+        if trace is not None:trace.mark('metadata_entry',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
         if stats.live_settings is not None:
             stats.live_settings.tick(engaged=False)
         infer_output_at_s = time.monotonic()
@@ -821,7 +827,9 @@ def _metadata_probe_impl(pad,info,user_data):
                 if roi_skipped:
                     snapshot = stats.roi.snapshot(snapshot.frame, roi_result)
             if target_selector is not None and not roi_skipped:
+                if trace is not None:trace.mark('selection_entry',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
                 snapshot = target_selector.submit_and_apply_snapshot(snapshot)
+                if trace is not None:trace.mark('selection_exit',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
             if stats.roi_pipeline is not None and stats.roi_pipeline.active:
                 snapshot = snapshot.model_copy(update={"roi_state": RoiStateV2(
                     capable=stats.roi.capable, owns_selection=(roi_skipped and
@@ -882,6 +890,12 @@ def _metadata_probe_impl(pad,info,user_data):
                     snapshot_transport.publish_runtime(envelope)
                     snapshot=envelope.snapshot
                 snapshot_transport.publish(snapshot)
+                if trace is not None:
+                    trace.mark('metadata_exit',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
+                    trace.finish(pts_ns=_valid_pts_ns(buffer.pts),frame_id=snapshot.frame.frame_id,
+                        counts={'detections':len(snapshot.detections),'tracks':len(snapshot.tracks),
+                                'coasting_tracks':sum(t.missed_frames>0 for t in snapshot.tracks),
+                                'published_tracks':len(snapshot.tracks)},timestamp_ns=time.monotonic_ns())
         elif gpu_osd_enabled:
             _decorate_osd_metadata(pyds, batch_meta, frame_meta, object_metas, class_labels=class_labels, pipeline_fps=stats.current_pipeline_fps())
     return _gst.PadProbeReturn.OK
@@ -1130,6 +1144,7 @@ def _encoded_output_probe(pad: Any, info: Any, user_data: tuple[Any, Verificatio
         stats.encoded_buffers += 1
         if stats.video_trace is not None:
             stats.video_trace.mark('encoded_output',time.monotonic_ns(),int(buffer.pts))
+        if stats.frame_trace is not None:stats.frame_trace.emit_stage('encoder_output',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
     return gst.PadProbeReturn.OK
 
 
@@ -1185,6 +1200,7 @@ def _return_rate_probe(
         stats.return_frames += 1
         trace=getattr(stats,'video_trace',None)
         if trace is not None:trace.mark('return_output',time.monotonic_ns(),int(buffer.pts))
+        if stats.frame_trace is not None:stats.frame_trace.emit_stage('osd_return_output',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
     return gst.PadProbeReturn.OK
 
 
@@ -1287,6 +1303,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     parser.add_argument('--resident-mode-connect',help='private coordinator console-mode relay')
     parser.add_argument('--runtime-snapshot-bind')
     parser.add_argument('--runtime-snapshot-export',help='optional read-only resident perception PUB on LAN')
+    parser.add_argument('--frame-trace-path',type=Path,help='opt-in JSONL trace path')
+    parser.add_argument('--frame-trace-max-frames',type=int,default=4096)
     parser.add_argument("--roi-build", type=Path, default=REPO_ROOT / "build/visual-lock")
     parser.add_argument("--roi-evidence-root", type=Path, default=Path("/var/lib/idcs/visual-lock/seamless"))
     parser.add_argument("--roi-bind", default="tcp://0.0.0.0:5596")
@@ -1416,6 +1434,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
             raise RuntimeError(f"unable to clear health file {args.health_file}: {exc}") from exc
     stats = VerificationStats(ready_file=args.ready_file, health_file=args.health_file,
                               tracking_enabled=args.tracker != 'none')
+    if args.frame_trace_path is not None:
+        from jetson.deepstream.frame_trace import FrameTrace
+        stats.frame_trace=FrameTrace(args.frame_trace_path,max_frames=args.frame_trace_max_frames)
     if args.shadow_min_confidence is not None:
         if args.tracker != "nvdcf":
             raise SystemExit("--shadow-min-confidence requires --tracker nvdcf")
@@ -1494,7 +1515,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     if args.target_selection:
         target_selector = AsyncDeepStreamTargetSelector(args.idcs_config,
             operator_endpoint=args.operator_selection, initial_bundle=initial_bundle,
-            enable_roi_pause=args.seamless_roi)
+            enable_roi_pause=args.seamless_roi,frame_trace=stats.frame_trace)
         print("[deepstream.verify] latest-only target selection service enabled; control remains disabled", flush=True)
     if args.idcs_config:
         from common.live_config import LiveSettings, service_unit, digest
@@ -1604,11 +1625,23 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     decode_pad=(pipeline.get_by_name('source_selector').get_static_pad('src')
                 if args.resident_sources else source_src_pad)
     decode_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "decode",stats.video_trace))
+    if stats.frame_trace is not None:
+        def trace_decoder(_pad,info):
+            buffer=info.get_buffer()
+            if buffer is not None:stats.frame_trace.mark('decoder_output',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
+            return Gst.PadProbeReturn.OK
+        decode_pad.add_probe(Gst.PadProbeType.BUFFER,trace_decoder)
     if args.live_argus:
         stats.sensor_frames = SensorFrameIndex()
         source_src_pad.add_probe(Gst.PadProbeType.BUFFER, _argus_sensor_probe,
                                  (Gst, ArgusSensorMetaReader(), stats.sensor_frames))
     primary_sink_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "infer_input",stats.video_trace))
+    if stats.frame_trace is not None:
+        def trace_infer(_pad,info):
+            buffer=info.get_buffer()
+            if buffer is not None:stats.frame_trace.mark('nvinfer_sink',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
+            return Gst.PadProbeReturn.OK
+        primary_sink_pad.add_probe(Gst.PadProbeType.BUFFER,trace_infer)
 
     loop = GLib.MainLoop()
     outcome = {"error": None}
@@ -1658,6 +1691,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
             target_selector.close()
         if stats.live_settings is not None:
             stats.live_settings.close()
+        if stats.frame_trace is not None:
+            stats.frame_trace.close()
         if args.ready_file is not None:
             try:
                 args.ready_file.unlink(missing_ok=True)
@@ -1703,6 +1738,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         }
     )
     report["snapshot_transport"] = None if snapshot_transport is None else snapshot_transport.report()
+    report['frame_trace']=(None if stats.frame_trace is None else dict(path=str(args.frame_trace_path),
+        frames=stats.frame_trace.frames,dropped=stats.frame_trace.dropped,max_frames=args.frame_trace_max_frames))
     report['registered_return']=(None if stats.resident_ingest is None or stats.resident_ingest.return_routes is None
         else stats.resident_ingest.return_routes.status())
     report['return_recovery'] = None if return_recovery is None else return_recovery.stats()

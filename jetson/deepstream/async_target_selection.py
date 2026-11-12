@@ -247,7 +247,7 @@ class AsyncDeepStreamTargetSelector:
     """Non-blocking bridge used exclusively by the DeepStream metadata probe."""
 
     def __init__(self, config_paths: Sequence[Path], *, operator_endpoint: str | None = None,
-                 initial_bundle=None, enable_roi_pause=False) -> None:
+                 initial_bundle=None, enable_roi_pause=False, frame_trace=None) -> None:
         bundle = (runtime_bundle(config_paths, required_sections=("swarm_eval",))
                   if initial_bundle is None else initial_bundle)
         self._operator_ctx: zmq.Context | None = None
@@ -255,6 +255,7 @@ class AsyncDeepStreamTargetSelector:
         self._operator: OperatorSelection | None = None
         self._operator_s: float | None = None
         self._selection_receiver = SelectionReceiver()
+        self._frame_trace = frame_trace
         self._session_lock=threading.RLock()
         self._source='camera'
         self.operator_locked_frames = 0
@@ -376,7 +377,9 @@ class AsyncDeepStreamTargetSelector:
         # Range is qualified here on every frame (the worker sees one in six);
         # the worker uses these ranges, and the published copy below reuses
         # this frame's qualification.
+        if self._frame_trace is not None:self._frame_trace.mark_frame('range_guard_entry',time.monotonic_ns(),current.frame.frame_id)
         qualified = self._range_guard.apply(current, now_s=now_s)
+        if self._frame_trace is not None:self._frame_trace.mark_frame('range_guard_exit',time.monotonic_ns(),current.frame.frame_id)
         _put_latest(self._requests, {
             "roi_epoch": self._roi_epoch(),
             "config": self._config, "config_digest": self._config_digest,

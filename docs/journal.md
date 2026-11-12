@@ -5345,3 +5345,20 @@ your work"; then "proceed".
   sockets. Moving it needs a complete immutable record plus source/ROI epoch
   fencing and a thread-owned publication design; no safe partial activation
   was made in this change.
+
+## 2026-11-12 — Release 83 (measurement build): leaky return-video queue; correction
+
+- Release 83 = 82 + Codex's opt-in `deepstream.return_video_leaky` (default off;
+  enabled in the resident overlay with the trace -> frames-r83.jsonl). Stage 864
+  passed per host, capture CHECK 0, activated. Metadata worker hand-off not built
+  (Codex: identity admission, ROI bookkeeping, OSD on the exact buffer and PUB
+  socket ownership need a full design).
+- Same 80 s Swarm window: frames with tracks, nvinfer sink -> snapshot publish
+  p50/p95 54.3/76.0 ms (r82 54.1/84.4); YOLO src -> NvDCF src 31.7 ms p50 (r82
+  32.9). Leaky queue: p95 -8 ms, median unchanged.
+- Correction to the r82 entry: frames ENTER nvinfer every 18.1-18.3 ms p50 (PTS
+  spacing 17.8-18.3 ms, ~50 fps in Swarm), so the 18.2 ms tracker output interval
+  is the input rate, not a throughput limit; there is no backlog. The ~25 ms extra
+  between YOLO output and NvDCF output live (offline replay ~5.7 ms) is still
+  unexplained; candidates: resident two-source nvstreammux batching, nvtracker
+  pipelining (~1 frame held), resident-only tracker options.

@@ -27,6 +27,12 @@ deepstream:
   # Y PSNR median 49.7 -> 46.4 dB, keyframes 53.8 -> 38.0 dB (offline sweep
   # 2026-11-10).
   return_vbv_bits: 0
+  # Explicit diagnostic capture only.  The resident pipeline creates neither
+  # writer thread nor trace probes while disabled.
+  frame_trace:
+    enabled: false
+    path: /var/lib/idcs/frame-trace.jsonl
+    max_frames: 4096
   # White balance (nvarguscamerasrc wbmode): 1 auto, 3 fluorescent, 5 daylight,
   # 6 cloudy daylight. Auto balance is unreliable on this IMX219 (magenta
   # under the lab's fluorescent light, 2026-09-29): prefer a fixed preset.

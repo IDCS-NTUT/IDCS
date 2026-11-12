@@ -5290,3 +5290,17 @@ your work"; then "proceed".
 - Ranging not verified live: `tools/detection_truth_compare.py` defaults to
   5574 (now the visual-selection relay) and the SIM seed-truth message carries
   no distance. Needs distance_m in `sim_seed_truth_v1`.
+
+## 2026-11-12 — Opt-in resident frame trace for release-81 latency attribution
+
+- Added disabled-by-default restart-tier `deepstream.frame_trace` capture. The
+  resident runtime creates no writer thread or trace-specific callbacks when it
+  is off. When enabled it emits bounded JSONL through a non-blocking queue;
+  full queues drop/count rather than delay a streaming callback. `tools/frame_trace_analyze.py`
+  reports per-boundary overall/by-track p50/p95 and linear ms/track slopes.
+- CPU microbenchmark (20,000 synthetic mark/finalize calls): p50/p95 2.36/6.55
+  us per callback pair. The deliberately saturated 512-item writer queue dropped
+  15,906 records, confirming the no-backpressure policy; this is not Jetson live
+  overhead evidence. Focused coverage: 145 passed, 1 skipped. Full pytest is
+  blocked at existing collection of `tests/test_visual_lock_retention.py` because
+  it imports absent module `test_visual_lock`.

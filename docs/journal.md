@@ -5304,3 +5304,26 @@ your work"; then "proceed".
   overhead evidence. Focused coverage: 145 passed, 1 skipped. Full pytest is
   blocked at existing collection of `tests/test_visual_lock_retention.py` because
   it imports absent module `test_visual_lock`.
+
+## 2026-11-12 — Release 82 (measurement build): live frame trace, swarm
+
+- Release 82 = 81 + opt-in frame trace (Codex 019f215f; selector reads the trace
+  attribute defensively) enabled in `configs/resident/perception.yaml`. Stage 864
+  passed per host, capture CHECK 0, activated. 80 s SIM Swarm, planner selection,
+  standby mount: 4,081 traced frames, 2.13 detections/frame
+  (`artifacts/frame-trace/20261112-r82/frames.jsonl`).
+- Per stage, p50 (ms) by published tracks 1 / 2 / 3: nvinfer 11.5 / 11.9 / 12.0;
+  nvinfer src -> nvtracker src 28.4 / 34.1 / 34.7 (p95 54-64); metadata probe
+  6.1 / 7.3 / 8.2; nvinfer sink -> snapshot publish 48.8 / 55.6 / 57.2.
+  Tracker outputs leave every 18.2 ms p50 (p95 32.6), slower than the 16.7 ms
+  frame interval, so frames queue in front of the tracker. Offline replays of the
+  same engine/tracker show NvDCF ~5.7 ms/frame.
+- Layout (pipeline.py): nvinfer -> nvtracker -> [metadata probe, Python: range
+  guard, selection, snapshot] -> queue roi_owner (2 buffers, non-leaky) ->
+  RGBA convert -> nvdsosd -> NV12 convert -> rate -> leaky queue -> encoder. The
+  probe runs on the tracker's streaming thread and the push blocks when the
+  2-buffer OSD queue is full, so that thread's cycle is NvDCF + probe + any OSD
+  backpressure. Most of the "tracker" latency is this queueing, not NvDCF.
+- Jetson GPU 13-94% (mean ~40%) and CPU ~62% (busiest core ~78%) in swarm;
+  standby GPU 0%. Not GPU-saturated.
+- Trace stays enabled (stops writing at 20,000 frames) until the next release.

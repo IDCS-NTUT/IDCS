@@ -44,9 +44,9 @@ fi
 # Detector engine with grey letterbox bars: nvinfer pads with black, the model
 # was trained with grey; tools/onnx_grey_letterbox.py fixes the bar rows for
 # a 1280x720 stream (2026-10-04, migration journal).
-src_onnx="$models/yolo26s_dataset2_e100_736.onnx"
-grey_onnx="$models/yolo26s_dataset2_e100_736_grey1280x720.onnx"
-grey_engine="$models/yolo26s_dataset2_e100_736_grey1280x720.engine"
+src_onnx="$models/yolo26s_dataset3_sim_e30_736.onnx"
+grey_onnx="$models/yolo26s_dataset3_sim_e30_736_grey1280x720.onnx"
+grey_engine="$models/yolo26s_dataset3_sim_e30_736_grey1280x720.engine"
 if [[ -f $src_onnx ]] && [[ ! -f $grey_engine || $src_onnx -nt $grey_engine ]]; then
     PYTHONPATH="$runtime" /home/idcs/Desktop/project/bin/python "$runtime/tools/onnx_grey_letterbox.py" \
         "$src_onnx" "$grey_onnx" --frame 1280x720

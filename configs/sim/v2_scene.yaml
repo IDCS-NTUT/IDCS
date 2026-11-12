@@ -50,7 +50,7 @@ sim:
     targets:
       - sprite: "drone"
         # Side length of the drone mesh's square footprint. Known-size ranging
-        # uses the detector's box width instead (class_sizes_m.drone, 0.52 m,
+        # uses the detector's box width instead (class_sizes_m.drone, 0.56 m,
         # calibrated against this mesh), so the two are not equal.
         width: 0.35
         height: 0.4

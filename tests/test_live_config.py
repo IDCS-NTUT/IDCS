@@ -146,6 +146,11 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
             assert after["deepstream"].pop("seamless_roi") is True
             # Encoder default while release 71 A/Bs the observation-age regression.
             assert after["deepstream"].pop("return_vbv_bits") == 0
+        # Ranging size for the SIM fine-tuned detector's wider boxes (2026-11-12).
+        sizes = after.get("camera", {}).get("known_size_ranging", {}).get("class_sizes_m")
+        if sizes is not None:
+            assert sizes.get("drone") == 0.56
+            before.get("camera", {}).get("known_size_ranging", {}).get("class_sizes_m", {})["drone"] = 0.56
         # Flight-intent model (System 1, 2026-11-10), restart tier.
         if "swarm_eval" in after:
             assert set(after["swarm_eval"].pop("intent_model")) >= {"enabled", "model_path", "escalate_threshold"}

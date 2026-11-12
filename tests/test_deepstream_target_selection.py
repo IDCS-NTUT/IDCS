@@ -122,7 +122,7 @@ def test_sim_scene_intrinsics_and_known_size_calibration() -> None:
     assert config["camera"]["known_size_ranging"]["dimension"] == "width"
     # The ranging size is the detector's box width for this mesh (calibrated
     # against simulator truth), wider than the mesh's side length.
-    assert config["camera"]["known_size_ranging"]["class_sizes_m"]["drone"] == 0.52
+    assert config["camera"]["known_size_ranging"]["class_sizes_m"]["drone"] == 0.56
     assert config["sim"]["scene"]["targets"][0]["width"] == 0.35
 
 

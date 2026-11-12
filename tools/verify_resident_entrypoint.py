@@ -51,7 +51,7 @@ def main(argv=None):
         else:raise RuntimeError('real bus permission exists; refuse software test')
         if find_module_owners(['tools.serial_io_service','jetson.gimbal_bridge']):raise RuntimeError('physical writer present')
         report['assets']={str(path.relative_to(root)):hash_file(path) for path in (
-            root/'assets/models/yolo/yolo26s_dataset2_e100_736_grey1280x720.engine',
+            root/'assets/models/yolo/yolo26s_dataset3_sim_e30_736_grey1280x720.engine',
             root/'jetson/deepstream/libnvdsinfer_yolo26_parser.so',
             root/'build/visual-lock/libidcs_visual_lock.so',root/'build/visual-lock/libidcs_visual_lock_live_surface.so')}
         report['commit']=subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()

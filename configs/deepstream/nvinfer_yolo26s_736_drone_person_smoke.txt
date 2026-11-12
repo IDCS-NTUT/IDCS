@@ -1,14 +1,19 @@
 # DeepStream 9.1 trained two-class YOLO26s profile.
 # Fixed TensorRT FP16 engine: 1x3x736x736, built on the target Jetson by
-# scripts/prepare_jetson_runtime.sh from yolo26s_dataset2_e100_736.onnx with
+# scripts/prepare_jetson_runtime.sh from yolo26s_dataset3_sim_e30_736.onnx with
 # tools/onnx_grey_letterbox.py: the engine turns nvinfer's black letterbox bars
 # into the grey bars the model was trained with (valid for 1280x720 input;
 # +7 points of drone detection on the recorded fast-target clip, 2026-10-04).
+# Weights (2026-11-12): production dataset2 weights fine-tuned 30 epochs with
+# 15% SIM-rendered drones (run yolo26s_dataset3_sim_e30_20261111-r4-2). Real
+# validation unchanged (drone AP50 75.3 -> 75.4); SIM swarm drone frames
+# detected 50% -> 98% through the full pipeline. Previous engine:
+# yolo26s_dataset2_e100_736_grey1280x720.engine (kept in assets for rollback).
 [property]
 gpu-id=0
 net-scale-factor=0.00392156862745098
 model-color-format=0
-model-engine-file=assets/models/yolo/yolo26s_dataset2_e100_736_grey1280x720.engine
+model-engine-file=assets/models/yolo/yolo26s_dataset3_sim_e30_736_grey1280x720.engine
 labelfile-path=configs/deepstream/labels_drone_person.txt
 batch-size=1
 network-mode=2
@@ -25,7 +30,11 @@ symmetric-padding=1
 # PyTorch detects at 0.74 (2026-09-30 study in the migration journal).
 scaling-compute-hw=1
 scaling-filter=1
-cluster-mode=4
+# NMS (2): the fine-tuned model sometimes emits two nested boxes on one drone
+# (IoU ~0.75, ~6% of single-drone frames); without NMS NvDCF made duplicate
+# tracks. Measured cost: none (detector stage 9.25 vs 9.21 ms, same replay).
+# Two drones overlapping above IoU 0.5 in the image merge into one box.
+cluster-mode=2
 output-blob-names=output0
 parse-bbox-func-name=NvDsInferParseCustomYolo26
 custom-lib-path=jetson/deepstream/libnvdsinfer_yolo26_parser.so
@@ -36,3 +45,5 @@ custom-lib-path=jetson/deepstream/libnvdsinfer_yolo26_parser.so
 # of frames at 0.15 (73.0% at 0.30) with no false alarms there or on the
 # sweep's 540 blank frames; real clutter is not yet measured (2026-10-04).
 pre-cluster-threshold=0.15
+nms-iou-threshold=0.5
+topk=100

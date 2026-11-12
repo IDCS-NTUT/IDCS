@@ -63,6 +63,7 @@ class RuntimeSettings:
     frame_trace_enabled: bool = False
     frame_trace_path: str = "/var/lib/idcs/frame-trace.jsonl"
     frame_trace_max_frames: int = 4096
+    return_video_leaky: bool = False
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -232,6 +233,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
     elif resident:
         raise ValueError('deepstream.resident requires resident input mode')
     frame_trace = _frame_trace(ds)
+    return_video_leaky = _return_video_leaky(ds)
     return RuntimeSettings(
         mode,
         rtp_port if mode in ("rtp","resident") else None,
@@ -271,6 +273,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         dynamic_return,
         _return_vbv_bits(ds),
         *frame_trace,
+        return_video_leaky,
     )
 
 
@@ -310,6 +313,13 @@ def _frame_trace(ds: Mapping[str, Any]) -> tuple[bool, str, int]:
     maximum=int(raw.get('max_frames',4096))
     if not 1<=maximum<=1_000_000:raise ValueError('deepstream.frame_trace.max_frames must be in 1..1000000')
     return enabled,path,maximum
+
+def _return_video_leaky(ds: Mapping[str, Any]) -> bool:
+    raw=ds.get('return_video_leaky') or {}
+    if not isinstance(raw, Mapping):raise ValueError('deepstream.return_video_leaky must be a mapping')
+    value=raw.get('enabled',False)
+    if type(value) is not bool:raise ValueError('deepstream.return_video_leaky.enabled must be boolean')
+    return value
 
 
 def _argus_wb_mode(ds: Mapping[str, Any]) -> int:
@@ -356,6 +366,8 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
     if settings.frame_trace_enabled:
         argv.extend(['--frame-trace-path',settings.frame_trace_path,
                      '--frame-trace-max-frames',str(settings.frame_trace_max_frames)])
+    if settings.return_video_leaky:
+        argv.append('--return-video-leaky')
     if settings.return_host is not None:argv.extend(['--return-udp-host',settings.return_host])
     if settings.resident_return_register:argv.append('--resident-return-register')
     if settings.seamless_roi:

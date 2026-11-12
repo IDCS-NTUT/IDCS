@@ -147,6 +147,10 @@ class RoiPipeline:
         owner.set_property("max-size-buffers", 1)
         owner.set_property("max-size-bytes", 0)
         owner.set_property("max-size-time", 0)
+        if getattr(self.metadata_data[1], "return_video_leaky", False):
+            # This queue is the temporary ROI replacement for the normal
+            # post-tracker return branch.  Preserve its latest-wins policy.
+            owner.set_property("leaky", 2)  # GstQueueLeaky.DOWNSTREAM
         self.owner = owner
         self.pipeline.add(owner)
         self.roi.start_native_owner()

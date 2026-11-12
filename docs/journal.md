@@ -5327,3 +5327,21 @@ your work"; then "proceed".
 - Jetson GPU 13-94% (mean ~40%) and CPU ~62% (busiest core ~78%) in swarm;
   standby GPU 0%. Not GPU-saturated.
 - Trace stays enabled (stops writing at 20,000 frames) until the next release.
+
+## 2026-11-12 — Follow-up 1 partial: return-video backpressure control
+
+- Added disabled-by-default restart-tier `deepstream.return_video_leaky.enabled`.
+  When enabled it makes the normal `roi_owner` queue downstream-leaky, and
+  applies the same policy to the temporary queue created during seamless ROI,
+  so return-video work cannot fill the two-buffer queue and block the tracker
+  streaming thread. The normal default remains the exact prior graph.
+- Focused CPU-only verification: 300 passed, 1 skipped
+  (`test_deepstream_runtime`, `test_seamless_roi`, `test_live_config`,
+  `test_frame_trace`, `test_deepstream_target_selection`, `test_resident_roi`).
+  No host, GPU, service, serial, or motor action was run.
+- The requested metadata-worker handoff is not enabled or claimed complete:
+  current synchronous probe owns exact RTP-header admission, resident session
+  completion, ROI pause/retirement, current-buffer OSD metadata, and its PUB
+  sockets. Moving it needs a complete immutable record plus source/ROI epoch
+  fencing and a thread-owned publication design; no safe partial activation
+  was made in this change.

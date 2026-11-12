@@ -33,6 +33,10 @@ deepstream:
     enabled: false
     path: /var/lib/idcs/frame-trace.jsonl
     max_frames: 4096
+  # Return video is display-only.  Keep this opt-in until the release-82
+  # tracker-thread trace is confirmed after installation.
+  return_video_leaky:
+    enabled: false
   # White balance (nvarguscamerasrc wbmode): 1 auto, 3 fluorescent, 5 daylight,
   # 6 cloudy daylight. Auto balance is unreliable on this IMX219 (magenta
   # under the lab's fluorescent light, 2026-09-29): prefer a fixed preset.

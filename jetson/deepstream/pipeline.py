@@ -213,6 +213,7 @@ class VerificationStats:
     resident_ingest: Any = None
     video_trace: Any = None  # Optional resident-only, bounded read-only pad receipts.
     frame_trace: Any = None  # Explicit opt-in JSONL timing capture.
+    return_video_leaky: bool = False
 
     def current_pipeline_fps(self) -> float:
         return self.frames / max(time.monotonic() - self.started_at_s, 1e-9)
@@ -418,6 +419,7 @@ def _pipeline_description(
     return_feedback_port: int = 5003,
     return_sender_report_port: int = 5004,
     seamless_roi: bool = False,
+    return_video_leaky: bool = False,
     resident_sources: bool = False,
     resident_return_register: bool = False,
 ) -> str:
@@ -516,7 +518,8 @@ def _pipeline_description(
         source
         + mux
         + f"nvinfer name=primary config-file-path={nvinfer_config.resolve()} {tracker_element}"
-        + ("! queue name=roi_owner max-size-buffers=2 max-size-bytes=0 max-size-time=0 " if seamless_roi else "")
+        + ("! queue name=roi_owner max-size-buffers=2 max-size-bytes=0 max-size-time=0 "
+           + ("leaky=downstream " if return_video_leaky else "") if seamless_roi else "")
         + tail
     )
 
@@ -1305,6 +1308,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     parser.add_argument('--runtime-snapshot-export',help='optional read-only resident perception PUB on LAN')
     parser.add_argument('--frame-trace-path',type=Path,help='opt-in JSONL trace path')
     parser.add_argument('--frame-trace-max-frames',type=int,default=4096)
+    parser.add_argument('--return-video-leaky',action='store_true',
+        help='make the post-tracker return-video queue latest-wins')
     parser.add_argument("--roi-build", type=Path, default=REPO_ROOT / "build/visual-lock")
     parser.add_argument("--roi-evidence-root", type=Path, default=Path("/var/lib/idcs/visual-lock/seamless"))
     parser.add_argument("--roi-bind", default="tcp://0.0.0.0:5596")
@@ -1433,7 +1438,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         except OSError as exc:
             raise RuntimeError(f"unable to clear health file {args.health_file}: {exc}") from exc
     stats = VerificationStats(ready_file=args.ready_file, health_file=args.health_file,
-                              tracking_enabled=args.tracker != 'none')
+                              tracking_enabled=args.tracker != 'none',
+                              return_video_leaky=args.return_video_leaky)
     if args.frame_trace_path is not None:
         from jetson.deepstream.frame_trace import FrameTrace
         stats.frame_trace=FrameTrace(args.frame_trace_path,max_frames=args.frame_trace_max_frames)
@@ -1479,6 +1485,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                 return_feedback_port=args.return_feedback_port,
                 return_sender_report_port=args.return_sender_report_port,
                 seamless_roi=args.seamless_roi,
+                return_video_leaky=args.return_video_leaky,
                 resident_sources=args.resident_sources,
             )
         )

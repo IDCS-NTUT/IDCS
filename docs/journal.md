@@ -5267,3 +5267,26 @@ your work"; then "proceed".
   software-verified, all hosts run 80, serial inactive. Fast frame age 116/158;
   swarm vs truth 73.6% of YOLO misses bridged, 0.1% ghosts, 0.7% without
   selection; swarm frame age 137/187 (open).
+
+## 2026-11-12 — Release 81: SIM fine-tuned detector + DeepStream NMS, ranging 0.56 m
+
+- Commit 1dfdc77f, tag resident-20261026-81. Engine
+  `yolo26s_dataset3_sim_e30_736_grey1280x720.engine` (sha256 862d48be...) in
+  ~/idcs-models/yolo with its ONNX/.pt; the previous engine stays in the release
+  assets. Staging and capture use 2026-11-12 `-detector` variants of the native
+  stage/capture scripts (copy the new engine from the model store; record it in
+  external assets by hash). First capture still named the old engine (carried
+  forward by path) -> kept as `capture81.failed-oldengine-1.log`; second capture
+  CHECK 0. Stage 862 passed per host. Activated, accepted; perception loaded the
+  new engine, no errors.
+- Live SIM swarm (180 s, `swarm_track_probe record`, raw81.jsonl): YOLO detected
+  7,213 of 7,249 drone frames (99.5%), 36 misses.
+- Jetson pipeline leg (received -> observed), live swarm, raw snapshots: r81 p50/p95
+  53/74 ms at 2.13 tracks/frame vs r77 37/67 ms at 1.64 (raw77). Per track count
+  r81 is also ~9 ms slower (1 track 39 vs 30, 2 tracks 52 vs 42 ms), although the
+  offline replays show identical stage costs for the two engines (detector
+  9.11 vs 9.21 ms, tracker 5.71 vs 5.67 ms). Not yet attributed; needs a
+  back-to-back live A/B.
+- Ranging not verified live: `tools/detection_truth_compare.py` defaults to
+  5574 (now the visual-selection relay) and the SIM seed-truth message carries
+  no distance. Needs distance_m in `sim_seed_truth_v1`.

@@ -68,15 +68,9 @@ def test_runtime_resolves_rtp_contract(tmp_path):
     assert argv[argv.index('--return-sender-report-port')+1]=='5004'
     assert "--target-selection" in argv and "--return-h264" in argv and "--ready-file" in argv and "--health-file" in argv
     assert settings.seamless_roi is False and "--seamless-roi" not in argv
-    assert settings.frame_trace_enabled is False and "--frame-trace-path" not in argv
-    assert settings.return_video_leaky is False and "--return-video-leaky" not in argv
     cfg["deepstream"]["seamless_roi"] = True
-    cfg["deepstream"]["frame_trace"] = {"enabled": True, "path": "/tmp/frame.jsonl", "max_frames": 12}
-    cfg["deepstream"]["return_video_leaky"] = {"enabled": True}
     enabled = build_pipeline_argv(load_settings(cfg, base_dir=tmp_path), [])
     assert "--seamless-roi" in enabled
-    assert enabled[enabled.index("--frame-trace-path") + 1] == "/tmp/frame.jsonl"
-    assert "--return-video-leaky" in enabled
 
 
 def test_resident_settings_preserve_both_inputs_and_portable_asset_launcher(tmp_path):

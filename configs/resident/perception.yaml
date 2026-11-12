@@ -4,16 +4,6 @@ video:
   active_profile: 720p
 deepstream:
   input_mode: resident
-  # MEASUREMENT BUILD (2026-11-12): live per-stage frame trace for the release-81
-  # latency attribution. Remove in the next release.
-  frame_trace:
-    enabled: true
-    path: /home/idcs/idcs-frame-trace/frames-r83.jsonl
-    max_frames: 20000
-  # MEASUREMENT (2026-11-12): return video drops a frame instead of stalling the
-  # tracker thread (release 82 trace: tracker cycle 18.2 ms > 16.7 ms frame interval).
-  return_video_leaky:
-    enabled: true
   argus_flip_method: 2
   argus_wb_mode: 3
   resident:

@@ -146,8 +146,6 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
             assert after["deepstream"].pop("seamless_roi") is True
             # Encoder default while release 71 A/Bs the observation-age regression.
             assert after["deepstream"].pop("return_vbv_bits") == 0
-            assert after["deepstream"].pop("frame_trace")["enabled"] is False
-            assert after["deepstream"].pop("return_video_leaky")["enabled"] is False
         # Ranging size for the SIM fine-tuned detector's wider boxes (2026-11-12).
         sizes = after.get("camera", {}).get("known_size_ranging", {}).get("class_sizes_m")
         if sizes is not None:

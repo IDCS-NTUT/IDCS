@@ -1408,8 +1408,6 @@ def test_enabled_pipeline_has_one_permanent_video_queue(tmp_path, tracker, sourc
     off = _pipeline_description(**kwargs, seamless_roi=False)
     queue = '! queue name=roi_owner max-size-buffers=2 max-size-bytes=0 max-size-time=0 '
     assert enabled.count(queue)==1 and enabled.replace(queue,'')==off
-    leaky = _pipeline_description(**kwargs, seamless_roi=True, return_video_leaky=True)
-    assert "queue name=roi_owner max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream " in leaky
 
 
 @pytest.mark.parametrize("slow_teardown", [False, True])

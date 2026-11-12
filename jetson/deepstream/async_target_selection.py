@@ -377,9 +377,10 @@ class AsyncDeepStreamTargetSelector:
         # Range is qualified here on every frame (the worker sees one in six);
         # the worker uses these ranges, and the published copy below reuses
         # this frame's qualification.
-        if self._frame_trace is not None:self._frame_trace.mark_frame('range_guard_entry',time.monotonic_ns(),current.frame.frame_id)
+        trace = getattr(self, '_frame_trace', None)  # tests build selectors without __init__
+        if trace is not None:trace.mark_frame('range_guard_entry',time.monotonic_ns(),current.frame.frame_id)
         qualified = self._range_guard.apply(current, now_s=now_s)
-        if self._frame_trace is not None:self._frame_trace.mark_frame('range_guard_exit',time.monotonic_ns(),current.frame.frame_id)
+        if trace is not None:trace.mark_frame('range_guard_exit',time.monotonic_ns(),current.frame.frame_id)
         _put_latest(self._requests, {
             "roi_epoch": self._roi_epoch(),
             "config": self._config, "config_digest": self._config_digest,

@@ -5362,3 +5362,20 @@ your work"; then "proceed".
   between YOLO output and NvDCF output live (offline replay ~5.7 ms) is still
   unexplained; candidates: resident two-source nvstreammux batching, nvtracker
   pipelining (~1 frame held), resident-only tracker options.
+
+## 2026-11-12 — Codex latency bisection (offline); perception SEGV on release 83
+
+- Codex (e1398821, `tools/nvdcf_resident_latency_bench.py`, scratch release copy,
+  standby-gated): nvinfer src -> nvtracker src offline 4.7-6.2 ms p50 for the file
+  replay, live-source mux, resident selector/normalize/SIM queue, production
+  playout pacer, the exact loopback RTP receive path, and the production detector
+  callback (0.38 ms). The live 25-30 ms was not reproduced; untested live-only
+  differences: inactive camera branch / native resident session ownership, and
+  the swarm planner/selector worker sharing the process and GPU.
+- 22:37-22:39 Claude ran three 40 s live windows on r83 (Swarm planner, Swarm
+  operator selection, Fast operator). At 22:39:10, ~34 s into the Fast window,
+  `idcs-perception` exited SIGSEGV (core dumped; faulthandler: "Timeout 0.25 s",
+  one thread in `<string>` line 8 `__init__`); systemd restarted it (NRestarts 1),
+  first perception SEGV in the journal since 2026-10-25. Codex's last stacked
+  bench replay ended ~22:37. The restart reopened the trace file with "w", so the
+  three windows' trace was lost (trace writer flaw: must append or rotate).

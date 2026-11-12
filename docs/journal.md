@@ -5379,3 +5379,10 @@ your work"; then "proceed".
   first perception SEGV in the journal since 2026-10-25. Codex's last stacked
   bench replay ended ~22:37. The restart reopened the trace file with "w", so the
   three windows' trace was lost (trace writer flaw: must append or rotate).
+- No backtrace: apport ran with core limit 0 and skipped the report because an
+  older unseen `/var/crash/_usr_bin_python3.12.1000.crash` exists (apport.log
+  22:39:10). The SEGV left no core.
+- Release 84 = release 81 code exactly (trace and leaky queue removed; commit
+  877c3ff8, code tree identical to tag resident-20261026-81), fix-forward per the
+  user's rollback choice. Stage 862 passed per host, capture CHECK 0, activated,
+  accepted; perception active from release 84, NRestarts 0, new engine loaded.

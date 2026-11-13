@@ -5441,3 +5441,27 @@ your work"; then "proceed".
   inheritance) and wait in futex_wait_queue; their library is not yet
   identified. The release-83 crash dump also showed a thread in `__init__`.
 - The user chose to keep release 85 installed so the next crash is traced.
+
+## 2026-11-13 — Native perception thread-churn measurement (offline + read-only)
+
+- Cherry-picked the scratch-only replay harness and added
+  `tools/deepstream_thread_churn_bench.py` plus an uninstalled
+  `pthread_create` tracing shim.  Every serialized Jetson replay was preceded
+  by an operator status proof of inhibited Standby (`source=none`, disabled
+  shadow backend), had >3.8 GiB MemAvailable, used only
+  `/tmp/roi-bench/churn`, and left `idcs-perception` active with `NRestarts=1`
+  and `/var/crash` unchanged.
+- File decode / +infer / +NvDCF / +OSD / +encoder measured 1.07 / 3.94 / 7.41
+  / 7.15 / 7.61 full-window TID-growth/s.  The isolated loopback resident RTP
+  receiver/selector/live-source-mux path was burstier (10.32--45.89/s), but
+  all 100 ms median rates were zero: it does not reproduce the installed
+  process's persistent 72.8--76.8/s Standby churn.  The shim saw only normal
+  initialization calls from OpenBLAS, CUDA, GLib, DeepStream infer/tracker and
+  NVIDIA video libraries; no sustained interposable `pthread_create` source.
+- Read-only live `/proc` shows 71 live threads and maps the inactive Argus
+  branch (`libgstnvarguscamerasrc.so`, `libnvargus_socketclient.so`; surviving
+  `camera:src`, `argus_thread`, and EGL stream tasks).  This narrows the
+  remaining likely source to the live-only Argus/native camera-session branch,
+  but does not prove a library/symbol call site.  An Argus bench was skipped
+  because the live service owns the camera, and live ptrace is forbidden.
+  Full evidence and limitation: `deployments/handoff/codex-thread-churn-report.md`.

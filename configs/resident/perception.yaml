@@ -4,20 +4,17 @@ video:
   active_profile: 720p
 deepstream:
   input_mode: resident
-  # MEASUREMENT BUILD (2026-11-13): camera-off native-thread attribution.
-  # Remove before the final restore release.
+  # Restored release-85 behaviour (2026-11-13): Argus camera branch present,
+  # with the append-only frame trace retained for follow-up attribution.
   frame_trace:
     enabled: true
-    path: /home/idcs/idcs-frame-trace/frames-r89-camera-off.jsonl
+    path: /home/idcs/idcs-frame-trace/frames-r90-camera-restored.jsonl
     max_frames: 20000
   argus_flip_method: 2
   argus_wb_mode: 3
   resident:
-    # Measurement only: SIM/RTP remains fully resident; Camera selection is
-    # refused by the owner rather than constructing an Argus capture session.
-    # A private low-rate black branch keeps Standby readiness/return liveness;
-    # it is not a selectable source and carries no source identity.
-    camera_branch_enabled: false
+    # Omitted camera_branch_enabled defaults to true: both Camera and SIM/RTP
+    # retain the release-85 resident graph.
     return_register: true
     owner_bind: tcp://127.0.0.1:25565
     snapshot_bind: tcp://127.0.0.1:25564

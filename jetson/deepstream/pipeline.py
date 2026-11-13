@@ -1554,9 +1554,12 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         from jetson.deepstream.resident_ingest import ResidentIngestOwner
         # Register admission completion before the ROI route, which may chain
         # the buffer down the bypass and return DROP to subsequent mux probes.
-        resident_sources=('sim',) if args.resident_no_camera else ('camera','sim')
-        native=NativeSourceSwitch(pipeline,Gst,pyds,sources=resident_sources,reset_sender=NativeResetSender(),
-            batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=(() if args.resident_no_camera else ('camera',)),
+        # In camera-off measurement mode the private, non-selectable idle pad
+        # holds Standby liveness.  Only SIM is exposed to the owner.
+        native_sources=('idle','sim') if args.resident_no_camera else ('camera','sim')
+        available_sources=('sim',) if args.resident_no_camera else ('camera','sim')
+        native=NativeSourceSwitch(pipeline,Gst,pyds,sources=native_sources,reset_sender=NativeResetSender(),
+            batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=(('idle',) if args.resident_no_camera else ('camera',)),
             header_source=snapshot_transport.next_header)
         for element,stage in (('sim_parse','sim_parsed'),('decoder','sim_decoded')):
             native.observe_input_stage(stage,pipeline.get_by_name(element).get_static_pad('src'))
@@ -1572,9 +1575,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                 rtp_port=args.return_udp_port,report_port=args.return_sender_report_port)
             return_routes=ReturnRouteOwner(routes.apply)
         stats.resident_ingest=ResidentIngestOwner(native,stats,selector=target_selector,return_routes=return_routes,
-                                                   available_sources=resident_sources)
+                                                   available_sources=available_sources)
         from jetson.deepstream.source_branches import NativeSourceBranches
-        stats.resident_ingest.branches=NativeSourceBranches(pipeline,Gst,on_fault=native.input_failed,sources=resident_sources)
+        stats.resident_ingest.branches=NativeSourceBranches(pipeline,Gst,on_fault=native.input_failed,sources=native_sources)
     if args.seamless_roi:
         metadata_id = src_pad.add_probe(Gst.PadProbeType.BUFFER, _metadata_probe, metadata_data)
         def roi_fail(reason):

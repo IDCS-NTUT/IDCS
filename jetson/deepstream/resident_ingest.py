@@ -34,8 +34,22 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
         # on sim_queue's src; 4 buffers there keep up to 2 held frames plus arrivals.
         'num-extra-surfaces=4 ! '
         'queue name=sim_queue max-size-buffers=4 max-size-bytes=0 max-size-time=0 '
-        'leaky=downstream ) ! source_selector.sink_'+('1 ' if camera_enabled else '0 '))
-    return shared + (f'bin.( name=camera_ingest {camera} ) ! source_selector.sink_0 ' if camera_enabled else '') + sim
+        'leaky=downstream ) ! source_selector.sink_1 ')
+    if camera_enabled:
+        return shared + f'bin.( name=camera_ingest {camera} ) ! source_selector.sink_0 ' + sim
+    # Camera-off measurement builds still need an inactive Standby stream: the
+    # resident readiness receipt and H.264 return proof are frame-driven.  This
+    # internal black source is not an operator-selectable source and never has a
+    # session/token, so it cannot publish a perception frame or substitute for
+    # SIM identity.  Five fps is sufficient for liveness without resembling a
+    # camera workload.
+    idle=(
+        'bin.( name=idle_ingest videotestsrc name=idle_black is-live=true do-timestamp=true pattern=black ! '
+        'video/x-raw,format=I420,width=1280,height=720,framerate=5/1 ! '
+        'nvvideoconvert ! video/x-raw(memory:NVMM),format=NV12 ! '
+        'queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ) '
+        '! source_selector.sink_0 ')
+    return shared + idle + sim
 
 
 class ResidentIngestOwner:
@@ -99,7 +113,13 @@ class ResidentIngestOwner:
                 self.tickets.clear()
         if selection.source=='none':
             reset(token)
-            with self.native.lock:self.native.current=None
+            # A camera-off graph keeps a private black source selected in
+            # Standby.  It advances the frame-driven liveness/return receipts,
+            # but has no token and is never admitted or published.
+            enter_idle=getattr(self.native,'enter_idle',None)
+            if enter_idle is not None:enter_idle()
+            else:
+                with self.native.lock:self.native.current=None
             return
         deadline=time.monotonic()+1.
         if not self.native.ready(selection.source):

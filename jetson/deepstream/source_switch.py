@@ -326,6 +326,41 @@ class NativeSourceSwitch:
             if probe is not None:self.output.remove_probe(probe)
             with self.lock:self.switching=False
 
+    def enter_idle(self,*,timeout_s=.25):
+        """Select the private camera-off Standby source without assigning it a token.
+
+        The idle source exists only to keep native liveness and the H.264 return
+        path progressing while no real source is selected.  It is deliberately
+        absent from the resident owner's available sources, and `current` stays
+        `None`, so frames cannot acquire source identity or be published.
+        """
+        if 'idle' not in self.pads:return False
+        if not self.ready('idle'):raise RuntimeError('camera-off idle source is not progressing')
+        with self.lock:
+            if self.switching:raise RuntimeError('source switch already pending')
+            self.switching=True
+        blocked=threading.Event();probe=None
+        try:
+            probe=self.output.add_probe(
+                self.gst.PadProbeType.IDLE,
+                lambda _pad,_info:(blocked.set(),self.gst.PadProbeReturn.OK)[1],
+            )
+            if not blocked.wait(timeout_s):raise TimeoutError('idle source did not reach idle barrier')
+            with self.drained:
+                if self.fault:raise RuntimeError(self.fault)
+                if not self.drained.wait_for(lambda:not self.inflight,timeout_s):
+                    raise TimeoutError('outgoing source images did not reach the mux before Standby')
+            if not self.reset_sender(hash(self.tracker),0):
+                raise RuntimeError('NvDCF did not accept Standby stream-reset event')
+            self.selector.set_property('active-pad',self.pads['idle'])
+            with self.lock:
+                self.current=None
+                self.reset_count+=1
+            return True
+        finally:
+            if probe is not None:self.output.remove_probe(probe)
+            with self.lock:self.switching=False
+
     def consume(self,pts_ns):
         with self.lock:
             stamp=self.pending.pop(int(pts_ns),None)

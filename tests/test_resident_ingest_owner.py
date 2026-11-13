@@ -45,11 +45,12 @@ def test_shared_source_description_keeps_one_fixed_camera_and_decoder():
     with pytest.raises(ValueError):resident_source_description(desc,width=640,height=480,port=5000)
 
 
-def test_sim_only_source_description_omits_argus_and_uses_one_selector_pad():
+def test_sim_only_source_description_omits_argus_and_has_private_idle_standby_pad():
     desc=resident_source_description(None,width=1280,height=720,port=5000,camera_enabled=False)
     assert 'nvarguscamerasrc' not in desc and 'camera_ingest' not in desc
     assert desc.count('nvv4l2decoder')==1 and 'source_selector.sink_0' in desc
-    assert 'source_selector.sink_1' not in desc
+    assert 'source_selector.sink_1' in desc and 'name=idle_ingest' in desc
+    assert 'pattern=black' in desc and 'framerate=5/1' in desc
 
 
 @pytest.mark.parametrize('progresses',[True,False])

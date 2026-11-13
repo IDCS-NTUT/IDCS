@@ -8,13 +8,15 @@ deepstream:
   # Remove before the final restore release.
   frame_trace:
     enabled: true
-    path: /home/idcs/idcs-frame-trace/frames-r86-camera-off.jsonl
+    path: /home/idcs/idcs-frame-trace/frames-r89-camera-off.jsonl
     max_frames: 20000
   argus_flip_method: 2
   argus_wb_mode: 3
   resident:
     # Measurement only: SIM/RTP remains fully resident; Camera selection is
     # refused by the owner rather than constructing an Argus capture session.
+    # A private low-rate black branch keeps Standby readiness/return liveness;
+    # it is not a selectable source and carries no source identity.
     camera_branch_enabled: false
     return_register: true
     owner_bind: tcp://127.0.0.1:25565

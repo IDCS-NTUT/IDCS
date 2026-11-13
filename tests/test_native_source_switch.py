@@ -77,6 +77,14 @@ def test_cold_input_priming_never_grants_token_or_bypasses_committed_handover():
     assert not switch.prime_unbound('sim') and switch.current==('camera','epoch1')
 
 
+def test_private_idle_standby_source_clears_identity_after_a_real_source():
+    switch,now,reset,pads=setup()
+    switch.sources=('idle','sim');switch.pads={'idle':pads['sink_0'],'sim':pads['sink_1']}
+    switch.seen={'idle':now[0],'sim':now[0]}
+    switch.switch('sim','epoch1')
+    assert switch.enter_idle() and switch.current is None
+
+
 def test_cold_input_diagnostics_separate_parser_decoder_and_selected_readiness():
     switch,now,reset,pads=setup();switch.seen.clear()
     switch.gst.BufferFlags=SimpleNamespace(DELTA_UNIT=1)

@@ -20,7 +20,9 @@ def slope(points):
 def summarize(records):
     joined={}
     for index,record in enumerate(records):
-        key=record.get('pts_ns', ('row',index))
+        key=record.get('pts_ns')
+        if key is None:
+            key=('frame',record.get('frame_id',index))
         combined=joined.setdefault(key,{'ts':{}})
         combined.update({k:v for k,v in record.items() if k!='ts'})
         combined['ts'].update(record.get('ts',{}))
@@ -28,12 +30,16 @@ def summarize(records):
     stages=defaultdict(list)
     for r in records:
         ts=r.get('ts',{}); tracks=int(r.get('tracks',0))
-        order=['decoder_output','nvinfer_sink','nvinfer_src','nvtracker_src','metadata_entry',
+        order=['decoder_output','input_selector_output','nvstreammux_output','nvinfer_sink',
+               'nvinfer_src','nvtracker_src','metadata_entry',
                'range_guard_entry','range_guard_exit','selection_entry','selection_exit',
                'metadata_exit','snapshot_publish','osd_return_output','encoder_output']
         ordered=[(k,ts[k]) for k in order if isinstance(ts.get(k),(int,float))]
         for (a,ta),(b,tb) in zip(ordered,ordered[1:]):
             stages[f'{a}->{b}'].append((tracks,(tb-ta)/1e6))
+        if isinstance(ts.get('planner_job_start'),(int,float)) and isinstance(ts.get('planner_job_end'),(int,float)):
+            stages['planner_job_start->planner_job_end'].append(
+                (tracks,(ts['planner_job_end']-ts['planner_job_start'])/1e6))
     out={}
     for name, rows in stages.items():
         by=defaultdict(list)

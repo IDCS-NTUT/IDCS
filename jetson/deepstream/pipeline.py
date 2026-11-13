@@ -1628,7 +1628,16 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     if stats.frame_trace is not None:
         def trace_decoder(_pad,info):
             buffer=info.get_buffer()
-            if buffer is not None:stats.frame_trace.mark('decoder_output',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
+            if buffer is not None:
+                now_ns = time.monotonic_ns()
+                pts_ns = _valid_pts_ns(buffer.pts)
+                if args.resident_sources:
+                    selector = pipeline.get_by_name('source_selector')
+                    active = None if selector is None else selector.get_property('active-pad')
+                    stats.frame_trace.mark_selector(
+                        now_ns, pts_ns, None if active is None else active.get_name())
+                else:
+                    stats.frame_trace.mark('decoder_output',now_ns,pts_ns)
             return Gst.PadProbeReturn.OK
         decode_pad.add_probe(Gst.PadProbeType.BUFFER,trace_decoder)
     if args.live_argus:
@@ -1637,6 +1646,16 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                                  (Gst, ArgusSensorMetaReader(), stats.sensor_frames))
     primary_sink_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "infer_input",stats.video_trace))
     if stats.frame_trace is not None:
+        mux = pipeline.get_by_name('mux')
+        mux_src_pad = None if mux is None else mux.get_static_pad('src')
+        if mux_src_pad is None:
+            raise RuntimeError("nvstreammux output pad is unavailable for frame trace")
+        def trace_mux_output(_pad,info):
+            buffer=info.get_buffer()
+            if buffer is not None:
+                stats.frame_trace.mark('nvstreammux_output',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
+            return Gst.PadProbeReturn.OK
+        mux_src_pad.add_probe(Gst.PadProbeType.BUFFER,trace_mux_output)
         def trace_infer(_pad,info):
             buffer=info.get_buffer()
             if buffer is not None:stats.frame_trace.mark('nvinfer_sink',time.monotonic_ns(),_valid_pts_ns(buffer.pts))

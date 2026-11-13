@@ -134,8 +134,10 @@ def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: An
                 if mount_pose is not None:
                     mount_pose.poll()
                     intent_pose = mount_pose.pose_at(source.frame.source_time_ns, source.frame.source_clock_domain)
+                planner_started_ns = time.monotonic_ns()
                 selected = selector.select_snapshot(source, now_s=time.monotonic(), intent_pose=intent_pose,
                                                     range_qualified=bool(snapshot.get("range_qualified")))
+                planner_finished_ns = time.monotonic_ns()
                 if mount_pose is not None:
                     # Evidence that the intent model runs live: journal every 10 s.
                     intent_log["frames"] += 1
@@ -154,6 +156,13 @@ def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: An
                     "config_digest": config_digest,
                     "roi_epoch": snapshot.get("roi_epoch", 0),
                     "snapshot": selected.model_dump(mode="json"),
+                    # These are child-process monotonic timestamps.  The parent
+                    # attaches them to this immutable source frame when it
+                    # receives the result; they measure the actual planner job,
+                    # not queueing or result polling.
+                    "frame_id": source.frame.frame_id,
+                    "planner_job_start": planner_started_ns,
+                    "planner_job_end": planner_finished_ns,
                 },
             )
             next_run_s = time.monotonic() + interval_s
@@ -396,6 +405,10 @@ class AsyncDeepStreamTargetSelector:
             if (result.get("type") == "result"
                     and result.get("roi_epoch", 0) == self._roi_epoch()
                     and result.get("config_digest", self._config_digest) == self._config_digest):
+                trace = getattr(self, "_frame_trace", None)
+                if trace is not None and isinstance(result.get("frame_id"), int):
+                    trace.mark_frame("planner_job_start", int(result["planner_job_start"]), result["frame_id"])
+                    trace.mark_frame("planner_job_end", int(result["planner_job_end"]), result["frame_id"])
                 self._worker_config_digest = result.get("config_digest", self._config_digest)
                 self._latest = result
                 self._latest_received_ns = time.monotonic_ns()

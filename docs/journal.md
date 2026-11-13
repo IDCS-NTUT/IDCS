@@ -5397,3 +5397,15 @@ your work"; then "proceed".
   the release-83 perception SEGV report. apport is enabled; its reports embed
   the core even at core limit 0 (the 2026-11-10 report has a CoreDump field), so
   no unit override is needed. gdb is installed for backtraces.
+
+## 2026-11-13 — Release-85 measurement build prepared
+
+- Re-added the opt-in frame trace from release 82 to the release-84 descendant,
+  correcting its writer to append a `frame_trace_start` header for every
+  perception-process start rather than truncate earlier windows after a restart.
+  The measurement overlay is explicitly marked and writes `frames-r85.jsonl`.
+- Added resident-only marks for the input-selector output and its active pad,
+  nvstreammux output, and actual async planner-job start/end. Late worker
+  results append a frame-id/PTS-correlated supplemental JSONL row, preserving
+  the parent streaming callback's non-blocking rule. Focused CPU coverage:
+  302 passed, 1 skipped.

@@ -5465,3 +5465,20 @@ your work"; then "proceed".
   but does not prove a library/symbol call site.  An Argus bench was skipped
   because the live service owns the camera, and live ptrace is forbidden.
   Full evidence and limitation: `deployments/handoff/codex-thread-churn-report.md`.
+
+## 2026-11-13 — Release 86 camera-off measurement build: sealed stage stopped
+
+- Added an opt-in restart-tier `deepstream.resident.camera_branch_enabled`
+  flag, default true.  Its false measurement setting constructs the resident
+  SIM/RTP branch without Argus and refuses a Camera selection clearly; frame
+  trace remains enabled and appends to `frames-r86-camera-off.jsonl`. Focused
+  CPU coverage: 44 passed.
+- The release-86 sealed stage stopped at its Jetson pre-test step with
+  `ModuleNotFoundError: No module named 'tools'` (the stage log records
+  `jetson 1`).  This is neither a perception crash nor a live-window result.
+  Per the handoff, there was no retry, activation, or SIM window. The release,
+  PC stage directory, bundle, and stage/capture logs were preserved with the
+  `.failed-jetson-stage-tools-import-1` suffix. The Pi was unreachable during
+  preservation (`No route to host`); no Pi stage directory had been created.
+  Jetson remained on release 85, active with `NRestarts=1`, and `/var/crash`
+  remained clear apart from the archived prior crash evidence.

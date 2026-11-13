@@ -5409,3 +5409,18 @@ your work"; then "proceed".
   results append a frame-id/PTS-correlated supplemental JSONL row, preserving
   the parent streaming callback's non-blocking rule. Focused CPU coverage:
   302 passed, 1 skipped.
+
+## 2026-11-13 — Release 85: perception SEGV during first latency window
+
+- Release 85 (`39df3e21`, measurement build) completed sealed stage on PC,
+  Jetson, and Pi (866 passed, 1 skipped each), capture `CHECK 0`, and accepted
+  activation. Before the first bounded SIM Swarm/planner window, Jetson
+  perception had `NRestarts=0` and no current crash report.
+- During that window, a new `/var/crash/_usr_bin_python3.12.1000.crash`
+  appeared; `idcs-perception` exited `status=11/SEGV` at 10:49:31 and systemd
+  restarted it. Standby was restored and all latency work stopped as required.
+  Apport/core/GDB evidence and the reading are preserved in the external
+  handoff `deployments/handoff/codex-latency-CRASH.md`. The core is corrupt for
+  native unwinding, so its `snapshot_transport.publish_runtime` context is not
+  a demonstrated cause. No follow-on window, bisection, fix, or final release
+  was attempted.

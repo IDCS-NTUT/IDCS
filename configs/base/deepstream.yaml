@@ -33,11 +33,6 @@ deepstream:
     enabled: false
     path: /var/lib/idcs/frame-trace.jsonl
     max_frames: 4096
-  # Resident normally keeps the local Argus branch warm beside RTP.  A sealed,
-  # restart-tier diagnostic build may turn it off to measure its native cost.
-  # That build accepts SIM/RTP only; selecting Camera is refused by the owner.
-  resident:
-    camera_branch_enabled: true
   # White balance (nvarguscamerasrc wbmode): 1 auto, 3 fluorescent, 5 daylight,
   # 6 cloudy daylight. Auto balance is unreliable on this IMX219 (magenta
   # under the lab's fluorescent light, 2026-09-29): prefer a fixed preset.

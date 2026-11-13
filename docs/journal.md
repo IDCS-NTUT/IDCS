@@ -5424,3 +5424,20 @@ your work"; then "proceed".
   native unwinding, so its `snapshot_transport.publish_runtime` context is not
   a demonstrated cause. No follow-on window, bisection, fix, or final release
   was attempted.
+
+## 2026-11-13 — Release 85 perception SEGV: thread churn finding
+
+- Codex's release 85 (frame-trace measurement build, 866 passed per host, CHECK 0)
+  crashed in the first live Swarm window (SIGSEGV 10:47:49, apport report with
+  core; journal records the exit at 10:49:31 after the dump). Core truncated: gdb
+  gives no symbols (`codex-latency-CRASH.md`, evidence in
+  ~/idcs-devtools/evidence/perception-r85-20261113.*). Faulting thread LWP
+  1642210, ~24,000 TIDs after the process start (1617852, 2.5 min earlier).
+- The perception process creates ~68 threads/s even in standby (newest TID
+  +341 in 5 s; ~71 alive). User-approved `sudo py-spy dump` (5 samples): only 7
+  Python threads, all long-lived (MainThread, resident-frame-headers,
+  live-settings, resident-roi, perception-console-mode, resident-ingest-rpc,
+  frame-trace-jsonl). The churn threads are native (named "python3" by
+  inheritance) and wait in futex_wait_queue; their library is not yet
+  identified. The release-83 crash dump also showed a thread in `__init__`.
+- The user chose to keep release 85 installed so the next crash is traced.

@@ -419,6 +419,7 @@ def _pipeline_description(
     return_sender_report_port: int = 5004,
     seamless_roi: bool = False,
     resident_sources: bool = False,
+    resident_no_camera: bool = False,
     resident_return_register: bool = False,
 ) -> str:
     if input_file is not None and "'" in str(input_file):
@@ -461,10 +462,11 @@ def _pipeline_description(
         )
         mux = "nvstreammux name=mux batch-size=1 width=1280 height=720 live-source=false batched-push-timeout=16666 ! "
     if resident_sources:
-        if not live_argus or rtp_input_port is None or input_file is not None:
-            raise ValueError('resident sources require camera plus RTP')
+        if rtp_input_port is None or input_file is not None or (not resident_no_camera and not live_argus):
+            raise ValueError('resident sources require RTP and, unless disabled, camera')
         from jetson.deepstream.resident_ingest import resident_source_description
-        source=resident_source_description(source,width=argus_width,height=argus_height,port=rtp_input_port)
+        source=resident_source_description(source if live_argus else None,width=argus_width,height=argus_height,
+                                           port=rtp_input_port,camera_enabled=not resident_no_camera)
     tracker_element = ""
     if tracker != "none":
         tracker_element = (
@@ -1297,6 +1299,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     parser.add_argument("--seamless-roi", action="store_true")
     parser.add_argument('--resident-sources',action='store_true',
         help='opt-in shared camera/RTP ingest; no service or physical lifecycle')
+    parser.add_argument('--resident-no-camera',action='store_true',
+        help='measurement-only resident SIM/RTP graph without the Argus branch')
     parser.add_argument('--resident-return-register',action='store_true',
         help='PC return recipient registered on private RPC; static mirrors are preserved')
     parser.add_argument('--resident-owner-bind')
@@ -1341,10 +1345,10 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
             parser.error("--nvsort conflicts with --tracker")
         args.tracker = "nvsort"
     if args.resident_sources:
-        if (not args.live_argus or args.rtp_input_port is None or args.input is not None
+        if (args.rtp_input_port is None or args.input is not None or (not args.resident_no_camera and not args.live_argus)
                 or not args.verified_rtp_headers or not args.resident_owner_bind
                 or not args.runtime_snapshot_bind or not args.seamless_roi or args.tracker!='nvdcf'):
-            parser.error('resident sources require camera+RTP, verified headers, seamless ROI, NvDCF and private owner/runtime endpoints')
+            parser.error('resident sources require RTP, verified headers, seamless ROI, NvDCF and private owner/runtime endpoints; camera is required unless --resident-no-camera')
         from common.runtime_ipc import loopback_endpoint
         loopback_endpoint(args.resident_owner_bind);loopback_endpoint(args.runtime_snapshot_bind)
         if args.resident_mode_connect:loopback_endpoint(args.resident_mode_connect)
@@ -1480,6 +1484,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                 return_sender_report_port=args.return_sender_report_port,
                 seamless_roi=args.seamless_roi,
                 resident_sources=args.resident_sources,
+                resident_no_camera=args.resident_no_camera,
             )
         )
     except Exception as exc:
@@ -1549,8 +1554,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         from jetson.deepstream.resident_ingest import ResidentIngestOwner
         # Register admission completion before the ROI route, which may chain
         # the buffer down the bypass and return DROP to subsequent mux probes.
-        native=NativeSourceSwitch(pipeline,Gst,pyds,reset_sender=NativeResetSender(),
-            batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=('camera',),
+        resident_sources=('sim',) if args.resident_no_camera else ('camera','sim')
+        native=NativeSourceSwitch(pipeline,Gst,pyds,sources=resident_sources,reset_sender=NativeResetSender(),
+            batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=(() if args.resident_no_camera else ('camera',)),
             header_source=snapshot_transport.next_header)
         for element,stage in (('sim_parse','sim_parsed'),('decoder','sim_decoded')):
             native.observe_input_stage(stage,pipeline.get_by_name(element).get_static_pad('src'))
@@ -1565,9 +1571,10 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
             routes=NativeReturnRoutes(pipeline,static_hosts=tuple(args.return_mirror_host),
                 rtp_port=args.return_udp_port,report_port=args.return_sender_report_port)
             return_routes=ReturnRouteOwner(routes.apply)
-        stats.resident_ingest=ResidentIngestOwner(native,stats,selector=target_selector,return_routes=return_routes)
+        stats.resident_ingest=ResidentIngestOwner(native,stats,selector=target_selector,return_routes=return_routes,
+                                                   available_sources=resident_sources)
         from jetson.deepstream.source_branches import NativeSourceBranches
-        stats.resident_ingest.branches=NativeSourceBranches(pipeline,Gst,on_fault=native.input_failed)
+        stats.resident_ingest.branches=NativeSourceBranches(pipeline,Gst,on_fault=native.input_failed,sources=resident_sources)
     if args.seamless_roi:
         metadata_id = src_pad.add_probe(Gst.PadProbeType.BUFFER, _metadata_probe, metadata_data)
         def roi_fail(reason):

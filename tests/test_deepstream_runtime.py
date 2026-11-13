@@ -97,6 +97,22 @@ def test_resident_settings_preserve_both_inputs_and_portable_asset_launcher(tmp_
     with pytest.raises(ValueError,match='verified'):load_settings(cfg,base_dir=tmp_path)
 
 
+def test_resident_camera_branch_can_be_disabled_only_by_restart_config(tmp_path):
+    model=tmp_path/'model.txt';model.write_text('x',encoding='utf-8')
+    cfg=dict(net=dict(rtp_port=5000,header_push='tcp://jetson:5555',
+        zmq_perception_v2='tcp://jetson:5564',return_ip='pc',rtp_return_port=5002),
+        deepstream=dict(input_mode='resident',nvinfer_config=model.name,tracker='nvdcf',
+            seamless_roi=True,verified_rtp_headers=True,resident=dict(camera_branch_enabled=False,
+                owner_bind='tcp://127.0.0.1:25565',snapshot_bind='tcp://127.0.0.1:25564',
+                mode_connect='tcp://127.0.0.1:25566')))
+    settings=load_settings(cfg,base_dir=tmp_path)
+    argv=build_pipeline_argv(settings,[])
+    assert settings.resident_camera_branch_enabled is False
+    assert '--resident-no-camera' in argv and '--live-argus' not in argv
+    cfg['deepstream']['resident']['camera_branch_enabled']='no'
+    with pytest.raises(ValueError,match='camera_branch_enabled'):load_settings(cfg,base_dir=tmp_path)
+
+
 def test_runtime_resolves_independent_return_video_profile(tmp_path):
     model = tmp_path / "model.txt"; model.write_text("x", encoding="utf-8")
     cfg = {

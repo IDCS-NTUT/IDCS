@@ -59,6 +59,7 @@ class RuntimeSettings:
     resident_mode_connect: str | None = None
     runtime_snapshot_export: str | None = None
     resident_return_register: bool = False
+    resident_camera_branch_enabled: bool = True
     return_vbv_bits: int = 0
     frame_trace_enabled: bool = False
     frame_trace_path: str = "/var/lib/idcs/frame-trace.jsonl"
@@ -229,6 +230,9 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
             raise ValueError('resident private endpoints must have distinct ports')
         if (positive('argus_width',1280),positive('argus_height',720))!=(1280,720):
             raise ValueError('resident ingest requires 1280x720 capture')
+        camera_branch_enabled=resident.get('camera_branch_enabled',True)
+        if type(camera_branch_enabled) is not bool:
+            raise ValueError('deepstream.resident.camera_branch_enabled must be boolean')
     elif resident:
         raise ValueError('deepstream.resident requires resident input mode')
     frame_trace = _frame_trace(ds)
@@ -269,6 +273,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         *endpoints,
         runtime_export,
         dynamic_return,
+        camera_branch_enabled if mode == 'resident' else True,
         _return_vbv_bits(ds),
         *frame_trace,
     )
@@ -377,18 +382,22 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
             # streamer must also run with --verified-rtp-headers.
             argv.append("--verified-rtp-headers")
     if settings.input_mode in ("argus","resident"):
-        argv.extend([
-            "--live-argus", "--argus-sensor-id", str(settings.argus_sensor_id),
-            "--argus-sensor-mode", str(settings.argus_sensor_mode), "--argus-width",
-            str(settings.argus_width), "--argus-height", str(settings.argus_height),
-            "--argus-fps", str(settings.argus_fps),
-            "--argus-flip-method", str(settings.argus_flip_method),
-            "--argus-wb-mode", str(settings.argus_wb_mode),
-        ])
+        if settings.input_mode == 'resident' and not settings.resident_camera_branch_enabled:
+            pass
+        else:
+            argv.extend([
+                "--live-argus", "--argus-sensor-id", str(settings.argus_sensor_id),
+                "--argus-sensor-mode", str(settings.argus_sensor_mode), "--argus-width",
+                str(settings.argus_width), "--argus-height", str(settings.argus_height),
+                "--argus-fps", str(settings.argus_fps),
+                "--argus-flip-method", str(settings.argus_flip_method),
+                "--argus-wb-mode", str(settings.argus_wb_mode),
+            ])
     if settings.input_mode=='resident':
         argv.extend(['--resident-sources','--resident-owner-bind',settings.resident_owner_bind,
             '--runtime-snapshot-bind',settings.runtime_snapshot_bind,
             '--resident-mode-connect',settings.resident_mode_connect])
+        if not settings.resident_camera_branch_enabled:argv.append('--resident-no-camera')
         if settings.runtime_snapshot_export:argv.extend(['--runtime-snapshot-export',settings.runtime_snapshot_export])
     for path in paths:
         argv.extend(["--idcs-config", str(path)])

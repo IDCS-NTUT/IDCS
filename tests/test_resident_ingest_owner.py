@@ -45,6 +45,13 @@ def test_shared_source_description_keeps_one_fixed_camera_and_decoder():
     with pytest.raises(ValueError):resident_source_description(desc,width=640,height=480,port=5000)
 
 
+def test_sim_only_source_description_omits_argus_and_uses_one_selector_pad():
+    desc=resident_source_description(None,width=1280,height=720,port=5000,camera_enabled=False)
+    assert 'nvarguscamerasrc' not in desc and 'camera_ingest' not in desc
+    assert desc.count('nvv4l2decoder')==1 and 'source_selector.sink_0' in desc
+    assert 'source_selector.sink_1' not in desc
+
+
 @pytest.mark.parametrize('progresses',[True,False])
 def test_cold_input_acquisition_is_bounded_before_any_source_publication(monkeypatch,progresses):
     owner,native,stats,selector=setup();now=[0.]
@@ -64,6 +71,14 @@ def test_cold_input_acquisition_is_bounded_before_any_source_publication(monkeyp
         assert owner.session.token is None and owner.session.fault
         native.switch.assert_not_called()
     native.prime_unbound.assert_called_once_with('sim')
+
+
+def test_camera_selection_is_refused_when_measurement_graph_omits_camera():
+    owner,native,stats,selector=setup()
+    owner.available_sources=frozenset(('sim',))
+    with pytest.raises(ValueError,match='camera source unavailable: resident camera branch is disabled'):
+        commit(owner,RuntimeSelection(source='camera'),token())
+    native.switch.assert_not_called()
 
 
 def test_ingest_preserves_actual_frame_times_and_fences_late_roi_results():

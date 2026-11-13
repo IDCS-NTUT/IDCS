@@ -4,15 +4,18 @@ video:
   active_profile: 720p
 deepstream:
   input_mode: resident
-  # MEASUREMENT BUILD (2026-11-13): live-only latency attribution. Remove
-  # before the final fix release.
+  # MEASUREMENT BUILD (2026-11-13): camera-off native-thread attribution.
+  # Remove before the final restore release.
   frame_trace:
     enabled: true
-    path: /home/idcs/idcs-frame-trace/frames-r85.jsonl
+    path: /home/idcs/idcs-frame-trace/frames-r86-camera-off.jsonl
     max_frames: 20000
   argus_flip_method: 2
   argus_wb_mode: 3
   resident:
+    # Measurement only: SIM/RTP remains fully resident; Camera selection is
+    # refused by the owner rather than constructing an Argus capture session.
+    camera_branch_enabled: false
     return_register: true
     owner_bind: tcp://127.0.0.1:25565
     snapshot_bind: tcp://127.0.0.1:25564

@@ -15,29 +15,31 @@ from common.runtime_return import ReturnRouteUpdate
 from common.uplink_rtp import uplink_receiver_head
 
 
-def resident_source_description(camera_source,*,width,height,port):
+def resident_source_description(camera_source,*,width,height,port,camera_enabled=True):
     if (width,height)!=(1280,720):
         raise ValueError('resident source contract requires 1280x720')
     if not 1<=port<=65535:raise ValueError('invalid RTP port')
-    if '! mux.sink_0' not in camera_source:raise ValueError('camera source link missing')
-    camera=camera_source.replace('name=source_queue','name=camera_queue').replace('! mux.sink_0','').strip()
-    return (
+    if type(camera_enabled) is not bool:raise ValueError('camera_enabled must be boolean')
+    if camera_enabled:
+        if not camera_source or '! mux.sink_0' not in camera_source:raise ValueError('camera source link missing')
+        camera=camera_source.replace('name=source_queue','name=camera_queue').replace('! mux.sink_0','').strip()
+    shared=(
         'input-selector name=source_selector sync-streams=true sync-mode=clock '
         'cache-buffers=false drop-backwards=true ! '
         'nvvideoconvert name=source_normalize disable-passthrough=true ! '
-        'video/x-raw(memory:NVMM),format=NV12,width=1280,height=720 ! mux.sink_0 '
-        +f'bin.( name=camera_ingest {camera} ) ! source_selector.sink_0 '
-        + 'bin.( name=sim_ingest ' + uplink_receiver_head(port) +
+        'video/x-raw(memory:NVMM),format=NV12,width=1280,height=720 ! mux.sink_0 ')
+    sim=('bin.( name=sim_ingest ' + uplink_receiver_head(port) +
         'h264parse name=sim_parse ! nvv4l2decoder name=decoder enable-max-performance=1 '
         # Extra surfaces cover frames held by the SIM playout pacer (sim_playout.py)
         # on sim_queue's src; 4 buffers there keep up to 2 held frames plus arrivals.
         'num-extra-surfaces=4 ! '
         'queue name=sim_queue max-size-buffers=4 max-size-bytes=0 max-size-time=0 '
-        'leaky=downstream ) ! source_selector.sink_1 ')
+        'leaky=downstream ) ! source_selector.sink_'+('1 ' if camera_enabled else '0 '))
+    return shared + (f'bin.( name=camera_ingest {camera} ) ! source_selector.sink_0 ' if camera_enabled else '') + sim
 
 
 class ResidentIngestOwner:
-    def __init__(self,native,stats,*,selector=None,clock=time.monotonic_ns,return_routes=None):
+    def __init__(self,native,stats,*,selector=None,clock=time.monotonic_ns,return_routes=None,available_sources=('camera','sim')):
         self.native,self.stats,self.selector,self.clock=native,stats,selector,clock
         from common.video_health import VideoBufferTrace
         if stats.video_trace is None:stats.video_trace=VideoBufferTrace()
@@ -49,10 +51,13 @@ class ResidentIngestOwner:
         self.error=None
         self.bound=threading.Event()
         self.return_routes=return_routes
+        self.available_sources=frozenset(available_sources)
         self.branches=None
 
     def prepare(self,selection,token):
         if selection.source not in ('none','camera','sim'):raise ValueError('source unavailable')
+        if selection.source=='camera' and 'camera' not in self.available_sources:
+            raise ValueError('camera source unavailable: resident camera branch is disabled')
         if selection.source!='none' and getattr(self.native,'input_faults',{}).get(selection.source):
             raise ValueError('input branch quarantined: '+selection.source)
         roi=self.stats.roi_pipeline

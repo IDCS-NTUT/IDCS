@@ -9,10 +9,10 @@ import threading
 
 
 class NativeSourceBranches:
-    def __init__(self,pipeline,Gst,*,on_fault):
+    def __init__(self,pipeline,Gst,*,on_fault,sources=('camera','sim')):
         self.pipeline=pipeline
         self.gst=Gst
-        self.bins={source:pipeline.get_by_name(source+'_ingest') for source in ('camera','sim')}
+        self.bins={source:pipeline.get_by_name(source+'_ingest') for source in sources}
         if any(branch is None for branch in self.bins.values()):raise ValueError('resident input bins missing')
         self.on_fault=on_fault
         self.lock=threading.RLock()

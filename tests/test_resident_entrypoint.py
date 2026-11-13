@@ -44,3 +44,15 @@ def test_production_registered_roi_arguments_reach_bindings_without_a_fixed_host
     args.remove('--resident-return-register')
     with pytest.raises(SystemExit):pipeline.run(args)
     with pytest.raises(SystemExit):pipeline.run(args,validate_only=True)
+
+
+def test_measurement_sim_only_resident_cli_validates_without_argus(tmp_path,monkeypatch):
+    import yaml
+    from jetson.deepstream import pipeline
+    overlay=isolated_overlay();overlay['deepstream']['resident']['camera_branch_enabled']=False
+    private=tmp_path/'private.yaml';private.write_text(yaml.safe_dump(overlay))
+    paths=resolve_config_paths(ROOT/'configs/base',[private]);bundle=runtime_bundle(paths,overlay={})
+    args=build_pipeline_argv(load_settings(bundle.data,base_dir=ROOT),paths)
+    assert '--resident-no-camera' in args and '--live-argus' not in args
+    monkeypatch.setattr('common.ui_fonts.configure_fonts',lambda:None)
+    assert pipeline.run(args,validate_only=True)['resident'] is True

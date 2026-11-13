@@ -5386,3 +5386,14 @@ your work"; then "proceed".
   877c3ff8, code tree identical to tag resident-20261026-81), fix-forward per the
   user's rollback choice. Stage 862 passed per host, capture CHECK 0, activated,
   accepted; perception active from release 84, NRestarts 0, new engine loaded.
+
+## 2026-11-13 — Jetson crash capture re-armed
+
+- With the user's approval (sudo, read/move only): the three unseen apport reports
+  of 2026-11-10 12:16 (controller `jetson.control.resident_runtime`, release 69,
+  SIGABRT; then systemd-journald and udevadm SIGABRT within 7 s -- a system-wide
+  event) were copied to `~/idcs-devtools/evidence/crash-reports-20261110/` and
+  moved to `/var/crash/archive-20261113/`. They had blocked apport from writing
+  the release-83 perception SEGV report. apport is enabled; its reports embed
+  the core even at core limit 0 (the 2026-11-10 report has a CoreDump field), so
+  no unit override is needed. gdb is installed for backtraces.

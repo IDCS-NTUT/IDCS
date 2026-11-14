@@ -4,11 +4,11 @@ video:
   active_profile: 720p
 deepstream:
   input_mode: resident
-  # MEASUREMENT BUILD r116: ordered control owner before display, native/lock trace only.
+  # MEASUREMENT BUILD r117: ordered control owner, native/lock trace; root endpoint query fix.
   frame_trace:
     enabled: true
     split: true
-    path: /home/idcs/idcs-frame-trace/frames-r116-control-owner.jsonl
+    path: /home/idcs/idcs-frame-trace/frames-r117-control-owner.jsonl
     max_frames: 100000
   argus_flip_method: 2
   argus_wb_mode: 3

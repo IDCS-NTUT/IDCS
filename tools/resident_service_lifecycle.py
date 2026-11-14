@@ -13,6 +13,7 @@ candidate fakes: exact recorded source/module, real permission absent and the
 owner's own real_capable=False receipt. Serial/HIL are never stopped or started.
 """
 from pathlib import Path
+import os
 import re
 import subprocess
 import time
@@ -82,7 +83,12 @@ class ServiceLifecycle:
         if str(self.source)!=self.package['release_path']:raise ValueError('source differs from reviewed package')
         self.source_check=source_check;self.run=run;self.read_process=read_process;self.fake_probe=fake_probe
         self.permission=Path(real_permission)
-        self.ctl=['sudo','-n','systemctl'] if self.host=='jetson' else ['systemctl','--user']
+        # The sealed Jetson endpoint already runs as root. Nested sudo adds
+        # credential/session overhead to every fresh OS proof (six per health
+        # observation), without changing its authority. Keep sudo for callers
+        # that still need it; PC/Pi continue to address only their user manager.
+        self.ctl=((['systemctl'] if getattr(os,'geteuid',lambda:None)()==0 else
+                   ['sudo','-n','systemctl']) if self.host=='jetson' else ['systemctl','--user'])
         destination=Path('/etc/systemd/system') if self.host=='jetson' else Path('/home/idcs/.config/systemd/user')
         self.unit_tree=unit_tree or (lambda:capture_tree(destination))
         if video_scan is None:

@@ -300,3 +300,17 @@ def test_unreadable_real_permission_path_is_not_evidence_of_absence(tmp_path):
     owner.permission=NS(lstat=Mock(side_effect=PermissionError('unreadable')))
     with pytest.raises(PermissionError):owner.quiesce_old()
     assert not any('stop' in args or 'start' in args for args in system.calls)
+
+
+@pytest.mark.parametrize('host,euid,prefix',[
+    ('jetson',0,['systemctl']),('jetson',1000,['sudo','-n','systemctl']),
+    ('pc',0,['systemctl','--user']),('pc',1000,['systemctl','--user']),
+    ('rpi',0,['systemctl','--user']),('rpi',1000,['systemctl','--user'])])
+def test_already_root_jetson_avoids_nested_credentials_but_other_managers_stay_scoped(tmp_path,monkeypatch,host,euid,prefix):
+    monkeypatch.setattr('tools.resident_service_lifecycle.os.geteuid',lambda:euid,raising=False)
+    life,files,system,active=fixture(tmp_path,host)
+    assert life.ctl==prefix
+    # Still performs a fresh exact OS query; no cached/fabricated health.
+    assert life.states({active})[active]['pid']==20
+    assert system.calls[-1][:len(prefix)]==prefix
+    assert 'show' in system.calls[-1]

@@ -4,12 +4,9 @@ video:
   active_profile: 720p
 deepstream:
   input_mode: resident
-  # Restored release-85 behaviour (2026-11-13): Argus camera branch present,
-  # with the append-only frame trace retained for follow-up attribution.
+  # Clean Step A release: warm camera, safe stall watchdog, trace disabled.
   frame_trace:
-    enabled: true
-    path: /home/idcs/idcs-frame-trace/frames-r90-camera-restored.jsonl
-    max_frames: 20000
+    enabled: false
   argus_flip_method: 2
   argus_wb_mode: 3
   resident:

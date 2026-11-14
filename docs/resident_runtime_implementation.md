@@ -1167,3 +1167,13 @@ selector or completion ledger are used concurrently across YOLO/ROI callbacks.
 Native reset runs outside that lock and old applying/faulted frames are rejected.
 Measurement-only control_publish records join exact mux PTS to native pad marks;
 all trace I/O remains on background workers and packet tasks gain no callbacks.
+
+In the current adapter, received_time_ns is the inference-input observation
+from StageClock, after RTP jitter buffering, decoding and normalization. It is
+not a socket-arrival timestamp. Source-to-received timing therefore includes
+those Jetson stages and cannot isolate PC encoding or network transit. The
+controller's diagnostics.timing.source_frame_age_ms is the conservative latest
+capture-age bound at its actual decision, rather than at a snapshot subscriber's
+receipt. A control_publish trace mark is recorded after both publication sends
+and cache bookkeeping, so it bounds the first private send from above; it is
+neither an exact send timestamp nor a controller-receipt timestamp.

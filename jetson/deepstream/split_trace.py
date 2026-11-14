@@ -116,6 +116,17 @@ def calibrate(Gst, trace):
 
 
 @contextmanager
+def production_callback_scope(trace, callback, pts_ns):
+    """Time an existing production callback; never install an extra pad probe."""
+    before = time.monotonic_ns()
+    try:
+        yield
+    finally:
+        trace.event('production_callback', before, callback=callback,
+                    pts_ns=pts_ns, released_ns=time.monotonic_ns())
+
+
+@contextmanager
 def metadata_scope(owner, callback, *, pts_ns=None):
     """Wrap the existing RLock; events never acquire the frame-correlation lock."""
     trace = getattr(owner.stats, 'lock_trace', None) or getattr(owner.stats, 'frame_trace', None)

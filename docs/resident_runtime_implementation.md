@@ -1177,3 +1177,11 @@ capture-age bound at its actual decision, rather than at a snapshot subscriber's
 receipt. A control_publish trace mark is recorded after both publication sends
 and cache bookkeeping, so it bounds the first private send from above; it is
 neither an exact send timestamp nor a controller-receipt timestamp.
+
+The opt-in split trace can also record entry/exit timestamps inside the existing
+detector-metadata, camera-metadata and primary/tracker GPU-entry callbacks. These
+records use the same bounded ring and background writer; no new pad callback or
+packet work is installed. Native push to Python entry includes GIL admission and
+the intervening link; GPU-entry exit to native tracker output still includes
+closed-library CPU scheduling and GPU work, rather than isolating a GPU kernel.
+The clean profile creates none of these records.

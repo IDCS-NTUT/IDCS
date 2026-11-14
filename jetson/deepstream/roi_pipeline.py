@@ -493,6 +493,19 @@ class RoiPipeline:
 
     @roi_probe
     def gpu_entry(self, pad, info, _data):
+        data = getattr(self, 'metadata_data', ())
+        stats = data[1] if len(data) > 1 else None
+        trace = getattr(stats, 'lock_trace', None) if getattr(stats, 'split_trace', False) is True else None
+        if trace is None:
+            return self._gpu_entry_impl(pad, info, _data)
+        from jetson.deepstream.split_trace import production_callback_scope
+        buffer = info.get_buffer()
+        name = _data if isinstance(_data, str) else pad.get_parent_element().get_name()
+        with production_callback_scope(trace, 'gpu_entry_' + name,
+                None if buffer is None else int(buffer.pts)):
+            return self._gpu_entry_impl(pad, info, _data)
+
+    def _gpu_entry_impl(self, pad, info, _data):
         buffer = info.get_buffer()
         if buffer is not None:
             name = _data if isinstance(_data, str) else pad.get_parent_element().get_name()

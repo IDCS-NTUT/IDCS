@@ -586,10 +586,16 @@ def _stage_probe(pad: Any, info: Any, user_data: tuple[Any, StageClock, str]):
 
 def _argus_sensor_probe(pad: Any, info: Any,
                         user_data: tuple[Any, ArgusSensorMetaReader, SensorFrameIndex]):
-    gst, reader, index = user_data
+    gst, reader, index, *diagnostics = user_data
     buffer = info.get_buffer()
     if buffer is not None:
-        index.record(_valid_pts_ns(buffer.pts), reader.read(buffer))
+        trace = diagnostics[0] if diagnostics else None
+        if trace is not None:
+            from jetson.deepstream.split_trace import production_callback_scope
+            with production_callback_scope(trace, 'camera_metadata', _valid_pts_ns(buffer.pts)):
+                index.record(_valid_pts_ns(buffer.pts), reader.read(buffer))
+        else:
+            index.record(_valid_pts_ns(buffer.pts), reader.read(buffer))
     return gst.PadProbeReturn.OK
 
 
@@ -652,6 +658,18 @@ def _shadow_observations(pyds: Any, batch_meta: Any, frame_meta: Any,
 
 
 def _detector_probe(pad: Any, info: Any, user_data: tuple[Any, "VerificationStats"]):
+    stats = user_data[1]
+    trace = getattr(stats, 'lock_trace', None) if getattr(stats, 'split_trace', False) is True else None
+    if trace is None:
+        return _detector_probe_impl(pad, info, user_data)
+    from jetson.deepstream.split_trace import production_callback_scope
+    buffer = info.get_buffer()
+    with production_callback_scope(trace, 'detector_metadata',
+            None if buffer is None else _valid_pts_ns(buffer.pts)):
+        return _detector_probe_impl(pad, info, user_data)
+
+
+def _detector_probe_impl(pad: Any, info: Any, user_data: tuple[Any, "VerificationStats"]):
     """Record the detector's objects per frame before the tracker rewrites them."""
     _gst, stats = user_data
     pyds = sys.modules["pyds"]
@@ -1709,7 +1727,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     if args.live_argus:
         stats.sensor_frames = SensorFrameIndex()
         source_src_pad.add_probe(Gst.PadProbeType.BUFFER, _argus_sensor_probe,
-                                 (Gst, ArgusSensorMetaReader(), stats.sensor_frames))
+                                 (Gst, ArgusSensorMetaReader(), stats.sensor_frames, stats.lock_trace))
     primary_sink_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "infer_input",stats.video_trace))
     if stats.frame_trace is not None:
         mux = pipeline.get_by_name('mux')

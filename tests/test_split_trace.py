@@ -132,3 +132,78 @@ def test_minimal_ring_flushes_with_native_clock_without_frame_probes(tmp_path):
     assert 'trace_tracker_entry' not in source
     assert 'trace_tracker_input' not in source
     assert 'attach_decode_trace(pipeline' not in source
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize('failure', [False, True])
+def test_existing_detector_callback_records_boundary_without_changing_outcome(tmp_path, monkeypatch, enabled, failure):
+    from jetson.deepstream import pipeline
+    from jetson.deepstream.split_trace import LockTrace
+    trace = LockTrace(tmp_path/'callbacks.jsonl', start_thread=False)
+    stats = SimpleNamespace(split_trace=enabled, lock_trace=trace)
+    buffer = SimpleNamespace(pts=321)
+    info = SimpleNamespace(get_buffer=lambda: buffer)
+    calls = []
+    def original(pad, got_info, data):
+        calls.append((pad, got_info.get_buffer(), data))
+        if failure:
+            raise ValueError('unchanged failure')
+        return 'unchanged return'
+    monkeypatch.setattr(pipeline, '_detector_probe_impl', original)
+    data = (None, stats)
+    if failure:
+        with pytest.raises(ValueError, match='unchanged failure'):
+            pipeline._detector_probe('pad', info, data)
+    else:
+        assert pipeline._detector_probe('pad', info, data) == 'unchanged return'
+    assert calls == [('pad', buffer, data)]
+    rows = list(trace.ring)
+    assert len(rows) == int(enabled)
+    if rows:
+        assert rows[0]['callback'] == 'detector_metadata' and rows[0]['pts_ns'] == 321
+        assert rows[0]['monotonic_ns'] <= rows[0]['released_ns']
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_camera_callback_keeps_exact_sensor_frame_and_pts(tmp_path, enabled):
+    from jetson.deepstream.pipeline import _argus_sensor_probe
+    from jetson.deepstream.argus_sensor_meta import SensorFrame, SensorFrameIndex
+    from jetson.deepstream.split_trace import LockTrace
+    trace = LockTrace(tmp_path/'camera.jsonl', start_thread=False)
+    frame = SensorFrame(9, 123456789)
+    buffer = SimpleNamespace(pts=22)
+    reader = SimpleNamespace(read=lambda b: frame if b is buffer else None)
+    index = SensorFrameIndex()
+    gst = SimpleNamespace(PadProbeReturn=SimpleNamespace(OK='ok'))
+    assert _argus_sensor_probe(None, SimpleNamespace(get_buffer=lambda: buffer),
+        (gst, reader, index, trace if enabled else None)) == 'ok'
+    assert index.pop(22) is frame
+    rows = list(trace.ring)
+    assert len(rows) == int(enabled)
+    if rows:
+        assert rows[0]['callback'] == 'camera_metadata' and rows[0]['pts_ns'] == 22
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize('skipped', [False, True])
+def test_gpu_guard_stays_fail_closed_with_callback_measurement(tmp_path, enabled, skipped):
+    from collections import Counter
+    from jetson.deepstream.roi_pipeline import RoiPipeline
+    from jetson.deepstream.split_trace import LockTrace
+    trace = LockTrace(tmp_path/'gpu.jsonl', start_thread=False)
+    wire = RoiPipeline.__new__(RoiPipeline)
+    wire.metadata_data = (None, SimpleNamespace(split_trace=enabled, lock_trace=trace))
+    wire.gst = SimpleNamespace(PadProbeReturn=SimpleNamespace(OK='ok', DROP='drop'))
+    wire.roi = SimpleNamespace(counts=Counter())
+    wire.frames_lock = threading.Lock()
+    wire.frames = {17: (None, skipped)}
+    faults = []
+    wire.fault = faults.append
+    result = wire.gpu_entry(None, SimpleNamespace(get_buffer=lambda: SimpleNamespace(pts=17)), 'tracker')
+    assert result == ('drop' if skipped else 'ok')
+    assert wire.roi.counts['tracker_input_buffers'] == 1
+    assert bool(faults) is skipped
+    rows = list(trace.ring)
+    assert len(rows) == int(enabled)
+    if rows:
+        assert rows[0]['callback'] == 'gpu_entry_tracker' and rows[0]['pts_ns'] == 17

@@ -151,6 +151,13 @@ def test_a_stall_report_says_which_thread_was_busy():
                 sum(range(1000))
         worker = threading.Thread(target=spin, name="spinner", daemon=True)
         watch = StallWatch("probe", threshold_s=.2, rearm_s=.05, cpu_every_s=.01)
+        # Sampling is asynchronous: establish its baseline before the timed
+        # stall. Otherwise a slow first /proc scan plus stack formatting can
+        # leave only one sample by tick(), which cannot describe a CPU delta.
+        deadline = time.monotonic() + 5
+        while watch._cpu_latest is None and time.monotonic() < deadline:
+            time.sleep(.005)
+        assert watch._cpu_latest is not None, 'diagnostic baseline missing'
         watch.tick("poll")
         worker.start()
         time.sleep(.6)  # the loop does not come round while another thread runs

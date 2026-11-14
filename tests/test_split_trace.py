@@ -95,3 +95,38 @@ def test_nal_header_search_handles_long_payload_and_incomplete_start_codes():
     assert nal_types(b'\0\0\1\x67'+payload+b'\0\0\0\1\x68'+payload+b'\0\0\1')==[7,8]
     assert nal_types(b'\0\0\1\0\0\1\x65')==[0]
     assert nal_types(b'\0\0')==[]
+
+
+def test_minimal_lock_ring_bounds_holder_and_exception(tmp_path):
+    from jetson.deepstream.split_trace import LockTrace
+    trace = LockTrace(tmp_path/'lock.jsonl', capacity=2, start_thread=False)
+    owner = SimpleNamespace(stats=SimpleNamespace(lock_trace=trace, split_trace=True),
+        session=SimpleNamespace(selection=None), metadata_lock=threading.RLock())
+    with metadata_scope(owner, 'source_reset'):
+        with pytest.raises(ValueError):
+            with metadata_scope(owner, 'metadata_probe', pts_ns=123):
+                raise ValueError('fixture')
+    rows=list(trace.ring)
+    assert len(rows)==2 and rows[0]['holder']['callback']=='source_reset'
+    assert rows[0]['pts_ns']==123 and rows[0]['source'] is None
+    assert rows[0]['monotonic_ns']<=rows[0]['acquired_ns']<=rows[0]['released_ns']
+    assert owner._trace_metadata_holder is None
+    trace.event('clock', 1);trace.event('clock', 2)
+    assert len(trace.ring)==2 and trace.ring[0]['monotonic_ns']==1
+    trace.close()
+
+
+def test_minimal_ring_flushes_with_native_clock_without_frame_probes(tmp_path):
+    from jetson.deepstream.split_trace import LockTrace
+    trace=LockTrace(tmp_path/'minimal.jsonl')
+    trace.event('native_clock', 1, after_ns=2)
+    trace.close()
+    rows=[json.loads(s) for s in trace.path.read_text().splitlines()]
+    assert any(r['type']=='native_clock' and r['after_ns']==2 for r in rows)
+    # Split setup must not attach measurement callbacks to native tasks.
+    import inspect
+    from jetson.deepstream import pipeline
+    source=inspect.getsource(pipeline)
+    assert 'trace_tracker_entry' not in source
+    assert 'trace_tracker_input' not in source
+    assert 'attach_decode_trace(pipeline' not in source

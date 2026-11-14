@@ -10,10 +10,50 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 
 _native_writer = None
+
+
+class LockTrace:
+    """GIL-protected bounded ring; producers only append, worker does all I/O.
+
+    No pad probes are installed. Lock records originate in production callbacks
+    that already own the GIL. deque append/popleft are atomic on CPython.
+    """
+    def __init__(self, path, *, capacity=8192, start_thread=True):
+        if capacity < 1:
+            raise ValueError('positive ring capacity required')
+        self.path = Path(path)
+        self.ring = deque(maxlen=capacity)
+        self._stop = threading.Event()
+        self._thread = None
+        if start_thread:
+            self._thread = threading.Thread(target=self._write, name='lock-trace-jsonl', daemon=True)
+            self._thread.start()
+
+    def event(self, kind, timestamp_ns, **fields):
+        self.ring.append(dict(type=kind, monotonic_ns=timestamp_ns, **fields))
+
+    def _write(self):
+        import json
+        from common.bounded_diagnostics import RotatingDiagnostic
+        sink = RotatingDiagnostic(self.path, max_bytes=16*1024**2, files=4)
+        self.event('lock_trace_start', time.monotonic_ns(), pid=os.getpid())
+        while not self._stop.is_set() or self.ring:
+            try:
+                record = self.ring.popleft()
+            except IndexError:
+                self._stop.wait(.05)
+                continue
+            sink.write((json.dumps(record, separators=(',', ':'))+'\n').encode(), whole_record=True)
+
+    def close(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(2)
 
 
 def close_native_trace():
@@ -78,7 +118,7 @@ def calibrate(Gst, trace):
 @contextmanager
 def metadata_scope(owner, callback, *, pts_ns=None):
     """Wrap the existing RLock; events never acquire the frame-correlation lock."""
-    trace = getattr(owner.stats, 'frame_trace', None)
+    trace = getattr(owner.stats, 'lock_trace', None) or getattr(owner.stats, 'frame_trace', None)
     if trace is None or not getattr(owner.stats, 'split_trace', False):
         with owner.metadata_lock:
             yield
@@ -87,6 +127,21 @@ def metadata_scope(owner, callback, *, pts_ns=None):
     selection = owner.session.selection
     context = dict(callback=callback, thread=thread, thread_name=threading.current_thread().name,
                    source=None if selection is None else selection.source, pts_ns=pts_ns)
+    if isinstance(trace, LockTrace):
+        wait = time.monotonic_ns()
+        holder = getattr(owner, '_trace_metadata_holder', None)
+        with owner.metadata_lock:
+            acquired = time.monotonic_ns()
+            previous = getattr(owner, '_trace_metadata_holder', None)
+            owner._trace_metadata_holder = context
+            try:
+                yield
+            finally:
+                released = time.monotonic_ns()
+                owner._trace_metadata_holder = previous
+                trace.ring.append(dict(type='metadata_lock', monotonic_ns=wait,
+                    acquired_ns=acquired, released_ns=released, holder=holder, **context))
+        return
     trace.event('metadata_lock_wait', time.monotonic_ns(),
                 holder=getattr(owner, '_trace_metadata_holder', None), **context)
     with owner.metadata_lock:

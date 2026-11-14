@@ -4,11 +4,11 @@ video:
   active_profile: 720p
 deepstream:
   input_mode: resident
-  # MEASUREMENT BUILD r112: queued ROI frame evidence; bounded split trace.
+  # MEASUREMENT BUILD r113: native pads and bounded metadata-lock ring only.
   frame_trace:
     enabled: true
     split: true
-    path: /home/idcs/idcs-frame-trace/frames-r112-async-evidence.jsonl
+    path: /home/idcs/idcs-frame-trace/frames-r113-minimal.jsonl
     max_frames: 100000
   argus_flip_method: 2
   argus_wb_mode: 3

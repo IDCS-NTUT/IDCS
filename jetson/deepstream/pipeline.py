@@ -422,6 +422,7 @@ def _pipeline_description(
     resident_no_camera: bool = False,
     resident_sim_repeat_headers: bool = False,
     resident_return_register: bool = False,
+    native_split_trace: bool = False,
 ) -> str:
     if input_file is not None and "'" in str(input_file):
         raise ValueError("input path cannot contain a single quote")
@@ -472,6 +473,7 @@ def _pipeline_description(
     tracker_element = ""
     if tracker != "none":
         tracker_element = (
+            ('! identity name=tracker_input silent=true ' if native_split_trace else '') +
             f"! nvtracker name=tracker "
             f"ll-lib-file={DS_ROOT}/lib/libnvds_nvmultiobjecttracker.so "
             f"ll-config-file={tracker_config or TRACKER_CONFIGS[tracker]} "
@@ -1455,13 +1457,17 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
             raise RuntimeError(f"unable to clear health file {args.health_file}: {exc}") from exc
     stats = VerificationStats(ready_file=args.ready_file, health_file=args.health_file,
                               tracking_enabled=args.tracker != 'none')
-    if args.frame_trace_path is not None:
+    stats.lock_trace = None
+    if args.frame_trace_split:
+        from jetson.deepstream.split_trace import LockTrace
+        stats.lock_trace = LockTrace(args.frame_trace_path)
+    elif args.frame_trace_path is not None:
         from jetson.deepstream.frame_trace import FrameTrace
         stats.frame_trace=FrameTrace(args.frame_trace_path,max_frames=args.frame_trace_max_frames)
     stats.split_trace = args.frame_trace_split
     if args.frame_trace_split:
         from jetson.deepstream.split_trace import calibrate
-        calibrate(Gst, stats.frame_trace)
+        calibrate(Gst, stats.lock_trace)
     if args.shadow_min_confidence is not None:
         if args.tracker != "nvdcf":
             raise SystemExit("--shadow-min-confidence requires --tracker nvdcf")
@@ -1507,6 +1513,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                 resident_sources=args.resident_sources,
                 resident_no_camera=args.resident_no_camera,
                 resident_sim_repeat_headers=args.resident_sim_repeat_headers,
+                native_split_trace=args.frame_trace_split,
             )
         )
     except Exception as exc:
@@ -1600,24 +1607,6 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                                                    available_sources=available_sources)
         from jetson.deepstream.source_branches import NativeSourceBranches
         stats.resident_ingest.branches=NativeSourceBranches(pipeline,Gst,on_fault=native.input_failed,sources=native_sources)
-    if args.frame_trace_split:
-        from jetson.deepstream.split_trace import attach_decode_trace
-        attach_decode_trace(pipeline, Gst, stats.frame_trace)
-        def trace_tracker_entry(_pad, info):
-            now = time.monotonic_ns()
-            buffer = info.get_buffer()
-            if buffer is not None:
-                stats.frame_trace.event('tracker_python_entry', now, pts_ns=_valid_pts_ns(buffer.pts),
-                    thread=threading.get_native_id())
-            return Gst.PadProbeReturn.OK
-        src_pad.add_probe(Gst.PadProbeType.BUFFER, trace_tracker_entry)
-        def trace_tracker_input(_pad, info):
-            now = time.monotonic_ns()
-            buffer = info.get_buffer()
-            if buffer is not None:
-                stats.frame_trace.mark('nvtracker_sink', now, _valid_pts_ns(buffer.pts))
-            return Gst.PadProbeReturn.OK
-        pipeline.get_by_name('tracker').get_static_pad('sink').add_probe(Gst.PadProbeType.BUFFER, trace_tracker_input)
     if args.seamless_roi:
         metadata_id = src_pad.add_probe(Gst.PadProbeType.BUFFER, _metadata_probe, metadata_data)
         def roi_fail(reason):
@@ -1736,7 +1725,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         def trace_tick():
             if not guard_native_trace(Gst):
                 return False
-            calibrate(Gst, stats.frame_trace)
+            calibrate(Gst, stats.lock_trace)
             return True
         GLib.timeout_add(1000, trace_tick)
     if args.duration_s is not None:
@@ -1771,6 +1760,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         if stats.frame_trace is not None:
             stats.frame_trace.close()
         if args.frame_trace_split:
+            stats.lock_trace.close()
             from jetson.deepstream.split_trace import close_native_trace
             close_native_trace()
         if args.ready_file is not None:

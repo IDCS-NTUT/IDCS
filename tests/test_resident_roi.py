@@ -556,3 +556,19 @@ def test_nonresident_metadata_keeps_its_original_publication_site(monkeypatch):
     assert p.metadata_probe(None,info,'data')=='ok'
     metadata.assert_called_once_with(None,info,'data')
     assert not p.frames;p.fault.assert_not_called()
+
+
+def test_resident_control_owner_is_ordered_and_before_the_independent_display_queue():
+    from pathlib import Path
+    from jetson.deepstream.pipeline import _pipeline_description
+    common=dict(input_file=None,live_argus=True,rtp_input_port=5000,
+        argus_sensor_id=0,argus_sensor_mode=2,argus_width=1280,argus_height=720,
+        argus_fps=60,nvinfer_config=Path('fixture.txt'),paced=False,tracker='nvdcf',
+        gpu_osd=True,return_h264=True,return_udp_host='127.0.0.1',return_udp_port=5002,
+        return_h264_file=None,seamless_roi=True)
+    resident=_pipeline_description(**common,resident_sources=True)
+    ordered='queue name=control_owner max-size-buffers=1 max-size-bytes=0 max-size-time=0'
+    assert ordered in resident
+    assert resident.index('nvtracker name=tracker')<resident.index(ordered)<resident.index('queue name=roi_owner')<resident.index('osd_rgba_convert')
+    assert 'leaky' not in resident.split(ordered,1)[1].split('! queue name=roi_owner',1)[0]
+    assert 'control_owner' not in _pipeline_description(**common,resident_sources=False)

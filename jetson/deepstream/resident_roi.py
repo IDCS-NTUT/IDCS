@@ -259,10 +259,11 @@ class ResidentRoiPipeline(RoiPipeline):
         self.coordinated=False
         self.mode_forwarder=None
         self.display_frames=OrderedDict()
-        # YOLO control metadata is consumed before the display queue. ROI
-        # retains its ordered RGBA owner and asynchronous native completion.
+        # YOLO control metadata has an ordered native owner immediately after
+        # NvDCF, before display. Do not serialize Python publication on NvDCF's
+        # native output worker. ROI retains its ordered RGBA/native owner.
         if self.control_before_display:
-            self.attach('tracker','src',self.control_probe,data=self.metadata_data)
+            self.attach('control_owner','src',self.control_probe,data=self.metadata_data)
         self.attach('osd','sink',self.metadata_probe,data=self.metadata_data)
         self.attach('mux','src',self.route)
         self.attach('primary','sink',self.gpu_entry,data='primary')

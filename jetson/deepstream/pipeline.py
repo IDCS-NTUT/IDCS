@@ -522,6 +522,11 @@ def _pipeline_description(
         source
         + mux
         + f"nvinfer name=primary config-file-path={nvinfer_config.resolve()} {tracker_element}"
+        # Publication must neither wait for display nor run on NvDCF's native
+        # output worker. This one-buffer ordered owner overlaps native tracking
+        # with Python metadata work, without dropping/reordering control frames.
+        + ("! queue name=control_owner max-size-buffers=1 max-size-bytes=0 max-size-time=0 "
+           if resident_sources and seamless_roi else "")
         + ("! queue name=roi_owner max-size-buffers=2 max-size-bytes=0 max-size-time=0 " if seamless_roi else "")
         + tail
     )

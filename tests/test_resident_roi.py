@@ -413,3 +413,72 @@ def test_selecting_backlog_preserves_every_exact_image_and_real_gap_is_not_hidde
     selected,retired=worker._next_frame_locked()
     assert selected[0].source_time_ns-image_frame().source_time_ns==151_000_000
     assert not retired and worker.dropped==0  # native preflight sees the fault
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_yolo_latest_queue_is_disabled_for_ordered_roi(enabled):
+    from jetson.deepstream.resident_roi import ResidentRoiPipeline
+    p=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
+    calls=[];p.yolo_latest=enabled;p.owner=NS(set_property=lambda k,v:calls.append((k,v)))
+    p.queue_policy('yolo')
+    assert calls==([('leaky',2),('max-size-buffers',1)] if enabled else [])
+    calls.clear();p.queue_policy('roi')
+    assert calls==([('max-size-buffers',2),('leaky',0)] if enabled else [])
+
+
+def test_yolo_superseded_metadata_retires_only_earlier_route_entries(monkeypatch):
+    from collections import Counter
+    from jetson.deepstream.resident_roi import ResidentRoiPipeline
+    from jetson.deepstream import pipeline
+    p=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
+    p.yolo_latest=True;p.frames_lock=threading.Lock()
+    p.frames={1:(None,False),2:(None,False),3:(None,False),4:(None,False)}
+    p.roi=NS(counts=Counter());p.gst=NS(PadProbeReturn=NS(OK='ok'))
+    monkeypatch.setattr(pipeline,'_metadata_probe',lambda *a:'ok')
+    assert p.metadata_probe(None,NS(get_buffer=lambda:NS(pts=3)),None)=='ok'
+    assert p.frames=={4:(None,False)} and p.roi.counts['yolo_metadata_skipped']==2
+    # Old-source completion must not erase the new source's ledger.
+    p.frames={100:(None,False),101:(None,False)}
+    assert p.metadata_probe(None,NS(get_buffer=lambda:NS(pts=3)),None)=='ok'
+    assert set(p.frames)=={100,101}
+    # A source rebind can reuse PTS. Retain the old entry object while the
+    # callback runs so a new entry with the same key cannot be mistaken for it.
+    p.frames={3:tuple([None,False])}
+    replacement={2:tuple([None,False]),3:tuple([None,False])}
+    def rebind_during_callback(*args):
+        p.frames=replacement.copy()
+        return 'ok'
+    monkeypatch.setattr(pipeline,'_metadata_probe',rebind_during_callback)
+    assert p.metadata_probe(None,NS(get_buffer=lambda:NS(pts=3)),None)=='ok'
+    assert p.frames==replacement
+
+
+def test_resident_gpu_guard_uses_cached_element_and_one_buffer_lookup():
+    from collections import Counter
+    from jetson.deepstream.roi_pipeline import RoiPipeline
+    p=RoiPipeline.__new__(RoiPipeline);p.frames_lock=threading.Lock()
+    p.frames={7:(None,False)};p.roi=NS(counts=Counter());faults=[]
+    p.fault=faults.append;p.gst=NS(PadProbeReturn=NS(OK='ok',DROP='drop'))
+    info=NS(get_buffer=Mock(return_value=NS(pts=7)))
+    pad=NS(get_parent_element=Mock(side_effect=AssertionError('uncached GI lookup')))
+    assert p.gpu_entry(pad,info,'tracker')=='ok'
+    assert info.get_buffer.call_count==1 and p.roi.counts['tracker_input_buffers']==1
+    p.frames[7]=(None,True)
+    assert p.gpu_entry(pad,info,'tracker')=='drop'
+    assert p.roi.counts['unexpected_gpu_input']==1
+    assert faults==['ROI bypass contract violated: tracker received a skipped frame']
+
+
+def test_latest_yolo_route_ledger_stays_bounded_without_any_downstream_callback():
+    from collections import Counter
+    from jetson.deepstream.resident_roi import ResidentRoiPipeline
+    p=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
+    p.frames_lock=threading.Lock();p.frames={};p.yolo_latest=True
+    p.desired_mode='yolo';p.selector=None
+    p.roi=NS(processing_mode='yolo',counts=Counter())
+    p.gst=NS(PadProbeReturn=NS(OK='ok'));p.fault=Mock()
+    for pts in range(600):
+        assert p.route(None,NS(get_buffer=lambda pts=pts:NS(pts=pts)),None)=='ok'
+    assert len(p.frames)==512 and set(p.frames)==set(range(88,600))
+    assert p.roi.counts['yolo_route_retired']==88
+    p.fault.assert_not_called()

@@ -66,6 +66,7 @@ class RuntimeSettings:
     frame_trace_max_frames: int = 4096
     frame_trace_split: bool = False
     resident_sim_repeat_headers: bool = False
+    resident_yolo_latest: bool = False
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -238,6 +239,9 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         sim_repeat_headers=resident.get('sim_repeat_headers',False)
         if type(sim_repeat_headers) is not bool:
             raise ValueError('deepstream.resident.sim_repeat_headers must be boolean')
+        yolo_latest=resident.get('yolo_latest',False)
+        if type(yolo_latest) is not bool:
+            raise ValueError('deepstream.resident.yolo_latest must be boolean')
     elif resident:
         raise ValueError('deepstream.resident requires resident input mode')
     frame_trace = _frame_trace(ds)
@@ -283,6 +287,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         *frame_trace,
         _frame_trace_split(ds),
         sim_repeat_headers if mode == 'resident' else False,
+        yolo_latest if mode == 'resident' else False,
     )
 
 
@@ -414,6 +419,7 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
             ])
     if settings.input_mode=='resident':
         if settings.resident_sim_repeat_headers:argv.append('--resident-sim-repeat-headers')
+        if settings.resident_yolo_latest:argv.append('--resident-yolo-latest')
         argv.extend(['--resident-sources','--resident-owner-bind',settings.resident_owner_bind,
             '--runtime-snapshot-bind',settings.runtime_snapshot_bind,
             '--resident-mode-connect',settings.resident_mode_connect])

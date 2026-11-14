@@ -234,12 +234,14 @@ class ResidentRoiPipeline(RoiPipeline):
         probe=pad.add_probe(flags or self.gst.PadProbeType.BUFFER,resident,data)
         self.probes[name,pad_name,callback.__name__]=(pad,probe)
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, yolo_latest=False, **kwargs):
         super().__init__(*args, **kwargs)
+        self.yolo_latest = yolo_latest
         self.roi.managed_window = False
         self.roi.explicit_modes = True
         self.owner = self.pipeline.get_by_name('roi_owner')
         if self.owner is None: raise RuntimeError('resident ROI queue missing')
+        self.queue_policy('yolo')
         self.metadata_pad.remove_probe(self.metadata_id)
         self.active = True
         from jetson.visual_lock.live_surface import NVMMClonePool
@@ -257,9 +259,9 @@ class ResidentRoiPipeline(RoiPipeline):
         self.mode_forwarder=None
         self.attach('osd','sink',self.metadata_probe,data=self.metadata_data)
         self.attach('mux','src',self.route)
-        self.attach('primary','sink',self.gpu_entry)
+        self.attach('primary','sink',self.gpu_entry,data='primary')
         if self.pipeline.get_by_name('tracker') is not None:
-            self.attach('tracker','sink',self.gpu_entry)
+            self.attach('tracker','sink',self.gpu_entry,data='tracker')
         self.attach('encoder','sink',self.encoder_input)
         self.attach('return_wire','src',self.return_rtp,
                     self.gst.PadProbeType.BUFFER | self.gst.PadProbeType.BUFFER_LIST)
@@ -275,6 +277,22 @@ class ResidentRoiPipeline(RoiPipeline):
                 self.identity_generation += 1
                 self.identity_frames.clear()
                 self.mapper = ReturnRtpMapper()
+
+    def queue_policy(self, processing_mode):
+        """Called at startup or the fenced source/processing rebind only.
+
+        YOLO still tracks every input; only its queued, unpublished outputs
+        can be superseded. ROI must deliver every admitted frame in order.
+        """
+        if not getattr(self, 'yolo_latest', False):
+            return
+        latest = processing_mode == 'yolo'
+        if latest:
+            self.owner.set_property('leaky', 2)  # downstream: discard oldest
+            self.owner.set_property('max-size-buffers', 1)
+        else:
+            self.owner.set_property('max-size-buffers', 2)
+            self.owner.set_property('leaky', 0)
 
     def lifecycle(self):
         if not hasattr(self,'worker'): return
@@ -345,7 +363,14 @@ class ResidentRoiPipeline(RoiPipeline):
         if buffer is None: return self.gst.PadProbeReturn.OK
         skipped = self.desired_mode=='roi' or self.roi.processing_mode=='roi'
         pts = int(buffer.pts)
-        with self.frames_lock: self.frames[pts]=(None,skipped)
+        with self.frames_lock:
+            self.frames[pts]=(None,skipped)
+            # Superseded YOLO outputs never reach metadata_probe's finally.
+            # Bound their route ledger even if downstream stops completely.
+            if getattr(self, 'yolo_latest', False) and not skipped:
+                while len(self.frames)>512:
+                    self.frames.pop(next(iter(self.frames)))
+                    self.roi.counts['yolo_route_retired'] += 1
         self.roi.yolo_skipped = skipped
         if self.selector is not None and self.selector_paused != skipped:
             self.selector.pause_for_roi() if skipped else self.selector.resume_from_roi()
@@ -363,14 +388,28 @@ class ResidentRoiPipeline(RoiPipeline):
         from jetson.deepstream.pipeline import _metadata_probe
         buffer = info.get_buffer()
         pts = None if buffer is None else int(buffer.pts)
-        with self.frames_lock: self.metadata_skipped=self.frames.get(pts,(None,False))[1]
+        with self.frames_lock:
+            route_entry=self.frames.get(pts)
+            self.metadata_skipped=False if route_entry is None else route_entry[1]
         try:
             return _metadata_probe(pad,info,data)
         except Exception as exc:
             self.fault('resident metadata: '+str(exc))
             return self.gst.PadProbeReturn.OK
         finally:
-            with self.frames_lock: self.frames.pop(pts,None)
+            with self.frames_lock:
+                if getattr(self, 'yolo_latest', False):
+                    # FIFO tracker/queue output means earlier unconsumed route
+                    # entries were superseded. Never purge a new source's map
+                    # from an old callback, even if it reused the same PTS.
+                    if route_entry is not None and self.frames.get(pts) is route_entry:
+                        for old in tuple(self.frames):
+                            if old == pts:break
+                            self.frames.pop(old)
+                            self.roi.counts['yolo_metadata_skipped'] += 1
+                        self.frames.pop(pts)
+                else:
+                    self.frames.pop(pts,None)
 
     def process_frame(self, frame, buffer, pts):
         if self.stopping:return None
@@ -397,6 +436,7 @@ class ResidentRoiPipeline(RoiPipeline):
     def rebind_source(self,source,tracker_session,processing_mode,*,timeout_s=.5,command_id=None):
         """Caller holds the native source barrier; video remains resident."""
         self.worker.rebind(source,tracker_session,processing_mode,timeout_s=timeout_s)
+        self.queue_policy(processing_mode)
         if command_id is not None:
             self.mode_applied(command_id,timeout_s=timeout_s)
         from jetson.visual_lock.return_identity import ReturnRtpMapper

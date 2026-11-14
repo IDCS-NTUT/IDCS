@@ -4,16 +4,17 @@ video:
   active_profile: 720p
 deepstream:
   input_mode: resident
-  # MEASUREMENT BUILD r113: native pads and bounded metadata-lock ring only.
+  # MEASUREMENT BUILD r114: latest queued YOLO output, native/lock trace only.
   frame_trace:
     enabled: true
     split: true
-    path: /home/idcs/idcs-frame-trace/frames-r113-minimal.jsonl
+    path: /home/idcs/idcs-frame-trace/frames-r114-yolo-latest.jsonl
     max_frames: 100000
   argus_flip_method: 2
   argus_wb_mode: 3
   resident:
     sim_repeat_headers: true
+    yolo_latest: true
     # Omitted camera_branch_enabled defaults to true: both Camera and SIM/RTP
     # retain the release-85 resident graph.
     return_register: true

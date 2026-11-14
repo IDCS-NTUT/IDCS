@@ -1314,6 +1314,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         help='measurement-only resident SIM/RTP graph without the Argus branch')
     parser.add_argument('--resident-sim-repeat-headers', action='store_true',
         help='repeat cached SPS/PPS on SIM IDRs before native decoding')
+    parser.add_argument('--resident-yolo-latest', action='store_true',
+        help='keep only the latest queued YOLO output; ROI remains ordered')
     parser.add_argument('--resident-return-register',action='store_true',
         help='PC return recipient registered on private RPC; static mirrors are preserved')
     parser.add_argument('--resident-owner-bind')
@@ -1358,6 +1360,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         if args.tracker not in ("none", "nvsort"):
             parser.error("--nvsort conflicts with --tracker")
         args.tracker = "nvsort"
+    if args.resident_yolo_latest and not args.resident_sources:
+        parser.error('--resident-yolo-latest requires --resident-sources')
     if args.resident_sources:
         if (args.rtp_input_port is None or args.input is not None or (not args.resident_no_camera and not args.live_argus)
                 or not args.verified_rtp_headers or not args.resident_owner_bind
@@ -1622,7 +1626,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
             stats.roi_pipeline = ResidentRoiPipeline(stats.roi, pipeline, Gst, GLib, pyds,
                 identity_bind=args.return_identity_bind, seed_bind=args.roi_bind, fail=roi_fail,
                 stage_clock=stage_clock, selector=target_selector, metadata_id=metadata_id,
-                metadata_pad=src_pad, metadata_data=metadata_data)
+                metadata_pad=src_pad, metadata_data=metadata_data,
+                yolo_latest=args.resident_yolo_latest)
         except Exception as exc:
             reason = f"ROI attach fault: {exc}"
             if stats.roi is not None:

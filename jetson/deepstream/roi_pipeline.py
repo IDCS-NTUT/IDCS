@@ -493,11 +493,12 @@ class RoiPipeline:
 
     @roi_probe
     def gpu_entry(self, pad, info, _data):
-        if info.get_buffer() is not None:
-            name = pad.get_parent_element().get_name()
+        buffer = info.get_buffer()
+        if buffer is not None:
+            name = _data if isinstance(_data, str) else pad.get_parent_element().get_name()
             self.roi.counts[name + "_input_buffers"] += 1
             with self.frames_lock:
-                skipped = self.frames.get(int(info.get_buffer().pts), (None, False))[1]
+                skipped = self.frames.get(int(buffer.pts), (None, False))[1]
             if skipped:
                 self.roi.counts["unexpected_gpu_input"] += 1
                 self.fault(f"ROI bypass contract violated: {name} received a skipped frame")

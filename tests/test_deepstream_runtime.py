@@ -258,3 +258,25 @@ def test_resident_repeat_headers_is_restart_boolean_and_reaches_native_argv(tmp_
         cfg['deepstream']['resident']['sim_repeat_headers']=invalid
         with pytest.raises(ValueError,match='sim_repeat_headers'):
             load_settings(cfg,base_dir=tmp_path)
+
+
+
+def test_resident_yolo_latest_is_a_restart_boolean_without_native_check_work(tmp_path):
+    from common.config_schema import FIELDS
+    model=tmp_path/'model.txt';model.write_text('x')
+    cfg=dict(net=dict(rtp_port=5000,header_push='tcp://jetson:5555',
+        zmq_perception_v2='tcp://jetson:5564',return_ip='pc',rtp_return_port=5002),
+        deepstream=dict(input_mode='resident',nvinfer_config=model.name,tracker='nvdcf',
+            seamless_roi=True,verified_rtp_headers=True,resident=dict(
+                owner_bind='tcp://127.0.0.1:25565',snapshot_bind='tcp://127.0.0.1:25564',
+                mode_connect='tcp://127.0.0.1:25566')))
+    assert not load_settings(cfg,base_dir=tmp_path).resident_yolo_latest
+    cfg['deepstream']['resident']['yolo_latest']=True
+    argv=build_pipeline_argv(load_settings(cfg,base_dir=tmp_path),[])
+    assert '--resident-yolo-latest' in argv
+    from jetson.deepstream.pipeline import run as native
+    assert native(argv,validate_only=True)['native_opened'] is False
+    assert FIELDS['deepstream.resident.yolo_latest']['tier']=='restart'
+    for bad in (1,'true',None):
+        cfg['deepstream']['resident']['yolo_latest']=bad
+        with pytest.raises(ValueError,match='yolo_latest'):load_settings(cfg,base_dir=tmp_path)

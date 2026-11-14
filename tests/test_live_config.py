@@ -543,7 +543,10 @@ def test_tick_has_no_io_or_validation_and_ready_controller_swap_is_under_one_ms(
     wait_until(lambda: settings._prepared is not None and settings._prepared.epoch == settings._epoch)
     assert tick(engaged=False)[0]
     def check_cpu_budget(values):
-        assert max(values) < 0.5, f"owner tick CPU ms: {values}"
+        # Thread CPU, not wall time (preemption excluded). The median catches a tick that
+        # starts doing real work; the maximum enforces the 1 ms requirement itself. A single
+        # 0.52 ms GC-sized sample among ~0.09 ms ones failed a 0.5 ms max on the Pi (r96).
+        assert statistics.median(values) < 0.25 and max(values) < 1.0, f"owner tick CPU ms: {values}"
     # Bound work done by the owner, excluding scheduler preemption and the
     # preparation worker's CPU. Keep wall latency visible for diagnostics.
     print(f"ready controller tick ms: n={len(samples)}, median={statistics.median(wall_samples):.6f}, "

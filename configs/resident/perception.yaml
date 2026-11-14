@@ -4,11 +4,11 @@ video:
   active_profile: 720p
 deepstream:
   input_mode: resident
-  # MEASUREMENT BUILD r110: fast NAL diagnostics + bounded UDP socket reserve.
+  # MEASUREMENT BUILD r111: diagnostic CPU sampling off the owner; bounded split trace.
   frame_trace:
     enabled: true
     split: true
-    path: /home/idcs/idcs-frame-trace/frames-r110-fast-nal.jsonl
+    path: /home/idcs/idcs-frame-trace/frames-r111-async-watch.jsonl
     max_frames: 100000
   argus_flip_method: 2
   argus_wb_mode: 3

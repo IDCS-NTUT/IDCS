@@ -78,6 +78,8 @@ class StallWatch:
         self.log = log or (lambda text: print(text, file=sys.stderr, flush=True))
         self.cpu, self.cpu_every_s = cpu, cpu_every_s
         self._cpu = None
+        self._cpu_latest = None
+        self._cpu_epoch = 0
         self.phase = "start"
         self.stalls = 0
         self._last = self._armed = None
@@ -93,7 +95,36 @@ class StallWatch:
 
     def _run(self):
         while not self._wake.wait(self.rearm_s):
+            self._sample_cpu()
             self._check()
+
+    def _sample_cpu(self):
+        """Potentially slow /proc I/O belongs to the diagnostic worker only.
+
+        Opening many per-thread files repeatedly releases/reacquires the GIL.
+        Under live metadata work that scan took hundreds of milliseconds on
+        the perception RPC owner, delaying status and expiring SIM permits.
+        Publish immutable samples; tick() only consumes cached references.
+        """
+        if self.cpu is None:
+            return
+        with self._lock:
+            now = self.clock()
+            if (self._closed or (self._cpu_latest is not None
+                    and now - self._cpu_latest[0] < self.cpu_every_s)):
+                return
+            epoch = self._cpu_epoch
+        try:
+            sample = self.cpu()
+        except Exception as exc:
+            self.log(f"[{self.label}] CPU diagnostic unavailable: {exc}")
+            return
+        with self._lock:
+            if self._closed or epoch != self._cpu_epoch:
+                return
+            self._cpu_latest = (self.clock(), sample)
+            if self._cpu is None:
+                self._cpu = self._cpu_latest
 
     def _check(self):
         with self._lock:
@@ -119,20 +150,19 @@ class StallWatch:
             self._last, self.phase = now, phase
             if self._armed is None or now - self._armed >= self.rearm_s:
                 self._armed, self._dumped = now, False
+            cpu_before, cpu_after = self._cpu, self._cpu_latest
+            self._cpu = self._cpu_latest
         stall = None
         if last is not None and now - last >= self.threshold_s - self.rearm_s:
             stall = now - last
             self.stalls += 1
             cpu = ""
-            if self.cpu is not None and self._cpu is not None:
-                cpu = "; " + cpu_report(self._cpu[1], self.cpu(), now - self._cpu[0])
+            if cpu_before is not None and cpu_after is not None and cpu_after[0] > cpu_before[0]:
+                cpu = "; sampled " + cpu_report(cpu_before[1], cpu_after[1], cpu_after[0] - cpu_before[0])
             self.log(f"[{self.label}] loop stalled {stall * 1000:.0f} ms during {previous_phase}"
                      + ("; thread stacks above" if dumped else "") + cpu)
-            self._cpu = None
             if self.stalls == self.max_dumps:
                 self.log(f"[{self.label}] {self.stalls} stalls: no more stack dumps")
-        if self.cpu is not None and (self._cpu is None or now - self._cpu[0] >= self.cpu_every_s):
-            self._cpu = (now, self.cpu())
         return stall
 
     def suspend(self) -> None:
@@ -140,7 +170,8 @@ class StallWatch:
         with self._lock:
             self._last = self._armed = None
             self._dumped = False
-        self._cpu = None
+            self._cpu = self._cpu_latest = None
+            self._cpu_epoch += 1
 
     def close(self) -> None:
         with self._lock:

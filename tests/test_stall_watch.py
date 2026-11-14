@@ -162,3 +162,26 @@ def test_a_stall_report_says_which_thread_was_busy():
     assert result.returncode == 0, result.stderr
     line = next(line for line in result.stderr.splitlines() if "[probe] loop stalled" in line)
     assert "cpu " in line and ": spinner[" in line  # the busiest thread comes first
+
+
+def test_cpu_sampling_never_blocks_the_service_owner_tick():
+    owner=threading.get_ident()
+    entered,release=threading.Event(),threading.Event()
+    samples=[]
+    def sample():
+        assert threading.get_ident()!=owner,'/proc sampling ran on service owner'
+        entered.set()
+        assert release.wait(2),'CPU fixture did not release sampler'
+        samples.append(1)
+        return {1:('worker','S',len(samples))}
+    watch=StallWatch('nonblocking-cpu',threshold_s=.1,rearm_s=.01,
+        cpu=sample,cpu_every_s=.01,log=lambda _:None)
+    try:
+        watch.tick('poll')
+        assert entered.wait(1)
+        # The CPU collector remains deliberately blocked; RPC/permit work
+        # must be able to turn over without waiting for it.
+        for _ in range(20):watch.tick('status')
+        assert samples==[]
+    finally:
+        release.set();watch.close()

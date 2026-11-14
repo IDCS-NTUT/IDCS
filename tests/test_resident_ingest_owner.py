@@ -162,3 +162,15 @@ def test_entering_roi_skips_tracker_reset_and_leaving_roi_resets():
     assert native.switch.call_args.kwargs['reset_tracker'] is False
     commit(owner,RuntimeSelection(source='camera'),tok,'3')
     assert native.switch.call_args.kwargs['reset_tracker'] is True
+
+
+@pytest.mark.parametrize('camera_enabled', [True, False])
+def test_sim_repeat_headers_changes_only_native_parser_parameter(camera_enabled):
+    camera='nvarguscamerasrc name=camera ! queue name=source_queue ! mux.sink_0 '
+    kwargs=dict(width=1280,height=720,port=5000,camera_enabled=camera_enabled)
+    original=resident_source_description(camera,**kwargs)
+    enabled=resident_source_description(camera,sim_repeat_headers=True,**kwargs)
+    assert enabled.replace('sim_parse config-interval=-1', 'sim_parse') == original
+    assert 'config-interval' not in original
+    with pytest.raises(ValueError,match='sim_repeat_headers'):
+        resident_source_description(camera,sim_repeat_headers=1,**kwargs)

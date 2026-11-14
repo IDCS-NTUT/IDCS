@@ -15,11 +15,12 @@ from common.runtime_return import ReturnRouteUpdate
 from common.uplink_rtp import uplink_receiver_head
 
 
-def resident_source_description(camera_source,*,width,height,port,camera_enabled=True):
+def resident_source_description(camera_source,*,width,height,port,camera_enabled=True,sim_repeat_headers=False):
     if (width,height)!=(1280,720):
         raise ValueError('resident source contract requires 1280x720')
     if not 1<=port<=65535:raise ValueError('invalid RTP port')
     if type(camera_enabled) is not bool:raise ValueError('camera_enabled must be boolean')
+    if type(sim_repeat_headers) is not bool:raise ValueError('sim_repeat_headers must be boolean')
     if camera_enabled:
         if not camera_source or '! mux.sink_0' not in camera_source:raise ValueError('camera source link missing')
         camera=camera_source.replace('name=source_queue','name=camera_queue').replace('! mux.sink_0','').strip()
@@ -29,7 +30,11 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
         'nvvideoconvert name=source_normalize disable-passthrough=true ! '
         'video/x-raw(memory:NVMM),format=NV12,width=1280,height=720 ! mux.sink_0 ')
     sim=('bin.( name=sim_ingest ' + uplink_receiver_head(port) +
-        'h264parse name=sim_parse ! nvv4l2decoder name=decoder enable-max-performance=1 '
+        # The decoder discards parameter sets carried by pre-IDR delta AUs.
+        # Let the native parser repeat its cached SPS/PPS at the next IDR;
+        # neither frame timestamps nor RTP identity are changed.
+        'h264parse name=sim_parse ' + ('config-interval=-1 ' if sim_repeat_headers else '') +
+        '! nvv4l2decoder name=decoder enable-max-performance=1 '
         # Extra surfaces cover frames held by the SIM playout pacer (sim_playout.py)
         # on sim_queue's src; 4 buffers there keep up to 2 held frames plus arrivals.
         'num-extra-surfaces=4 ! '

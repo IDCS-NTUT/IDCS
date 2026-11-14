@@ -65,6 +65,7 @@ class RuntimeSettings:
     frame_trace_path: str = "/var/lib/idcs/frame-trace.jsonl"
     frame_trace_max_frames: int = 4096
     frame_trace_split: bool = False
+    resident_sim_repeat_headers: bool = False
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -234,6 +235,9 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         camera_branch_enabled=resident.get('camera_branch_enabled',True)
         if type(camera_branch_enabled) is not bool:
             raise ValueError('deepstream.resident.camera_branch_enabled must be boolean')
+        sim_repeat_headers=resident.get('sim_repeat_headers',False)
+        if type(sim_repeat_headers) is not bool:
+            raise ValueError('deepstream.resident.sim_repeat_headers must be boolean')
     elif resident:
         raise ValueError('deepstream.resident requires resident input mode')
     frame_trace = _frame_trace(ds)
@@ -278,6 +282,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         _return_vbv_bits(ds),
         *frame_trace,
         _frame_trace_split(ds),
+        sim_repeat_headers if mode == 'resident' else False,
     )
 
 
@@ -408,6 +413,7 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
                 "--argus-wb-mode", str(settings.argus_wb_mode),
             ])
     if settings.input_mode=='resident':
+        if settings.resident_sim_repeat_headers:argv.append('--resident-sim-repeat-headers')
         argv.extend(['--resident-sources','--resident-owner-bind',settings.resident_owner_bind,
             '--runtime-snapshot-bind',settings.runtime_snapshot_bind,
             '--resident-mode-connect',settings.resident_mode_connect])

@@ -420,6 +420,7 @@ def _pipeline_description(
     seamless_roi: bool = False,
     resident_sources: bool = False,
     resident_no_camera: bool = False,
+    resident_sim_repeat_headers: bool = False,
     resident_return_register: bool = False,
 ) -> str:
     if input_file is not None and "'" in str(input_file):
@@ -466,7 +467,8 @@ def _pipeline_description(
             raise ValueError('resident sources require RTP and, unless disabled, camera')
         from jetson.deepstream.resident_ingest import resident_source_description
         source=resident_source_description(source if live_argus else None,width=argus_width,height=argus_height,
-                                           port=rtp_input_port,camera_enabled=not resident_no_camera)
+                                           port=rtp_input_port,camera_enabled=not resident_no_camera,
+                                           sim_repeat_headers=resident_sim_repeat_headers)
     tracker_element = ""
     if tracker != "none":
         tracker_element = (
@@ -1308,6 +1310,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         help='opt-in shared camera/RTP ingest; no service or physical lifecycle')
     parser.add_argument('--resident-no-camera',action='store_true',
         help='measurement-only resident SIM/RTP graph without the Argus branch')
+    parser.add_argument('--resident-sim-repeat-headers', action='store_true',
+        help='repeat cached SPS/PPS on SIM IDRs before native decoding')
     parser.add_argument('--resident-return-register',action='store_true',
         help='PC return recipient registered on private RPC; static mirrors are preserved')
     parser.add_argument('--resident-owner-bind')
@@ -1502,6 +1506,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                 seamless_roi=args.seamless_roi,
                 resident_sources=args.resident_sources,
                 resident_no_camera=args.resident_no_camera,
+                resident_sim_repeat_headers=args.resident_sim_repeat_headers,
             )
         )
     except Exception as exc:

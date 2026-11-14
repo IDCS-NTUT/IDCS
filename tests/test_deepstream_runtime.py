@@ -233,3 +233,28 @@ def _write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def test_resident_repeat_headers_is_restart_boolean_and_reaches_native_argv(tmp_path):
+    from common.config_schema import FIELDS
+    model=tmp_path/'model.txt';model.write_text('x',encoding='utf-8')
+    cfg=dict(net=dict(rtp_port=5000,header_push='tcp://jetson:5555',
+        zmq_perception_v2='tcp://jetson:5564',return_ip='pc',rtp_return_port=5002),
+        deepstream=dict(input_mode='resident',nvinfer_config=model.name,tracker='nvdcf',
+            seamless_roi=True,verified_rtp_headers=True,resident=dict(
+                owner_bind='tcp://127.0.0.1:25565',snapshot_bind='tcp://127.0.0.1:25564',
+                mode_connect='tcp://127.0.0.1:25566')))
+    settings=load_settings(cfg,base_dir=tmp_path)
+    assert not settings.resident_sim_repeat_headers
+    assert '--resident-sim-repeat-headers' not in build_pipeline_argv(settings,[])
+    cfg['deepstream']['resident']['sim_repeat_headers']=True
+    enabled=load_settings(cfg,base_dir=tmp_path)
+    argv=build_pipeline_argv(enabled,[])
+    assert '--resident-sim-repeat-headers' in argv
+    from jetson.deepstream.pipeline import run as validate_pipeline
+    assert validate_pipeline(argv,validate_only=True)['native_opened'] is False
+    assert FIELDS['deepstream.resident.sim_repeat_headers']['tier'] == 'restart'
+    for invalid in (1,'true',None):
+        cfg['deepstream']['resident']['sim_repeat_headers']=invalid
+        with pytest.raises(ValueError,match='sim_repeat_headers'):
+            load_settings(cfg,base_dir=tmp_path)

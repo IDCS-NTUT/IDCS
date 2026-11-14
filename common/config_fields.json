@@ -175,6 +175,7 @@
   "deepstream.input_mode": {"enum": ["rtp", "argus", "resident"], "tier": "restart", "types": ["str"]},
   "deepstream.resident": {"tier": "restart", "types": ["map"]},
   "deepstream.resident.camera_branch_enabled": {"tier": "restart", "types": ["bool"]},
+  "deepstream.resident.sim_repeat_headers": {"tier": "restart", "types": ["bool"]},
   "deepstream.resident.owner_bind": {"tier": "restart", "types": ["str"]},
   "deepstream.resident.snapshot_bind": {"tier": "restart", "types": ["str"]},
   "deepstream.resident.mode_connect": {"tier": "restart", "types": ["str"]},

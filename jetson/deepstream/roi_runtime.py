@@ -23,7 +23,7 @@ from common.perception import NormalizedBoxV2, PerceptionSnapshotV2
 from common.visual_roi_seed import VisualRoiRelease, VisualRoiSeed, VisualRoiSelect, VisualRoiMode
 from jetson.visual_lock.acquisition import acquire_cached
 from jetson.visual_lock.frame_cache import ExactFrameCache
-from jetson.visual_lock.managed import BoundedLog, evidence_directory
+from jetson.visual_lock.managed import BoundedLog, QueuedBoundedLog, evidence_directory
 from jetson.visual_lock.session import VisualLockSession
 
 
@@ -664,7 +664,8 @@ class RoiRuntime:
                     self.output.mkdir()
                     for name, filename, limit in (("frames", "frames.jsonl", 32_000_000),
                             ("acquisitions", "roi-acquisitions.jsonl", 8_000_000)):
-                        self.logs[name] = BoundedLog(self.output / filename, limit)
+                        writer = QueuedBoundedLog if name == 'frames' else BoundedLog
+                        self.logs[name] = writer(self.output / filename, limit)
                     self._arm_native_profile()
                     self.session = VisualLockSession(self.backend_factory, seed_output=self.output)
                     self.lock_epoch += 1

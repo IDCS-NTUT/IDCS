@@ -1651,6 +1651,37 @@ def test_evidence_bounds_and_cache_memory_are_reported(adapter):
     assert report["logs"]["frames"]["dropped"] == 1
 
 
+def test_slow_frame_evidence_does_not_block_native_frame_completion(adapter, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    roi,_,_,_=adapter
+    roi.start_native_owner()
+    lock(adapter)
+    for frame_id in (2,3,4):
+        ready=roi.process(image_frame(frame_id),object())
+    assert ready.snapshot.selection is not None
+    entered,finish=threading.Event(),threading.Event()
+    log=roi.logs['frames']
+    write=log.stream.write
+    def slow_write(row):
+        entered.set()
+        assert finish.wait(3),'fixture did not release evidence writer'
+        return write(row)
+    monkeypatch.setattr(log.stream,'write',slow_write)
+    with ThreadPoolExecutor(max_workers=1) as streaming:
+        job=streaming.submit(roi.process,image_frame(5),object())
+        try:
+            assert entered.wait(1)
+            result=job.result(timeout=2.)
+            assert result.snapshot.selection is not None
+            assert not finish.is_set()
+        finally:
+            finish.set()
+    roi.close()
+    report=next(roi.evidence_root.glob('session-*/report.json'))
+    records=[json.loads(s) for s in (report.parent/'frames.jsonl').read_text().splitlines()]
+    assert records[-1]['frame']['frame_id']==5
+
+
 def test_router_really_bypasses_both_gpu_elements(adapter):
     roi, _, _, _ = adapter
     lock(adapter)

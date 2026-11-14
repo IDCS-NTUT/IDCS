@@ -540,3 +540,49 @@ def test_argus_units_can_reach_the_camera_daemon_socket():
     for name in ('idcs-visual-lock-camera.service', 'idcs-deepstream-camera.service'):
         lines = (ROOT/'deploy/systemd/jetson'/name).read_text().splitlines()
         assert not any(l.strip().startswith('PrivateTmp') for l in lines), name
+
+
+def test_queued_frame_log_bounds_backlog_and_closes_after_accepted_rows(tmp_path, monkeypatch):
+    import threading
+    from jetson.visual_lock.managed import QueuedBoundedLog
+    log=QueuedBoundedLog(tmp_path/'queued.jsonl',100,queue_size=2)
+    entered,finish=threading.Event(),threading.Event()
+    write=log.stream.write
+    def blocked(row):
+        entered.set()
+        assert finish.wait(3)
+        return write(row)
+    monkeypatch.setattr(log.stream,'write',blocked)
+    try:
+        log.write('one\n');assert entered.wait(1)
+        log.write('two\n');log.write('three\n');log.write('four\n')
+        assert log.bytes==14 and log.dropped==1 and not finish.is_set()
+    finally:
+        finish.set();log.close()
+    assert (tmp_path/'queued.jsonl').read_text()=='one\ntwo\nthree\n'
+    assert not log._thread.is_alive() and log.stream.closed
+
+
+def test_queued_frame_log_keeps_size_limit_and_flush_acknowledgement(tmp_path):
+    from jetson.visual_lock.managed import QueuedBoundedLog
+    log=QueuedBoundedLog(tmp_path/'queued.jsonl',5)
+    try:
+        log.write('1234\n');log.write('discarded\n');log.flush()
+        assert (tmp_path/'queued.jsonl').read_text()=='1234\n'
+        assert log.bytes==5 and log.dropped==1
+    finally:log.close()
+
+
+def test_queued_frame_log_surfaces_writer_failure_and_acknowledges_close(tmp_path, monkeypatch):
+    import time
+    import pytest
+    from jetson.visual_lock.managed import QueuedBoundedLog
+    log=QueuedBoundedLog(tmp_path/'queued.jsonl',100)
+    def broken(row):raise OSError('injected disk failure')
+    monkeypatch.setattr(log.stream,'write',broken)
+    log.write('row\n')
+    until=time.monotonic()+1
+    while log._error is None and time.monotonic()<until:time.sleep(.001)
+    with pytest.raises(OSError,match='injected disk failure'):log.write('next\n')
+    with pytest.raises(OSError,match='injected disk failure'):log.close()
+    assert not log._thread.is_alive() and log.stream.closed

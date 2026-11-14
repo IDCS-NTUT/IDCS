@@ -4,11 +4,11 @@ video:
   active_profile: 720p
 deepstream:
   input_mode: resident
-  # MEASUREMENT BUILD r105: warm graph split; validate repeated decoder headers.
+  # MEASUREMENT BUILD r106: bounded native/JSON traces and transport counters.
   frame_trace:
     enabled: true
     split: true
-    path: /home/idcs/idcs-frame-trace/frames-r105-split.jsonl
+    path: /home/idcs/idcs-frame-trace/frames-r106-bounded.jsonl
     max_frames: 100000
   argus_flip_method: 2
   argus_wb_mode: 3

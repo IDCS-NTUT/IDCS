@@ -9,6 +9,7 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
+from common.bounded_diagnostics import RotatingDiagnostic
 
 
 class FrameTrace:
@@ -119,15 +120,17 @@ class FrameTrace:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             # Retain prior windows after a restart/crash.  The header makes
             # independently started segments explicit to offline consumers.
-            with self.path.open("a", encoding="utf-8", buffering=1) as stream:
-                stream.write(json.dumps({"type":"frame_trace_start", "pid":os.getpid(),
+            sink = RotatingDiagnostic(self.path, max_bytes=16 * 1024**2, files=4)
+            if not sink.write((json.dumps({"type":"frame_trace_start", "pid":os.getpid(),
                                          "start_monotonic_ns":time.monotonic_ns()},
-                                        separators=(",", ":")) + "\n")
-                while True:
-                    record = self._queue.get()
-                    if record is None:
-                        return
-                    stream.write(json.dumps(record, separators=(",", ":")) + "\n")
+                                        separators=(",", ":")) + "\n").encode(), whole_record=True):
+                self.dropped += 1
+            while True:
+                record = self._queue.get()
+                if record is None:
+                    return
+                if not sink.write((json.dumps(record, separators=(",", ":")) + "\n").encode(), whole_record=True):
+                    self.dropped += 1
         except OSError:
             # A trace cannot fault or delay perception. Producers retain counters.
             self.dropped += 1

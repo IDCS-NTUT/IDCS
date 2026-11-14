@@ -4,10 +4,40 @@ The built-in stats tracer timestamps pushes in C, before Python/GIL entry.
 No native camera lifecycle, negotiation or lock ordering is changed here.
 """
 import os
+import atexit
+import shutil
+import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+
+_native_writer = None
+
+
+def close_native_trace():
+    global _native_writer
+    if _native_writer is not None:
+        fd, child = _native_writer
+        _native_writer = None
+        os.close(fd)
+        # Gst owns a second FILE descriptor until its shutdown. Keep draining
+        # that descriptor too; its eventual EOF ends this helper naturally.
+        try:
+            child.wait(timeout=.1)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def guard_native_trace(Gst):
+    from common.bounded_diagnostics import MIN_FREE_BYTES
+    if _native_writer is not None:
+        _, child = _native_writer
+        if child.poll() is not None or shutil.disk_usage(_native_path.parent).free < MIN_FREE_BYTES:
+            Gst.debug_set_active(False)
+            return False
+    return True
 
 
 def configure_native_trace(path):
@@ -16,9 +46,23 @@ def configure_native_trace(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     # Each process gets a new file, preserving every previous start.
     path = path.with_name(path.name + '.' + str(os.getpid()) + '.' + str(time.monotonic_ns()))
+    global _native_writer, _native_path
+    if _native_writer is not None:
+        raise RuntimeError('native trace already configured')
+    read_fd, write_fd = os.pipe()
+    try:
+        child = subprocess.Popen([sys.executable, '-m', 'common.bounded_diagnostics',
+            '--fd', str(read_fd), '--path', str(path)], pass_fds=(read_fd,))
+    except BaseException:
+        os.close(write_fd)
+        raise
+    finally:
+        os.close(read_fd)
+    _native_writer, _native_path = (write_fd, child), path
+    atexit.register(close_native_trace)
     os.environ.update(GST_TRACERS='stats', GST_DEBUG_NO_COLOR='1',
-        GST_DEBUG='GST_TRACER:7,h264parse:5,v4l2*:5,GST_BUFFER_POOL:5',
-        GST_DEBUG_FILE=str(path))
+        GST_DEBUG='GST_TRACER:7',
+        GST_DEBUG_FILE='/proc/self/fd/' + str(write_fd))
     return path
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import difflib
 import json
 import os
@@ -13,7 +14,7 @@ import yaml
 from common.config import load_config_bundle, merge_config_layers
 from common.config_schema import validate_fields
 from common.live_config import (ConfigAgent, command_endpoint, digest, flatten, read_overlay, put,
-                                remove, unit_stacks, uses_key)
+                                remove, unit_stacks, uses_key, journal_records)
 
 
 def fold_patch(root: Path, overlay: dict, host=None) -> str:
@@ -102,11 +103,19 @@ def main(argv=None) -> int:
     sub.add_argument("key")
     sub = commands.add_parser("revert")
     sub.add_argument("n", nargs="?", type=int, default=1)
+    sub = commands.add_parser("history", help="show retained journal records across rotations")
+    sub.add_argument("--limit", type=int, default=20)
     sub = commands.add_parser("recover_shared", help="preview or recover a stuck shared transaction")
     sub.add_argument("--action", required=True, choices=("complete", "abandon"), dest="recovery_action")
     sub.add_argument("--yes", action="store_true", help="execute recovery (default: dry-run)")
     args = parser.parse_args(argv)
     try:
+        if args.action == "history":
+            if args.limit < 1:
+                raise ValueError("history limit must be positive")
+            for record in deque(journal_records(), maxlen=args.limit):
+                print(json.dumps(record, sort_keys=True))
+            return 0
         overlay = read_overlay()
         request = dict(type="ConfigCommand", action=args.action, actor=args.actor,
                        expected_digest=digest(overlay))
@@ -141,11 +150,10 @@ def main(argv=None) -> int:
         elif args.action == "clear":
             candidate = {}
         elif args.action == "revert":
-            from common.live_config import live_path
-            records = [json.loads(line) for line in live_path().with_name("live-journal.jsonl").read_text(
-                encoding="utf-8").splitlines()]
-            transactions = [r for r in records if r.get("type") == "result"]
-            if args.n < 1 or args.n > len(transactions):
+            if args.n < 1:
+                raise ValueError("revert count outside journal history")
+            transactions = deque((r for r in journal_records() if r.get("type") == "result"), maxlen=args.n)
+            if args.n > len(transactions):
                 raise ValueError("revert count outside journal history")
             candidate = transactions[-args.n]["overlay_before"]
         validator = ConfigAgent(args.root, args.host, run=lambda _: (1, "preflight only"))

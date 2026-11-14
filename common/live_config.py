@@ -138,18 +138,68 @@ def changed(before: Mapping, after: Mapping) -> list[str]:
                   if (k in left) != (k in right) or left.get(k) != right.get(k))
 
 
+JOURNAL_MAX_BYTES = 256 * 1024 * 1024
+JOURNAL_BACKUPS = 3
+
+
+@contextmanager
+def journal_lock(path: Path):
+    """Lock a stable sidecar inode across append/open/rotation and readers."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(path) + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if os.name == "nt":
+            import msvcrt
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"\0")
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def journal_records(path: Path | None = None):
+    """Read retained whole records oldest first, without racing a rotation."""
+    path = path or live_path().with_name("live-journal.jsonl")
+    with journal_lock(path):
+        for candidate in [*(Path(str(path) + f".{n}") for n in range(JOURNAL_BACKUPS, 0, -1)), path]:
+            if candidate.exists():
+                with candidate.open(encoding="utf-8") as stream:
+                    for line in stream:
+                        yield json.loads(line)
+
+
 def append_journal(record: dict, path: Path | None = None) -> None:
-    """One append syscall per record, shared by agent and service ACK writers."""
+    """Bounded durable journal; one append syscall per record under rotation lock."""
     path = path or live_path().with_name("live-journal.jsonl")
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
-    fd = os.open(path, os.O_APPEND | os.O_WRONLY | os.O_CREAT, 0o600)
-    try:
-        if os.write(fd, payload) != len(payload):
-            raise OSError("short config journal append")
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    if len(payload) > JOURNAL_MAX_BYTES:
+        raise ValueError("config journal record exceeds rotation size")
+    with journal_lock(path):
+        if path.exists() and path.stat().st_size + len(payload) > JOURNAL_MAX_BYTES:
+            for n in range(JOURNAL_BACKUPS, 0, -1):
+                source = path if n == 1 else Path(str(path) + f".{n - 1}")
+                if source.exists():
+                    os.replace(source, Path(str(path) + f".{n}"))
+        fd = os.open(path, os.O_APPEND | os.O_WRONLY | os.O_CREAT, 0o600)
+        try:
+            if os.write(fd, payload) != len(payload):
+                raise OSError("short config journal append")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 # The deployed unit templates are the stack table; no duplicated overlay order.
@@ -868,8 +918,7 @@ class ConfigAgent:
             n = request.get("n", 1)
             if type(n) is not int or n < 1:
                 raise ConfigError("revert count must be a positive integer")
-            records = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
-            transactions = [r for r in records if r.get("type") == "result"]
+            transactions = deque((r for r in journal_records(journal) if r.get("type") == "result"), maxlen=n)
             if n > len(transactions):
                 raise ConfigError("not enough journal transactions to revert")
             new = transactions[-n]["overlay_before"]

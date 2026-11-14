@@ -23,7 +23,7 @@ PIPELINE_TEMPLATE = (
     "h264parse ! {capture_tee}"
     "queue leaky=downstream max-size-buffers=120 max-size-bytes=0 max-size-time=0 ! "  # <-- drop if downstream slow
     "rtph264pay name=rtp_pay pt=96 config-interval=1 aggregate-mode=none ! "
-    "udpsink {udp_bind}host={host} port={port} sync=false async=false"
+    "udpsink name=video_udp {udp_bind}host={host} port={port} sync=false async=false"
     "{capture_branch}"
 )
 # Optional copy of the exact access units sent (tools.roi_live_trial --capture):
@@ -229,6 +229,7 @@ class GstVideoWriter:
         self._identity_queued += 1
 
     def identity_report(self) -> dict[str, int | None]:
+        udp = self._pipeline.get_by_name('video_udp')
         return {
             "rtp_packets": self._rtp_packets,
             "rtp_markers": self._rtp_markers,
@@ -237,6 +238,7 @@ class GstVideoWriter:
             "first_input_local_ns": self._first_input_ns,
             "first_packet_local_ns": self._first_packet_ns,
             "first_marker_local_ns": self._first_marker_ns,
+            "udp_bytes_served": None if udp is None else int(udp.get_property('bytes-served')),
         }
 
     def wait_identity_header(self, timeout_s: float) -> dict[str, int | str] | None:

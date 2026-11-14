@@ -1583,7 +1583,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         native=NativeSourceSwitch(pipeline,Gst,pyds,sources=native_sources,reset_sender=NativeResetSender(),
             batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=(('idle',) if args.resident_no_camera else ('camera',)),
             header_source=snapshot_transport.next_header)
-        for element,stage in (('sim_parse','sim_parsed'),('decoder','sim_decoded')):
+        for element,stage in (('rtp_input','sim_udp'),('rtp_jitter','sim_jitter'),
+                              ('sim_parse','sim_parsed'),('decoder','sim_decoded')):
             native.observe_input_stage(stage,pipeline.get_by_name(element).get_static_pad('src'))
         from jetson.deepstream.sim_playout import SimPlayoutPacer
         stats.sim_playout=SimPlayoutPacer()
@@ -1732,8 +1733,13 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     bus.add_signal_watch()
     bus.connect("message", on_bus_message, None)
     if args.frame_trace_split:
-        from jetson.deepstream.split_trace import calibrate
-        GLib.timeout_add(1000, lambda: (calibrate(Gst, stats.frame_trace), True)[1])
+        from jetson.deepstream.split_trace import calibrate, guard_native_trace
+        def trace_tick():
+            if not guard_native_trace(Gst):
+                return False
+            calibrate(Gst, stats.frame_trace)
+            return True
+        GLib.timeout_add(1000, trace_tick)
     if args.duration_s is not None:
         GLib.timeout_add(int(args.duration_s * 1000), lambda: (loop.quit(), False)[1])
     # systemd and Ctrl+C must take the same orderly path as EOS: release
@@ -1765,6 +1771,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
             stats.live_settings.close()
         if stats.frame_trace is not None:
             stats.frame_trace.close()
+        if args.frame_trace_split:
+            from jetson.deepstream.split_trace import close_native_trace
+            close_native_trace()
         if args.ready_file is not None:
             try:
                 args.ready_file.unlink(missing_ok=True)

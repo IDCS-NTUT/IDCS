@@ -929,6 +929,57 @@ def test_old_window_event_cannot_touch_an_admitted_successor(
     wire.fail.assert_not_called()
 
 
+def retire_window_via_timer(wire):
+    """Drive the real async service/retirement acknowledgements to completion.
+
+    Closing evidence files and scheduling the native worker have no per-call
+    latency contract. The deadline is a whole-workflow deadlock watchdog;
+    lifecycle() uses the service future and retired event to advance safely.
+    """
+    deadline = time.monotonic() + 10.
+    while wire.active or wire.transition is not None:
+        wire.poll()
+        assert time.monotonic() < deadline, (
+            f"retirement did not complete: transition={wire.transition}, "
+            f"service_done={wire.service_job is None or wire.service_job.done()}, "
+            f"retired={wire.retired.is_set()}")
+        if wire.active or wire.transition is not None:
+            time.sleep(.01)
+
+
+def test_timer_retirement_waits_for_native_cleanup_acknowledgement(
+        pipeline_wire, adapter, native_trace, monkeypatch):
+    wire, _, _ = pipeline_wire
+    roi, _, backends, _ = adapter
+    start_wire(wire)
+    request, _ = lock(adapter)
+    entered, finish = threading.Event(), threading.Event()
+    close = backends[-1].close
+    def held_close():
+        entered.set()
+        assert finish.wait(5.), "test did not release native cleanup"
+        close()
+    monkeypatch.setattr(backends[-1], "close", held_close)
+    generation = roi.generation
+    wire.receive(VisualRoiRelease(request.request_id, request.tracker_session).as_message())
+    try:
+        wire.poll()  # Timer dispatches service without waiting for native close.
+        assert entered.wait(5.)
+        for _ in range(3):
+            wire.poll()
+            assert wire.active and wire.owner is not None
+            assert not wire.service_job.done() and not wire.retired.is_set()
+            assert roi.generation == generation and not backends[-1].closed
+    finally:
+        finish.set()
+        retire_window_via_timer(wire)
+    assert backends[-1].closed and roi.generation > generation
+    assert not roi.cache._frames and not roi.logs and roi.output is None
+    assert roi.native_owner is None
+    wire.close()
+    wire.fail.assert_not_called()
+
+
 @pytest.mark.parametrize("gap_s", (.1, .5, 1.5, 3.))
 @pytest.mark.parametrize("seeded", (False, True))
 def test_five_back_to_back_lease_windows_with_real_retirement(
@@ -971,9 +1022,14 @@ def test_five_back_to_back_lease_windows_with_real_retirement(
                 assert selected >= 38 and roi.owns_selection
                 wire.receive(VisualRoiRelease(request.request_id, request.tracker_session).as_message())
             wire.receive(VisualRoiSelect(lease.selection_id, lease.tracker_session, False).as_message())
-            streaming.submit(roi.service).result(timeout=2.)
-            stop_wire(wire)
+            # Match the production timer: service and native file/resource
+            # cleanup are asynchronous; detach only after their acknowledgement.
+            retire_window_via_timer(wire)
             assert not roi.cache._frames and not wire.active and not roi.selecting
+            assert not roi.logs and roi.output is None and roi.native_owner is None
+            if seeded:
+                assert backends[-1].closed
+                assert len(list(roi.evidence_root.glob("session-*/report.json"))) == cycle + 1
             assert len({ident for _, ident in native_trace[trace_start:]}) == 1
             clock.t += gap_s
     assert generations == sorted(set(generations))

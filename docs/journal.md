@@ -5482,3 +5482,230 @@ your work"; then "proceed".
   preservation (`No route to host`); no Pi stage directory had been created.
   Jetson remained on release 85, active with `NRestarts=1`, and `/var/crash`
   remained clear apart from the archived prior crash evidence.
+
+## 2026-11-14 — Camera warm-cost baseline: stopped on collector failure
+
+- Started on `codex/latency-r84` at release 90 (`9725f0e4`); inspected the
+  unfinished `codex/camera-warm-terra-partial` branch as reference. Installed
+  owners/manifests confirmed release 90, warm Argus, inhibited Standby,
+  inactive serial, absent real-bus permission, perception `NRestarts=0` and
+  no current crash report. Existing evidence and rollback sources preserved.
+- Prepared an uncommitted/uninstalled restart-tier selector synchronization
+  flag (default true) and explicitly marked r91 measurement overlay (false).
+  It changes only `input-selector sync-streams`; camera capture/conversion/
+  queues stay unchanged. Complete local stage list plus frame-trace and
+  ingest-owner tests: **882 passed, 1 skipped**, one warning, 58.06 s.
+- Two release-90 baseline SIM windows completed/restored: Swarm/planner
+  (1,549 frames) YOLO-src -> NvDCF-src **43.449/70.788 ms p50/p95**;
+  Swarm/operator (1,564) **43.539/65.427 ms**. Bounds are Jetson-monotonic,
+  about 30.4 s each. These partial baseline samples do not attribute a cause.
+- Third attempt selected Fast correctly in applied runtime state, but the
+  collector checked legacy top-level `sim_scene` (`single`) instead of applied
+  runtime scene (`fast`) and timed out after 20 s. Standby/operator selection
+  restored in `finally`. All three attempts retained identical active owner
+  identities/restart counters on all hosts, perception `NRestarts=0`, and
+  unchanged `/var/crash`. Final read-only checks confirmed inhibited Standby.
+- Stopped under the handoff's failed-test rule; no retry (not the named Pi
+  flake), further live window, tag, stage, capture, activation or final release.
+  Release 90 remains installed with append-only frame trace enabled. No fix,
+  property A/B, switch-time or camera-frame acceptance claim; no physical/HIL
+  actions. Failed collector/log/JSON and bounded raw trace preserved externally.
+  Report: `deployments/handoff/codex-camera-warm-report.md`.
+
+## 2026-11-14 — Camera warm-cost continuation: baseline complete, r91 prepared
+
+- Read the full handoff and its clarification: collector defects may be fixed
+  after unchanged owner/restart/crash receipts and restored Standby; release
+  gate failures and crashes still stop work. Corrected the external helper to
+  read the applied runtime selection rather than legacy `sim_scene`. Preserved
+  the original failed helper and both original baseline windows unchanged.
+- Nine further release-90 30 s windows (Swarm planner/operator, Fast operator,
+  x3) completed from/restored to Standby. Jetson-monotonic YOLO-src -> NvDCF-src
+  p50 ranges: Swarm planner 39.90–42.70 ms, operator 40.15–43.10 ms, Fast
+  32.58–36.20 ms; p95 60.29–71.19 ms. This baseline is higher than historical
+  r83 (~32 ms); recorded without opening a separate investigation.
+- Five baseline cycles each measured Standby->SIM, SIM->Camera, Camera->SIM.
+  Applied-status p50/max (ms): 138.56/175.36, 116.18/125.19, 171.01/175.80.
+  First new-token perception receive: 167.14/220.14, 128.70/152.55,
+  223.55/225.51. These are Jetson-local console-to-receipt measurements, not
+  optical latency. Camera's first captures were 0.62–67.14 ms after each
+  command, all 12-frame samples had verified identity/increasing IDs, and five
+  displayed camera captures showed the actual textured scene, not SIM/black.
+- Every baseline window/cycle retained all-host owner identities/restart counts
+  and unchanged `/var/crash`; Camera was disabled/shadow only. Standby restored,
+  serial inactive and real permission absent. Screenshot tooling needed XWD
+  conversion because Pillow's X11 grab failed; this was a local diagnostic
+  tooling error, with no service action or failed release gate.
+- Unchanged selector-only candidate: restart-tier flag defaults true; r91 sets
+  false in an explicit measurement overlay, leaving Argus capture/conversion/
+  queues/probes unchanged. Repeated full local stage list plus trace/ingest:
+  **882 passed, 1 skipped**, one warning, 50.73 s. No live candidate result yet.
+  Evidence is external `deployments/handoff/camera-warm-r90-*-continued.*`,
+  `camera-warm-r90-switch*`, and `camera-warm-r91-local-tests-continued.log`.
+
+## 2026-11-14 — Release 91 selector experiment rejected; sealed rollback to 90
+
+- Release 91 (`721f7d4d`) passed the full sealed stage on PC/Jetson/Pi:
+  **882 passed, 1 skipped** each (55.45/74.69/161.33 s); capture **CHECK 0**,
+  detached activation accepted. No stage retry was needed. Only processing
+  setting changed from 90: selector `sync-streams=false`; Argus stayed warm.
+- Additional baseline viewer-pixel sampling (existing X11 viewer only, no new
+  GPU/receiver owner) covered five cycles. Camera colour appeared 224–271 ms
+  after the PC received the Jetson command event; no sampled black pixels and
+  no SIM colour after camera onset. Sampling is ~38 Hz and is not an exact
+  returned-frame join, optical latency or clock-qualified transit measurement.
+  All 12-frame native camera samples retained verified identity and increasing
+  frame/capture timestamps. Original five-cycle timing receipts also preserved.
+- The first r91 SIM Swarm request failed before measurement bounds. Actual
+  perception commit refused after its unchanged 1 s source-readiness deadline:
+  53 parsed H.264 AUs, including a nondelta AU, but zero decoded SIM buffers,
+  no selected-source handover. This is a runtime startup failure, not the Fast
+  helper bug; it supplies no YOLO->NvDCF latency evidence and does not establish
+  that selector synchronization causes the warm-camera hold.
+- The collector restored inhibited Standby/operator selection with no runtime
+  error. Before/after all-host health matched, NRestarts remained zero and
+  `/var/crash` unchanged. Preserved window JSON/log, complete candidate trace
+  and perception/operator journal. The trace shows return progression stopped
+  near the failed source start; no crash occurred and no crash backtrace applies.
+- Rejected the candidate and used its exact sealed cohort plan's detached
+  rollback. Exit 0, all previous-source verification/publication completed,
+  status `restored`: release 90 installed again, zero restart counts, inactive
+  serial and absent real permission. All release-91 sources, plans, bundles and
+  logs remain at their original referenced paths. No retries or ad-hoc units.
+- Under the clarification, this non-crashing live acceptance failure is not a
+  failed release gate; continue attribution with selector synchronization back
+  to its original true default. Next single-property candidate selects GPU
+  (`compute-hw=1`) for the existing camera orientation converter. Installed
+  `gst-inspect-1.0 nvvideoconvert` explicitly reports default 0 = VIC on Jetson.
+  Argus capture/rate, flip method, queues, memory and inactive probes unchanged.
+- Freshly restored release 90 passed its first cold SIM Swarm request and two
+  further 5 s Swarm/operator and Fast windows, each restored to Standby with
+  unchanged health. Thus the release-91 startup failure was not reproduced in
+  that fresh-process control. No separate startup fix or readiness relaxation.
+- Release-92 candidate local full stage list: **884 passed, 1 skipped**, one
+  warning, 56.59 s. New contract checks require a strict boolean flag, its off
+  default, argv propagation, and a graph differing only by camera_flip's GPU
+  property (including unchanged non-resident graph). No live GPU-converter
+  result yet; candidate measurement overlay remains explicitly marked.
+
+## 2026-11-14 — Release 92 GPU conversion ruled out; next sensor-probe isolation
+
+- Release 92 (`edd21c87`), camera_flip `compute-hw=1` only relative to the r90
+  graph, passed full sealed stage: **884 passed, 1 skipped** per host
+  (PC 56.45 s, Jetson 74.98 s, Pi 152.52 s), capture **CHECK 0**, accepted
+  detached activation. All-host owners/restarts/crash state remained stable
+  through nine 30 s Swarm planner/operator and Fast windows, each restored.
+- YOLO-src -> NvDCF-src p50 (ms), repetitions 1/2/3: Swarm planner
+  **44.20/44.01/45.16**, operator **42.84/43.34/44.66**, Fast
+  **35.49/39.33/39.40**. p95 61.47–74.50 ms. This does not reduce the r90
+  hold (Swarm ~40–43 ms, Fast ~33–36); no converter fix or switch-time
+  acceptance claim. Original VIC conversion is restored in the next candidate.
+- Used the exact release-92 sealed plan to roll back to 90: exit 0, status
+  `restored`, all previous-source verification/publication completed. No stage,
+  capture or activation gate failed and no crash occurred. Rejected release,
+  bundle, plan, append-only trace and nine-window evidence remain preserved.
+- Next single-property candidate: `camera_metadata_selected_only` (restart,
+  default false). During selected SIM only, the existing camera sensor probe
+  skips Argus qdata reads/index writes that SIM never consumes. Capture and
+  conversion still run at 60 fps; selector sync, VIC, orientation, queues and
+  native readiness/admission probes remain original. Standby/Camera still read
+  exact sensor identity, and the existing fence withholds an unstamped queued
+  image rather than substituting a timestamp. No native thread-churn work.
+- Added diagnostic recorded/missing/skipped counters and extended the external
+  collector to save read-only native diagnostics around each future window.
+  Earlier collector version preserved as `camera_warm_windows.r90-r92.py`.
+- Full local stage list plus `test_argus_sensor_meta`: **889 passed, 1 skipped**,
+  one warning, 51.85 s. Contracts cover the default old reads, SIM-only skip,
+  resumed Camera/Standby identity, no invented stamp/PTS change, strict flag
+  validation and argv propagation. No live sensor-probe result yet.
+
+## 2026-11-14 — Release 93 unused metadata reads ruled out; pre-conversion gate prepared
+
+- Release 93 (`f575ac63`) passed sealed stages: **889 passed, 1 skipped** each
+  (PC 62.00 s, Jetson 78.58 s, Pi 173.38 s), capture **CHECK 0**, accepted
+  activation. Nine 30 s windows completed with unchanged all-host owners,
+  zero restarts, unchanged crash directory and restored Standby.
+- Metadata skip counters confirmed **59.78–59.99 camera buffers/s**, with
+  zero camera qdata/index writes and no metadata errors during the SIM windows.
+  The camera and converter remained live. YOLO-src -> NvDCF-src p50 (ms),
+  repetitions 1/2/3: Swarm planner **38.90/43.57/42.26**, operator
+  **42.45/38.94/42.30**, Fast **29.82/34.46/33.35** (13,830 frames;
+  p95 60.71–71.85 ms). This does not remove the warm-camera cost; no cause/fix
+  or switch-speed acceptance claim. Exact sealed rollback93 completed exit 0,
+  status `restored`, all previous-source verification/publication to release90.
+- Next candidate `camera_idle_drop` (restart-tier boolean, default false)
+  inserts a native Gst valve immediately after fixed 60 fps Argus caps and
+  before orientation conversion. It closes after selecting SIM and opens
+  before selecting Camera. Capture remains PLAYING; no Argus rate/caps change
+  or source reconstruction. Original VIC, selector and queues remain intact.
+- With the gate enabled, the existing camera readiness probe moves to the
+  actual Argus capture pad before the gate, retaining the same 250 ms freshness
+  watchdog and latched branch faults. Camera sensor metadata is read after the
+  valve, so closed-gate images trigger no downstream conversion/metadata work.
+  This readiness point is named explicitly in diagnostics; fresh camera buffer
+  counters and gate state are exposed for measurement, not control authority.
+- Full local stage list: **894 passed, 1 skipped**, one warning, 51.88 s.
+  Deterministic contracts cover switch/gate ordering, actual capture freshness,
+  quarantine, probe cleanup and missing-readiness-pad refusal. A bounded CPU
+  Gst valve fixture confirms identical buffer pointers/PTS/bytes across the
+  open valve, preserving the original Argus qdata carrier. No live gate result
+  yet. All rejected releases, raw window traces and rollback sources retained.
+
+## 2026-11-14 — Pi stage timing flakes: owner CPU and acknowledged retirement
+
+- On `codex/pi-flakes`, based on clean release-90 commit `9725f0e4`, changed
+  tests only. The live-config tick keeps the 0.5 ms budget and every forbidden
+  I/O/validation guard, measures owner thread CPU, and retains diagnostic wall
+  timings. Injected validation and 2 ms CPU work must be rejected by the same
+  guards/measurement on every invocation.
+- Repeated ROI windows now drive the production asynchronous timer/lifecycle
+  until cleanup and retirement are acknowledged, with a whole-workflow
+  watchdog. All five windows, frame counts, lease gaps, thread affinity and
+  generation checks remain; backend/worker closure and completed evidence
+  reports are also required. A controlled cleanup gate proves the graph stays
+  attached until the native owner finishes. Production code is unchanged.
+- Pi normal-load qualification: 50/50 tick invocations (1,000 ready swaps),
+  maximum thread CPU 0.404241 ms, maximum diagnostic wall 0.438975 ms; both
+  negative controls rejected every time. Interleaved ROI coverage: 80/80 cases
+  (400 complete windows) and 10/10 cleanup-acknowledgement regressions.
+- Matching stage-prefix checks with two owned CPU-load helpers passed twice:
+  399 tests each (798 passes), including all 16 repeated-window cases, two
+  additional tick checks and two held-cleanup regressions. The same prefix
+  before the change passed 398 tests each; the added test accounts for the
+  difference.
+- Before: 56 natural ROI cases passed; the historical delay was not reproduced
+  naturally. With two owned CPU-load helpers and a controlled 2.2 s evidence
+  close, the old two-second synchronous service deadline failed 3/3 times;
+  the new complete-retirement checks passed 3/3 under the same conditions.
+  Archived Pi releases 71/74/75/80/88 name this test; the labelled PC stage
+  logs for 65/71/74/75/80 all passed. GC pauses were observed, but historical
+  logs cannot establish whether scheduling, GC or filesystem delay caused
+  their particular timeouts.
+- PC verification: `PYTHONPATH=tests` with the live-config, seamless-ROI,
+  managed-visual-lock and retention modules: 314 passed, 1 Windows-only skip.
+  The initial collection-only failure without that existing test import path
+  was resolved by setting it, without installs or unrelated source edits.
+- Pi runs used scratch copies in `/tmp/flakes`, the approved interpreter/deps,
+  bounded serial invocations and a fresh no-other-pytest gate before each run.
+  Initial attempts deferred to the other release job. No service/unit,
+  release, managed manifest, SIM window or hardware/serial/HIL action occurred.
+  Full causes, evidence limits, source hashes and retained raw artifact paths:
+  `deployments/handoff/codex-pi-flakes-report.md`.
+
+## 2026-11-14 — Camera idle STEP 0: Pi test fixes integrated
+
+- User-directed cherry-pick of e97b306a from codex/pi-flakes onto
+  codex/latency-r84. Only conflict was the append-only journal; retained both
+  histories. Test changes are unchanged: thread CPU tick budget with forbidden-
+  work/negative controls, and timer-driven asynchronous ROI retirement with
+  cleanup acknowledgements. No production code change in this step.
+- Complete local 51-module stage list (release84 list plus frame trace,
+  resident ingest owner and Argus metadata): 895 passed, 1 skipped, existing
+  GLib deprecation warning, 60.19 s. Log outside source:
+  deployments/handoff/camera-idle-step0-local-tests.log.
+- Prior uncommitted deployment/journal/report edits copied intact to external
+  camera-idle-step0-preserved before resolving. They remain uncommitted.
+  Read-only owner receipt shows restored release90 owners, zero IDCS restarts,
+  no current crash reports, serial inactive and real permission absent.
+- No sealed release, live source switch, camera access, hardware/HIL action
+  or push. Further releases must carry these fixes; no Pi flake retries remain.

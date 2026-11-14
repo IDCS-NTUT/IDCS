@@ -122,10 +122,12 @@ class ResidentIngestOwner:
             # A camera-off graph keeps a private black source selected in
             # Standby.  It advances the frame-driven liveness/return receipts,
             # but has no token and is never admitted or published.
-            enter_idle=getattr(self.native,'enter_idle',None)
-            if enter_idle is not None:enter_idle()
+            enter_standby=getattr(self.native,'enter_standby',None)
+            if enter_standby is not None:enter_standby()
             else:
-                with self.native.lock:self.native.current=None
+                enter_idle=getattr(self.native,'enter_idle',None)
+                if enter_idle is None or not enter_idle():
+                    with self.native.lock:self.native.current=None
             return
         deadline=time.monotonic()+1.
         if not self.native.ready(selection.source):

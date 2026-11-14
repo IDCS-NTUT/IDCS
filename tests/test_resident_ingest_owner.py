@@ -82,6 +82,27 @@ def test_camera_selection_is_refused_when_measurement_graph_omits_camera():
     native.switch.assert_not_called()
 
 
+@pytest.mark.parametrize('native_standby', [True, False])
+def test_standby_unbinds_stopped_sim_and_dispatches_native_passive_handoff(native_standby):
+    owner,native,stats,selector=setup()
+    native.current=('sim',token())
+    if native_standby:
+        def standby():
+            assert owner.session.applying
+            native.current=None
+        native.enter_standby=Mock(side_effect=standby)
+    else:
+        # Older adapters can have enter_idle but no private idle pad. A false
+        # return still has to clear the outgoing identity.
+        native.enter_idle=Mock(return_value=False)
+    commit(owner,RuntimeSelection(source='none'),token(2,'standby'))
+    assert native.current is None and owner.session.selection.source=='none'
+    assert owner.session.token==token(2,'standby') and not owner.session.applying
+    native.switch.assert_not_called()
+    if native_standby:native.enter_standby.assert_called_once_with()
+    else:native.enter_idle.assert_called_once_with()
+
+
 def test_ingest_preserves_actual_frame_times_and_fences_late_roi_results():
     owner,native,stats,selector=setup()
     selection=RuntimeSelection(source='camera')

@@ -328,6 +328,29 @@ class NativeSourceSwitch:
             if probe is not None:self.output.remove_probe(probe)
             with self.lock:self.switching=False
 
+    def enter_standby(self):
+        """Keep passive video flowing without assigning a source/runtime token.
+
+        The renderer stops SIM on departure. A warm graph must therefore
+        select its camera again, including after failed unbound SIM priming.
+        Old buffers retain their old admission stamps and cannot be published
+        under the Standby token. The next operational switch still performs
+        its normal barrier/drain/reset. No camera state/session is changed.
+        """
+        if 'idle' in self.pads:
+            return self.enter_idle()
+        with self.lock:
+            if self.switching:raise RuntimeError('source switch already pending')
+            self.current=None
+            self.switching=True
+        try:
+            if 'camera' not in self.pads or not self.ready('camera'):
+                return False  # Unbound/inhibited; never invent a replacement.
+            self.selector.set_property('active-pad',self.pads['camera'])
+            return True
+        finally:
+            with self.lock:self.switching=False
+
     def enter_idle(self,*,timeout_s=.25):
         """Select the private camera-off Standby source without assigning it a token.
 

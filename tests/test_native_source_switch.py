@@ -85,6 +85,35 @@ def test_private_idle_standby_source_clears_identity_after_a_real_source():
     assert switch.enter_idle() and switch.current is None
 
 
+@pytest.mark.parametrize('committed', [True, False])
+def test_warm_standby_reselects_camera_after_sim_or_failed_unbound_priming(committed):
+    switch,now,reset,pads=setup()
+    selected=[]
+    switch.selector.set_property=lambda key,value:selected.append(value)
+    if committed:
+        switch.switch('sim','old-sim');admit(switch,123)
+    else:
+        assert switch.prime_unbound('sim')
+    resets=switch.reset_count
+    assert switch.enter_standby()
+    assert selected[-1] is pads['sink_0']
+    assert switch.current is None and not switch.switching and switch.reset_count==resets
+    assert switch.consume(123) is None
+    admit(switch,124);assert switch.consume(124) is None
+    switch.switch('camera','new-camera');admit(switch,125)
+    stamp=switch.consume(125)
+    assert stamp.source=='camera' and stamp.token=='new-camera'
+
+
+def test_missing_warm_camera_clears_identity_without_synthetic_fallback():
+    switch,now,reset,pads=setup()
+    switch.switch('sim','old-sim');admit(switch,123)
+    switch.input_failed('camera','absent')
+    assert switch.enter_standby() is False
+    assert switch.current is None and not switch.switching
+    assert switch.consume(123) is None and not switch.ready('camera')
+
+
 def test_cold_input_diagnostics_separate_parser_decoder_and_selected_readiness():
     switch,now,reset,pads=setup();switch.seen.clear()
     switch.gst.BufferFlags=SimpleNamespace(DELTA_UNIT=1)

@@ -4,11 +4,11 @@ video:
   active_profile: 720p
 deepstream:
   input_mode: resident
-  # MEASUREMENT BUILD r109: native packet counters + passive warm-camera Standby.
+  # MEASUREMENT BUILD r110: fast NAL diagnostics + bounded UDP socket reserve.
   frame_trace:
     enabled: true
     split: true
-    path: /home/idcs/idcs-frame-trace/frames-r109-warm-standby.jsonl
+    path: /home/idcs/idcs-frame-trace/frames-r110-fast-nal.jsonl
     max_frames: 100000
   argus_flip_method: 2
   argus_wb_mode: 3

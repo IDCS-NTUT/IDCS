@@ -104,12 +104,15 @@ def nal_types(data):
     """Annex-B NAL headers only; no payload or image is retained."""
     result = []
     i = 0
-    while i + 3 < len(data):
-        if data[i:i+3] == b'\x00\x00\x01':
-            result.append(data[i+3] & 31)
-            i += 4
-        else:
-            i += 1
+    while True:
+        # Search the AU in C rather than running Python once per payload byte.
+        # Startup/discontinuity diagnostics must not monopolize the GIL while
+        # the resident's status/permit loops and packet admission need it.
+        i = data.find(b'\x00\x00\x01', i)
+        if i < 0 or i + 3 >= len(data):
+            break
+        result.append(data[i+3] & 31)
+        i += 4
     return result
 
 

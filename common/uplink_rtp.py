@@ -8,13 +8,16 @@ UPLINK_PACKET_QUEUE = ('queue name=rtp_packets max-size-buffers=0 '
                        'max-size-bytes=524288 max-size-time=100000000 ! ')
 
 
-def uplink_receiver_head(port, *, native_counters=False):
+def uplink_receiver_head(port, *, native_counters=False, socket_buffer_bytes=0):
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError('invalid RTP port')
     if type(native_counters) is not bool:
         raise ValueError('native_counters must be boolean')
+    if type(socket_buffer_bytes) is not int or not 0 <= socket_buffer_bytes <= 2**31 - 1:
+        raise ValueError('socket_buffer_bytes must be a nonnegative socket size')
     return (
         f'udpsrc name=rtp_input port={port} '
+        + (f'buffer-size={socket_buffer_bytes} ' if socket_buffer_bytes else '') +
         'caps=application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000 ! '
         + ('identity name=sim_udp_counter silent=true ! ' if native_counters else '') +
         'rtpjitterbuffer name=rtp_jitter latency=50 drop-on-latency=true ! '

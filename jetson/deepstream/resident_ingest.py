@@ -29,7 +29,12 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
         'cache-buffers=false drop-backwards=true ! '
         'nvvideoconvert name=source_normalize disable-passthrough=true ! '
         'video/x-raw(memory:NVMM),format=NV12,width=1280,height=720 ! mux.sink_0 ')
-    sim=('bin.( name=sim_ingest ' + uplink_receiver_head(port, native_counters=True) +
+    # Request the host's unprivileged rmem_max explicitly. Linux doubles this
+    # SO_RCVBUF request for skb accounting (425984 here versus the inherited
+    # 212992 default), retaining an initial IDR burst during cold negotiation.
+    # This is a bounded socket reserve, not playout delay or a sysctl change.
+    sim=('bin.( name=sim_ingest ' + uplink_receiver_head(port, native_counters=True,
+                                                    socket_buffer_bytes=212992) +
         # The decoder discards parameter sets carried by pre-IDR delta AUs.
         # Let the native parser repeat its cached SPS/PPS at the next IDR;
         # neither frame timestamps nor RTP identity are changed.

@@ -18,6 +18,14 @@ def test_invalid_uplink_port_is_rejected(port):
     with pytest.raises(ValueError):uplink_receiver_head(port)
 
 
+def test_explicit_socket_reserve_retains_packet_timing_and_is_not_a_host_change():
+    normal=uplink_receiver_head(5000)
+    reserved=uplink_receiver_head(5000,socket_buffer_bytes=212992)
+    assert reserved.replace('buffer-size=212992 ','')==normal
+    for invalid in (True,-1,2**31,'212992'):
+        with pytest.raises(ValueError):uplink_receiver_head(5000,socket_buffer_bytes=invalid)
+
+
 def test_packet_diagnostics_are_native_and_polled_without_python_packet_callbacks():
     text = uplink_receiver_head(5000, native_counters=True)
     assert text.index('sim_udp_counter') < text.index('rtp_jitter') < text.index('sim_jitter_counter') < text.index('rtp_packets')

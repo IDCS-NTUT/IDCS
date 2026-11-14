@@ -88,3 +88,10 @@ def test_split_opt_in_and_nal_headers_only():
     with pytest.raises(ValueError):
         _frame_trace_split({'frame_trace': {'enabled': True, 'split': 1}})
     assert nal_types(b'\0\0\0\1\x67abc\0\0\1\x68def\0\0\0\1\x65ghi') == [7, 8, 5]
+
+
+def test_nal_header_search_handles_long_payload_and_incomplete_start_codes():
+    payload=b'\x12'*300_000
+    assert nal_types(b'\0\0\1\x67'+payload+b'\0\0\0\1\x68'+payload+b'\0\0\1')==[7,8]
+    assert nal_types(b'\0\0\1\0\0\1\x65')==[0]
+    assert nal_types(b'\0\0')==[]

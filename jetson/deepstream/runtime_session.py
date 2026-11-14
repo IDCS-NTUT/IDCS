@@ -25,7 +25,8 @@ class FrameTicket:
 
 
 class ResidentPerceptionSession:
-    def __init__(self,prepare_source,apply_source):
+    def __init__(self,prepare_source,apply_source,*,real_capable=False):
+        self.real_capable=real_capable
         self._prepare_source=prepare_source
         self._apply_source=apply_source
         self._lock=threading.RLock()
@@ -79,6 +80,8 @@ class ResidentPerceptionSession:
             return self._reply(command)
 
     def handle(self,command,*,now_ns):
+        if command.token is not None and command.token.backend=='real' and not self.real_capable:
+            raise ValueError('resident HIL perception capability is OFF')
         if command.phase=='commit':return self._commit(command)
         with self._lock:
             if self.applying and command.phase!='status':raise RuntimeError('source application pending')

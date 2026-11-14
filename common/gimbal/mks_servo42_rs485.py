@@ -48,6 +48,7 @@ DEFAULT_BAUDRATE = 38400
 # The measured F6 speed model lives in common.gimbal.f6_speed (no serial
 # import) so the simulated mount can use it; re-exported for existing callers.
 from common.gimbal.f6_speed import (  # noqa: E402,F401
+    encode_speed_level_payload, encode_speed_payload,
     F6_MAX_LEVEL,
     F6_MEASURED_MICROSTEPS_PER_S,
     F6_TABLE_MICROSTEPS_PER_REV,
@@ -423,35 +424,12 @@ class MksServo42Axis:
             )
         return data
 
-    @staticmethod
-    def _encode_speed_level_payload(level: int, acc: int) -> Tuple[int, int, int]:
-        """Pack an F6 payload for a signed integer level (dir bit, 12-bit speed)."""
-
-        speed_value = min(abs(int(level)), F6_MAX_LEVEL)
-        acc_byte = int(min(max(acc, 0), 255))
-        byte4 = ((0x01 if level < 0 else 0x00) << 7) | ((speed_value >> 8) & 0x0F)
-        return byte4, speed_value & 0xFF, acc_byte
+    _encode_speed_level_payload = staticmethod(encode_speed_level_payload)
+    _encode_speed_payload = staticmethod(encode_speed_payload)
 
     @staticmethod
-    def _encode_speed_payload(
-        omega_rad_s: float, acc: int, gear_ratio: float,
-        max_rate_rad_s: float | None = None,
-    ) -> Tuple[int, int, int]:
-        """Pack the F6 payload for the level whose measured speed is nearest
-        ``omega_rad_s`` (motor frame) without exceeding ``max_rate_rad_s``."""
-
-        level = f6_level_for_rate(omega_rad_s, gear_ratio, max_rate_rad_s)
-        return MksServo42Axis._encode_speed_level_payload(level, acc)
-
-    @staticmethod
-    def quantized_speed_rad_s(
-        omega_rad_s: float, gear_ratio: float, max_rate_rad_s: float | None = None
-    ) -> float:
-        """Measured axis rate the motor actually runs for this request."""
-
-        return f6_level_speed_rad_s(
-            f6_level_for_rate(omega_rad_s, gear_ratio, max_rate_rad_s), gear_ratio
-        )
+    def quantized_speed_rad_s(omega_rad_s, gear_ratio, max_rate_rad_s=None):
+        return f6_level_speed_rad_s(f6_level_for_rate(omega_rad_s, gear_ratio, max_rate_rad_s), gear_ratio)
 
     @staticmethod
     def _encode_position_payload(

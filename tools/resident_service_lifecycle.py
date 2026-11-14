@@ -230,7 +230,7 @@ class ServiceLifecycle:
             receipt=self.fake_probe(name)
             if (not isinstance(receipt,dict) or receipt.get('pid')!=row['pid']
                     or receipt.get('real_capable') is not False):raise RuntimeError('fake capability/PID proof differs: '+name)
-        if self.owner_scan(['tools.serial_io_service','jetson.gimbal_bridge']):
+        if self.owner_scan(['tools.serial_io_service','tools.resident_hil_serial','jetson.gimbal_bridge']):
             raise RuntimeError('unmanaged physical bus/bridge owner; software maintenance refused')
         return True
 

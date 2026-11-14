@@ -1,0 +1,138 @@
+"""Scoped real adapter: existing F6 codec, measured feedback, actual receipts.
+
+No serial open, enables, sensor readers or GPIO. The injected sole serial owner
+may be a deterministic fake or the separately authorized serial service.
+"""
+import math
+import json
+
+from common.serial_io.runtime_fence import SerialRuntimeBatch,SerialRuntimeLease,TimedSerialWrite,SerialRuntimeOutcome
+from jetson.motion.backends import PoseSample,StopEvidence
+from jetson.motion.serial_application import SerialMotionApplication
+
+
+class RealMotionBackend:
+    kind='real'
+    def __init__(self,serial,grant,*,bridge_session,clock):
+        self.serial,self.grant,self.clock=serial,grant,clock
+        self.bridge_session=bridge_session
+        self.token=None;self.revision=0;self.sequence=0;self.pending=None
+        self.last_rates=(0.,0.);self.last_command_ns=None
+        self.stop_requested=False
+        self.activated=False
+        self.status_cache=None
+        self.refresh()
+
+    def refresh(self):
+        self.status_cache=self.serial.status()
+
+    def _lease(self,token,now_ns,expires_ns):
+        self.revision+=1
+        return SerialRuntimeLease(serial_session=self.grant.serial_session,bridge_session=self.bridge_session,
+            token=token,revision=self.revision,issued_ns=now_ns,expires_ns=expires_ns,
+            addresses=self.grant.envelope.addresses)
+
+    def prepare(self,token,now_ns):
+        if token.backend!='real':raise ValueError('real token required')
+        self.sample(now_ns)  # no pose substitution or unqualified origin
+        self.token=token;self.stop_requested=False
+
+    def renew(self,now_ns,expires_ns):
+        if not self.activated:
+            if not self.serial.stop().get('stopped'):raise ValueError('activation stop unconfirmed')
+            self.serial.activate(self._lease(self.token,self.clock(),min(expires_ns,self.grant.expires_ns)))
+            self.activated=True
+        else:self.serial.renew(self._lease(self.token,now_ns,min(expires_ns,self.grant.expires_ns)))
+
+    def apply(self,command,now_ns):
+        if command.token!=self.token or self.stop_requested:raise ValueError('backend token revoked/differs')
+        pose=self.sample(now_ns);envelope=self.grant.envelope
+        rates=(command.intent.yaw_rate_rad_s,command.intent.pitch_rate_rad_s)
+        if max(map(abs,rates))>envelope.rate_limit:raise ValueError('rate exceeds approved envelope')
+        # Reject an acceleration violation rather than silently changing a demand.
+        if self.last_command_ns is not None:
+            dt=(now_ns-self.last_command_ns)/1e9
+            if dt<=0 or any(abs(new-old)>envelope.acceleration_limit*dt+1e-9
+                    for new,old in zip(rates,self.last_rates)):
+                raise ValueError('acceleration exceeds approved envelope')
+        elif any(rates):
+            # The first command gets at most one 20ms controller period.
+            if max(map(abs,rates))>envelope.acceleration_limit*.02:
+                raise ValueError('first command exceeds approved acceleration')
+        from common.gimbal.f6_speed import f6_level_for_rate,f6_level_speed_rad_s
+        # Reserve the measured quantized pulse, which can be faster than a
+        # small demand. Never use the unquantized request as a travel bound.
+        actual={a.address:a.motor_sign*f6_level_speed_rad_s(f6_level_for_rate(
+            rates[a.axis=='pitch']*a.motor_sign,a.gear_ratio,envelope.rate_limit),a.gear_ratio)
+            for a in envelope.axes}
+        positions=(pose.yaw,pose.pitch)
+        feedback_age=max(now_ns-pose.yaw_sample_ns,now_ns-pose.pitch_sample_ns)/1e9
+        margin=envelope.stop_margin_rad+envelope.rate_limit*feedback_age
+        for index,(low,high) in enumerate(((envelope.yaw_min,envelope.yaw_max),(envelope.pitch_min,envelope.pitch_max))):
+            # Reserve a complete timed pulse inside travel. A velocity input
+            # never gets an implicit move toward a missing/unknown limit.
+            ends=[positions[index]+actual[a.address]*envelope.runtime_ms/1000
+                for a in envelope.axes if (a.axis=='pitch')==bool(index)]
+            if not low+margin<=positions[index]<=high-margin or any(not low+margin<=end<=high-margin for end in ends):
+                raise ValueError('timed pulse would exceed approved travel')
+        # Reuse the existing motor protocol implementation, lazily on opt-in.
+        from common.gimbal.f6_speed import encode_timed_speed_payload
+        writes=tuple(TimedSerialWrite(address=a.address,payload=encode_timed_speed_payload(
+            rates[a.axis=='pitch']*a.motor_sign,acc=envelope.accel_byte,gear_ratio=a.gear_ratio,
+            max_rate=envelope.rate_limit,runtime_ms=envelope.runtime_ms)) for a in envelope.axes)
+        self.sequence+=1
+        batch=SerialRuntimeBatch(serial_session=self.grant.serial_session,bridge_session=self.bridge_session,
+            token=self.token,sequence=self.sequence,issued_ns=now_ns,
+            expires_ns=min(command.intent.valid_until_monotonic_ns,self.grant.expires_ns),writes=writes)
+        self.pending=SerialMotionApplication(command,batch,addresses=envelope.addresses)
+        self.serial.motion(batch)
+        self.last_rates=rates;self.last_command_ns=now_ns
+        return self.pending.submission
+
+    def completion(self,now_ns):
+        if self.pending is None:return None
+        status=self.status_cache
+        for raw in status['outcomes']:
+            event=SerialRuntimeOutcome.model_validate_json(json.dumps(raw))
+            if (event.token==self.pending.batch.token and event.batch_sequence==self.pending.batch.sequence
+                    and event.reply_confirmed is False):raise ValueError('required motor command reply missing')
+            evidence=self.pending.observe(event,now_ns=now_ns)
+            if self.pending.fault:raise ValueError(self.pending.fault)
+            if evidence is not None:
+                self.pending=None;return evidence
+        return None
+
+    def sample(self,now_ns):
+        # The owner refreshes before taking publication/decision time. A
+        # synchronous status RPC here could acquire samples AFTER that time.
+        status=self.status_cache
+        if status.get('fault'):raise ValueError('serial fault: '+str(status['fault']))
+        if status['serial_session']!=self.grant.serial_session or status.get('uncertain'):
+            raise ValueError('serial identity/physical state unknown')
+        feedback=status['feedback'];envelope=self.grant.envelope
+        values={};stamps={};rates={}
+        for axis in envelope.axes:
+            item=feedback.get(str(axis.address))
+            if (not isinstance(item,(list,tuple)) or len(item)!=3 or type(item[0]) is not int
+                    or not 0<=now_ns-item[0]<=envelope.feedback_max_age_ns
+                    or not all(math.isfinite(v) for v in item[1:])):
+                raise ValueError('missing/stale independent motor feedback')
+            values[axis.address]=item[1];stamps[axis.address]=item[0]
+            rates[axis.address]=item[2]
+        yaw=next(a for a in envelope.axes if a.axis=='yaw');pitch=[a for a in envelope.axes if a.axis=='pitch']
+        if len(pitch)==2 and abs(values[pitch[0].address]-values[pitch[1].address])>envelope.pitch_divergence_rad:
+            raise ValueError('dual-pitch divergence')
+        return PoseSample(now_ns,values[yaw.address],values[pitch[0].address],rates[yaw.address],rates[pitch[0].address],True,
+            stamps[yaw.address],min(stamps[a.address] for a in pitch))
+
+    def stop(self,now_ns):
+        self.stop_requested=True;self.activated=False;self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None
+        status=self.serial.stop()
+        confirmed=(status.get('stopped') is True and status.get('serial_session')==self.grant.serial_session)
+        return StopEvidence(confirmed,'serial stopped' if confirmed else 'STOP UNCONFIRMED')
+
+    def pause(self):
+        self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None
+        if not self.serial.pause().get('stopped'):raise ValueError('panel pause STOP UNCONFIRMED')
+
+    def resume(self):self.serial.resume()

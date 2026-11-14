@@ -5,7 +5,7 @@ I/O; this session uses the existing V2 assembler/PID/estimator, not a new PID.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 import math
@@ -117,6 +117,8 @@ class ResidentController:
         self.frame_size_px=control.frame_size
         self.engagement=EngagementMonitor()
         self.last_telemetry=None
+        self.hil_ready=False
+        self.hil_fault=None
 
     def observe(self, snapshot: PerceptionSnapshotV2, *, now_ns: int):
         frame = snapshot.frame
@@ -131,6 +133,7 @@ class ResidentController:
 
     def pose(self, pose: MotionPose, *, now_ns: int):
         if pose.token != self.token: return False
+        if self.token.backend=='real' and pose.state.hardware_available is not True:return False
         samples = (pose.state.pan_sample_monotonic_ns, pose.state.tilt_sample_monotonic_ns)
         if (pose.state.state_monotonic_ns > now_ns
                 or min(samples) <= self.last_pose_time
@@ -163,7 +166,24 @@ class ResidentController:
             clock_reason='pose_clock_mapping' if clock is not None else 'clock_unavailable'
         elif clock_reason is None:
             clock_reason='source_clock_mapping' if clock is not None else 'clock_unavailable'
+        if self.token.backend=='real':
+            from jetson.control.timing import FrameTimingEvidence,verify_frame_timing
+            fields=(observation.source_time_ns,observation.frame_received_time_ns,observation.frame_observed_time_ns)
+            reason='source timing unavailable'
+            valid=False
+            if all(v is not None for v in fields):
+                verdict=verify_frame_timing(FrameTimingEvidence(frame_id=observation.source_frame_id,
+                    identity_verified=observation.source_identity_verified is True,pc_source_ns=fields[0],
+                    jetson_received_ns=fields[1],jetson_observed_ns=fields[2],jetson_decision_ns=now_ns),clock,
+                    max_clock_sample_age_ns=150_000_000,max_capture_age_ns=self.profile.max_capture_age_ms*1_000_000)
+                valid=verdict.valid and observation.gimbal.valid
+                reason=verdict.reason if not verdict.valid else 'physical pose unavailable'
+            if valid and self.hil_fault is None:self.hil_ready=True
+            elif self.hil_ready:self.hil_fault=reason
         decision = self.core.decide(observation, clock)
+        if self.token.backend=='real' and self.hil_fault is not None:
+            decision=replace(decision,intent=decision.intent.model_copy(update={
+                'yaw_rate_rad_s':0.,'pitch_rate_rad_s':0.,'reason':'hil_source_fault'}))
         event=self.engagement.update(observation,decision.intent)
         diagnostics=build_diagnostics(observation,decision,feedforward_scale=self.profile.feedforward_scale,
             created_monotonic_ns=now_ns,frame_size_px=self.frame_size_px,

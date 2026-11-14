@@ -1,7 +1,7 @@
-"""Persistent software motion owner; cannot select/open physical hardware.
+"""Persistent resident motion owner, software-only by default.
 
-Separate from the existing physical idcs-bridge service. No deployment or real
-serial activation is implied by running this isolated software entry point.
+Physical composition requires the restart-tier resident_hil capability and a
+separately granted bench session. Startup never starts serial or mints a grant.
 """
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ class SoftwareMotionOwner:
     def __init__(self,simulated=SimulatedBackend):
         # simulated: factory for a fresh simulated mount (jetson.motion.plant).
         self.simulated=simulated
+        self.real_capable=False
         self.bridge=ResidentMotionBridge()
         self.prepared=None
         self.receipts=OrderedDict()
@@ -51,6 +52,8 @@ class SoftwareMotionOwner:
         return self.bridge.apply(command,now_ns=now_ns)
 
     def handle(self, command: OwnerCommand, *, now_ns: int):
+        if command.token is not None and command.token.backend=='real' and not self.real_capable:
+            raise ValueError('resident HIL capability is OFF')
         self.poll(now_ns)
         key=(command.request_id,command.phase)
         if key in self.receipts:
@@ -140,10 +143,12 @@ def main(argv=None):
     from common.live_config import runtime_bundle,resident_settings
     paths=resolve_config_paths(args.config);bundle=runtime_bundle(paths)
     from jetson.motion.plant import SimulatedMountConfig
+    from common.resident_hil import enabled,command_context
+    hil_capable=enabled(bundle.data)
     mount=SimulatedMountConfig.from_config(bundle.data)
     mount.build()  # an unqualified or missing fit refuses here, not at the first SIM switch
     if args.check:
-        print(json.dumps(dict(real_capable=False,backend='disabled',device_access=False,
+        print(json.dumps(dict(real_capable=hil_capable,backend='disabled',device_access=False,
             simulated_mount=mount.plant,f6_quantization=mount.f6_quantization)));return 0
     stop=install_signal_handlers();context=zmq.Context();sockets=[]
     def socket(kind,endpoint,bind):
@@ -151,7 +156,15 @@ def main(argv=None):
         sock.setsockopt(zmq.RCVHWM,32);sock.setsockopt(zmq.SNDHWM,32)
         if kind==zmq.SUB:sock.setsockopt(zmq.SUBSCRIBE,b'')
         (sock.bind if bind else sock.connect)(endpoint);sockets.append(sock);return sock
-    owner=SoftwareMotionOwner(simulated=mount.build);clock=None
+    if hil_capable:
+        from pathlib import Path
+        from common.resident_hil import GrantReader
+        from common.resident_hil_rpc import HilSerialClient
+        from jetson.motion.hil_owner import HilMotionOwner
+        owner=HilMotionOwner(serial=HilSerialClient(),grant_reader=GrantReader(),
+            boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns,simulated=mount.build)
+    else:owner=SoftwareMotionOwner(simulated=mount.build)
+    clock=None
     watch=StallWatch('motion')  # permits are renewed through this loop
     settings=resident_settings('jetson.motion.runtime',paths,bundle)
     try:
@@ -175,20 +188,33 @@ def main(argv=None):
             settings.tick(engaged=not owner.inhibited)
             watch.phase='commands'
             if commands.poll(1):
-                try:reply=owner.handle(OwnerCommand.model_validate_json(commands.recv()),now_ns=time.monotonic_ns())
+                try:
+                    payload=commands.recv()
+                    if hil_capable and json.loads(payload).get('type')=='ResidentHilRevoke':
+                        owner.revoke('explicit operator revoke',time.monotonic_ns())
+                        reply=dict(ok=True,stopped=owner.hil_state=='disabled',hil_state=owner.hil_state)
+                    else:reply=owner.handle(OwnerCommand.model_validate_json(payload,context=command_context(hil_capable)),now_ns=time.monotonic_ns())
                 except (ValueError,RuntimeError) as exc:reply=dict(ok=False,error=str(exc))
                 commands.send_json(reply)
             for _ in range(32):
                 try:payload=intents.recv(zmq.NOBLOCK)
                 except zmq.Again:break
-                try:command=MotionIntent.model_validate_json(payload)
+                try:
+                    if hil_capable and json.loads(payload).get('type')=='HilPanelSample':
+                        from common.resident_hil import HilPanelSample
+                        owner.on_panel(HilPanelSample.model_validate_json(payload),now_ns=time.monotonic_ns());continue
+                    command=MotionIntent.model_validate_json(payload)
                 except ValueError:
-                    owner.bridge.stop(time.monotonic_ns());continue
+                    (owner.revoke('malformed intent',time.monotonic_ns()) if hil_capable else owner.bridge.stop(time.monotonic_ns()));continue
                 owner.apply(command,now_ns=time.monotonic_ns())
             now=time.monotonic_ns()
             owner.poll(now)
+            if hil_capable:now=time.monotonic_ns()
             if now>=next_tick:
-                state=owner.bridge.sample(now_ns=now)
+                try:state=owner.bridge.sample(now_ns=now)
+                except (ValueError,RuntimeError,OSError,TimeoutError):
+                    if not hil_capable:raise
+                    owner.revoke('pose/stop fault',time.monotonic_ns());state=None
                 if state is not None and clock is not None:
                     bounds,_=clock.bounds(now_ns=now)
                     if bounds is not None:
@@ -199,7 +225,8 @@ def main(argv=None):
                 next_tick=advance_deadline(next_tick,time.monotonic_ns(),int(args.pose_period_ms*1e6))
     finally:
         watch.close()
-        owner.bridge.stop(time.monotonic_ns())
+        if hil_capable:owner.revoke('bridge shutdown',time.monotonic_ns())
+        else:owner.bridge.stop(time.monotonic_ns())
         settings.close()
         if clock is not None:clock.close()
         for sock in sockets:sock.close(0)

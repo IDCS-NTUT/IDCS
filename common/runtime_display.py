@@ -31,6 +31,7 @@ class RuntimeDisplayState:
         self.status_received_s = None
         self.samples = {}
         self.retired_coordinators = set()
+        self.hil = None
 
     def on_agent(self, state, now_s):
         """Accept only applied coordinator state, never a requested selection."""
@@ -57,6 +58,7 @@ class RuntimeDisplayState:
             self.samples.clear()
         self.token, self.selection, self.revision = token, selection, revision
         self.status_received_s = now_s
+        self.hil=runtime.get('hil')
         return True
 
     def receive(self, name, raw, now_s):
@@ -112,6 +114,8 @@ class RuntimeDisplayState:
         perception, perception_age = self.current('perception', now_s)
         source = 'CAMERA' if self.selection.source == 'camera' else (
             'SIM-ONLY' if self.selection.backend != 'real' else 'SIM HIL')
+        if self.selection.source=='camera' and self.selection.backend=='real':source='CAMERA REAL'
+        if isinstance(self.hil,dict) and self.hil.get('error'):source+=' / '+str(self.hil.get('state') or 'UNKNOWN')
         pose_data = None if pose is None else pose.model_dump(mode='json')
         if pose_data is not None and self.selection.source == 'sim':
             scene, _age = self.current('scene', now_s)

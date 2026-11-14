@@ -39,6 +39,9 @@ class RuntimeTransaction:
         self._timing_lock=threading.Lock()
         self.rpc_timing={}
 
+    def command(self, **values):
+        return OwnerCommand(**values)
+
     def _call(self, owner, command,*,check_identity=True):
         started=self.clock();error=None
         try:return self._checked_call(owner,command,check_identity=check_identity)
@@ -81,7 +84,7 @@ class RuntimeTransaction:
         if self.coordinator.selection.backend=='real':raise RuntimeError('real recovery is unavailable')
         probes={}
         for owner in ('controller','bridge'):
-            reply=self._call(owner,OwnerCommand(request_id=str(uuid.uuid4()),phase='status'),check_identity=False)
+            reply=self._call(owner,self.command(request_id=str(uuid.uuid4()),phase='status'),check_identity=False)
             if reply.get('real_capable') is not False:
                 raise RuntimeError(f'{owner} is not a proven software-only owner')
             token=reply.get('token')
@@ -92,7 +95,7 @@ class RuntimeTransaction:
             probes[owner]=reply
         receipts={}
         for owner in ('controller','bridge'):
-            reply=self._call(owner,OwnerCommand(request_id=request_id,phase='stop'),check_identity=False)
+            reply=self._call(owner,self.command(request_id=request_id,phase='stop'),check_identity=False)
             old=probes[owner]
             if (reply['pid']!=old['pid'] or reply.get('peer_session')!=old.get('peer_session')
                     or reply.get('token')!=old.get('token') or reply.get('real_capable') is not False
@@ -118,7 +121,7 @@ class RuntimeTransaction:
         # one owner is unreachable; bridge permission still has a local expiry.
         for owner in ('controller','bridge'):
             try:
-                reply=self._call(owner,OwnerCommand(request_id=request_id,phase='stop'))
+                reply=self._call(owner,self.command(request_id=request_id,phase='stop'))
                 if reply.get('inhibited') is not True:
                     raise RuntimeError('stop did not inhibit owner')
                 if owner=='bridge' and (reply.get('stopped') is not True or reply.get('fault')):
@@ -148,10 +151,10 @@ class RuntimeTransaction:
                     # A timed-out departure preparation may have run late. Clear
                     # only that recorded ID before a new SIM request; no generic
                     # reset, stale commit replay or automatic real permission.
-                    self._call(owner,OwnerCommand(request_id=self.unconfirmed_departures[owner]['request_id'],
+                    self._call(owner,self.command(request_id=self.unconfirmed_departures[owner]['request_id'],
                         phase='abort'),check_identity=False)
                 try:
-                    reply=self._call(owner,OwnerCommand(request_id=operation.request_id,phase='prepare',
+                    reply=self._call(owner,self.command(request_id=operation.request_id,phase='prepare',
                         token=operation.token,selection=selection,profile=asdict(profile)),
                         check_identity=not (owner=='renderer' and state.selection.source!='sim'))
                 except (RuntimeError,ValueError,TimeoutError) as exc:
@@ -188,7 +191,7 @@ class RuntimeTransaction:
                     # coordinator's previous selection alone is insufficient.
                     self.unreconciled_renderer=dict(request_id=operation.request_id,
                         token=operation.token.model_dump())
-                reply=self._call(owner,OwnerCommand(request_id=operation.request_id,phase='commit',token=operation.token))
+                reply=self._call(owner,self.command(request_id=operation.request_id,phase='commit',token=operation.token))
                 if reply.get('token')!=operation.token.model_dump():
                     raise RuntimeError(f'{owner} did not commit the requested token')
                 state.applied(operation.request_id,owner,operation.token,now_ns=self.clock())
@@ -206,7 +209,7 @@ class RuntimeTransaction:
             if not isinstance(exc,UnconfirmedSoftwareStop):
                 self._stop(str(uuid.uuid4()))
                 for owner in sorted(owners):
-                    try:self._call(owner,OwnerCommand(request_id=operation.request_id,phase='abort'))
+                    try:self._call(owner,self.command(request_id=operation.request_id,phase='abort'))
                     except (RuntimeError,ValueError,TimeoutError):pass
         return self.status()
 
@@ -230,7 +233,7 @@ class RuntimeTransaction:
             round_started=self.clock();latency={}
             def timed(owner):
                 started=self.clock()
-                try:return self._call(owner,OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
+                try:return self._call(owner,self.command(request_id=str(uuid.uuid4()),phase='status'))
                 finally:latency[owner]=self.clock()-started
             futures={owner:self._health_pool.submit(timed,owner) for owner in required}
             replies={};error=None
@@ -255,7 +258,7 @@ class RuntimeTransaction:
             if shadow:
                 self._shadow_health_ns=now
                 return  # Health monitoring is not a motion permit.
-            reply=self._call('bridge',OwnerCommand(request_id=str(uuid.uuid4()),phase='permit',
+            reply=self._call('bridge',self.command(request_id=str(uuid.uuid4()),phase='permit',
                 token=state.token,issued_ns=now,expires_ns=now+permit_lease_ns(state.token.backend)))
             if reply.get('inhibited') is not False:
                 raise RuntimeError('bridge did not accept coordinator lease')

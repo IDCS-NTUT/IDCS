@@ -5719,3 +5719,100 @@ your work"; then "proceed".
 - Full local stage-list receipt camera-presence-r102-local-receipt.json
   completed exit0 before tag/bundle/staging. Sealed maintenance only;
   no hardware/HIL/serial or real-bus permission.
+
+## 2026-11-14 — Resident HIL design: stopped for fault-policy decision
+
+- Offline work on `codex/resident-hil`, release-102 base
+  `794327effa86967d31adb3dded90261fdd85fd9a`. Read the complete task handoff,
+  named SOP/guides and journal. No live device operation, sudo, install,
+  service action, source/mode change, serial open, GPIO write, physical motor
+  command, commit, tag or push; existing evidence/rollback sources preserved.
+- Added proposed `docs/resident_hil_mode.md` and deferred SOP insertion draft
+  `docs/resident_hil_hardware_checklist.md`. Not an implemented/qualified HIL
+  feature. The existing serial startup includes F6 writes, so it is not an
+  unchanged read-only first-contact path. Actual travel/pulse/stop bounds need
+  the user's later bench qualification; no firmware homing is proposed.
+- Stop condition R1: the handoff requests revoke/E-stop -> software-only,
+  while the referenced migration contract forbids automatic real/fake fallback
+  and requires an unconfirmed stop to stay faulted. Asked the user to approve
+  immediate revocation/fencing, a STOP UNCONFIRMED fault when needed, and an
+  explicit software-resume action after confirmed stop, or amend the policy
+  for automatic software return only after confirmed stop. No executable
+  activation/recovery path was added while that safety decision is pending.
+- Existing deterministic CPU baseline: `test_serial_runtime_fence`,
+  `test_serial_motion_application`, `test_resident_update_in_place` — **64
+  passed in 2.82 s**. Fake buses and injected OS/process responses only;
+  another job's observed stage process was left untouched. Whitespace/local
+  links and `git diff --check` pass. This is existing component/refusal proof,
+  not new HIL integration, firmware/mechanical or full-stage acceptance.
+- Full local stage list and all new HIL implementation/integration tests remain
+  required after the decision. Report/evidence outside source:
+  `deployments/handoff/codex-resident-hil-report.md` and
+  `deployments/handoff/resident-hil-policy-20261114-01/baseline-tests.log`.
+  Deliverables remain incomplete; stopped under the handoff's safety-decision
+  rule, with the wiring hold and all physical permissions still inactive.
+
+## 2026-11-14 — Resident HIL R1 offline implementation and fake-bus qualification
+
+- Continued the handoff after the user's R1 approval: fence/revoke and request
+  stop on fault; unknown stop latches STOP UNCONFIRMED without simulated
+  substitution; confirmed stop remains disabled until explicit software resume.
+  No physical or deployment authority was added to this task.
+- Added restart-tier `resident_hil.enabled=false` in the existing controller
+  base YAML and strict schema. The default path retains software owners/IPC
+  refusals. Opt-in owners validate boot/process/panel/source/profile-scoped,
+  expiring root-owned bench attestations with explicit physical envelopes;
+  no code creates the real-bus marker/grant or starts a service.
+- Composed one real adapter and sole serial owner from the existing serial
+  queue/fence/wire path and all-address application receipts. Extracted/reused
+  F6 encoding and StepAnchor, preserving raw step scaling, encoder anchoring,
+  independent sample times/rates, agreement/pitch checks and stop evidence.
+  No enable/init/zero/calibration/homing or optional sensor activation. Legacy
+  unfenced serial endpoints are absent from the opt-in composition.
+- Added explicit Enable SIM HIL / Enable Camera real / Revoke HIL actions,
+  ordered source/backend transactions, physical OFF/centred handback and a new
+  deliberate panel edge. GPIO12 withdrawal cancels queued automatic work and
+  confirms stop; GPIO5 manual remains independent. Pause cannot bypass a
+  fault/expired lease. GPIO16 remains indication-only. Applied indication waits
+  for actual all-address completion; stale/unknown backend status stays honest.
+  Capability-enabled restarts cannot infer stop from an unopened replacement
+  serial owner; normal software maintenance refuses real-capable owners even
+  while disabled, and scans the new standalone serial module.
+- Updated `docs/resident_hil_mode.md`, completed the deferred hardware checklist
+  and imported the existing demo SOP draft into this branch with §3a and R1
+  recovery rules. Other branches/worktrees were not edited. Physical envelopes,
+  first pulse, loaded stop bounds, torque/reference setup and real timing remain
+  bench-qualified facts, not values invented from the fake tests.
+- Final focused HIL suite: **59 passed in 5.88 s**. Complete current release-102
+  local stage list (53 modules from its receipt), plus new HIL and relevant
+  serial/codec/panel/controller regressions (61 total): **1102 passed, 1 skipped,
+  1 existing GLib deprecation warning in 82.92 s**, exit0. All motor writes used
+  an injected fake bus; the actual controller wrapper subprocess used private
+  loopback sockets, fixture panel metadata, no source/physical session and a
+  bounded natural exit0. No GPU/video/device/service owner was stacked.
+- Preserved stage01 (**1082 passed, 2 failed, 1 skipped**) and intermediate
+  attempts. Own defects fixed: nested PC validation needed explicit HIL context;
+  the historical config baseline could not read a new base filename (default
+  moved to existing YAML, explicit default-false allowance retained); wrapper
+  panel forwarding/type discriminant, receipt-time sampling and finite serial
+  drain were strengthened before final acceptance. Stage02 passed1084/skip1;
+  stage03 passed1095/skip1. Explicit SIM-link/clock/stale-axis cases and
+  serial-feedback fault propagation were finally accepted by stage04
+  (1102/skip1). No failed gate was waived.
+- Evidence outside source:
+  `deployments/handoff/resident-hil-r1-qualification-20261114/` with stage logs,
+  commands/receipts, preserved pre-R1 documents and `source-provenance.json`.
+  Final code digest `36eef24e978462d6162fdd8e61373e4d5761e8bfee1ec3df922089100eec9b22`;
+  resolved base config digest
+  `b0cb004f8ab2cfed6d3ea9a222674daad5c7206441bb4ff71f8ead286477c954`.
+  Python3.14.4 on PC; injected contracts use Jetson monotonic time and the
+  bounded wrapper uses same-host monotonic receipt time. No learned model ran.
+- AST, whitespace and local document links checked. The staged check trimmed
+  one blank EOF line in the extracted feedback helper; its AST is identical
+  to stage04 and the tested byte hashes are retained separately. Another job's observed
+  local stage/live software owners were left untouched. No sudo, install,
+  release/tag, service action, live source/mode change, serial open, real bridge
+  activation, real permission/grant creation, GPIO write, hardware command,
+  push or email transmission. The handoff explicitly authorizes a local commit
+  with the required Codex trailer. Report:
+  `deployments/handoff/codex-resident-hil-report.md`.

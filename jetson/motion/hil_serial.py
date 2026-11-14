@@ -1,0 +1,189 @@
+"""Opt-in single-owner serial composition using the existing queue and codec.
+
+This module has no implicit startup, enable/init, GPIO, homing or calibration
+writes. Its bus factory is called only by an explicitly scoped authorization.
+All methods execute on the sole serial thread. The service wrapper owns I/O.
+"""
+from collections import deque
+import math
+import uuid
+
+from common.gimbal.feedback import StepAnchor
+from common.serial_io.runtime_fence import SerialRuntimeOutcome
+from jetson.motion.serial_runtime import ResidentSerialQueue
+from tools.serial_io_service import SerialExecutionPublisher, ExecutionFeedbackConfig, SerialCommand, _func_to_byte
+
+
+class HilSerialOwner:
+    def __init__(self, *, capable, bus_factory, grant_reader, boot_id, clock, session=None):
+        if capable is not True:raise ValueError('resident HIL capability is disabled')
+        self.bus_factory=bus_factory;self.grant_reader=grant_reader;self.boot_id=boot_id;self.clock=clock
+        self.session=session or uuid.uuid4().hex
+        self.runtime=None;self.grant=None;self.revoked=set();self.anchor=StepAnchor()
+        self.feedback={};self.steps={};self.outcomes=deque(maxlen=64);self.fault=None
+        self.stop_requested_ns=None
+        self.last_feedback_round=-1
+        self.paused=False;self.pause_started_ns=None
+
+    def _grant(self,token=None):
+        grant=self.grant_reader()
+        grant.check(boot_id=self.boot_id,coordinator_session=grant.coordinator_session,
+            bridge_session=grant.bridge_session,serial_session=self.session,now_ns=self.clock(),token=token)
+        if grant.grant_id in self.revoked:raise ValueError('bench grant was revoked')
+        if self.grant is not None and grant!=self.grant:raise ValueError('bench grant changed during serial session')
+        return grant
+
+    def authorize(self,grant_id):
+        if self.runtime is not None:
+            candidate=self.grant_reader()
+            if candidate!=self.grant:
+                old=self.grant
+                candidate.check(boot_id=self.boot_id,coordinator_session=candidate.coordinator_session,
+                    bridge_session=candidate.bridge_session,serial_session=self.session,now_ns=self.clock())
+                if (candidate.grant_id in self.revoked or candidate.grant_id==old.grant_id
+                        or candidate.envelope!=old.envelope or candidate.calibration_digest!=old.calibration_digest
+                        or not self.status()['stopped']):
+                    raise ValueError('fresh compatible grant and confirmed stop required')
+                self.grant=candidate;self.fault=None
+        grant=self._grant()
+        if grant.grant_id!=grant_id:raise ValueError('grant ID differs')
+        if self.runtime is not None:
+            self.runtime.stopped_samples.clear();self.runtime.query_stopped();self.query_feedback()
+            return self.status()
+        # Sole lazy physical boundary. Tests inject an in-memory fake bus.
+        bus=self.bus_factory()
+        owner=self
+        class Outcomes:
+            def send_string(self,payload,**kwargs):
+                if payload.startswith('serial.runtime.'):
+                    owner.outcomes.append(SerialRuntimeOutcome.model_validate_json(payload.split(' ',1)[1]))
+        execution=SerialExecutionPublisher(Outcomes(),ExecutionFeedbackConfig(publish_command_events=True),
+            service_epoch=self.session)
+        self.runtime=ResidentSerialQueue(bus,execution,addresses=grant.envelope.addresses,
+            max_firmware_runtime_ns=grant.envelope.runtime_ms*1_000_000,clock=self.clock)
+        original=self.runtime.status_result
+        def result(cmd,reply,**times):
+            original(cmd,reply,**times)
+            self._feedback_result(cmd,reply,**times)
+        self.runtime.status_result=result
+        self.grant=grant
+        self.runtime.query_stopped();self.query_feedback()
+        return self.status()
+
+    def _feedback_result(self,cmd,reply,*,reply_valid,query_started_ns,reply_completed_ns,wire_completed_ns):
+        func=_func_to_byte(cmd.func)
+        if func not in (0x31,0x33):return
+        if not reply_valid or not query_started_ns<=reply_completed_ns:
+            self.feedback.pop(cmd.addr,None);self.steps.pop(cmd.addr,None);return
+        count=int.from_bytes(reply,'big',signed=True)
+        if func==0x33:
+            axis=next(a for a in self.grant.envelope.axes if a.address==cmd.addr)
+            count=round(count*axis.counts_per_rev/axis.steps_per_rev)
+            self.steps[cmd.addr]=(count,query_started_ns)
+            self.anchor.observe_steps(cmd.addr,count)
+        else:
+            # Anchoring is numeric only; never writes a motor reference.
+            if (self.runtime.fence.inhibited and cmd.addr not in self.feedback
+                    and cmd.addr in self.runtime.stopped_samples):
+                self.anchor.observe_encoder(cmd.addr,count)
+            step=self.steps.get(cmd.addr)
+            if step is None:return
+            anchored=self.anchor.observe_steps(cmd.addr,step[0])
+            if anchored is None:return
+            axis=next(a for a in self.grant.envelope.axes if a.address==cmd.addr)
+            scale=2*math.pi/(axis.counts_per_rev*axis.gear_ratio)*axis.feedback_sign
+            encoder=count*scale-axis.zero_rad;position=anchored*scale-axis.zero_rad
+            if abs(encoder-position)>self.grant.envelope.agreement_rad:
+                self.fault='encoder/step disagreement';self.revoke(self.fault);return
+            # Query start is the conservative age bound, never publication time.
+            stamp=min(step[1],query_started_ns)
+            previous=self.feedback.get(cmd.addr)
+            rate=0. if previous is None else ((position-previous[1])*1e9/(stamp-previous[0])
+                if stamp>previous[0] else previous[2])
+            self.feedback[cmd.addr]=(stamp,position,rate)
+
+    def query_feedback(self):
+        for address in self.grant.envelope.addresses:
+            for function,length in (('0x33',4),('0x31',6)):
+                cmd=SerialCommand(cmd_id=f'hil-pose:{address}:{function}:{self.clock()}',
+                    func=function,addr=address,payload=(),expect_reply=True,expected_len=length,
+                    priority='normal',target='gimbal',timeout_ms=10,retry=0)
+                self.runtime.execution.admit(cmd);self.runtime.queue.append(cmd)
+
+    def activate(self,lease):
+        self._grant(lease.token)
+        if self.runtime is None or self.fault:raise ValueError('serial owner is unavailable/faulted')
+        if lease.bridge_session!=self.grant.bridge_session:raise ValueError('bridge identity differs')
+        self.runtime.activate(lease);self.stop_requested_ns=None
+
+    def renew(self,lease):
+        self._grant(lease.token)
+        self.runtime.renew(lease)
+
+    def motion(self,batch):
+        self._grant(batch.token)
+        if self.fault or self.paused:raise ValueError('serial fault/panel pause inhibits motion')
+        self.runtime.motion(batch,expect_reply=True)
+
+    def pause(self):
+        self._grant()
+        self.paused=True;self.pause_started_ns=self.clock()
+        self.runtime.interrupt_motion()
+        return self.status()
+
+    def resume(self):
+        self._grant()
+        if not self.paused or self.fault or self.runtime.fence.inhibited or not self.status()['stopped']:
+            raise ValueError('panel resume needs a live lease and independently confirmed stop')
+        self.paused=False;self.pause_started_ns=None
+
+    def stop(self):
+        self.paused=False;self.pause_started_ns=None
+        if self.runtime is not None:
+            if self.stop_requested_ns is None:
+                self.stop_requested_ns=self.clock();self.runtime.request_stop()
+            elif not self.runtime.queue and not self.status()['stopped']:
+                self.runtime.query_stopped()
+        return self.status()
+
+    def revoke(self,reason='operator revoked HIL'):
+        if self.grant is not None:self.revoked.add(self.grant.grant_id)
+        self.fault=reason
+        return self.stop()
+
+    def tick(self):
+        if self.runtime is None:return
+        try:
+            if self.stop_requested_ns is None:self._grant()
+            fence=self.runtime.fence
+            if fence.lease is not None and self.clock()>=fence.lease.expires_ns and self.stop_requested_ns is None:
+                raise ValueError('serial permit expired')
+        except (OSError,ValueError) as exc:self.revoke(str(exc))
+        try:self.runtime.tick()
+        except Exception as exc:
+            self.revoke('serial dispatch fault: '+str(exc));return
+        if self.runtime.fence.uncertain_wire and self.stop_requested_ns is None:
+            self.revoke('uncertain serial wire')
+        if not self.runtime.queue and self.clock()-self.last_feedback_round>=20_000_000:
+            self.query_feedback();self.last_feedback_round=self.clock()
+
+    def status(self):
+        now=self.clock();runtime=self.runtime;stopped=False
+        if runtime is not None:
+            fence=runtime.fence;samples=runtime.stopped_samples
+            # No timer assumption; every F1 query must follow the stop request
+            # and each possible actual motion write. Uncertain wire stays latched.
+            requested=self.stop_requested_ns if self.stop_requested_ns is not None else self.pause_started_ns
+            stopped=(requested is not None and not fence.uncertain_wire and fence.in_flight is None
+                and set(samples)==fence.addresses and all(
+                    s.query_started_ns>=requested and s.query_started_ns>fence.wire_completed.get(a,-1)
+                    and 0<=now-s.query_started_ns<=200_000_000 and s.reply_completed_ns<=now
+                    for a,s in samples.items()))
+        return dict(serial_session=self.session,boot_id=self.boot_id,real_capable=True,
+            opened=runtime is not None,inhibited=runtime is None or runtime.fence.inhibited,
+            paused=self.paused,
+            fault=self.fault,stopped=stopped,stop_requested_ns=self.stop_requested_ns,
+            uncertain=runtime is not None and runtime.fence.uncertain_wire,
+            feedback={str(k):list(v) for k,v in self.feedback.items()},
+            outcomes=[v.model_dump(mode='json') for v in self.outcomes],
+            grant_id=None if self.grant is None else self.grant.grant_id)

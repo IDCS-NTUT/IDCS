@@ -42,7 +42,7 @@ def metadata_scope(owner, callback, *, pts_ns=None):
     thread = threading.get_native_id()
     selection = owner.session.selection
     context = dict(callback=callback, thread=thread, thread_name=threading.current_thread().name,
-                   source=selection.source, pts_ns=pts_ns)
+                   source=None if selection is None else selection.source, pts_ns=pts_ns)
     trace.event('metadata_lock_wait', time.monotonic_ns(),
                 holder=getattr(owner, '_trace_metadata_holder', None), **context)
     with owner.metadata_lock:

@@ -4,11 +4,11 @@ video:
   active_profile: 720p
 deepstream:
   input_mode: resident
-  # MEASUREMENT BUILD r103: warm graph native tracker/metadata split and decoder startup.
+  # MEASUREMENT BUILD r104: warm graph native tracker/metadata split and decoder startup.
   frame_trace:
     enabled: true
     split: true
-    path: /home/idcs/idcs-frame-trace/frames-r103-split.jsonl
+    path: /home/idcs/idcs-frame-trace/frames-r104-split.jsonl
     max_frames: 100000
   argus_flip_method: 2
   argus_wb_mode: 3

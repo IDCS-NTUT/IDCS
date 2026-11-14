@@ -5739,3 +5739,53 @@ your work"; then "proceed".
   header parsing; this does not qualify native NvDCF or Argus. Full54-module
   local/sealed gates are required before capture/activation. P102, warm graph
   then matched camera-absent arm; restore102 at Part1 end. No fix claim.
+
+
+## 2026-11-14 — Continuation8 stopped: unregistered split flag fails local release gate
+
+- Installed source proofs before/after: all active owners102 on PC/Jetson/Pi,
+  unchanged PID/start/NRestarts and daemon314264/NRestarts1, no current crash
+  report; inhibited Standby/operator, source none, disabled/shadow backend,
+  transition/error null, serial inactive/real permission absent. No live source
+  request, install or lifecycle action occurred in this continuation.
+- Prepared isolated candidate30d2c42d from102 in IDCS-wt-camera-split,
+  codex/camera-split-r103 (planned P102); preserved main dirty edits externally.
+  Default-off frame_trace.split adds built-in native stats timestamps, native/
+  Python clock calibration, pre-mutex entry and wait/acquire/release with holder
+  callback/thread/source/PTS. Bounded H.264 NAL/caps and decoder state/debug
+  preparation would retain natural first-SIM starts for Part2. No graph,
+  lock-scope/order, readiness, identity, decoder or Argus behavior change.
+- Focused CPU tests29 pass3.22s. Camera/GPU-free10-buffer native fixture:
+  native-before-Python28.745–57.443us, origin uncertainty18.282us. Instrumentation
+  preparation only; no live native NvDCF/metadata-lock or Argus inference.
+- Full54-module LOCAL release gate genuinely failed, durable exit1:
+  892 passed/2 failed/1 skipped58.36s. Candidate omitted schema registration of
+  deepstream.frame_trace.split. test_resident_topology actual resident stacks
+  rejects unknown key; test_live_config explicit schema coverage rejects absent
+  FIELDS entry. This is my source/config defect, not runner143 or a flake.
+  Mandatory stop: no repair/retry/tag103/bundle/stage/capture/activation or live
+  trial. Original and failed-unregistered-split-schema-1 logs preserved.
+- Part1 has no measured split/cause/fix or matched absent arm. Required order
+  prevents Part2 after this gate stop: no decoder-stall reproduction/analysis,
+  no natural first-SIM start or forced perception reinstall. Prepared collector
+  never run. No new fixes deployed;102 remains installed; no rollback needed.
+- Read-only final journal filtered by Jetson-monotonic initial receipt has no
+  new rows; all-host owners/crash/daemon/source proofs match. Report appended
+  in external/worktree codex-camera-idle-report.md with separate Part1/Part2.
+  External camera-presence-cont8-* receipts/provenance/hash inventory and r103
+  full local gate retained. Candidate30d2c42d has required Codex trailer; no push.
+  Main config/user edits and all old release/evidence paths preserved. Reporting
+  edits uncommitted; no ad-hoc units/manifests/native patch or motor/HIL action.
+
+
+## 2026-11-14 — Continuation9 local repair round1
+
+- Continuation9 supersedes the candidate-local no-retry stop. Registered
+  deepstream.frame_trace.split as restart-tier boolean in the explicit schema;
+  no tests changed. Original failed gate and dirty journal preserved externally.
+- Initial read-only proof: all active owners102, inhibited Standby/operator,
+  serial inactive/real permission absent, no current crash report; daemon
+  PID314264/NRestarts1 unchanged. Full54-module local rerun precedes staging.
+- Repair round1 full local gate:894 passed/1 skipped58.07s, durable exit0;
+  unchanged tests. Initial receipt helper needed PYTHONPATH=. before imports;
+  corrected locally before any source request, no runtime action/failure.

@@ -1644,7 +1644,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                 identity_bind=args.return_identity_bind, seed_bind=args.roi_bind, fail=roi_fail,
                 stage_clock=stage_clock, selector=target_selector, metadata_id=metadata_id,
                 metadata_pad=src_pad, metadata_data=metadata_data,
-                yolo_latest=args.resident_yolo_latest)
+                yolo_latest=args.resident_yolo_latest,control_before_display=args.resident_sources)
         except Exception as exc:
             reason = f"ROI attach fault: {exc}"
             if stats.roi is not None:

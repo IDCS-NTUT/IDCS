@@ -490,6 +490,7 @@ def test_control_publication_is_independent_of_display_and_roi_keeps_its_owner(m
     from jetson.deepstream import pipeline
     p=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
     p.frames_lock=threading.Lock();p.frames={};p.display_frames=OrderedDict()
+    p.control_before_display=True
     p.gst=NS(PadProbeReturn=NS(OK='ok'));p.fault=Mock()
     published=[];drawn=[]
     def metadata(pad,info,data,*,control_before_display=False):
@@ -542,3 +543,16 @@ def test_display_join_uses_mux_frame_number_and_never_relabels_old_source(monkey
     assert p.draw_yolo(type('Buffer',(),{'pts':7})(),data)=='ok'
     p.record_frame.assert_called_once_with(NS(frame_num=11),new.frame)
     assert not p.display_frames
+
+
+def test_nonresident_metadata_keeps_its_original_publication_site(monkeypatch):
+    from jetson.deepstream.resident_roi import ResidentRoiPipeline
+    from jetson.deepstream import pipeline
+    p=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
+    p.control_before_display=False;p.frames_lock=threading.Lock();p.frames={7:(None,False)}
+    p.fault=Mock();p.gst=NS(PadProbeReturn=NS(OK='ok'))
+    metadata=Mock(return_value='ok');monkeypatch.setattr(pipeline,'_metadata_probe',metadata)
+    info=NS(get_buffer=lambda:NS(pts=7))
+    assert p.metadata_probe(None,info,'data')=='ok'
+    metadata.assert_called_once_with(None,info,'data')
+    assert not p.frames;p.fault.assert_not_called()

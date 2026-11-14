@@ -234,9 +234,10 @@ class ResidentRoiPipeline(RoiPipeline):
         probe=pad.add_probe(flags or self.gst.PadProbeType.BUFFER,resident,data)
         self.probes[name,pad_name,callback.__name__]=(pad,probe)
 
-    def __init__(self, *args, yolo_latest=False, **kwargs):
+    def __init__(self, *args, yolo_latest=False, control_before_display=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.yolo_latest = yolo_latest
+        self.control_before_display=control_before_display
         self.roi.managed_window = False
         self.roi.explicit_modes = True
         self.owner = self.pipeline.get_by_name('roi_owner')
@@ -260,7 +261,8 @@ class ResidentRoiPipeline(RoiPipeline):
         self.display_frames=OrderedDict()
         # YOLO control metadata is consumed before the display queue. ROI
         # retains its ordered RGBA owner and asynchronous native completion.
-        self.attach('tracker','src',self.control_probe,data=self.metadata_data)
+        if self.control_before_display:
+            self.attach('tracker','src',self.control_probe,data=self.metadata_data)
         self.attach('osd','sink',self.metadata_probe,data=self.metadata_data)
         self.attach('mux','src',self.route)
         self.attach('primary','sink',self.gpu_entry,data='primary')
@@ -285,8 +287,8 @@ class ResidentRoiPipeline(RoiPipeline):
     def queue_policy(self, processing_mode):
         """Called at startup or the fenced source/processing rebind only.
 
-        YOLO still tracks every input; only its queued, unpublished outputs
-        can be superseded. ROI must deliver every admitted frame in order.
+        YOLO still tracks and publishes every input; only its queued display
+        outputs can be superseded. ROI delivers admitted frames in order.
         """
         if not getattr(self, 'yolo_latest', False):
             return
@@ -369,8 +371,7 @@ class ResidentRoiPipeline(RoiPipeline):
         pts = int(buffer.pts)
         with self.frames_lock:
             self.frames[pts]=(None,skipped)
-            # Superseded YOLO outputs never reach metadata_probe's finally.
-            # Bound their route ledger even if downstream stops completely.
+            # Bound the route ledger if inference/control stops completely.
             if getattr(self, 'yolo_latest', False) and not skipped:
                 while len(self.frames)>512:
                     self.frames.pop(next(iter(self.frames)))
@@ -429,8 +430,7 @@ class ResidentRoiPipeline(RoiPipeline):
                 value=self.display_frames.pop((int(buffer.pts),int(meta.frame_num)),None)
             if value is None:continue
             snapshot,infer_ms,tracker_ms,shadow,stable_ids=value
-            # Source identity and
-            # observed_time stay those already published at tracker output.
+            # Source identity/observed_time stay those published at tracker.
             with self.frames_lock:
                 if snapshot.frame.tracker_session==self.roi.tracker_session:
                     self.record_frame(meta,snapshot.frame)
@@ -455,7 +455,7 @@ class ResidentRoiPipeline(RoiPipeline):
             self.metadata_skipped=False if route_entry is None else route_entry[1]
         # YOLO already published on tracker.src, even when its display output
         # is subsequently superseded. Never consume its stamp/ticket twice.
-        if not self.metadata_skipped:
+        if self.control_before_display and not self.metadata_skipped:
             try:return self.draw_yolo(buffer,data)
             except Exception as exc:
                 self.fault('resident display metadata: '+str(exc))

@@ -688,10 +688,11 @@ def _metadata_probe(
         AsyncDeepStreamTargetSelector | None,
         Mapping[int, str],
     ],
+    *, control_before_display=False,
 ):
     stats=user_data[1]
     owner=getattr(stats,'resident_ingest',None)
-    if owner is None:return _metadata_probe_impl(pad,info,user_data)
+    if owner is None:return _metadata_probe_impl(pad,info,user_data,control_before_display=control_before_display)
     # Old tracker callbacks must remain able to retire during a native reset.
     # Never wait on the metadata mutex while source application is pending.
     if owner.session.applying or owner.session.fault:return user_data[0].PadProbeReturn.OK
@@ -701,13 +702,13 @@ def _metadata_probe(
         from jetson.deepstream.split_trace import metadata_scope
         with metadata_scope(owner, 'metadata_probe', pts_ns=pts_ns):
             if owner.session.applying or owner.session.fault:return user_data[0].PadProbeReturn.OK
-            return _metadata_probe_impl(pad,info,user_data)
+            return _metadata_probe_impl(pad,info,user_data,control_before_display=control_before_display)
     with owner.metadata_lock:
         if owner.session.applying or owner.session.fault:return user_data[0].PadProbeReturn.OK
-        return _metadata_probe_impl(pad,info,user_data)
+        return _metadata_probe_impl(pad,info,user_data,control_before_display=control_before_display)
 
 
-def _metadata_probe_impl(pad,info,user_data):
+def _metadata_probe_impl(pad,info,user_data,*,control_before_display=False):
     _gst, stats, stage_clock, snapshot_transport, gpu_osd_enabled, target_selector, class_labels = user_data
     pyds = sys.modules["pyds"]
     buffer = info.get_buffer()
@@ -804,7 +805,7 @@ def _metadata_probe_impl(pad,info,user_data):
                     src_ts_ns=(header.source_time_ns if header is not None else None),
                     source_identity_verified=(header.source_identity_verified if header is not None else None),
                 )
-            roi_skipped = (stats.roi_pipeline is not None and stats.roi_pipeline.active
+            roi_skipped = (not control_before_display and stats.roi_pipeline is not None and stats.roi_pipeline.active
                            and stats.roi_pipeline.metadata_skipped)
             shadow = [
                 o for o in (_shadow_observations(pyds, batch_meta, frame_meta, stats.shadow_policy)
@@ -831,7 +832,7 @@ def _metadata_probe_impl(pad,info,user_data):
             # The ROI control timer samples this without an idle frame callback.
             stats.latest_source_frame = (snapshot.frame, infer_output_at_s)
             roi_result = None
-            if stats.roi_pipeline is not None and stats.roi_pipeline.active:
+            if not control_before_display and stats.roi_pipeline is not None and stats.roi_pipeline.active:
                 stats.roi_pipeline.record_frame(frame_meta, snapshot.frame)
                 if hasattr(stats.roi_pipeline, 'process_frame'):
                     roi_result = stats.roi_pipeline.process_frame(snapshot.frame, buffer, pts_ns)
@@ -860,7 +861,9 @@ def _metadata_probe_impl(pad,info,user_data):
                 ),
                 None,
             )
-            if gpu_osd_enabled and roi_skipped:
+            if control_before_display:
+                pass  # Display metadata is decorated on this buffer at osd.sink.
+            elif gpu_osd_enabled and roi_skipped:
                 from jetson.visual_lock.live_trial import decorate
                 decorate(pyds, batch_meta, frame_meta, roi_result, snapshot.frame.frame_id,
                          stats.current_pipeline_fps(), source=stats.roi.source,
@@ -903,6 +906,20 @@ def _metadata_probe_impl(pad,info,user_data):
                     snapshot_transport.publish_runtime(envelope)
                     snapshot=envelope.snapshot
                 snapshot_transport.publish(snapshot)
+                if control_before_display:
+                    stats.roi_pipeline.cache_yolo_display((int(buffer.pts),int(frame_meta.frame_num)),snapshot,
+                        infer_stage_ms=infer_stage_ms,tracker_stage_ms=tracker_stage_ms,
+                        shadow=shadow,stable_ids={} if stats.stitcher is None else {
+                            int(obj.object_id):stats.stitcher.stable_id(int(obj.object_id))
+                            for obj in object_metas})
+                lock_trace=getattr(stats,'lock_trace',None)
+                if lock_trace is not None:
+                    lock_trace.event('control_publish',time.monotonic_ns(),pts_ns=int(buffer.pts),
+                        frame_id=snapshot.frame.frame_id,tracker_session=snapshot.frame.tracker_session,
+                        source_time_ns=snapshot.frame.source_time_ns,
+                        source_clock_domain=snapshot.frame.source_clock_domain,
+                        observed_time_ns=snapshot.frame.observed_time_ns,
+                        before_display=control_before_display)
                 if trace is not None:
                     trace.mark('metadata_exit',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
                     trace.finish(pts_ns=_valid_pts_ns(buffer.pts),frame_id=snapshot.frame.frame_id,

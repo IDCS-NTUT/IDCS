@@ -6,6 +6,11 @@
 # non-leaky queue absorbs bursts without waiting to fill or leaking references.
 UPLINK_PACKET_QUEUE = ('queue name=rtp_packets max-size-buffers=0 '
                        'max-size-bytes=524288 max-size-time=100000000 ! ')
+# Keep cold jitter/depay negotiation off the socket receive task as well.
+# A bounded, non-leaky native queue preserves packet order/PTS and drains
+# immediately; it adds no target playout delay and runs no Python callback.
+UPLINK_RECEIVE_QUEUE = ('queue name=rtp_receive max-size-buffers=0 '
+                        'max-size-bytes=1048576 max-size-time=0 ! ')
 
 
 def uplink_receiver_head(port, *, native_counters=False, socket_buffer_bytes=0):
@@ -20,6 +25,7 @@ def uplink_receiver_head(port, *, native_counters=False, socket_buffer_bytes=0):
         + (f'buffer-size={socket_buffer_bytes} ' if socket_buffer_bytes else '') +
         'caps=application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000 ! '
         + ('identity name=sim_udp_counter silent=true ! ' if native_counters else '') +
+        UPLINK_RECEIVE_QUEUE +
         'rtpjitterbuffer name=rtp_jitter latency=50 drop-on-latency=true ! '
         + ('identity name=sim_jitter_counter silent=true ! ' if native_counters else '') +
         UPLINK_PACKET_QUEUE + 'rtph264depay name=rtp_depay ! ')

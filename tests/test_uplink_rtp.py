@@ -1,6 +1,6 @@
 import pytest
 
-from common.uplink_rtp import uplink_receiver_head, UPLINK_PACKET_QUEUE, native_packet_counters
+from common.uplink_rtp import uplink_receiver_head, UPLINK_PACKET_QUEUE, UPLINK_RECEIVE_QUEUE, native_packet_counters
 from types import SimpleNamespace
 
 
@@ -11,6 +11,8 @@ def test_uplink_queue_is_bounded_nonleaky_before_identity_and_depay():
     assert UPLINK_PACKET_QUEUE in text and 'leaky' not in text
     assert 'latency=50 drop-on-latency=true' in text
     assert 'payload=96,clock-rate=90000' in text
+    assert text.index('rtp_receive') < text.index('rtp_jitter')
+    assert UPLINK_RECEIVE_QUEUE in text
 
 
 @pytest.mark.parametrize('port', [0, 65536, True, '5000'])

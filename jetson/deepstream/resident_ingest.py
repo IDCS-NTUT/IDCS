@@ -1,6 +1,7 @@
 """Opt-in resident native owner; no physical/control command interfaces.
 
-RPC owns its REP socket. The existing single metadata thread owns publication.
+RPC owns its REP socket. Metadata callbacks serialize publication with source
+reset under metadata_lock; display-only work never publishes YOLO again.
 Native handover is serialized separately from admission/async-result fencing.
 """
 from collections import OrderedDict
@@ -135,18 +136,26 @@ class ResidentIngestOwner:
                     with self.native.lock:self.native.current=None
             return
         deadline=time.monotonic()+1.
-        if not self.native.ready(selection.source):
-            prime=getattr(self.native,'prime_unbound',None)
-            if prime is not None:prime(selection.source)
-        while not self.native.ready(selection.source):
-            if time.monotonic()>=deadline:
-                diagnostic=getattr(self.native,'input_diagnostics',None)
-                message='incoming resident source not progressing; '+str(
-                    {} if diagnostic is None else diagnostic())
-                # The coordinator keeps only the reply; the journal keeps the evidence.
-                print('[deepstream.ingest] '+selection.source+' refused: '+message,flush=True)
-                raise TimeoutError(message)
-            if self.stop_event.wait(.005):raise RuntimeError('resident ingest stopping')
+        primed=False
+        try:
+            if not self.native.ready(selection.source):
+                prime=getattr(self.native,'prime_unbound',None)
+                if prime is not None:primed=bool(prime(selection.source))
+            while not self.native.ready(selection.source):
+                if time.monotonic()>=deadline:
+                    diagnostic=getattr(self.native,'input_diagnostics',None)
+                    message='incoming resident source not progressing; '+str(
+                        {} if diagnostic is None else diagnostic())
+                    print('[deepstream.ingest] '+selection.source+' refused: '+message,flush=True)
+                    raise TimeoutError(message)
+                if self.stop_event.wait(.005):raise RuntimeError('resident ingest stopping')
+        except Exception:
+            # A failed unbound prime has changed the native selector without
+            # committing a logical source. The coordinator's subsequent
+            # Standby can be a no-op, so restore passive video here, while
+            # admission/publication are still inhibited by session.applying.
+            if primed:self.native.enter_standby()
+            raise
         # ROI frames bypass nvinfer and the tracker, so entering ROI on the same
         # source needs no tracker reset; leaving ROI (or any session change)
         # still resets before YOLO tracks resume.

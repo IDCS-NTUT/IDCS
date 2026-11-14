@@ -58,7 +58,8 @@ def test_cold_input_acquisition_is_bounded_before_any_source_publication(monkeyp
     owner,native,stats,selector=setup();now=[0.]
     monkeypatch.setattr('jetson.deepstream.resident_ingest.time.monotonic',lambda:now[0])
     native.ready=lambda source:progresses and now[0]>=.75
-    native.prime_unbound=Mock()
+    native.prime_unbound=Mock(return_value=True)
+    native.enter_standby=Mock()
     def wait(delay):now[0]+=delay;return False
     owner.stop_event=NS(wait=wait)
     selection=RuntimeSelection(source='sim');tok=token(session='sim-new')
@@ -71,6 +72,8 @@ def test_cold_input_acquisition_is_bounded_before_any_source_publication(monkeyp
         assert 1.<=now[0]<=1.01
         assert owner.session.token is None and owner.session.fault
         native.switch.assert_not_called()
+        native.enter_standby.assert_called_once_with()
+    if progresses:native.enter_standby.assert_not_called()
     native.prime_unbound.assert_called_once_with('sim')
 
 

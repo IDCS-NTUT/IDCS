@@ -9,7 +9,8 @@ from jetson.deepstream.split_trace import metadata_scope, nal_types
 from jetson.deepstream.runtime import _frame_trace_split
 
 
-def test_metadata_startup_without_selection_keeps_callback_and_lock_working(tmp_path, monkeypatch):
+@pytest.mark.parametrize('early', [False, True])
+def test_metadata_startup_without_selection_keeps_callback_and_lock_working(tmp_path, monkeypatch, early):
     from jetson.deepstream import pipeline
 
     trace = FrameTrace(tmp_path / 'startup-trace', max_frames=100, queue_size=32)
@@ -18,14 +19,15 @@ def test_metadata_startup_without_selection_keeps_callback_and_lock_working(tmp_
         metadata_lock=threading.RLock())
     owner.stats.resident_ingest = owner
     calls = []
-    def metadata_impl(pad, info, data):
+    def metadata_impl(pad, info, data, *, control_before_display=False):
         assert owner.metadata_lock._is_owned()
+        assert control_before_display is early
         calls.append('metadata/config tick')
         return 'ok'
     monkeypatch.setattr(pipeline, '_metadata_probe_impl', metadata_impl)
     try:
         result = pipeline._metadata_probe(None, SimpleNamespace(get_buffer=lambda: None),
-            (None, owner.stats))
+            (None, owner.stats), control_before_display=early)
         assert result == 'ok' and calls == ['metadata/config tick']
         # The first source reset also runs before session.selection is bound.
         with metadata_scope(owner, 'source_reset'):

@@ -1142,3 +1142,25 @@ outside managed current files. Actual Linux durable-publisher construction tests
 pass on all3 (49 focused tests each). Rejected setup evidence retained under
 managed/resident-20261022-05. Deploy-111 remains installed; topology activation,
 installed video and endurance gates still pending.
+
+
+### Resident YOLO publication before display (2026-11-14)
+
+Resident YOLO builds, selects and publishes V2 control snapshots on tracker.src,
+upstream of roi_owner and RGBA conversion. Display-only work at osd.sink uses a
+bounded immutable cache joined by exact mux PTS and mux frame number, cleared on
+source rebind. Dropped display buffers never drop or repeat control publication.
+No borrowed pyds/pixel references enter that cache. ROI still uses the ordered
+RGBA path and its single native worker, with completed ROI frames retaining their
+original capture identity and actual completion observation time.
+
+For YOLO, observed_time_ns still denotes entry into metadata observation on the
+Jetson monotonic clock. Its location moves from osd.sink to tracker.src, so it
+excludes the display queue/conversion delay; source_time_ns and RTP/PTS joins do
+not change. Control-snapshot age is measured against this earlier observation;
+capture age continues to require the existing cross-host clock mapping. The
+metadata RLock serializes both publication sites and source resets: no sockets,
+selector or completion ledger are used concurrently across YOLO/ROI callbacks.
+Native reset runs outside that lock and old applying/faulted frames are rejected.
+Measurement-only control_publish records join exact mux PTS to native pad marks;
+all trace I/O remains on background workers and packet tasks gain no callbacks.

@@ -426,7 +426,7 @@ def test_yolo_latest_queue_is_disabled_for_ordered_roi(enabled):
     assert calls==([('max-size-buffers',2),('leaky',0)] if enabled else [])
 
 
-def test_yolo_superseded_metadata_retires_only_earlier_route_entries(monkeypatch):
+def test_control_metadata_retires_exact_route_before_display_without_crossing_source(monkeypatch):
     from collections import Counter
     from jetson.deepstream.resident_roi import ResidentRoiPipeline
     from jetson.deepstream import pipeline
@@ -434,22 +434,22 @@ def test_yolo_superseded_metadata_retires_only_earlier_route_entries(monkeypatch
     p.yolo_latest=True;p.frames_lock=threading.Lock()
     p.frames={1:(None,False),2:(None,False),3:(None,False),4:(None,False)}
     p.roi=NS(counts=Counter());p.gst=NS(PadProbeReturn=NS(OK='ok'))
-    monkeypatch.setattr(pipeline,'_metadata_probe',lambda *a:'ok')
-    assert p.metadata_probe(None,NS(get_buffer=lambda:NS(pts=3)),None)=='ok'
-    assert p.frames=={4:(None,False)} and p.roi.counts['yolo_metadata_skipped']==2
+    monkeypatch.setattr(pipeline,'_metadata_probe',lambda *a,**kw:'ok')
+    assert p.control_probe(None,NS(get_buffer=lambda:NS(pts=3)),None)=='ok'
+    assert set(p.frames)=={1,2,4} and not p.roi.counts['yolo_metadata_skipped']
     # Old-source completion must not erase the new source's ledger.
     p.frames={100:(None,False),101:(None,False)}
-    assert p.metadata_probe(None,NS(get_buffer=lambda:NS(pts=3)),None)=='ok'
+    assert p.control_probe(None,NS(get_buffer=lambda:NS(pts=3)),None)=='ok'
     assert set(p.frames)=={100,101}
     # A source rebind can reuse PTS. Retain the old entry object while the
     # callback runs so a new entry with the same key cannot be mistaken for it.
     p.frames={3:tuple([None,False])}
     replacement={2:tuple([None,False]),3:tuple([None,False])}
-    def rebind_during_callback(*args):
+    def rebind_during_callback(*args,**kwargs):
         p.frames=replacement.copy()
         return 'ok'
     monkeypatch.setattr(pipeline,'_metadata_probe',rebind_during_callback)
-    assert p.metadata_probe(None,NS(get_buffer=lambda:NS(pts=3)),None)=='ok'
+    assert p.control_probe(None,NS(get_buffer=lambda:NS(pts=3)),None)=='ok'
     assert p.frames==replacement
 
 
@@ -482,3 +482,63 @@ def test_latest_yolo_route_ledger_stays_bounded_without_any_downstream_callback(
     assert len(p.frames)==512 and set(p.frames)==set(range(88,600))
     assert p.roi.counts['yolo_route_retired']==88
     p.fault.assert_not_called()
+
+
+def test_control_publication_is_independent_of_display_and_roi_keeps_its_owner(monkeypatch):
+    from collections import OrderedDict
+    from jetson.deepstream.resident_roi import ResidentRoiPipeline
+    from jetson.deepstream import pipeline
+    p=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
+    p.frames_lock=threading.Lock();p.frames={};p.display_frames=OrderedDict()
+    p.gst=NS(PadProbeReturn=NS(OK='ok'));p.fault=Mock()
+    published=[];drawn=[]
+    def metadata(pad,info,data,*,control_before_display=False):
+        pts=int(info.get_buffer().pts)
+        published.append((pts,control_before_display))
+        if control_before_display:
+            p.cache_yolo_display(pts,pts,infer_stage_ms=1,tracker_stage_ms=2,
+                shadow=(),stable_ids={})
+        return 'ok'
+    monkeypatch.setattr(pipeline,'_metadata_probe',metadata)
+    p.draw_yolo=lambda buffer,data:drawn.append((buffer.pts,p.display_frames.pop(buffer.pts)[0])) or 'ok'
+    # Deliberately withhold the display callback while control publishes all
+    # tracker outputs; the display queue can then discard any of those frames.
+    for pts in range(4):
+        p.frames[pts]=(None,False)
+        assert p.control_probe(None,NS(get_buffer=lambda pts=pts:NS(pts=pts)),None)=='ok'
+    assert published==[(i,True) for i in range(4)] and not drawn and not p.frames
+    assert p.metadata_probe(None,NS(get_buffer=lambda:NS(pts=3)),None)=='ok'
+    assert drawn==[(3,3)] and len(published)==4
+    # ROI bypasses tracker.src, retaining its original RGBA metadata callback.
+    p.frames[4]=(None,True)
+    assert p.control_probe(None,NS(get_buffer=lambda:NS(pts=4)),None)=='ok'
+    assert len(published)==4
+    assert p.metadata_probe(None,NS(get_buffer=lambda:NS(pts=4)),None)=='ok'
+    assert published[-1]==(4,False) and not p.frames
+    for pts in range(600):
+        p.cache_yolo_display(pts,pts,infer_stage_ms=1,tracker_stage_ms=2,shadow=(),stable_ids={})
+    assert len(p.display_frames)==512 and list(p.display_frames)==list(range(88,600))
+    p.fault.assert_not_called()
+
+
+def test_display_join_uses_mux_frame_number_and_never_relabels_old_source(monkeypatch):
+    from collections import OrderedDict
+    from jetson.deepstream.resident_roi import ResidentRoiPipeline
+    p=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
+    p.frames_lock=threading.Lock();p.display_frames=OrderedDict()
+    p.roi=NS(tracker_session='new');p.record_frame=Mock()
+    p.pyds=NS(gst_buffer_get_nvds_batch_meta=lambda _:NS(frame_meta_list=NS(
+        data=NS(frame_num=10),next=None)),NvDsFrameMeta=NS(cast=lambda x:x))
+    p.gst=NS(PadProbeReturn=NS(OK='ok'))
+    old=NS(frame=NS(tracker_session='old'));new=NS(frame=NS(tracker_session='new'))
+    for number,snapshot in [(10,old),(11,new)]:
+        p.cache_yolo_display((7,number),snapshot,infer_stage_ms=1,tracker_stage_ms=2,
+            shadow=(),stable_ids={})
+    data=(p.gst,None,None,None,False,None,{})
+    assert p.draw_yolo(type('Buffer',(),{'pts':7})(),data)=='ok'
+    p.record_frame.assert_not_called()
+    assert list(p.display_frames)==[(7,11)]
+    p.pyds.gst_buffer_get_nvds_batch_meta=lambda _:NS(frame_meta_list=NS(data=NS(frame_num=11),next=None))
+    assert p.draw_yolo(type('Buffer',(),{'pts':7})(),data)=='ok'
+    p.record_frame.assert_called_once_with(NS(frame_num=11),new.frame)
+    assert not p.display_frames

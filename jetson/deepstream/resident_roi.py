@@ -7,7 +7,7 @@ observations keep their actual source frame/timestamps, never the display frame.
 import threading
 import time
 import os
-from collections import deque
+from collections import OrderedDict, deque
 from concurrent.futures import Future
 
 from common.perception import RoiStateV2
@@ -257,6 +257,10 @@ class ResidentRoiPipeline(RoiPipeline):
         self.last_revision = 0
         self.coordinated=False
         self.mode_forwarder=None
+        self.display_frames=OrderedDict()
+        # YOLO control metadata is consumed before the display queue. ROI
+        # retains its ordered RGBA owner and asynchronous native completion.
+        self.attach('tracker','src',self.control_probe,data=self.metadata_data)
         self.attach('osd','sink',self.metadata_probe,data=self.metadata_data)
         self.attach('mux','src',self.route)
         self.attach('primary','sink',self.gpu_entry,data='primary')
@@ -384,6 +388,64 @@ class ResidentRoiPipeline(RoiPipeline):
         self.roi.counts['yolo_frames'] += 1
         return self.gst.PadProbeReturn.OK
 
+    def retire_route(self, pts, route_entry):
+        with self.frames_lock:
+            if self.frames.get(pts) is route_entry:
+                self.frames.pop(pts,None)
+
+    def control_probe(self, pad, info, data):
+        from jetson.deepstream.pipeline import _metadata_probe
+        buffer=info.get_buffer()
+        if buffer is None:return self.gst.PadProbeReturn.OK
+        pts=int(buffer.pts)
+        with self.frames_lock:route_entry=self.frames.get(pts)
+        if route_entry is None or route_entry[1]:return self.gst.PadProbeReturn.OK
+        try:
+            return _metadata_probe(pad,info,data,control_before_display=True)
+        except Exception as exc:
+            self.fault('resident control metadata: '+str(exc))
+            return self.gst.PadProbeReturn.OK
+        finally:self.retire_route(pts,route_entry)
+
+    def cache_yolo_display(self, key, snapshot, *, infer_stage_ms, tracker_stage_ms,
+                           shadow, stable_ids):
+        # Immutable V2 values only: no borrowed pyds metadata or pixel refs.
+        # Source reset holds metadata_lock before clearing this bounded map.
+        with self.frames_lock:
+            self.display_frames[key]=(snapshot,infer_stage_ms,tracker_stage_ms,
+                                      tuple(shadow),dict(stable_ids))
+            while len(self.display_frames)>512:self.display_frames.popitem(last=False)
+
+    def draw_yolo(self, buffer, data):
+        from jetson.deepstream.pipeline import _iterate_meta, _decorate_osd_metadata
+        gst,stats,_,_,gpu_osd,_,labels=data
+        if buffer is None:return gst.PadProbeReturn.OK
+        batch=self.pyds.gst_buffer_get_nvds_batch_meta(hash(buffer))
+        if batch is None:return gst.PadProbeReturn.OK
+        for meta in _iterate_meta(self.pyds,batch.frame_meta_list,self.pyds.NvDsFrameMeta.cast):
+            # Require both exact mux-buffer PTS and native mux frame number;
+            # a delayed old frame cannot draw a new source's reused PTS.
+            with self.frames_lock:
+                value=self.display_frames.pop((int(buffer.pts),int(meta.frame_num)),None)
+            if value is None:continue
+            snapshot,infer_ms,tracker_ms,shadow,stable_ids=value
+            # Source identity and
+            # observed_time stay those already published at tracker output.
+            with self.frames_lock:
+                if snapshot.frame.tracker_session==self.roi.tracker_session:
+                    self.record_frame(meta,snapshot.frame)
+            if not gpu_osd:continue
+            objects=list(_iterate_meta(self.pyds,meta.obj_meta_list,self.pyds.NvDsObjectMeta.cast))
+            target=None if snapshot.selection is None else snapshot.selection.track_id
+            assessment=next((a for a in snapshot.assessments if a.track_id==target),None)
+            _decorate_osd_metadata(self.pyds,batch,meta,objects,target_track_id=target,
+                class_labels=labels,target_assessment=assessment,assessments=snapshot.assessments,
+                frame_id=snapshot.frame.frame_id,infer_stage_ms=infer_ms,tracker_stage_ms=tracker_ms,
+                pipeline_fps=stats.current_pipeline_fps(),shadow_boxes=shadow,
+                stable_id=lambda identity:stable_ids.get(identity,identity),
+                accepted_tracks=snapshot.tracks if stats.tracking_enabled else None)
+        return gst.PadProbeReturn.OK
+
     def metadata_probe(self, pad, info, data):
         from jetson.deepstream.pipeline import _metadata_probe
         buffer = info.get_buffer()
@@ -391,25 +453,20 @@ class ResidentRoiPipeline(RoiPipeline):
         with self.frames_lock:
             route_entry=self.frames.get(pts)
             self.metadata_skipped=False if route_entry is None else route_entry[1]
+        # YOLO already published on tracker.src, even when its display output
+        # is subsequently superseded. Never consume its stamp/ticket twice.
+        if not self.metadata_skipped:
+            try:return self.draw_yolo(buffer,data)
+            except Exception as exc:
+                self.fault('resident display metadata: '+str(exc))
+                return self.gst.PadProbeReturn.OK
         try:
             return _metadata_probe(pad,info,data)
         except Exception as exc:
             self.fault('resident metadata: '+str(exc))
             return self.gst.PadProbeReturn.OK
         finally:
-            with self.frames_lock:
-                if getattr(self, 'yolo_latest', False):
-                    # FIFO tracker/queue output means earlier unconsumed route
-                    # entries were superseded. Never purge a new source's map
-                    # from an old callback, even if it reused the same PTS.
-                    if route_entry is not None and self.frames.get(pts) is route_entry:
-                        for old in tuple(self.frames):
-                            if old == pts:break
-                            self.frames.pop(old)
-                            self.roi.counts['yolo_metadata_skipped'] += 1
-                        self.frames.pop(pts)
-                else:
-                    self.frames.pop(pts,None)
+            self.retire_route(pts,route_entry)
 
     def process_frame(self, frame, buffer, pts):
         if self.stopping:return None
@@ -442,6 +499,7 @@ class ResidentRoiPipeline(RoiPipeline):
         from jetson.visual_lock.return_identity import ReturnRtpMapper
         with self.frames_lock:
             self.frames.clear()
+            self.display_frames.clear()
             self.identity_frames.clear()
             self.identity_generation+=1
             self.mapper=ReturnRtpMapper()

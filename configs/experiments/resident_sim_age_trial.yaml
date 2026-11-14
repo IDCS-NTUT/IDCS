@@ -1,0 +1,8 @@
+# PROPOSAL ONLY. Never included by resident units or default config paths.
+# Pair the knobs: queue1 alone with the old pacer cut CPU-fixture throughput.
+# Requires a future approved release and return-cadence/ROI/start/stability gates.
+# Keep all model, sensor, image-size, source-rate, RTP/header/socket settings unchanged.
+deepstream:
+  resident:
+    sim_decoded_queue_buffers: 1
+    sim_playout_delay_ms: 0

@@ -16,7 +16,7 @@ from common.runtime_return import ReturnRouteUpdate
 from common.uplink_rtp import uplink_receiver_head
 
 
-def resident_source_description(camera_source,*,width,height,port,camera_enabled=True,sim_repeat_headers=False):
+def resident_source_description(camera_source,*,width,height,port,camera_enabled=True,sim_repeat_headers=False,sim_decoded_queue_buffers=4):
     if (width,height)!=(1280,720):
         raise ValueError('resident source contract requires 1280x720')
     if not 1<=port<=65535:raise ValueError('invalid RTP port')
@@ -25,6 +25,8 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
     if camera_enabled:
         if not camera_source or '! mux.sink_0' not in camera_source:raise ValueError('camera source link missing')
         camera=camera_source.replace('name=source_queue','name=camera_queue').replace('! mux.sink_0','').strip()
+    if type(sim_decoded_queue_buffers) is not int or not 1<=sim_decoded_queue_buffers<=4:
+        raise ValueError('sim_decoded_queue_buffers must be an integer in1..4')
     shared=(
         'input-selector name=source_selector sync-streams=true sync-mode=clock '
         'cache-buffers=false drop-backwards=true ! '
@@ -42,9 +44,10 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
         'h264parse name=sim_parse ' + ('config-interval=-1 ' if sim_repeat_headers else '') +
         '! nvv4l2decoder name=decoder enable-max-performance=1 '
         # Extra surfaces cover frames held by the SIM playout pacer (sim_playout.py)
-        # on sim_queue's src; 4 buffers there keep up to 2 held frames plus arrivals.
+        # on sim_queue's src; the default four buffers cover held frames/arrivals.
+        # A smaller experimental bound must be assessed with pacing/cadence together.
         'num-extra-surfaces=4 ! '
-        'queue name=sim_queue max-size-buffers=4 max-size-bytes=0 max-size-time=0 '
+        f'queue name=sim_queue max-size-buffers={sim_decoded_queue_buffers} max-size-bytes=0 max-size-time=0 '
         'leaky=downstream ) ! source_selector.sink_1 ')
     if camera_enabled:
         return shared + f'bin.( name=camera_ingest {camera} ) ! source_selector.sink_0 ' + sim

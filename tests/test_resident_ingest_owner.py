@@ -198,3 +198,15 @@ def test_sim_repeat_headers_changes_only_native_parser_parameter(camera_enabled)
     assert 'config-interval' not in original
     with pytest.raises(ValueError,match='sim_repeat_headers'):
         resident_source_description(camera,sim_repeat_headers=1,**kwargs)
+
+
+def test_sim_decoded_queue_bound_changes_only_raw_queue_and_preserves_protocol():
+    camera='nvarguscamerasrc name=camera ! queue name=source_queue ! mux.sink_0 '
+    kwargs=dict(width=1280,height=720,port=5000,sim_repeat_headers=True)
+    baseline=resident_source_description(camera,**kwargs)
+    smaller=resident_source_description(camera,sim_decoded_queue_buffers=1,**kwargs)
+    assert baseline.replace('sim_queue max-size-buffers=4','sim_queue max-size-buffers=1')==smaller
+    assert 'leaky=downstream' in smaller and 'num-extra-surfaces=4' in smaller
+    for invalid in [True,None,0,5,1.0,'1']:
+        with pytest.raises(ValueError,match='sim_decoded_queue_buffers'):
+            resident_source_description(camera,sim_decoded_queue_buffers=invalid,**kwargs)

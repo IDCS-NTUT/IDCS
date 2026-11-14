@@ -67,6 +67,8 @@ class RuntimeSettings:
     frame_trace_split: bool = False
     resident_sim_repeat_headers: bool = False
     resident_yolo_latest: bool = False
+    resident_sim_decoded_queue_buffers: int = 4
+    resident_sim_playout_delay_ms: int = 30
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -239,6 +241,14 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         sim_repeat_headers=resident.get('sim_repeat_headers',False)
         if type(sim_repeat_headers) is not bool:
             raise ValueError('deepstream.resident.sim_repeat_headers must be boolean')
+        decoded_queue_buffers=resident.get('sim_decoded_queue_buffers',4)
+        if type(decoded_queue_buffers) not in (int,float) or not 1<=decoded_queue_buffers<=4 or int(decoded_queue_buffers)!=decoded_queue_buffers:
+            raise ValueError('deepstream.resident.sim_decoded_queue_buffers must be an integer in1..4')
+        decoded_queue_buffers=int(decoded_queue_buffers)
+        playout_delay_ms=resident.get('sim_playout_delay_ms',30)
+        if type(playout_delay_ms) not in (int,float) or not 0<=playout_delay_ms<=30 or int(playout_delay_ms)!=playout_delay_ms:
+            raise ValueError('deepstream.resident.sim_playout_delay_ms must be an integer in0..30')
+        playout_delay_ms=int(playout_delay_ms)
         yolo_latest=resident.get('yolo_latest',False)
         if type(yolo_latest) is not bool:
             raise ValueError('deepstream.resident.yolo_latest must be boolean')
@@ -288,6 +298,8 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         _frame_trace_split(ds),
         sim_repeat_headers if mode == 'resident' else False,
         yolo_latest if mode == 'resident' else False,
+        decoded_queue_buffers if mode == 'resident' else 4,
+        playout_delay_ms if mode == 'resident' else 30,
     )
 
 
@@ -418,6 +430,8 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
                 "--argus-wb-mode", str(settings.argus_wb_mode),
             ])
     if settings.input_mode=='resident':
+        argv.extend(['--resident-sim-decoded-queue-buffers',str(settings.resident_sim_decoded_queue_buffers),
+                     '--resident-sim-playout-delay-ms',str(settings.resident_sim_playout_delay_ms)])
         if settings.resident_sim_repeat_headers:argv.append('--resident-sim-repeat-headers')
         if settings.resident_yolo_latest:argv.append('--resident-yolo-latest')
         argv.extend(['--resident-sources','--resident-owner-bind',settings.resident_owner_bind,

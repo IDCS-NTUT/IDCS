@@ -421,6 +421,7 @@ def _pipeline_description(
     resident_sources: bool = False,
     resident_no_camera: bool = False,
     resident_sim_repeat_headers: bool = False,
+    resident_sim_decoded_queue_buffers: int = 4,
     resident_return_register: bool = False,
     native_split_trace: bool = False,
 ) -> str:
@@ -469,7 +470,8 @@ def _pipeline_description(
         from jetson.deepstream.resident_ingest import resident_source_description
         source=resident_source_description(source if live_argus else None,width=argus_width,height=argus_height,
                                            port=rtp_input_port,camera_enabled=not resident_no_camera,
-                                           sim_repeat_headers=resident_sim_repeat_headers)
+                                           sim_repeat_headers=resident_sim_repeat_headers,
+                                           sim_decoded_queue_buffers=resident_sim_decoded_queue_buffers)
     tracker_element = ""
     if tracker != "none":
         tracker_element = (
@@ -1354,6 +1356,10 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         help='measurement-only resident SIM/RTP graph without the Argus branch')
     parser.add_argument('--resident-sim-repeat-headers', action='store_true',
         help='repeat cached SPS/PPS on SIM IDRs before native decoding')
+    parser.add_argument('--resident-sim-decoded-queue-buffers',type=int,choices=range(1,5),default=4,
+        help='restart-only raw decoded SIM queue bound; default preserves four buffers')
+    parser.add_argument('--resident-sim-playout-delay-ms',type=int,choices=range(0,31),default=30,
+        help='restart-only pre-inference SIM pacing experiment; default preserves30ms')
     parser.add_argument('--resident-yolo-latest', action='store_true',
         help='keep only the latest queued YOLO output; ROI remains ordered')
     parser.add_argument('--resident-return-register',action='store_true',
@@ -1400,6 +1406,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         if args.tracker not in ("none", "nvsort"):
             parser.error("--nvsort conflicts with --tracker")
         args.tracker = "nvsort"
+    if not args.resident_sources and (args.resident_sim_decoded_queue_buffers!=4 or args.resident_sim_playout_delay_ms!=30):
+        parser.error('SIM queue/playout overrides require --resident-sources')
     if args.resident_yolo_latest and not args.resident_sources:
         parser.error('--resident-yolo-latest requires --resident-sources')
     if args.resident_sources:
@@ -1557,6 +1565,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                 resident_sources=args.resident_sources,
                 resident_no_camera=args.resident_no_camera,
                 resident_sim_repeat_headers=args.resident_sim_repeat_headers,
+                resident_sim_decoded_queue_buffers=args.resident_sim_decoded_queue_buffers,
                 native_split_trace=args.frame_trace_split,
             )
         )
@@ -1637,7 +1646,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         for element,stage in (('sim_parse','sim_parsed'),('decoder','sim_decoded')):
             native.observe_input_stage(stage,pipeline.get_by_name(element).get_static_pad('src'))
         from jetson.deepstream.sim_playout import SimPlayoutPacer
-        stats.sim_playout=SimPlayoutPacer()
+        stats.sim_playout=SimPlayoutPacer(delay_ns=args.resident_sim_playout_delay_ms*1_000_000)
         pipeline.get_by_name('sim_queue').get_static_pad('src').add_probe(
             Gst.PadProbeType.BUFFER,stats.sim_playout.probe(Gst))
         return_routes=None

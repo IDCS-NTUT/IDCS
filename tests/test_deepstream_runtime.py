@@ -280,3 +280,44 @@ def test_resident_yolo_latest_is_a_restart_boolean_without_native_check_work(tmp
     for bad in (1,'true',None):
         cfg['deepstream']['resident']['yolo_latest']=bad
         with pytest.raises(ValueError,match='yolo_latest'):load_settings(cfg,base_dir=tmp_path)
+
+
+@pytest.mark.parametrize('queue,delay', [(4,30),(1,0),(2.0,10.0)])
+def test_sim_input_experiment_options_are_restart_scoped_and_validate_without_native(tmp_path,queue,delay):
+    from common.config_schema import FIELDS
+    model=tmp_path/'model.txt';model.write_text('x')
+    cfg=dict(net=dict(rtp_port=5000,header_push='tcp://jetson:5555',
+        zmq_perception_v2='tcp://jetson:5564',return_ip='pc',rtp_return_port=5002),
+        deepstream=dict(input_mode='resident',nvinfer_config=model.name,tracker='nvdcf',
+            seamless_roi=True,verified_rtp_headers=True,resident=dict(
+                owner_bind='tcp://127.0.0.1:25565',snapshot_bind='tcp://127.0.0.1:25564',
+                mode_connect='tcp://127.0.0.1:25566')))
+    baseline=load_settings(cfg,base_dir=tmp_path)
+    assert baseline.resident_sim_decoded_queue_buffers==4
+    assert baseline.resident_sim_playout_delay_ms==30
+    cfg['deepstream']['resident'].update(sim_decoded_queue_buffers=queue,sim_playout_delay_ms=delay)
+    settings=load_settings(cfg,base_dir=tmp_path);argv=build_pipeline_argv(settings,[])
+    assert argv[argv.index('--resident-sim-decoded-queue-buffers')+1]==str(int(queue))
+    assert argv[argv.index('--resident-sim-playout-delay-ms')+1]==str(int(delay))
+    from jetson.deepstream.pipeline import run as pipeline
+    assert pipeline(argv,validate_only=True)['native_opened'] is False
+    for key in ['sim_decoded_queue_buffers','sim_playout_delay_ms']:
+        assert FIELDS['deepstream.resident.'+key]['tier']=='restart'
+    for key,invalids in [('sim_decoded_queue_buffers',[True,False,None,'1',0,5,1.5]),
+                         ('sim_playout_delay_ms',[True,False,None,'0',-1,31,.5])]:
+        previous=cfg['deepstream']['resident'][key]
+        for invalid in invalids:
+            cfg['deepstream']['resident'][key]=invalid
+            with pytest.raises(ValueError,match=key):load_settings(cfg,base_dir=tmp_path)
+        cfg['deepstream']['resident'][key]=previous
+
+
+@pytest.mark.parametrize('override', [
+    ['--resident-sim-decoded-queue-buffers','1'],
+    ['--resident-sim-playout-delay-ms','0'],
+])
+def test_sim_input_experiment_cannot_silently_change_nonresident_pipeline(override):
+    from jetson.deepstream.pipeline import run as pipeline
+    with pytest.raises(SystemExit) as error:
+        pipeline(['--rtp-input-port','5000',*override],validate_only=True)
+    assert error.value.code==2

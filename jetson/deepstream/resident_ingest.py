@@ -29,7 +29,7 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
         'cache-buffers=false drop-backwards=true ! '
         'nvvideoconvert name=source_normalize disable-passthrough=true ! '
         'video/x-raw(memory:NVMM),format=NV12,width=1280,height=720 ! mux.sink_0 ')
-    sim=('bin.( name=sim_ingest ' + uplink_receiver_head(port) +
+    sim=('bin.( name=sim_ingest ' + uplink_receiver_head(port, native_counters=True) +
         # The decoder discards parameter sets carried by pre-IDR delta AUs.
         # Let the native parser repeat its cached SPS/PPS at the next IDR;
         # neither frame timestamps nor RTP identity are changed.

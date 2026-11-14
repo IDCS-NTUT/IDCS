@@ -1583,8 +1583,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         native=NativeSourceSwitch(pipeline,Gst,pyds,sources=native_sources,reset_sender=NativeResetSender(),
             batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=(('idle',) if args.resident_no_camera else ('camera',)),
             header_source=snapshot_transport.next_header)
-        for element,stage in (('rtp_input','sim_udp'),('rtp_jitter','sim_jitter'),
-                              ('sim_parse','sim_parsed'),('decoder','sim_decoded')):
+        for element,stage in (('sim_parse','sim_parsed'),('decoder','sim_decoded')):
             native.observe_input_stage(stage,pipeline.get_by_name(element).get_static_pad('src'))
         from jetson.deepstream.sim_playout import SimPlayoutPacer
         stats.sim_playout=SimPlayoutPacer()

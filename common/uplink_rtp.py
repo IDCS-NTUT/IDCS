@@ -8,11 +8,33 @@ UPLINK_PACKET_QUEUE = ('queue name=rtp_packets max-size-buffers=0 '
                        'max-size-bytes=524288 max-size-time=100000000 ! ')
 
 
-def uplink_receiver_head(port):
+def uplink_receiver_head(port, *, native_counters=False):
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError('invalid RTP port')
+    if type(native_counters) is not bool:
+        raise ValueError('native_counters must be boolean')
     return (
         f'udpsrc name=rtp_input port={port} '
         'caps=application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000 ! '
+        + ('identity name=sim_udp_counter silent=true ! ' if native_counters else '') +
         'rtpjitterbuffer name=rtp_jitter latency=50 drop-on-latency=true ! '
-        + UPLINK_PACKET_QUEUE + 'rtph264depay name=rtp_depay ! ')
+        + ('identity name=sim_jitter_counter silent=true ! ' if native_counters else '') +
+        UPLINK_PACKET_QUEUE + 'rtph264depay name=rtp_depay ! ')
+
+
+def native_packet_counters(pipeline):
+    """Poll C identity statistics on RPC, without Python on timed packet tasks.
+
+    A Python UDP/jitter pad probe can hold native receive waiting for the GIL
+    and overflow the kernel socket during an IDR burst. These counters do not
+    claim sample timestamps, frame identity or selected-source readiness.
+    """
+    result = {}
+    for name in ('sim_udp', 'sim_jitter'):
+        element = pipeline.get_by_name(name + '_counter')
+        if element is not None:
+            stats = element.get_property('stats')
+            result[name] = dict(buffers=int(stats.get_value('num-buffers')),
+                bytes=int(stats.get_value('num-bytes')), clock=None,
+                scope='native cumulative packet count; no frame/readiness timestamp')
+    return result

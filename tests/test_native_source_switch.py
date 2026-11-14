@@ -109,6 +109,15 @@ def test_cold_input_diagnostics_separate_parser_decoder_and_selected_readiness()
     switch.close();assert not parsed.probes and not decoded.probes
 
 
+@pytest.mark.parametrize('name', ['sim_udp', 'sim_jitter'])
+def test_packet_tasks_cannot_acquire_python_cold_input_probes(name):
+    switch,now,reset,pads=setup()
+    pad=Pad()
+    with pytest.raises(ValueError,match='known native input stage'):
+        switch.observe_input_stage(name,pad)
+    assert not pad.probes
+
+
 def test_mux_resource_rekey_is_exact_and_does_not_rewrite_source_identity():
     switch,now,reset,pads=setup()
     switch.drain_required=True;switch.batch_rekey=True

@@ -116,6 +116,8 @@ class NativeSourceSwitch:
                 stages={name:dict(value) for name,value in self.input_stages.items()},
                 switch_timings=[dict(row) for row in self.switch_timings])
         jitter=self.pipeline.get_by_name('rtp_jitter')
+        from common.uplink_rtp import native_packet_counters
+        result['stages'].update(native_packet_counters(self.pipeline))
         if jitter is not None:
             stats=jitter.get_property('stats')
             result['sim_rtp']={key:int(stats.get_value(key)) for key in
@@ -126,7 +128,7 @@ class NativeSourceSwitch:
 
     def observe_input_stage(self,name,pad):
         """Read-only cold-start counters, independent of selected-source admission."""
-        if name not in ('sim_udp','sim_jitter','sim_parsed','sim_decoded') or pad is None:
+        if name not in ('sim_parsed','sim_decoded') or pad is None:
             raise ValueError('known native input stage and pad required')
         with self.lock:
             if name in self.input_stages:raise ValueError('input stage already observed')

@@ -4,19 +4,20 @@ video:
   active_profile: 720p
 deepstream:
   input_mode: resident
-  # MEASUREMENT BUILD r117: ordered control owner, native/lock trace; root endpoint query fix.
+  # MEASUREMENT BUILD r118: camera-absent attribution; ordered control/native-lock trace.
   frame_trace:
     enabled: true
     split: true
-    path: /home/idcs/idcs-frame-trace/frames-r117-control-owner.jsonl
+    path: /home/idcs/idcs-frame-trace/frames-r118-camera-absent.jsonl
     max_frames: 100000
   argus_flip_method: 2
   argus_wb_mode: 3
   resident:
     sim_repeat_headers: true
     yolo_latest: true
-    # Omitted camera_branch_enabled defaults to true: both Camera and SIM/RTP
-    # retain the release-85 resident graph.
+    # MEASUREMENT ONLY: omit Argus to attribute the warm-camera cost.
+    # Private idle frames keep Standby live, without a camera/source token.
+    camera_branch_enabled: false
     return_register: true
     owner_bind: tcp://127.0.0.1:25565
     snapshot_bind: tcp://127.0.0.1:25564

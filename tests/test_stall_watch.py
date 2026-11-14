@@ -8,71 +8,92 @@ from common.stall_watch import TICKS_PER_S, StallWatch, cpu_report, thread_cpu
 from tests.test_runtime_transaction import fixture, start
 
 
-class Timer:
-    def __init__(self):
-        self.armed, self.cancelled = [], 0
-
-    def dump_later(self, timeout, repeat=False, file=None):
-        self.armed.append(timeout)
-
-    def cancel(self):
-        self.cancelled += 1
-
-
-def watch_at(clock, logs, timer, **kwargs):
-    kwargs.setdefault("cpu", None)
-    return StallWatch("test", clock=lambda: clock[0], log=logs.append, dump_later=timer.dump_later,
-                      cancel=timer.cancel, **kwargs)
-
-
-def test_a_stall_is_logged_with_its_phase_and_the_timer_rearms_sparingly():
-    clock, logs, timer = [0.0], [], Timer()
-    watch = watch_at(clock, logs, timer)
-    for _ in range(10):  # a healthy 20 ms loop
+def test_healthy_loop_rearms_sparingly_and_stall_preserves_phase():
+    clock, logs, dumps = [0.0], [], []
+    watch = StallWatch("test", clock=lambda: clock[0], log=logs.append, cpu=None,
+                       start_thread=False, dump=lambda: dumps.append(1) or "stacks")
+    for _ in range(10):
         watch.tick("poll")
         clock[0] += .02
-    assert logs == [] and len(timer.armed) == 4  # every 50 ms, not every turn
+        watch._check()
+    assert logs == [] and dumps == []
     watch.phase = "handle status"
     clock[0] += .4
+    watch._check()
+    assert dumps == [1]
     assert watch.tick() > .4
-    assert logs == ["[test] loop stalled 420 ms during handle status; thread stacks above"]
+    assert logs[-1] == "[test] loop stalled 420 ms during handle status; thread stacks above"
+    watch.close()
 
 
-def test_dumps_stop_after_the_budget_and_suspend_skips_long_work():
-    clock, logs, timer = [0.0], [], Timer()
-    watch = watch_at(clock, logs, timer, max_dumps=2)
+def test_dump_budget_and_suspend():
+    clock, logs, dumps = [0.0], [], []
+    watch = StallWatch("test", clock=lambda: clock[0], log=logs.append, cpu=None,
+                       start_thread=False, max_dumps=2, dump=lambda: dumps.append(1) or "stacks")
     watch.tick()
     for _ in range(3):
         clock[0] += 1
+        watch._check()
         watch.tick()
-    assert "[test] 2 stalls: no more stack dumps" in logs and timer.cancelled == 1
-    assert len(timer.armed) == 2  # no rearming once the budget is spent
-    clock2, logs2, timer2 = [0.0], [], Timer()
-    watch = watch_at(clock2, logs2, timer2)
-    watch.tick()
-    watch.suspend()  # a mode transition
-    clock2[0] += 3
-    assert watch.tick() is None and logs2 == []
+    assert len(dumps) == 2 and "[test] 2 stalls: no more stack dumps" in logs
+    watch.suspend()
+    clock[0] += 3
+    assert watch.tick() is None
+    watch.close()
+    clock[0] += 3
+    watch._check()
+    assert len(dumps) == 2
 
 
-def test_faulthandler_writes_every_threads_stack_when_the_loop_stops():
+def test_python_watchdog_dumps_stalled_loop_without_faulthandler_timer():
     script = textwrap.dedent("""
-        import threading, time
-        from common.stall_watch import TICKS_PER_S, StallWatch, cpu_report, thread_cpu
+        import faulthandler, threading, time
+        def forbidden(*args, **kwargs):
+            raise AssertionError('unsafe timer armed')
+        faulthandler.dump_traceback_later = forbidden
+        faulthandler.cancel_dump_traceback_later = forbidden
+        from common.stall_watch import StallWatch
         def busy():
             time.sleep(2)
         threading.Thread(target=busy, name="worker", daemon=True).start()
-        watch = StallWatch("probe", threshold_s=.2, rearm_s=.05)
+        watch = StallWatch("probe", threshold_s=.1, rearm_s=.02)
         watch.tick("poll")
-        time.sleep(.5)  # the loop does not come round
+        time.sleep(.3)
         watch.tick()
         watch.close()
     """)
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
-    assert "Timeout (0:00:00.200000)!" in result.stderr
+    assert "GIL-safe Python watchdog" in result.stderr
     assert result.stderr.count("Thread 0x") >= 2 and "in busy" in result.stderr
     assert "[probe] loop stalled" in result.stderr and "thread stacks above" in result.stderr
+
+
+def test_safe_dump_stress_with_python_thread_churn():
+    script = textwrap.dedent("""
+        import threading, time
+        from common.stall_watch import StallWatch
+        stop = threading.Event()
+        def churn():
+            while not stop.is_set():
+                t = threading.Thread(target=lambda: sum(i*i for i in range(200)))
+                t.start(); t.join()
+        workers = [threading.Thread(target=churn) for _ in range(3)]
+        for worker in workers: worker.start()
+        dumps = []
+        watch = StallWatch('stress', threshold_s=.02, rearm_s=.005,
+                           max_dumps=100, cpu=None, log=dumps.append)
+        try:
+            for _ in range(30):
+                watch.tick('stress')
+                time.sleep(.04)
+            assert any('Thread 0x' in line for line in dumps), dumps
+        finally:
+            watch.close(); stop.set()
+            for worker in workers: worker.join(2)
+    """)
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
 
 
 def test_bridge_says_its_permit_lapsed_instead_of_not_allowed(capsys):

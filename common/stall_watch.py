@@ -1,28 +1,18 @@
-"""Stack dumps when a service loop stops turning: diagnostics only.
+"""GIL-safe Python stack diagnostics for stalled service loops.
 
-The coordinator requires every owner's status reply within 0.5 s, and a SIM
-motion permit lasts 0.3 s; a loop that stalls longer than that stops tracking
-(2026-11-04: four perception status deadlines and three lapsed bridge permits
-since 11-01, cause unknown). ``StallWatch`` arms ``faulthandler``'s watchdog
-on every loop turn. If the loop does not come round again within
-``threshold_s``, the watchdog writes every thread's Python stack to stderr
-(the journal). It runs on its own C thread and needs no GIL, so it reports
-even when another thread holds Python. The next turn logs how long the stall
-was and what the loop was doing, and which threads used CPU during it
-(``/proc/self/task``): a stack dump with every Python thread idle (2026-11-04
-14:08, 1.25 s) leaves two causes, a native thread holding Python or the whole
-process held up in the kernel or a driver. A busy holder burns CPU; a stuck
-process does not.
-
-``faulthandler``'s timer is per process: one watch per process.
+A Python watchdog snapshots frames and formats them through normal interpreter
+APIs. It cannot run while native code holds the GIL; diagnostics then arrive
+late. Never use faulthandler's GIL-less all-thread timer here: it crashed the
+perception process while traversing another thread's interpreter frames.
+Per-thread /proc CPU deltas still distinguish busy from sleeping stalls.
 """
 from __future__ import annotations
 
-import faulthandler
 import os
 import sys
 import threading
 import time
+import traceback
 from typing import Callable
 
 TICKS_PER_S = os.sysconf("SC_CLK_TCK")
@@ -62,58 +52,100 @@ def cpu_report(before, after, wall_s: float, top: int = 4) -> str:
     return f"cpu {total:.0f} ms over {wall_s * 1000:.0f} ms" + (f": {busiest}" if busiest else ": none")
 
 
+def python_stacks() -> str:
+    """Read/format referenced frames only from a normal Python thread with GIL."""
+    names = {thread.ident: thread.name for thread in threading.enumerate()}
+    frames = sys._current_frames()
+    try:
+        lines = []
+        for ident, frame in frames.items():
+            lines.append(f"Thread 0x{ident:x} ({names.get(ident, 'native/Python')}):\n")
+            lines.extend(traceback.format_stack(frame))
+        return "".join(lines)
+    finally:
+        frames.clear()  # do not retain application frames/locals between dumps
+
+
 class StallWatch:
     def __init__(self, label: str, *, threshold_s: float = .25, rearm_s: float = .05, max_dumps: int = 20,
                  clock: Callable[[], float] = time.monotonic, log: Callable[[str], None] | None = None,
-                 dump_later=faulthandler.dump_traceback_later,
-                 cancel=faulthandler.cancel_dump_traceback_later,
+                 dump: Callable[[], str] = python_stacks, start_thread: bool = True,
                  cpu: Callable[[], dict] | None = thread_cpu, cpu_every_s: float = .2) -> None:
         if not 0 < rearm_s < threshold_s:
             raise ValueError("rearm period must be shorter than the stall threshold")
         self.label, self.threshold_s, self.rearm_s, self.max_dumps = label, threshold_s, rearm_s, max_dumps
-        self.clock, self._dump_later, self._cancel = clock, dump_later, cancel
+        self.clock, self._dump = clock, dump
         self.log = log or (lambda text: print(text, file=sys.stderr, flush=True))
         self.cpu, self.cpu_every_s = cpu, cpu_every_s
-        self._cpu: tuple[float, dict] | None = None  # (when, sample) taken while the loop turns
-        self.phase = "start"  # what the loop is doing; set freely between ticks
+        self._cpu = None
+        self.phase = "start"
         self.stalls = 0
-        self._last: float | None = None
-        self._armed: float | None = None
+        self._last = self._armed = None
+        self._dumped = False
+        self._dumps = 0
+        self._closed = False
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._thread = None
+        if start_thread:
+            self._thread = threading.Thread(target=self._run, name=label + "-stall-watch", daemon=True)
+            self._thread.start()
+
+    def _run(self):
+        while not self._wake.wait(self.rearm_s):
+            self._check()
+
+    def _check(self):
+        with self._lock:
+            if (self._closed or self._armed is None or self._dumped or self._dumps >= self.max_dumps
+                    or self.clock() - self._armed < self.threshold_s):
+                return
+            self._dumped = True
+            self._dumps += 1
+            phase = self.phase
+        # No application lock is held while walking stacks, formatting or logging.
+        try:
+            self.log(f"[{self.label}] loop stall stacks during {phase} (GIL-safe Python watchdog):\n" + self._dump())
+        except Exception as exc:
+            self.log(f"[{self.label}] stack diagnostic unavailable: {exc}")
 
     def tick(self, phase: str = "idle") -> float | None:
         """Call once per loop turn; returns the stall (s) just ended, if any."""
         now = self.clock()
+        with self._lock:
+            if self._closed:
+                return None
+            last, previous_phase, dumped = self._last, self.phase, self._dumped
+            self._last, self.phase = now, phase
+            if self._armed is None or now - self._armed >= self.rearm_s:
+                self._armed, self._dumped = now, False
         stall = None
-        if self._last is not None and now - self._last >= self.threshold_s - self.rearm_s:
-            stall = now - self._last
+        if last is not None and now - last >= self.threshold_s - self.rearm_s:
+            stall = now - last
             self.stalls += 1
-            dumped = self._armed is not None and now - self._armed >= self.threshold_s
             cpu = ""
             if self.cpu is not None and self._cpu is not None:
                 cpu = "; " + cpu_report(self._cpu[1], self.cpu(), now - self._cpu[0])
-            self.log(f"[{self.label}] loop stalled {stall * 1000:.0f} ms during {self.phase}"
+            self.log(f"[{self.label}] loop stalled {stall * 1000:.0f} ms during {previous_phase}"
                      + ("; thread stacks above" if dumped else "") + cpu)
             self._cpu = None
-        self._last, self.phase = now, phase
+            if self.stalls == self.max_dumps:
+                self.log(f"[{self.label}] {self.stalls} stalls: no more stack dumps")
         if self.cpu is not None and (self._cpu is None or now - self._cpu[0] >= self.cpu_every_s):
             self._cpu = (now, self.cpu())
-        if self.stalls >= self.max_dumps:
-            if self._armed is not None:
-                self._cancel()
-                self._armed = None
-                self.log(f"[{self.label}] {self.stalls} stalls: no more stack dumps")
-            return stall
-        if self._armed is None or now - self._armed >= self.rearm_s:
-            self._dump_later(self.threshold_s, repeat=False, file=sys.stderr)
-            self._armed = now
         return stall
 
     def suspend(self) -> None:
-        """Before work that may rightly take long (a mode transition): no dump, no stall."""
-        self.close()
-        self._last = None
+        """Before work that may rightly take long: disarm without ending watch."""
+        with self._lock:
+            self._last = self._armed = None
+            self._dumped = False
+        self._cpu = None
 
     def close(self) -> None:
-        if self._armed is not None:
-            self._cancel()
+        with self._lock:
+            self._closed = True
             self._armed = None
+        self._wake.set()
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(.2)

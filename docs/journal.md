@@ -5719,3 +5719,23 @@ your work"; then "proceed".
 - Full local stage-list receipt camera-presence-r102-local-receipt.json
   completed exit0 before tag/bundle/staging. Sealed maintenance only;
   no hardware/HIL/serial or real-bus permission.
+
+
+## 2026-11-14 — Continuation8 Part1: matched native/metadata split preparation
+
+- Start at installed102, inhibited Standby/operator on all3 hosts; no current
+  crash report, serial inactive/real permission absent; daemon historical
+  PID314264/NRestarts1 unchanged. Main worktree dirty sources/reports preserved
+  externally. Isolated branch codex/camera-split-r103 from102 retains safe
+  watchdog and mandatory Pi test fixes; no option(a) implementation included.
+- Measurement-only restart flag frame_trace.split enables built-in native Gst
+  stats (before Python/GIL entry), clock calibration, pre-metadata-lock entry,
+  wait/acquire/release with holder callback/native thread/source, and bounded
+  H.264 NAL/caps/startup events plus read-only decoder state. Stats/decoder logs
+  get unique per-process external paths, and frame JSONL remains append-only.
+  No graph/scheduler/reset/readiness/identity or lock-order change. Decoder
+  startup data is collected now to preserve natural first-SIM starts for Part2.
+- Focused CPU tests29 pass, including actual contended ownership/release and
+  header parsing; this does not qualify native NvDCF or Argus. Full54-module
+  local/sealed gates are required before capture/activation. P102, warm graph
+  then matched camera-absent arm; restore102 at Part1 end. No fix claim.

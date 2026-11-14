@@ -4,9 +4,12 @@ video:
   active_profile: 720p
 deepstream:
   input_mode: resident
-  # Clean Step A release: warm camera, safe stall watchdog, trace disabled.
+  # MEASUREMENT BUILD r103: warm graph native tracker/metadata split and decoder startup.
   frame_trace:
-    enabled: false
+    enabled: true
+    split: true
+    path: /home/idcs/idcs-frame-trace/frames-r103-split.jsonl
+    max_frames: 100000
   argus_flip_method: 2
   argus_wb_mode: 3
   resident:

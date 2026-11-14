@@ -691,6 +691,13 @@ def _metadata_probe(
     # Old tracker callbacks must remain able to retire during a native reset.
     # Never wait on the metadata mutex while source application is pending.
     if owner.session.applying or owner.session.fault:return user_data[0].PadProbeReturn.OK
+    if getattr(stats, 'split_trace', False):
+        buffer = info.get_buffer()
+        pts_ns = None if buffer is None else _valid_pts_ns(buffer.pts)
+        from jetson.deepstream.split_trace import metadata_scope
+        with metadata_scope(owner, 'metadata_probe', pts_ns=pts_ns):
+            if owner.session.applying or owner.session.fault:return user_data[0].PadProbeReturn.OK
+            return _metadata_probe_impl(pad,info,user_data)
     with owner.metadata_lock:
         if owner.session.applying or owner.session.fault:return user_data[0].PadProbeReturn.OK
         return _metadata_probe_impl(pad,info,user_data)
@@ -1307,6 +1314,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     parser.add_argument('--resident-mode-connect',help='private coordinator console-mode relay')
     parser.add_argument('--runtime-snapshot-bind')
     parser.add_argument('--runtime-snapshot-export',help='optional read-only resident perception PUB on LAN')
+    parser.add_argument('--frame-trace-split', action='store_true', help='measurement: native stats, metadata mutex, decode startup')
     parser.add_argument('--frame-trace-path',type=Path,help='opt-in JSONL trace path')
     parser.add_argument('--frame-trace-max-frames',type=int,default=4096)
     parser.add_argument("--roi-build", type=Path, default=REPO_ROOT / "build/visual-lock")
@@ -1415,12 +1423,17 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     if args.seamless_roi and (not has_rtp_return or not has_metadata_output
                              or (not args.live_argus and not args.verified_rtp_headers)):
         parser.error("--seamless-roi requires live exact identity, snapshot and RTP return output")
+    if args.frame_trace_split and args.frame_trace_path is None:
+        parser.error('--frame-trace-split requires --frame-trace-path')
     if validate_only:
         # Same argument contract as native startup, before fonts, GI/CUDA,
         # sockets, signal handlers, readiness files or any pipeline creation.
         return dict(validated=True,resident=args.resident_sources,seamless_roi=args.seamless_roi,
             registered_return=args.resident_return_register,rtp_return=has_rtp_return,native_opened=False)
 
+    if args.frame_trace_split:
+        from jetson.deepstream.split_trace import configure_native_trace
+        configure_native_trace(args.frame_trace_path)
     if args.gpu_osd:
         from common.ui_fonts import configure_fonts
         configure_fonts()
@@ -1441,6 +1454,10 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     if args.frame_trace_path is not None:
         from jetson.deepstream.frame_trace import FrameTrace
         stats.frame_trace=FrameTrace(args.frame_trace_path,max_frames=args.frame_trace_max_frames)
+    stats.split_trace = args.frame_trace_split
+    if args.frame_trace_split:
+        from jetson.deepstream.split_trace import calibrate
+        calibrate(Gst, stats.frame_trace)
     if args.shadow_min_confidence is not None:
         if args.tracker != "nvdcf":
             raise SystemExit("--shadow-min-confidence requires --tracker nvdcf")
@@ -1578,6 +1595,24 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                                                    available_sources=available_sources)
         from jetson.deepstream.source_branches import NativeSourceBranches
         stats.resident_ingest.branches=NativeSourceBranches(pipeline,Gst,on_fault=native.input_failed,sources=native_sources)
+    if args.frame_trace_split:
+        from jetson.deepstream.split_trace import attach_decode_trace
+        attach_decode_trace(pipeline, Gst, stats.frame_trace)
+        def trace_tracker_entry(_pad, info):
+            now = time.monotonic_ns()
+            buffer = info.get_buffer()
+            if buffer is not None:
+                stats.frame_trace.event('tracker_python_entry', now, pts_ns=_valid_pts_ns(buffer.pts),
+                    thread=threading.get_native_id())
+            return Gst.PadProbeReturn.OK
+        src_pad.add_probe(Gst.PadProbeType.BUFFER, trace_tracker_entry)
+        def trace_tracker_input(_pad, info):
+            now = time.monotonic_ns()
+            buffer = info.get_buffer()
+            if buffer is not None:
+                stats.frame_trace.mark('nvtracker_sink', now, _valid_pts_ns(buffer.pts))
+            return Gst.PadProbeReturn.OK
+        pipeline.get_by_name('tracker').get_static_pad('sink').add_probe(Gst.PadProbeType.BUFFER, trace_tracker_input)
     if args.seamless_roi:
         metadata_id = src_pad.add_probe(Gst.PadProbeType.BUFFER, _metadata_probe, metadata_data)
         def roi_fail(reason):
@@ -1691,6 +1726,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     bus = pipeline.get_bus()
     bus.add_signal_watch()
     bus.connect("message", on_bus_message, None)
+    if args.frame_trace_split:
+        from jetson.deepstream.split_trace import calibrate
+        GLib.timeout_add(1000, lambda: (calibrate(Gst, stats.frame_trace), True)[1])
     if args.duration_s is not None:
         GLib.timeout_add(int(args.duration_s * 1000), lambda: (loop.quit(), False)[1])
     # systemd and Ctrl+C must take the same orderly path as EOS: release

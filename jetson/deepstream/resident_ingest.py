@@ -92,7 +92,8 @@ class ResidentIngestOwner:
         def reset(_token):
             # Native reset has retired old tracker callbacks before taking this
             # lock. Do not hold it across a native reset/GPU-worker wait.
-            with self.metadata_lock:
+            from jetson.deepstream.split_trace import metadata_scope
+            with metadata_scope(self, 'source_reset'):
                 if retire:
                     if self.stats.roi_pipeline is not None:
                         source=selection.source if selection.source!='none' else 'camera'
@@ -171,11 +172,15 @@ class ResidentIngestOwner:
         before=self.clock();stages=self.stats.video_trace.snapshot()
         diagnostic=getattr(self.native,'input_diagnostics',None)
         inputs=None if diagnostic is None else diagnostic()
+        decode = None
+        if getattr(self.stats, 'split_trace', False):
+            from jetson.deepstream.split_trace import decode_snapshot
+            decode = decode_snapshot(self.native.pipeline)
         after=self.clock()
         return dict(ok=True,type='ReturnVideoDiagnostics',pid=os.getpid(),
             clock='jetson-local monotonic_ns',snapshot_started_ns=before,
             snapshot_finished_ns=after,stages=stages,
-            inputs=inputs,
+            inputs=inputs, decode=decode,
             sim_playout=(None if getattr(self.stats,'sim_playout',None) is None
                          else self.stats.sim_playout.diagnostics()),
             scope='diagnostic only; no source identity, readiness, display or motion proof')

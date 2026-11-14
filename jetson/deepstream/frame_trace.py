@@ -45,6 +45,15 @@ class FrameTrace:
             self.dropped += 1
             return False
 
+    def event(self, kind: str, timestamp_ns: int, **fields) -> None:
+        """Supplemental measurement receipt without the correlation mutex."""
+        if self._closed or self.frames >= self.max_frames:
+            return
+        try:
+            self._queue.put_nowait(dict(type=kind, monotonic_ns=timestamp_ns, **fields))
+        except queue.Full:
+            self.dropped += 1
+
     def mark(self, stage: str, timestamp_ns: int, pts_ns: int | None) -> None:
         """Keep only a bounded local PTS correlation cache; never wait on IO."""
         if self._closed or pts_ns is None:

@@ -64,6 +64,7 @@ class RuntimeSettings:
     frame_trace_enabled: bool = False
     frame_trace_path: str = "/var/lib/idcs/frame-trace.jsonl"
     frame_trace_max_frames: int = 4096
+    frame_trace_split: bool = False
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -276,6 +277,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         camera_branch_enabled if mode == 'resident' else True,
         _return_vbv_bits(ds),
         *frame_trace,
+        _frame_trace_split(ds),
     )
 
 
@@ -304,6 +306,16 @@ def _return_vbv_bits(ds: Mapping[str, Any]) -> int:
     if value != 0 and not 100_000 <= value <= 4_000_000:
         raise ValueError("deepstream.return_vbv_bits must be 0 (encoder default) or in [100000, 4000000]")
     return value
+
+def _frame_trace_split(ds):
+    raw = ds.get('frame_trace') or {}
+    split = raw.get('split', False)
+    if type(split) is not bool:
+        raise ValueError('deepstream.frame_trace.split must be boolean')
+    if split and not raw.get('enabled', False):
+        raise ValueError('frame_trace.split requires enabled trace')
+    return split
+
 
 def _frame_trace(ds: Mapping[str, Any]) -> tuple[bool, str, int]:
     raw=ds.get('frame_trace') or {}
@@ -358,6 +370,8 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
         '--return-feedback-port',str(settings.return_feedback_port),
         '--return-sender-report-port',str(settings.return_sender_report_port),
     ]
+    if settings.frame_trace_split:
+        argv.append('--frame-trace-split')
     if settings.frame_trace_enabled:
         argv.extend(['--frame-trace-path',settings.frame_trace_path,
                      '--frame-trace-max-frames',str(settings.frame_trace_max_frames)])

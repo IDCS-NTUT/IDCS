@@ -22,6 +22,7 @@ def require_clean(settings, argv, *, queue_buffers, playout_ms):
     if (actual_queue, actual_delay) != (queue_buffers, playout_ms):
         raise ValueError('resolved queue/playout settings differ from reviewed trial')
     return dict(input_mode='resident', queue_buffers=actual_queue,
+                python_switch_interval_ms=getattr(settings,'resident_python_switch_interval_ms',5.0),
                 playout_ms=actual_delay, frame_trace_enabled=False,
                 frame_trace_split=False, service_actions=False)
 

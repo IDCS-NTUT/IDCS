@@ -69,6 +69,7 @@ class RuntimeSettings:
     resident_yolo_latest: bool = False
     resident_sim_decoded_queue_buffers: int = 4
     resident_sim_playout_delay_ms: int = 30
+    resident_python_switch_interval_ms: float = 5.0
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -249,6 +250,8 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         if type(playout_delay_ms) not in (int,float) or not 0<=playout_delay_ms<=30 or int(playout_delay_ms)!=playout_delay_ms:
             raise ValueError('deepstream.resident.sim_playout_delay_ms must be an integer in0..30')
         playout_delay_ms=int(playout_delay_ms)
+        from jetson.deepstream.python_scheduling import switch_interval_ms
+        python_switch_ms=switch_interval_ms(resident.get('python_switch_interval_ms',5.0))
         yolo_latest=resident.get('yolo_latest',False)
         if type(yolo_latest) is not bool:
             raise ValueError('deepstream.resident.yolo_latest must be boolean')
@@ -300,6 +303,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         yolo_latest if mode == 'resident' else False,
         decoded_queue_buffers if mode == 'resident' else 4,
         playout_delay_ms if mode == 'resident' else 30,
+        python_switch_ms if mode == 'resident' else 5.0,
     )
 
 
@@ -500,6 +504,10 @@ def run(argv: Sequence[str] | None = None) -> int:
             }, default=str, indent=2))
             return 0
         from jetson.deepstream.pipeline import run as run_pipeline
+        from jetson.deepstream.python_scheduling import apply_resident_scheduling
+        switch_ms=apply_resident_scheduling(settings)
+        if switch_ms is not None:
+            print(f"[deepstream.runtime] resident Python switch interval {switch_ms:g} ms",flush=True)
         print("[deepstream.runtime] starting control-free video runtime", flush=True)
         return run_pipeline(pipeline_argv, initial_bundle=bundle)
 

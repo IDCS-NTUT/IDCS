@@ -5819,3 +5819,36 @@ your work"; then "proceed".
 - Rejected123 device source/stage/managed archived with SHA/listing/current-reference
   audits, then exact pruned;120+117+being-staged124 retained, PC keeps sources.
   All installs remain provisional pending nine windows and stability acceptance.
+
+
+## 2026-11-15 — Addendum I:124 age improvement, native split and125 proposal
+
+-124/2859a5c8 passed1024/1skip on every host, clean preflight/CHECK0 and
+  activation. First SIM succeeded; all nine uninstrumented windows passed strict
+  owner/journal/native guards. Actual controller age p50s141.9–165.1ms, p95s
+  213.6–251.4ms, target-valid samples>175ms22.0–41.6%. All actual intents were
+  safety_hold; refusal0 is masked, not proof all ages are admissible.
+- Nine minimal native call-site windows (no global packet/pad traps) passed
+  operationally. Same mux PTS output joins: detector->tracker p5014.781–16.628ms;
+  NvMOT_Process6.055–6.601ms. Six windows still exceed15ms;124 not baseline.
+  External acceptance analyzer retained all results and refused the native15ms
+  gate. Supervisor completed sealed rollback124->120; perception1127082/0,
+  Argus314264/1 unchanged,44GiB free. No cycles/ROI/soak were started on124.
+- Additional30s read-only native conversion diagnostic: asyncAPI0.352ms,
+  syncwait1.736ms, NvMOT6.302ms. Unique interval association (not exact conversion
+  frame-ID join) beforeconversion3.957ms. Installed SDK sources read only.
+- First GIL diagnostic hit its8MiB hardcap; cleaned its own tracefs namespace
+  and restoredStandby with runtimeguard clear. Original and failed-size-cap-1
+  snapshot preserved. Filtered retry on detector worker777931 completed: exactly
+  two unlocked PyGILState_Ensure calls/frame; summed wall p502.258ms, p9512.719ms.
+  Beforeconversion4.576ms, residual excludingEnsure calls1.165ms. Probe overhead
+  and OS scheduling qualify these figures; no callbacks/native writes added.
+- Independent CPU-only Jetson3.12 native->Python callback A/B/A/B with controlled
+  Python contention:5ms switch interval p505.116/5.100ms versus1ms1.086/1.084ms
+  (90samples/arm,60Hz). Process-local original interval restored; no GPU imports.
+  Nativecode/compiler/provenance/rawsamples in external addendum-i-20261115.
+-125 proposal adds bounded restart-only resident Python switch interval0.5..5ms,
+  default5ms, trial overlay1ms. Apply once before video workers start; check and
+  resolved-clean preflight remain read-only. No detector/NvDCF algorithm, SDK,
+  identity, ROI order, readiness deadline or error allowance changes. Focused
+  139pass/1skip22.68s; fullgate/staging remain required before installation.

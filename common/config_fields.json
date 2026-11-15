@@ -177,6 +177,7 @@
   "deepstream.resident.camera_branch_enabled": {"tier": "restart", "types": ["bool"]},
   "deepstream.resident.sim_decoded_queue_buffers": {"integer": true, "min": 1, "max": 4, "tier": "restart", "types": ["number"]},
   "deepstream.resident.sim_playout_delay_ms": {"integer": true, "min": 0, "max": 30, "tier": "restart", "types": ["number"]},
+  "deepstream.resident.python_switch_interval_ms": {"min": 0.5, "max": 5, "tier": "restart", "types": ["number"]},
   "deepstream.resident.sim_repeat_headers": {"tier": "restart", "types": ["bool"]},
   "deepstream.resident.owner_bind": {"tier": "restart", "types": ["str"]},
   "deepstream.resident.snapshot_bind": {"tier": "restart", "types": ["str"]},

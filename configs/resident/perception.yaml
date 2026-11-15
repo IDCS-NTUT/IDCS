@@ -10,6 +10,9 @@ deepstream:
     # Addendum I provisional age trial;120 stays the rollback target.
     sim_decoded_queue_buffers: 1
     sim_playout_delay_ms: 0
+    # Native first:124 measured GIL acquisition2.3ms/frame, p9512.7ms.
+    # Reduce scheduling handoff stalls without changing NvDCF/SDK/quality.
+    python_switch_interval_ms: 1
     sim_repeat_headers: true
     yolo_latest: true
     camera_branch_enabled: true

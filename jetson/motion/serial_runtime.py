@@ -1,7 +1,7 @@
 """Injected resident serial queue component; no main, bus open or public RPC.
 
-Software tests inject a fake bus. A future authorized serial composition can
-reuse it, but this module is not selected by installed/candidate service units.
+Software tests inject a fake bus. The default-off resident HIL serial owner
+composes it only with a separately scoped bench grant.
 It cannot enable, home, calibrate, write parameters or manufacture permission.
 """
 from collections import deque
@@ -23,7 +23,9 @@ class ResidentSerialQueue:
     def status_result(self,cmd,reply,*,reply_valid,query_started_ns,reply_completed_ns,wire_completed_ns):
         function=_func_to_byte(cmd.func)
         if function==0xF1:
-            if reply_valid and reply==b'\x01':
+            actual=getattr(self.bus,'last_tx_complete_monotonic_ns',None)
+            if (reply_valid and reply==b'\x01' and type(actual) is int
+                    and query_started_ns<=actual<=reply_completed_ns):
                 self.stopped_samples[cmd.addr]=FirmwareStoppedSample(address=cmd.addr,
                     query_started_ns=query_started_ns,reply_completed_ns=reply_completed_ns,status=1)
             else:self.stopped_samples.pop(cmd.addr,None)
@@ -60,6 +62,16 @@ class ResidentSerialQueue:
 
     def request_stop(self):
         self.fence.revoke(now_ns=self.clock())
+        self.interrupt_motion()
+        return dict(authority_revoked=True,stopped=False)  # Enqueue is NOT physical stop proof.
+
+    def interrupt_motion(self):
+        """Cancel the admitted batch before ordinary panel authority changes.
+
+        A live grant/lease may remain, but no old dispatch ticket survives.
+        The serial owner separately blocks new motion until confirmed stop.
+        """
+        self.fence.last_batch=None
         while self.queue:self.execution.terminal(self.queue.popleft(),'cancelled',reason='resident authority revoked')
         self.stopped_samples.clear()
         for address in sorted(self.fence.addresses):
@@ -67,7 +79,6 @@ class ResidentSerialQueue:
                 payload=(),expect_reply=False,expected_len=None,priority='critical',target='gimbal',timeout_ms=None,retry=0)
             self.execution.admit(command);self.queue.append(command)
         self.query_stopped()
-        return dict(authority_revoked=True,stopped=False)  # Enqueue is NOT physical stop proof.
 
     def tick(self):
         self.fence.poll(self.clock())

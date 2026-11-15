@@ -38,14 +38,15 @@ def test_each_explicit_producer_constructs_a_strict_message(path, node):
         effective_control_changed=False, switch_state={}, joy_x=128, joy_y=128, yaw_rate=0., pitch_rate=0.,
         switch_io=SimpleNamespace(input_validity={"fire_control": True}, role_states={}),
         merged=SimpleNamespace(emergency=False, auto_valid=True, safety=False, fire=False),
-        emergency_entered=False, emergency_exited=False)
-    # Runtime/tool producers added since this inventory fixture need their local
-    # names supplied too. These execute constructors, never the surrounding IO.
-    env.update(now_ns=1,ns=1,i=1,automatic=False,manual=False,auto=False,emergency=False,stop=False,valid=True,
-        rates=[0.,0.],pose=[0.,0.])
-    if path.name=='bridge.py':
-        env.update(self=SimpleNamespace(sequence=1,fault=None,activity=SimpleNamespace(sample=lambda **_:None)),
-            pose=SimpleNamespace(sampled_ns=1,yaw=0.,pitch=0.,yaw_rate=0.,pitch_rate=0.,hardware_available=False))
+        emergency_entered=False, emergency_exited=False,
+        manual=False, auto=True, valid=True, stop=False, emergency=False,
+        automatic=True, i=1, ns=1, now_ns=1, pose=(.1, .1), rates=(.1, .1))
+    if path.relative_to(ROOT).as_posix() == "jetson/motion/bridge.py":
+        # Evaluate the actual backend-neutral producer against its pose contract.
+        from common.control_activity import IntentActivityMonitor
+        env.update(self=SimpleNamespace(sequence=1, fault=None, activity=IntentActivityMonitor('sim')),
+            pose=SimpleNamespace(sampled_ns=1, yaw_sample_ns=None, pitch_sample_ns=None,
+                                 yaw=.1, pitch=.1, yaw_rate=.1, pitch_rate=.1, hardware_available=True))
     message = eval(compile(ast.Expression(node), str(path), "eval"), env)
     assert message.model_config["extra"] == "forbid"
     payload = message.model_dump(mode="json")

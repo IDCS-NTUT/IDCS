@@ -118,6 +118,8 @@ def main(argv=None):
     bundle=runtime_bundle(paths);config=bundle.mutable_copy()
     swarm=runtime_bundle([*paths,*resolve_config_paths(args.swarm_config)]).mutable_copy()
     fast=runtime_bundle([*paths,*resolve_config_paths(args.fast_config)]).mutable_copy()
+    from common.resident_hil import enabled,command_context
+    hil_capable=enabled(config)
     sim=config.get('sim') or {}
     if sim.get('use_jetson_cam_state') is not False:
         parser.error('software resident renderer requires explicit non-HIL configuration')
@@ -135,7 +137,7 @@ def main(argv=None):
     if sim.get('renderer')=='opengl' and getattr(camera._renderer,'_gl',None) is None:
         raise RuntimeError('configured OpenGL renderer is unavailable; CPU fallback is not qualified')
     owner=ResidentSimRenderer(camera,dict(single=sim.get('scene') or {},fast=fast['sim']['scene'],
-        swarm=swarm['sim']['scene']),pose_delay_ns=int(round(args.pose_delay_ms*1e6)))
+        swarm=swarm['sim']['scene']),pose_delay_ns=int(round(args.pose_delay_ms*1e6)),real_capable=hil_capable)
     owner.startup_warmup=warm_renderer(camera)
     print('[resident-sim] unpublished render warmup '+json.dumps(owner.startup_warmup),flush=True)
     frame_tags=CapturedFrameTags()
@@ -174,7 +176,7 @@ def main(argv=None):
                 if not isinstance(message,dict):raise ValueError('renderer command must be an object')
                 if message.get('type')=='SimScoreReset':reply=owner.clear_score(payload)
                 elif message.get('type')=='SimUplinkCapture':reply=uplink_capture(writer,args.capture_root,message)
-                else:reply=owner.handle(OwnerCommand.model_validate_json(payload),now_ns=time.monotonic_ns())
+                else:reply=owner.handle(OwnerCommand.model_validate_json(payload,context=command_context(hil_capable)),now_ns=time.monotonic_ns())
             except (ValueError,RuntimeError,TypeError) as exc:reply=dict(ok=False,error=str(exc))
             commands.send_json(reply)
         def take_poses():

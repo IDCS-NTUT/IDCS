@@ -1358,6 +1358,22 @@ def main() -> int:
     )
 
     config = _load_config([str(path) for path in expand_config_paths(args.config, args.config_extra)])
+    from common.resident_hil import enabled
+    capability=enabled(config)
+    # Resident owners consume the same resolved restart-tier snapshot. A live
+    # override must not leave serial on its legacy, unfenced endpoints.
+    import os
+    if os.environ.get('IDCS_RUNTIME_TOPOLOGY')=='resident':
+        from common.live_config import runtime_bundle
+        capability=enabled(runtime_bundle(expand_config_paths(args.config,args.config_extra)).data)
+    if capability:
+        # No legacy endpoint, startup write or schedule survives this explicit
+        # restart-tier choice. Physical startup still requires bench authority.
+        if args.check:
+            print(json.dumps(dict(check_only=True,real_capable=True,device_open=False,startup_commands=0)))
+            return 0
+        from tools.resident_hil_serial import serve
+        return serve(port=args.port,baud=args.baud)
     schedule = _parse_schedule(config)
     startup_commands = _parse_startup(config)
     f6_stale_threshold_ms = _get_stale_threshold_ms(config)

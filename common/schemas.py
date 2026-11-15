@@ -107,6 +107,9 @@ class ManualControlState(BaseModel):
     joystick_rate_cmd: Tuple[float, float]
     serial_local_mode: bool = False
     note: Optional[str] = None
+    # Present only in the restart-tier resident HIL panel path. Receivers
+    # validate this separately; legacy/PC messages cannot manufacture it.
+    hil: Optional[dict] = None
 
 
 class _ControlProtocolModel(BaseModel):

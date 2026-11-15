@@ -235,6 +235,11 @@ class PanelIndicators:
         self.fire.update(available, now_s)
         return True
 
+    def on_resident_hardware(self,payload,now_s):
+        from common.runtime_state import MotionPose
+        pose=MotionPose.model_validate_json(payload)
+        return self.on_hardware(pose.state.model_dump_json(),now_s)
+
     def on_hardware(self, payload: bytes | str, now_s: float) -> bool:
         state = CamState.model_validate_json(payload)
         stamp = state.state_monotonic_ns

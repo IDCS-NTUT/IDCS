@@ -1,6 +1,8 @@
 import csv
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -342,10 +344,24 @@ class GimbalResponseFitTests(unittest.TestCase):
     def test_plot_flag_runs_with_noninteractive_backend(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             tmp = Path(temp_dir)
-            _csv_path, samples, _counters, fits = self._load_fit_fixture(tmp)
             out_dir = tmp / "plots"
-            fit._plot_diagnostics(samples=samples, fits=fits, out_dir=out_dir)
+            # Display modules select a private process-wide Fontconfig during
+            # collection. Exercise the offline plotter in its own bounded CLI
+            # process, as in use, so Cairo/font state cannot corrupt Agg glyphs.
+            code = """
+import sys
+from pathlib import Path
+from tests.test_gimbal_response_fit import GimbalResponseFitTests
+from tools import fit_gimbal_response as fit
+root = Path(sys.argv[1])
+_csv, samples, _counters, fits = GimbalResponseFitTests()._load_fit_fixture(root)
+fit._plot_diagnostics(samples=samples, fits=fits, out_dir=root / 'plots')
+"""
+            result = subprocess.run([sys.executable, "-c", code, str(tmp)],
+                cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+            self.assertTrue((out_dir / "model_comparison.png").exists())
             self.assertTrue((out_dir / "delay_sweep.png").exists())
             self.assertTrue((out_dir / "yaw_replay.png").exists())
             self.assertTrue((out_dir / "yaw_residuals.png").exists())

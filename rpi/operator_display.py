@@ -300,6 +300,13 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
             Page("Source & scene", items=mode_items),
             recording_item,
         ]
+        hil=(status.agent_state.get('runtime') or {}).get('hil') or {}
+        if hil.get('capable') is True:
+            items.append(Action('Enable SIM HIL',lambda:send(OperatorCommand('hil_enable',mode='sim')),
+                confirm='Enable authorized SIM with real motors? OFF/centred panel required.'))
+            items.append(Action('Enable Camera real',lambda:send(OperatorCommand('hil_enable',mode='camera')),
+                confirm='Enable authorized Camera with real motors? OFF/centred panel required.'))
+            items.append(Action('Revoke HIL',lambda:send(OperatorCommand('hil_revoke'))))
         if video_recovery().get('state') == 'failed':
             items.append(Action('Reconnect video', video_retry))
         state = status.agent_state

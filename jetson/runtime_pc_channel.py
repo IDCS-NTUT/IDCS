@@ -22,7 +22,8 @@ class Pending:
 
 
 class RuntimePcChannel:
-    def __init__(self,*,clock=time.monotonic,allowed_roles=frozenset(('renderer','clock'))):
+    def __init__(self,*,clock=time.monotonic,allowed_roles=frozenset(('renderer','clock')),real_capable=False):
+        self.real_capable=real_capable
         self.clock=clock
         self.allowed_roles=frozenset(allowed_roles)
         if not self.allowed_roles or not self.allowed_roles<= {'renderer','clock','recording','score'}:
@@ -102,9 +103,9 @@ class RuntimePcChannel:
         with self.condition:
             if not self.online():raise RuntimeError('resident PC is offline/unready')
             if self.pending is not None:raise RuntimeError('prior PC acknowledgement still pending')
-            task=PcRuntimeTask(task_id=uuid.uuid4().hex,peer_session=self.peer_session,
+            task=PcRuntimeTask.model_validate(dict(task_id=uuid.uuid4().hex,peer_session=self.peer_session,
                 role=role,command=command,auxiliary=auxiliary,jetson_send_ns=jetson_send_ns,
-                ttl_ms=math.ceil(timeout_s*1000))
+                ttl_ms=math.ceil(timeout_s*1000)),context={'resident_hil':self.real_capable})
             self.pending=Pending(task,self.clock()+timeout_s)
             self.condition.notify_all()
             if not self.condition.wait_for(lambda:task.task_id in self.results,timeout_s):

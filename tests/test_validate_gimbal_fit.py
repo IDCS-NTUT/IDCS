@@ -100,9 +100,9 @@ def test_accuracy_gate_accepts_metrics_at_thresholds() -> None:
 
 
 def test_existing_low_range_fit_is_not_offline_control_qualified() -> None:
-    root = Path(__file__).resolve().parents[1]
-    fit_path = root / "artifacts/gimbal_fit/controller_sysid_step_timed_unloaded_20260908/fit_report_external_selected.json"
-    validation_path = root / "logs/controller_sysid_step_timed_unloaded_20260908_validation.csv"
+    root = Path(__file__).resolve().parent / "fixtures/gimbal_low_range_20260908"
+    fit_path = root / "fit_report.json"
+    validation_path = root / "validation.csv"
     fit_report = json.loads(fit_path.read_text(encoding="utf-8"))
 
     report = build_validation_report(

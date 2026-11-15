@@ -70,7 +70,7 @@ class ResidentMotionBridge:
         reason = None
         if command.token != self.token: reason = 'runtime token mismatch'
         elif self.backend.kind == 'disabled': reason = 'motion disabled'
-        elif self.backend.kind == 'real' and now_ns >= self.real_permit_until_ns:
+        elif self.backend.kind == 'real' and (self.real_permit_until_ns is None or now_ns >= self.real_permit_until_ns):
             reason = 'real permission expired'
         elif self.backend.kind == 'real' and command.intent.valid_until_monotonic_ns > self.real_permit_until_ns:
             reason = 'intent exceeds real permission lease'
@@ -135,7 +135,8 @@ class ResidentMotionBridge:
 
     def sample(self, *, now_ns: int) -> MotionPose | None:
         self._time(now_ns)
-        permit_expired = self.backend.kind == 'real' and now_ns >= self.real_permit_until_ns
+        permit_expired = (self.backend.kind == 'real' and self.real_permit_until_ns is not None
+            and now_ns >= self.real_permit_until_ns)
         if self.gate.watchdog_stop_required(now_ns=now_ns) or permit_expired:
             self.stop(now_ns)
         pose = self.backend.sample(now_ns)
@@ -143,7 +144,8 @@ class ResidentMotionBridge:
         self.sequence += 1
         return MotionPose(token=self.token, state=CamState(
             frame_id=self.sequence, src_ts_ms=0, state_monotonic_ns=now_ns,
-            pan_sample_monotonic_ns=pose.sampled_ns, tilt_sample_monotonic_ns=pose.sampled_ns,
+            pan_sample_monotonic_ns=pose.sampled_ns if pose.yaw_sample_ns is None else pose.yaw_sample_ns,
+            tilt_sample_monotonic_ns=pose.sampled_ns if pose.pitch_sample_ns is None else pose.pitch_sample_ns,
             pan=pose.yaw, tilt=pose.pitch, pan_rate=pose.yaw_rate, tilt_rate=pose.pitch_rate,
             home_pan=0., home_tilt=0., hardware_available=pose.hardware_available,
             control_activity=self.activity.sample(now_ns=now_ns, ready=self.fault is None)))

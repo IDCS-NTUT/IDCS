@@ -13,7 +13,8 @@ from common.runtime_pc import PcRuntimeTask,PcRuntimePoll,PcRuntimeReceipt
 
 
 class RuntimePcWorker:
-    def __init__(self,call,*,session=None,clock=time.monotonic_ns,allowed_roles=frozenset(('renderer','clock'))):
+    def __init__(self,call,*,session=None,clock=time.monotonic_ns,allowed_roles=frozenset(('renderer','clock')),real_capable=False):
+        self.real_capable=real_capable
         self.call,self.clock=call,clock
         self.allowed_roles=frozenset(allowed_roles)
         if (not self.allowed_roles or not self.allowed_roles<= {'renderer','clock','recording','score'}
@@ -66,7 +67,7 @@ class RuntimePcWorker:
 
     def accept(self,value):
         if value is None:return
-        task=value if isinstance(value,PcRuntimeTask) else PcRuntimeTask.model_validate(value)
+        task=value if isinstance(value,PcRuntimeTask) else PcRuntimeTask.model_validate(value,context={'resident_hil':self.real_capable})
         if task.peer_session!=self.session:raise ValueError('task belongs to another PC process')
         if task.role not in self.allowed_roles:raise ValueError('task role not allowed on this worker lane')
         with self.lock:

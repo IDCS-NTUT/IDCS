@@ -5852,3 +5852,197 @@ your work"; then "proceed".
   resolved-clean preflight remain read-only. No detector/NvDCF algorithm, SDK,
   identity, ROI order, readiness deadline or error allowance changes. Focused
   139pass/1skip22.68s; fullgate/staging remain required before installation.
+
+
+## 2026-11-15 Addendum O: prepare HIL integration on accepted r135
+
+Preserved original codex/hil-integration-trial at03604a5d. This separate branch merges it onto ada7b9d0/r135. Source merges cleanly; journal retains both histories. Preparation and CPU tests grant no physical/HIL authority; real-bus permission and serial remain inactive. Pending any throughput successor, rebase/merge this branch again before sealed integration qualification.
+
+### Historical HIL trial entries retained from03604a5d
+
+## 2026-11-14 — Resident HIL design: stopped for fault-policy decision
+
+- Offline work on `codex/resident-hil`, release-102 base
+  `794327effa86967d31adb3dded90261fdd85fd9a`. Read the complete task handoff,
+  named SOP/guides and journal. No live device operation, sudo, install,
+  service action, source/mode change, serial open, GPIO write, physical motor
+  command, commit, tag or push; existing evidence/rollback sources preserved.
+- Added proposed `docs/resident_hil_mode.md` and deferred SOP insertion draft
+  `docs/resident_hil_hardware_checklist.md`. Not an implemented/qualified HIL
+  feature. The existing serial startup includes F6 writes, so it is not an
+  unchanged read-only first-contact path. Actual travel/pulse/stop bounds need
+  the user's later bench qualification; no firmware homing is proposed.
+- Stop condition R1: the handoff requests revoke/E-stop -> software-only,
+  while the referenced migration contract forbids automatic real/fake fallback
+  and requires an unconfirmed stop to stay faulted. Asked the user to approve
+  immediate revocation/fencing, a STOP UNCONFIRMED fault when needed, and an
+  explicit software-resume action after confirmed stop, or amend the policy
+  for automatic software return only after confirmed stop. No executable
+  activation/recovery path was added while that safety decision is pending.
+- Existing deterministic CPU baseline: `test_serial_runtime_fence`,
+  `test_serial_motion_application`, `test_resident_update_in_place` — **64
+  passed in 2.82 s**. Fake buses and injected OS/process responses only;
+  another job's observed stage process was left untouched. Whitespace/local
+  links and `git diff --check` pass. This is existing component/refusal proof,
+  not new HIL integration, firmware/mechanical or full-stage acceptance.
+- Full local stage list and all new HIL implementation/integration tests remain
+  required after the decision. Report/evidence outside source:
+  `deployments/handoff/codex-resident-hil-report.md` and
+  `deployments/handoff/resident-hil-policy-20261114-01/baseline-tests.log`.
+  Deliverables remain incomplete; stopped under the handoff's safety-decision
+  rule, with the wiring hold and all physical permissions still inactive.
+
+## 2026-11-14 — Resident HIL R1 offline implementation and fake-bus qualification
+
+- Continued the handoff after the user's R1 approval: fence/revoke and request
+  stop on fault; unknown stop latches STOP UNCONFIRMED without simulated
+  substitution; confirmed stop remains disabled until explicit software resume.
+  No physical or deployment authority was added to this task.
+- Added restart-tier `resident_hil.enabled=false` in the existing controller
+  base YAML and strict schema. The default path retains software owners/IPC
+  refusals. Opt-in owners validate boot/process/panel/source/profile-scoped,
+  expiring root-owned bench attestations with explicit physical envelopes;
+  no code creates the real-bus marker/grant or starts a service.
+- Composed one real adapter and sole serial owner from the existing serial
+  queue/fence/wire path and all-address application receipts. Extracted/reused
+  F6 encoding and StepAnchor, preserving raw step scaling, encoder anchoring,
+  independent sample times/rates, agreement/pitch checks and stop evidence.
+  No enable/init/zero/calibration/homing or optional sensor activation. Legacy
+  unfenced serial endpoints are absent from the opt-in composition.
+- Added explicit Enable SIM HIL / Enable Camera real / Revoke HIL actions,
+  ordered source/backend transactions, physical OFF/centred handback and a new
+  deliberate panel edge. GPIO12 withdrawal cancels queued automatic work and
+  confirms stop; GPIO5 manual remains independent. Pause cannot bypass a
+  fault/expired lease. GPIO16 remains indication-only. Applied indication waits
+  for actual all-address completion; stale/unknown backend status stays honest.
+  Capability-enabled restarts cannot infer stop from an unopened replacement
+  serial owner; normal software maintenance refuses real-capable owners even
+  while disabled, and scans the new standalone serial module.
+- Updated `docs/resident_hil_mode.md`, completed the deferred hardware checklist
+  and imported the existing demo SOP draft into this branch with §3a and R1
+  recovery rules. Other branches/worktrees were not edited. Physical envelopes,
+  first pulse, loaded stop bounds, torque/reference setup and real timing remain
+  bench-qualified facts, not values invented from the fake tests.
+- Final focused HIL suite: **59 passed in 5.88 s**. Complete current release-102
+  local stage list (53 modules from its receipt), plus new HIL and relevant
+  serial/codec/panel/controller regressions (61 total): **1102 passed, 1 skipped,
+  1 existing GLib deprecation warning in 82.92 s**, exit0. All motor writes used
+  an injected fake bus; the actual controller wrapper subprocess used private
+  loopback sockets, fixture panel metadata, no source/physical session and a
+  bounded natural exit0. No GPU/video/device/service owner was stacked.
+- Preserved stage01 (**1082 passed, 2 failed, 1 skipped**) and intermediate
+  attempts. Own defects fixed: nested PC validation needed explicit HIL context;
+  the historical config baseline could not read a new base filename (default
+  moved to existing YAML, explicit default-false allowance retained); wrapper
+  panel forwarding/type discriminant, receipt-time sampling and finite serial
+  drain were strengthened before final acceptance. Stage02 passed1084/skip1;
+  stage03 passed1095/skip1. Explicit SIM-link/clock/stale-axis cases and
+  serial-feedback fault propagation were finally accepted by stage04
+  (1102/skip1). No failed gate was waived.
+- Evidence outside source:
+  `deployments/handoff/resident-hil-r1-qualification-20261114/` with stage logs,
+  commands/receipts, preserved pre-R1 documents and `source-provenance.json`.
+  Final code digest `36eef24e978462d6162fdd8e61373e4d5761e8bfee1ec3df922089100eec9b22`;
+  resolved base config digest
+  `b0cb004f8ab2cfed6d3ea9a222674daad5c7206441bb4ff71f8ead286477c954`.
+  Python3.14.4 on PC; injected contracts use Jetson monotonic time and the
+  bounded wrapper uses same-host monotonic receipt time. No learned model ran.
+- AST, whitespace and local document links checked. The staged check trimmed
+  one blank EOF line in the extracted feedback helper; its AST is identical
+  to stage04 and the tested byte hashes are retained separately. Another job's observed
+  local stage/live software owners were left untouched. No sudo, install,
+  release/tag, service action, live source/mode change, serial open, real bridge
+  activation, real permission/grant creation, GPIO write, hardware command,
+  push or email transmission. The handoff explicitly authorizes a local commit
+  with the required Codex trailer. Report:
+  `deployments/handoff/codex-resident-hil-report.md`.
+
+## 2026-11-15 — Read-only first-contact diagnostic, offline qualification
+
+- Followed `deployments/handoff/codex-hil-integration.md` on
+  `codex/resident-hil`, starting at `733032b0`. Added isolated
+  `tools.rs485_first_contact` and its operating boundary document. No reuse of
+  serial-service, controller or RS485Bus startup/shutdown; only payload-free,
+  individually addressed F1/31/33 reads can pass the dispatch allowlist.
+- Required yaw/pitch-A/pitch-B addresses default to 1/2/3 and are individually
+  configurable; missing, duplicated or reserved addresses cannot be dropped
+  to pass. Every role needs repeated independent valid stopped-status,
+  signed-encoder and signed-step replies. Any corrupt, intermittent, missing,
+  stale, mismatched or duplicate reply fails. JSON retains raw request/reply
+  chunks, host request/receipt times, per-attempt errors and per-role results;
+  human summary and exit status agree. Communications PASS is not hardware
+  qualification; physical observation and user confirmations remain required.
+- Exclusive ownership uses pre/post-open descriptor scans, device `flock` and
+  `TIOCEXCL`; incomplete process visibility fails closed. Bounded nonblocking
+  waits, input sizes and total session budget; clean close restores terminal
+  settings and releases exclusivity. CLI requires existing separate wiring
+  repair/read-only authorizations and never overwrites evidence.
+- Tests ran with `nice -n 10`, fake inputs/private PTYs only. First attempt:
+  **31 passed, 1 failed**, a wrong-function fixture tried encoding a negative
+  unsigned status; corrected the fixture, retained the failed log. Combined
+  diagnostic/HIL/runtime-fence/application regressions: **127 passed in 8.03 s**.
+  Final diagnostic suite (added real silent-PTY deadline): **33 passed in
+  0.55 s**. Exhaustively rejected every non-read function byte at dispatch.
+- Evidence: `deployments/handoff/hil-integration-20261115/first-contact-0*.log`.
+  PC Python 3.14.4; fake monotonic clock for protocol faults, local monotonic
+  time for PTY receipts; no learned model, device or plant under test. Physical
+  bus timing and protocol nonce limitations are explicitly unqualified.
+- Existing local software owners and another perception job were left alone.
+  No SSH, remote command, install, service change, stage/capture/activation,
+  real port opening, physical command, push or email transmission. The handoff
+  explicitly authorizes commits with the Codex trailer. Trial integration and
+  its full local suite follow separately from release-120 provenance.
+
+## 2026-11-15 — HIL trial integration onto release 120, full offline suite
+
+- Created `/home/idcs/Desktop/project/IDCS-wt-hil-integration-trial`, branch
+  `codex/hil-integration-trial`, from release-120 provenance commit
+  `1cd70dbb1e551b5ac017d7d505cc0dafecfc8dae` in managed
+  `resident-20261026-120/cohort-plan.json` (node/cohort/preflight records agree).
+  Merged `codex/resident-hil` including diagnostic commit `6716deda`; the only
+  conflict was `docs/journal.md`, with both histories retained. Newer release
+  perception instrumentation and maintenance logic remain present. No change
+  in the protected camera-split worktree/branch or installed release.
+- Full local pytest, invoked directly with `nice -n 10`; no stage/capture tool.
+  First run failed collection on the release-line retention test's unqualified
+  sibling import. Corrected it to `tests.test_visual_lock`. Second full run:
+  **2710 passed, 8 failed, 16 skipped, 20 passing subtests in 309.37 s**.
+  Every failure and subsequent diagnostic run is retained outside source.
+- Fixed trial test contracts without weakening safety/qualification assertions:
+  five AST producer cases now receive missing typed locals and actual
+  pose/activity contracts; the loopback ROI fixture initializes the newer
+  `display_frames` queue and reports transition errors directly. The low-range
+  negative-qualification replay now uses frozen byte-identical fit JSON/CSV
+  fixtures with original paths and SHA-256s, instead of missing untracked local
+  files. Original evidence is untouched; narrow fixture attributes preserve
+  the CSV's original CRLF bytes. This remains rejection evidence, not tuning.
+- Reproduced plotting's FreeType raster overflow by collecting the complete
+  suite and selecting only the plot test; it passed in isolation. The test now
+  runs actual offline plotting in a bounded fresh subprocess to isolate process
+  font state, retaining all PNG assertions and adding model-comparison output.
+  No production plotting/runtime code or dependencies were changed for these
+  eight repairs. Targeted rerun after full collection: **16 passed in 20.36 s**.
+- Final complete local suite: **2718 passed, 16 skipped, 20 passing subtests,
+  1 existing GLib deprecation warning in 297.31 s**, exit0. Skips: Windows
+  sharing contract (1), unavailable GstVideo typelib (5), explicitly disabled
+  optional native VPI/CUDA/NVMM gates (10). No failing test was skipped or
+  waived. All hardware semantics used fake buses/private PTYs; subprocesses
+  used private loopback, and graphics used Mesa llvmpipe software rendering.
+- Evidence: `deployments/handoff/hil-integration-20261115/` includes full-01/02/03
+  logs/receipts, exact commands, staged tree and per-file hashes, plot repro,
+  focused attempts, static checks and fake PASS/fault JSON plus human summaries.
+  Python 3.14.4 on PC; `nice -n 10` inherited baseline nice5 -> effective nice15.
+  Host monotonic and explicitly injected contract clocks; no learned model or
+  hardware qualification. Resolved base configuration digest:
+  `61e8590df3ef294fa3381bbd8f2837345012e367e4544b827dd202384724df06`.
+  All 49 changed Python ASTs, local links and whitespace checks pass.
+- The executable/config/test tree is frozen at the final test receipt; only
+  this evidence entry is appended afterward. Local merge commit uses the
+  required Codex trailer. Preserve the release-120 first parent and separate
+  resident-HIL commits for the planned rebase onto the new perception baseline
+  around 2026-11-18; no future rebase was performed now.
+- No SSH/remote command, install, deployment, service change, serial device,
+  real bridge/HIL activation, physical motor command, grant creation, push or
+  email transmission. Existing local services and other jobs were left alone;
+  wiring and all physical permission holds remain. Completed report:
+  `deployments/handoff/codex-hil-integration-report.md`.

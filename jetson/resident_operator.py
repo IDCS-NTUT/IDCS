@@ -63,7 +63,7 @@ class ResidentOperatorAgent(OperatorAgent):
         if selection['source']=='sim' and selection['scene']=='swarm':return 'sim_swarm'
         return selection['source']
 
-    def motors_live(self):return False  # This adapter cannot select a real backend.
+    def motors_live(self):return self.runtime.status()['selection']['backend']=='real'
 
     def config_safety_proof(self):
         from common.config import ConfigError
@@ -128,6 +128,8 @@ class ResidentOperatorAgent(OperatorAgent):
 
     def handle(self,command):
         self.refresh_units()
+        if command.command in ('hil_enable','hil_revoke'):
+            return self.runtime.request_backend('real' if command.command=='hil_enable' else 'disabled',source=command.mode)
         if command.command=='set_mode':
             ok,message=self.runtime.request(command.mode,command.scene)
             # Every mode request is attributable afterwards (an unexplained
@@ -199,10 +201,23 @@ def main(argv=None):
             pc_bind=config.pc_bind,mode_bind=args.mode_bind,source_clock_bind=args.source_clock_bind)))
         return 0
     local=LocalOwnerRpc(dict(controller=args.controller_owner,bridge=args.bridge_owner,perception=args.perception_owner))
-    peer=RuntimePcChannel(allowed_roles={'renderer'})
+    from common.resident_hil import enabled
+    peer=RuntimePcChannel(allowed_roles={'renderer'},real_capable=enabled(bundle.data))
     def call(role,command):
         return peer.call(role,command,timeout_s=.5,include_peer=True) if role=='renderer' else local(role,command)
-    runtime=RuntimeMenuActions(RuntimeTransaction(call),camera_profile=ResidentControlProfile.from_config(
+    from common.resident_hil import enabled
+    hil_capable=enabled(bundle.data)
+    transaction=RuntimeTransaction(call)
+    hardware_sim_profile=None
+    if hil_capable:
+        import time
+        from common.resident_hil import GrantReader
+        from common.resident_hil_rpc import HilSerialClient
+        from jetson.hil_transaction import HilRuntimeTransaction
+        transaction=HilRuntimeTransaction(call,serial=HilSerialClient(),grant_reader=GrantReader(),
+            boot_id=__import__('pathlib').Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns)
+        hardware_sim_profile=ResidentControlProfile.from_config(bundle.data,source_clock='pc_monotonic')
+    runtime=RuntimeMenuActions(transaction,hardware_sim_profile=hardware_sim_profile,camera_profile=ResidentControlProfile.from_config(
         bundle.data,source_clock='jetson_monotonic'),sim_profile=ResidentControlProfile.from_config(
         dict(controller=bundle.data['controller']['sim']),source_clock='pc_monotonic'))
     server=RuntimePcServer(peer,config.pc_bind)

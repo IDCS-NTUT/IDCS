@@ -244,6 +244,7 @@ class SystemStatus:
         if not self._agent_recent(now_s):
             return "agent --"
         state = self.agent_state
+        hil=(state.get('runtime') or {}).get('hil') or {}
         parts = [str(state.get("busy") or state.get("mode") or "?")] if include_source else []
         if not include_source and state.get('busy'):
             parts.append('TRANSITION')
@@ -251,6 +252,9 @@ class SystemStatus:
             parts.append("VISUAL LOCK")
         elif state.get("selection_mode"):
             parts.append("OPERATOR TARGET" if state["selection_mode"] == "operator" else "PLANNER")
+        if hil.get('capable') is True:
+            backend=str(hil.get('actual_backend') or 'UNKNOWN').upper()
+            parts.append(backend+': '+str(hil.get('state') or 'HIL UNKNOWN'))
         return " ".join(parts + ([self.recording_indicator(now_s)[0]] if include_recording else []))
 
     def recording_indicator(self, now_s: float) -> tuple[str, str]:

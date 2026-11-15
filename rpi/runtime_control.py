@@ -293,7 +293,7 @@ class _AdcReader:
         self._stop.set()
         self._thread.join(timeout=1.0)
 
-    def snapshot(self) -> tuple[int, int, Optional[str]]:
+    def snapshot(self, *, max_age_s=None) -> tuple[int, int, Optional[str]]:
         with self._lock:
             latest = self._latest
             latest_mono = self._latest_mono
@@ -303,7 +303,7 @@ class _AdcReader:
             return 128, 128, (f"adc_error:{last_error}" if last_error else "adc_unavailable")
 
         age_s = 0.0 if latest_mono is None else max(0.0, time.monotonic() - latest_mono)
-        if age_s > max(1.0, self._poll_period_s * 10.0):
+        if age_s > (max(1.0, self._poll_period_s * 10.0) if max_age_s is None else max_age_s):
             return latest[0], latest[1], f"adc_stale:{age_s:.2f}s"
         if last_error:
             return latest[0], latest[1], f"adc_error:{last_error}"
@@ -425,6 +425,10 @@ def main() -> int:
     bundle = _load_local_bundle(list(config_paths), log=log)
     cfg = bundle.mutable_copy()
     config_digest = bundle.digest
+    from common.resident_hil import enabled
+    hil_capable=enabled(cfg)
+    hil_panel_session=uuid.uuid4().hex if hil_capable else None
+    hil_sequence=0
 
     net_cfg = cfg.get("net") if isinstance(cfg, Mapping) else None
     if not isinstance(net_cfg, Mapping):
@@ -559,7 +563,7 @@ def main() -> int:
             now_loop = time.monotonic()
             if now_loop >= next_switch_tick:
                 _receive_indicator(perception_sub, indicators.on_perception, now_loop, log)
-                _receive_indicator(hardware_sub, indicators.on_hardware, now_loop, log)
+                _receive_indicator(hardware_sub, indicators.on_resident_hardware if hil_capable else indicators.on_hardware, now_loop, log)
                 _receive_indicator(sim_activity_sub, indicators.on_sim_activity, now_loop, log)
                 if roi_lamp_sub is not None:
                     _receive_indicator(roi_lamp_sub, roi_lamp.observe, now_loop, log)
@@ -583,7 +587,7 @@ def main() -> int:
                     time.sleep(sleep_s)
                 continue
 
-            joy_x, joy_y, note = adc_reader.snapshot()
+            joy_x, joy_y, note = adc_reader.snapshot(max_age_s=.1) if hil_capable else adc_reader.snapshot()
 
             yaw_rate = map_value_to_rate(
                 joy_x, deadzone=args.deadzone, max_rad_s=args.max_rate_rad_s
@@ -663,6 +667,16 @@ def main() -> int:
                 note=note,
             )
 
+            if hil_capable:
+                hil_sequence+=1
+                payload=payload.model_copy(update={'hil':dict(panel_session=hil_panel_session,sequence=hil_sequence,
+                    emergency=merged.emergency,emergency_valid=bool(switch_io.ready and switch_io.input_validity.get('emergency',False)),
+                    auto=bool(switch_io.role_states.get('fire_control',False)),
+                    auto_valid=bool(switch_io.input_validity.get('fire_control',False)),
+                    manual=bool(switch_io.role_states.get('control_switch',False)),
+                    manual_valid=bool(switch_io.ready and switch_io.input_validity.get('control_switch',False)),
+                    centred=note is None and all(abs(v)<1e-9 for v in sampled_rates),
+                    joystick_valid=note is None,pc_override=bool(merged.status['in_control']))})
             try:
                 push.send_string(payload.model_dump_json(exclude_none=True), flags=zmq.NOBLOCK)
             except zmq.Again:

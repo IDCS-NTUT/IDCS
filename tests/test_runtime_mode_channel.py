@@ -1,5 +1,5 @@
 """Console-to-coordinator-to-native-owner replay; no GPU, camera or motors."""
-from collections import deque
+from collections import OrderedDict,deque
 import threading
 import uuid
 from unittest.mock import Mock
@@ -18,7 +18,7 @@ from tests.test_seamless_roi import adapter
 def connect_native(runtime,transaction,owners,roi):
     wire=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
     wire.roi=roi;wire.worker=RoiWorker(roi)
-    wire.frames_lock=threading.Lock();wire.frames={}
+    wire.frames_lock=threading.Lock();wire.frames={};wire.display_frames=OrderedDict()
     wire.identity_frames=deque(maxlen=128);wire.identity_generation=0
     wire.desired_mode='yolo';wire.pending_mode=None
     owner,native,stats,selector=setup()
@@ -46,7 +46,8 @@ def test_real_loopback_console_requests_commit_all_owners_without_native_shortcu
     try:
         owner.start(owner_endpoint);runtime.start();server.start();wire.configure_coordinator(server.endpoint)
         assert runtime.request('camera')[0]
-        wait_for(lambda:runtime.status()['revision']==1)
+        wait_for(lambda:runtime.status()['revision']==1 or runtime.status()['error'])
+        assert runtime.status()['error'] is None,runtime.status()
         assert roi.mode_revision==1 and runtime.status()['token']['tracking_revision']==0
         owner_id=wire.worker.thread.ident
         prepare=owner.session._prepare_source

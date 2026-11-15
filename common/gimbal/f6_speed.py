@@ -80,3 +80,23 @@ def min_f6_speed_rad_s(gear_ratio: float = 1.0) -> float:
     """Slowest nonzero speed F6 can produce on an axis."""
 
     return abs(f6_level_speed_rad_s(1, gear_ratio))
+
+
+def encode_speed_level_payload(level: int, acc: int) -> tuple[int, int, int]:
+    """Established F6 signed level/direction and acceleration encoding."""
+    speed_value = min(abs(int(level)), F6_MAX_LEVEL)
+    acc_byte = int(min(max(acc, 0), 255))
+    byte4 = ((0x01 if level < 0 else 0x00) << 7) | ((speed_value >> 8) & 0x0F)
+    return byte4, speed_value & 0xFF, acc_byte
+
+
+def encode_speed_payload(omega_rad_s, acc, gear_ratio, max_rate_rad_s=None):
+    return encode_speed_level_payload(f6_level_for_rate(omega_rad_s, gear_ratio, max_rate_rad_s), acc)
+
+
+def encode_timed_speed_payload(omega_rad_s, *, acc, gear_ratio, max_rate, runtime_ms):
+    """Existing bridge F6 timer encoding, in big-endian 10ms units."""
+    if runtime_ms <= 0:
+        raise ValueError('runtime_ms must be positive')
+    units = max(1, min(0xFFFFFFFF, int(math.ceil(runtime_ms / 10.0))))
+    return (*encode_speed_payload(omega_rad_s, acc, gear_ratio, max_rate), *units.to_bytes(4, 'big'))

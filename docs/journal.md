@@ -5789,3 +5789,33 @@ your work"; then "proceed".
 - Repair round1 full local gate:894 passed/1 skipped58.07s, durable exit0;
   unchanged tests. Initial receipt helper needed PYTHONPATH=. before imports;
   corrected locally before any source request, no runtime action/failure.
+
+
+## 2026-11-15 — Addendum I: provisional queue trial, cold RTP loss
+
+- User approved bounded Argus observation and provisional decoded-queue/pacer
+  installation, with120 retained as rollback and unchanged stability gates.
+  strace6.8-0ubuntu2 installed from verified Ubuntu package; no NVIDIA SDK,
+  firmware or nvargus-daemon restart. Native callback entry/return observed
+  during122 sealed cutover; no Hotplug pair reproduced. Daemon314264 unchanged.
+-122 rejected: inherited121 measurement overlay was our configuration error;
+  strict clean guard rejected logging-profile decoder assertions. Sealed rollback
+  restored120.123 removed the overlay and added resolved clean-profile preflight;
+  all hosts1022pass/1skip. First SIM then refused at unchanged1s deadline:
+  UDP476/jitter475, parser0/decoder0, socket drops0; renderer56frames/headers56,
+  identity missing0. Sealed rollback restored120, perception732663/0.
+- CPU-only RTP replay (90frames/283packets) isolated packet eviction during
+  cold jitter output stalls: drop-on-latency true lost23–56packets for120–300ms
+  holds, parser emitted60frames; num-lost remained0. False retained283packets/
+  90frames. Faststart-min-packets1 still lost14–50packets. Even one no-hold arm
+  lost2packets/1frame. This proves a matching failure mechanism, not yet the
+  complete native stack cause of123. Fixture and evidence external handoff
+  addendum-i-20261115/rtp_cold_cpu*. No GPU/live-owner changes in replay.
+- Next candidate disables packet latency eviction, retains50ms reorder setting
+  and existing packet-task boundaries; complete decoded frames remain latest-only
+  (approved1buffer/0ms trial). Exact native RTP sequence oracle covers blocked
+  output: old policy loses packets while num-lost0; candidate preserves all20
+  packet identities. No deadline/identity/error allowance relaxation.
+- Rejected123 device source/stage/managed archived with SHA/listing/current-reference
+  audits, then exact pruned;120+117+being-staged124 retained, PC keeps sources.
+  All installs remain provisional pending nine windows and stability acceptance.

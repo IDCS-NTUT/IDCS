@@ -26,7 +26,12 @@ def uplink_receiver_head(port, *, native_counters=False, socket_buffer_bytes=0):
         'caps=application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000 ! '
         + ('identity name=sim_udp_counter silent=true ! ' if native_counters else '') +
         UPLINK_RECEIVE_QUEUE +
-        'rtpjitterbuffer name=rtp_jitter latency=50 drop-on-latency=true ! '
+        # A packet-time latency eviction can remove only the SPS or one IDR
+        # fragment during cold native negotiation. num-lost stays zero for
+        # those evictions; even the downstream repeat-headers parser cannot
+        # recover a parameter set it never received. Preserve ordered packets
+        # here; the decoded queue discards old complete frames downstream.
+        'rtpjitterbuffer name=rtp_jitter latency=50 drop-on-latency=false ! '
         + ('identity name=sim_jitter_counter silent=true ! ' if native_counters else '') +
         UPLINK_PACKET_QUEUE + 'rtph264depay name=rtp_depay ! ')
 

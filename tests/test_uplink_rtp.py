@@ -9,7 +9,7 @@ def test_uplink_queue_is_bounded_nonleaky_before_identity_and_depay():
     assert text.index('rtp_jitter') < text.index('rtp_packets') < text.index('rtp_depay')
     assert 'max-size-buffers=0 max-size-bytes=524288 max-size-time=100000000' in text
     assert UPLINK_PACKET_QUEUE in text and 'leaky' not in text
-    assert 'latency=50 drop-on-latency=true' in text
+    assert 'latency=50 drop-on-latency=false' in text
     assert 'payload=96,clock-rate=90000' in text
     assert text.index('rtp_receive') < text.index('rtp_jitter')
     assert UPLINK_RECEIVE_QUEUE in text

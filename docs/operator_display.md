@@ -988,3 +988,24 @@ Replace the sink with a JPEG writer and feed a test stream:
 python -m rpi.operator_display --duration-s 30 \
     --sink "videorate ! video/x-raw,framerate=1/1 ! videoconvert ! jpegenc ! multifilesink location=/tmp/shot-%03d.jpg"
 ```
+
+
+## Small-issues candidate (2026-11-15; uninstalled pending qualification)
+
+The resident agent reports Single/Fast/Swarm from the applied runtime selection,
+not a legacy service-mode guess. Both Single and Fast use the qualified raw AIM ERR
+metric; Swarm retains simulator-owned HIT/BREACH/LIVE. Scene telemetry and flight
+recordings preserve the same three scene identities. Target picker ranks from the
+resident SIM visual catalog are its own committed engagement order; a legacy
+sim_ground_truth catalog cannot borrow visual tracker ranks. Opening a picker still
+freezes its candidate rows and cannot silently retarget a confirmation.
+
+The PC panel draft uses FIRE CONTROL consistently for GPIO12 / F1, SAFETY for
+GPIO16 / F3, and separates PC CONTROL/status from physical controls. Five lamps use
+the GPIO owner's last commanded output cache, so quiet yellow and fault red agree
+with physical output commands; missing output state is unknown. This is not electrical
+readback. Exact physical grouping/order awaits the user's layout reference.
+
+Permission semantics are unchanged pending the user's decision: GPIO12 gates automatic
+tracking/coasting/idle return today; manual steering remains independent. GPIO16
+gates fire indication/events, not movement. Physical/HIL activation stays prohibited.

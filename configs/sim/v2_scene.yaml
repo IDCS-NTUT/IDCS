@@ -22,6 +22,7 @@ control:
   # therefore settles away from optical centre while aligning with the aim cue.
   aim_mode: "laser_point"
 sim:
+  scene_name: single
   renderer: "opengl"
   freeze_frame: false
   use_jetson_cam_state: false

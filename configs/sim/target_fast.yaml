@@ -4,6 +4,7 @@
 # ~0.35-0.4 rad/s of apparent motion, inside the 0.8 rad/s gimbal limit.
 # Load after sim/v2_scene.yaml (the target list replaces).
 sim:
+  scene_name: fast
   scene:
     targets:
       - sprite: "drone"

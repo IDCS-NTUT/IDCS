@@ -5861,3 +5861,57 @@ Accepted baseline135/ada7b9d0 remains rollback, additionally protected120 until 
 Separate passive20s pose capture on135 received4000 messages,168 with no mapping. Those21 gaps span20-76ms, while last qualified mapping is only25-45ms old;5-phase60Hz offline replay makes only97.0-97.5% of18ms frame instants bracketable. Normal pose cadence5ms;>18ms tail arises during mapping requalification. Missing-map pattern is consistent with over-wide clock exchanges clearing valid history, not150ms expiry; attribution will be checked with existing poller counters exposed on status. Evidence: external handoff/addendum-o-20261115/r135-pose-delivery*.json.
 
 Proposal treats over-wide clock exchanges like failed exchanges: reject before observing them, retain the previously qualified mapping at its actual timestamp only until existing150ms expiry. No wide measurement qualifies, refreshes time, widens bounds, clears a latched fault or bypasses two-clean-sample initial warmup. Clean drift contradictions remain checked against retained history and latch. Watchdog direct-observation rejection,15ms exchange-width limit,20ms mapping-uncertainty budget,100ms pose-age bound,18ms interpolation delay, timestamps and no-extrapolation rule remain unchanged. No queue-overlap change included. Source clock counters are returned only with the existing owner status; no additional sampling thread. CPU/live/stability validation pending; nothing promoted. HIL/serial/real-bus remain inactive.
+
+
+## 2026-11-15 - Small issues draft from accepted r137
+
+Authority: external handoff codex-small-issues-20261115.md, including item3 details
+appended22:20. Worktree IDCS-wt-small-issues / codex/small-issues-r137 from735990b0.
+No deployment, serial/motor activation or physical command. r137 remains baseline
+and rollback for the next candidate; r120 remains additionally protected pending
+Camera ROI bench verification. Never pushed.
+
+Measured r137 Swarm Planner with the existing PC panel following:180.002 s,
+10654 source-window snapshots,85 non-null identity transitions=28.333/min,
+median dwell2.0506s,min82.735ms,6 spans<350ms,18 consecutive same-pair top2 reversals.
+Of85 transitions64 previous IDs were absent,12 coasting,9 visible: total switch rate
+must not be called pure score jitter or proved ID churn. Simulator score delta
+56eliminations/2breaches/58spawns; selected coasting434frames. Window restored Standby
+and all owner health/restart/crash checks matched. Monitor inventories before/after.
+Further paired control-free/following windows include truth for offline identity
+attribution, plus existing10s intent logs, and are still running at this draft commit.
+FIRE CONTROL was switched off through normal F1 in the exact installed UI PID-owned
+Panel window, verified in Pi PanelState. No synthetic panel publisher; original ON
+will be restored in disabled Standby through the same handler.
+
+Draft fixes: applied scene label and explicit legacy scene_name; Fast uses the same
+qualified AIM ERR as Single;600ms target commitment +150ms persistent challenger,
+loss/out-of-range release and imminent materially larger loss escape. Coasting boxes
+stay published but do not challenge or add fake range/intent observations. Last
+observed history persists while a track coasts. Display ranks describe committed
+engagement order; existing10s selector log adds commitment counters without a new
+sampler. Normal frame-age, pose/watchdog and backend gates are unchanged.
+
+Panel draft: FIRE CONTROL/SAFETY names consistent across PC/Pi hints and remote
+handoff; PC-only area separate; five physical lamp outputs copied from last GPIO
+command cache, including quiet-yellow suppression and emergency/fault RED. No GPIO
+write or movement permission change. Exact physical arrangement still awaits reference.
+Detailed source/data audit and pending all-movement-master plan are external evidence
+small-issues-20261115/panel-audit-and-movement-plan.md. Semantic change explicitly NOT
+approved/implemented.
+
+CPU evidence so far:242focused tests passed;102 targeted after coasting/rank additions
+passed8.98s (later scene/recording contracts and log counters pending full suite).
+The broad shared-producer AST inventory had5 pre-existing missing-local fixture failures
+on untouched r137; corrected fixture inputs, production producers unchanged.
+An initial broad runner wrongly included2 HIL tests before merge; no tests ran. Next
+collection exposed r137's old test_visual_lock import; the prepared HIL line already
+fixes it. Full combined gate will run after the measurement windows, not concurrently.
+
+Paired offline engagement:30seeded120sSIM-shaped scenes each, torch learned policy,
+identical model hashes. r137429attack eliminations/36breaches (465resolved);
+draft434/35 (469resolved), nonattack eliminations664->666. Closed-loop cap admissions
+can differ. This is limited regression evidence, not native TensorRT/YOLO equivalence
+or a statistically established gain. Intent escalation count was0 in both CPU arms;
+live attribution remains separate. Raw results, receipts, source dirty state and
+model hashes retained externally. Candidate is unqualified until all live gates pass.

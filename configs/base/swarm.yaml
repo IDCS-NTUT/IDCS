@@ -25,6 +25,9 @@ swarm_eval:
   beam_width: 8
   switch_absolute_damage_gain: 0.25
   switch_relative_improvement: 0.10
+  # Finish a useful aim dwell; require a persistent challenger, not one frame.
+  selection_min_dwell_s: 0.6
+  switch_confirm_s: 0.15
   default_damage_weight: 1.0
   excluded_target_classes: ["person"]
   damage_by_class:

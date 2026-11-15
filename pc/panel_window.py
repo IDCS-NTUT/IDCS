@@ -11,7 +11,7 @@ a jump; after giving control back, the Pi lists the physical switches that
 must be set to match.
 
 Mouse: click switches, hold FIRE, drag the joystick. Keys (any IDCS window):
-F1 auto tracking, F2 manual, F3 fire safety, F4 PC control, F12 E-stop,
+F1 fire control (automatic tracking gate today), F2 manual, F3 safety, F4 PC control, F12 E-stop,
 F fire (held), W/A/S/D joystick (held).
 """
 
@@ -25,7 +25,7 @@ import numpy as np
 from rpi.remote_panel import PanelInput
 
 NAME = "Panel"
-WIDTH, HEIGHT = 560, 400
+WIDTH, HEIGHT = 560, 612
 HOLD_S = 0.25        # a key press holds fire / a stick direction this long (auto-repeat extends it)
 TOGGLE_DEBOUNCE_S = 0.4
 SEND_PERIOD_S = 0.1
@@ -51,14 +51,14 @@ class Rect:
 
 
 SWITCHES = {  # name -> (label, key, rect)
-    "control": ("PC CONTROL", "F4", Rect(16, 50, 236, 52)),
-    "auto": ("AUTO TRACK", "F1", Rect(16, 118, 114, 52)),
-    "manual": ("MANUAL", "F2", Rect(138, 118, 114, 52)),
-    "safety": ("FIRE SAFETY", "F3", Rect(16, 186, 114, 52)),
+    "control": ("PC CONTROL", "F4", Rect(16, 418, 236, 52)),
+    "auto": ("FIRE CONTROL", "F1", Rect(16, 118, 150, 52)),
+    "manual": ("MANUAL", "F2", Rect(174, 118, 104, 52)),
+    "safety": ("SAFETY", "F3", Rect(16, 186, 150, 52)),
 }
-FIRE = Rect(138, 186, 114, 52)
-ESTOP = Rect(300, 50, 244, 70)
-STICK_CENTER, STICK_RADIUS = (422, 262), 86
+FIRE = Rect(174, 186, 104, 52)
+ESTOP = Rect(300, 126, 244, 70)
+STICK_CENTER, STICK_RADIUS = (422, 280), 68
 
 
 class PanelModel:
@@ -159,7 +159,7 @@ def render(model: PanelModel, feedback: dict | None, now_s: float, *, link_ok: b
     white, dim, gray = style.bgr(style.WHITE), style.bgr(style.DIM), style.bgr(style.GRAY)
     remote = (feedback or {}).get("remote") or {}
 
-    text(image, "PC PANEL", (16, 26), white, size=17, bold=True)
+    text(image, "CONTROL PANEL", (16, 26), white, size=17, bold=True)
     if not link_ok or feedback is None:
         status, colour = "Pi panel not reachable", red
     elif remote.get("in_control"):
@@ -168,7 +168,7 @@ def render(model: PanelModel, feedback: dict | None, now_s: float, *, link_ok: b
         status, colour = "following the Pi panel", dim
     else:
         status, colour = "not in control: " + str(remote.get("reason") or "?"), amber
-    text(image, status, (150, 26), colour, size=13, max_width=WIDTH - 166)
+    text(image, status, (16, 495), colour, size=13, max_width=WIDTH - 32)
 
     def pi_value(name: str) -> str:
         return "Pi: ?" if feedback is None else ("Pi: on" if feedback.get(name) else "Pi: off")
@@ -208,22 +208,28 @@ def render(model: PanelModel, feedback: dict | None, now_s: float, *, link_ok: b
 
     lamps = (feedback or {}).get("lamps") or {}
     for index, (label, on, colour) in enumerate((
-            ("FIRE CTRL", lamps.get("fire_control_lamp"), green),
+            ("FIRE CONTROL", lamps.get("fire_control_lamp"), green),
             ("SAFETY", lamps.get("safety_lamp"), green),
-            ("MOTORS", lamps.get("yellow_light"), amber),
-            ("E-STOP", (feedback or {}).get("estop"), red))):
-        x = 34 + index * 62
-        cv2.circle(image, (x, 274), 13, colour if on else (50, 50, 55), -1, cv2.LINE_AA)
-        cv2.circle(image, (x, 274), 13, gray, 1, cv2.LINE_AA)
-        text(image, label, (x - 26, 304), dim, size=10, max_width=60)
+            ("GREEN", lamps.get("green_light"), green),
+            ("YELLOW", lamps.get("yellow_light"), amber),
+            ("RED", lamps.get("red_light"), red))):
+        x = 54 + index * 104
+        cv2.circle(image, (x, 72), 13, colour if on else (50, 50, 55), -1, cv2.LINE_AA)
+        cv2.circle(image, (x, 72), 13, gray, 1, cv2.LINE_AA)
+        if on is None:text(image, "?", (x-4,78), white, size=12)
+        text(image, label, (x - 46, 104), dim, size=10, max_width=96)
 
     mode = "--" if feedback is None else str(feedback.get("mode") or "?")
-    text(image, "Pi panel: " + mode, (16, 342), white, size=13, bold=True)
+    text(image, "Pi panel: " + mode, (300, 446), white, size=13, bold=True)
     pending = remote.get("pending") or []
     if pending:
-        text(image, "Panel take back: " + ", ".join(map(str, pending)), (16, 364), amber, size=11,
+        text(image, "Panel take back: " + ", ".join(map(str, pending)), (16, 518), amber, size=11,
              max_width=WIDTH - 32)
     else:
-        text(image, "Counts only with PC CONTROL on and no real motors.", (16, 364), dim, size=11)
-    text(image, "E-STOP always counts.", (16, 382), dim, size=11)
+        text(image, "SIM panel requests; no real motors. E-STOP always counts.", (16, 518), dim, size=11)
+    cv2.line(image, (16,386), (WIDTH-16,386), gray, 1)
+    text(image, "PC ONLY - control handoff and status", (16,407), white, size=13, bold=True)
+    text(image, "YELLOW: motor feedback; RED: fault / E-stop", (16,550), dim, size=11)
+    text(image, "FIRE CONTROL gates auto tracking today.", (16,572), dim, size=11)
+    text(image, "Manual movement remains independent.", (16,594), dim, size=11)
     return image

@@ -85,3 +85,23 @@ def test_failed_session_creation_remains_visible_and_does_not_advance_revision(t
     assert not recorder.status()['recording']
     assert recorder.command(RecordingCommand(request_id='retry',on=True,expected_revision=0))['healthy']
     recorder.close()
+
+
+@pytest.mark.parametrize('scene',['single','fast','swarm'])
+def test_rendered_scene_identity_survives_recording_roundtrip(tmp_path,scene):
+    from tests.test_resident_sim import renderer,commit,posed
+    render=renderer();render.scenes['fast']={}
+    token=commit(render,1,scene=scene)
+    posed(render,token,1_000_000_000,2_010_000_000)
+    frame_id,stamp,_=render.frame(now_ns=2_011_000_000)
+    message=render.scene_telemetry(frame_id,stamp)
+    assert message.scene==scene
+    recorder=owner(tmp_path)
+    recorder.command(RecordingCommand(request_id='scene-start',on=True,expected_revision=0))
+    path=recorder.session
+    assert recorder.append('scene',None,message.model_dump(mode='json'),now_ns=3_000_000_000,wall_ns=1)
+    recorder.close()
+    records=list(iter_records(path))
+    assert records[0]['msg']['scene']==scene
+    assert records[0]['msg']['frame_id']==frame_id
+    assert records[0]['msg']['token']['source_session']==token.source_session

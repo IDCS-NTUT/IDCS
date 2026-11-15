@@ -347,6 +347,7 @@ class _AdcReader:
 def panel_state_message(state: ManualControlState, role_states: Mapping[str, bool], *,
                         max_rate_rad_s: float, input_validity: Mapping[str, bool] | None = None,
                         indicators: Mapping[str, bool] | None = None,
+                        lamp_outputs: Mapping[str, bool | None] | None = None,
                         safety_reason: str | None = None,
                         joystick_rates: tuple[float, float] | None = None,
                         physical_manual_active: bool | None = None,
@@ -379,6 +380,7 @@ def panel_state_message(state: ManualControlState, role_states: Mapping[str, boo
         "inputs": {str(role): bool(value) for role, value in role_states.items()},
         "inputs_valid": dict(input_validity or {}),
         "indicators": dict(indicators or {}),
+        "lamp_outputs": dict(lamp_outputs or {}),
         "safety_reason": safety_reason,
         "remote_panel": dict(remote_panel or {}),
         # Joystick clicks taken as fault acknowledgements: the display acts on
@@ -676,7 +678,8 @@ def main() -> int:
                 panel_pub.send_string(json.dumps(panel_state_message(
                     payload, role_states, max_rate_rad_s=args.max_rate_rad_s,
                     input_validity=input_validity,
-                    indicators=asdict(switch_io.indicators), safety_reason=indicators.safety_reason,
+                    indicators=asdict(switch_io.indicators), lamp_outputs=switch_io.lamp_outputs(),
+                    safety_reason=indicators.safety_reason,
                     joystick_rates=sampled_rates,
                     physical_manual_active=manual_active,
                     config_digest=config_digest,

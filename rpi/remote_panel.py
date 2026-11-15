@@ -40,7 +40,7 @@ SIMULATED_BACKENDS = ("disabled", "simulated")
 SWITCHES = ("control", "estop", "manual", "auto", "safety", "fire")
 HANDOFF = ("manual", "auto", "safety", "fire")   # each panel has its own switch for these
 SAFE_OFF = ("auto", "safety", "fire")            # off is the safe position
-LABELS = dict(manual="MANUAL", auto="AUTO TRACK", safety="FIRE SAFETY", fire="FIRE")
+LABELS = dict(manual="MANUAL", auto="FIRE CONTROL", safety="SAFETY", fire="FIRE")
 
 
 @dataclass(frozen=True)

@@ -42,8 +42,8 @@ def test_pc_switch_keys_are_named_only_while_the_pc_panel_is_in_control():
             assert not re.search(r"\bF[12]\b|W A S D", text), (hint, text)
     roi = HintContext(panel=True, manual=True, pc_control=True, roi="move")
     assert lines(roi, "keys") == ["W A S D moves the box   Enter: size",
-                                  "F1 (AUTO TRACK) ON: lock   Esc: cancel   F2 off: close"]
-    assert lines(roi, "panel") == ["Joystick moves the box", "Fire-control switch ON: lock   MANUAL off: close"]
+                                  "F1 (FIRE CONTROL) ON: lock   Esc: cancel   F2 off: close"]
+    assert lines(roi, "panel") == ["Joystick moves the box", "FIRE CONTROL switch ON: lock   MANUAL off: close"]
 
 
 def test_estop_says_how_to_release_it_and_that_the_joystick_menu_is_off():

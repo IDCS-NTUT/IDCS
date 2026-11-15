@@ -55,7 +55,7 @@ class ScoreResetHandler:
 
 
 def simulation_metric(pose, diagnostics, diagnostics_age_s):
-    """One shared HUD fact: Swarm outcome counts OR Single raw aim error.
+    """One shared HUD fact: Swarm outcome counts OR Single/Fast raw aim error.
 
     Error is the latest controller observation relative to the parallax aim
     point, not Kalman prediction or simulator truth; never frame-join it here.
@@ -68,7 +68,7 @@ def simulation_metric(pose, diagnostics, diagnostics_age_s):
             return 'swarm_score', 'SWARM --'
         score = SwarmScore.model_validate(raw)
         return 'swarm_score', f'SWARM HIT {score.eliminated}  BREACH {score.breached}  LIVE {score.active}'
-    if pose.get('sim_scene') != 'single':
+    if pose.get('sim_scene') not in ('single', 'fast'):
         return None
     valid = (diagnostics and diagnostics.get('reason') == 'tracking'
              and diagnostics.get('track_id') is not None

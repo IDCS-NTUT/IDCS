@@ -39,6 +39,13 @@ def test_each_explicit_producer_constructs_a_strict_message(path, node):
         switch_io=SimpleNamespace(input_validity={"fire_control": True}, role_states={}),
         merged=SimpleNamespace(emergency=False, auto_valid=True, safety=False, fire=False),
         emergency_entered=False, emergency_exited=False)
+    # Runtime/tool producers added since this inventory fixture need their local
+    # names supplied too. These execute constructors, never the surrounding IO.
+    env.update(now_ns=1,ns=1,i=1,automatic=False,manual=False,auto=False,emergency=False,stop=False,valid=True,
+        rates=[0.,0.],pose=[0.,0.])
+    if path.name=='bridge.py':
+        env.update(self=SimpleNamespace(sequence=1,fault=None,activity=SimpleNamespace(sample=lambda **_:None)),
+            pose=SimpleNamespace(sampled_ns=1,yaw=0.,pitch=0.,yaw_rate=0.,pitch_rate=0.,hardware_available=False))
     message = eval(compile(ast.Expression(node), str(path), "eval"), env)
     assert message.model_config["extra"] == "forbid"
     payload = message.model_dump(mode="json")
@@ -57,12 +64,13 @@ def test_streamer_dictionary_producer_is_a_valid_camstate():
     exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), "exec"), scope)
     activity = SimpleNamespace(model_dump=lambda **_: dict(backend="sim", session="fixture", sequence=1,
                                 created_monotonic_ns=1, reason="tracking"))
-    producer = SimpleNamespace(_last_pose={"pan": .1, "tilt": .2},
+    producer = SimpleNamespace(_scene_name='single', _last_pose={"pan": .1, "tilt": .2},
         gen=SimpleNamespace(get_home_pose=lambda: {}, planner_eval_enabled=lambda: False),
         _pan_rate=0., _tilt_rate=0., _encoder_pose_enabled=False, last_frame_source_ns=1,
         _sim_control_enabled=True, _control_activity=SimpleNamespace(sample=lambda **_: activity))
     state = CamState.model_validate(scope["build_cam_state"](producer, 1, 1))
     assert state.control_activity.backend == "sim"
+    producer._scene_name = 'swarm'
     producer.gen.planner_eval_enabled = lambda: True
     producer.gen.get_planner_eval_stats = lambda: dict(epoch=0, active=1, spawned=1, eliminated=0, breached=0,
                                                      breach_radius_m=10)

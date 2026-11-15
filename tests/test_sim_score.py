@@ -142,6 +142,8 @@ class ScoreTests(unittest.TestCase):
         diag['pitch'].update(raw_error_rad=math.radians(-.5), estimated_error_rad=9.)
         self.assertEqual(simulation_metric({'sim_scene': 'single'}, diag, .01),
                          ('tracking_error', 'AIM ERR +1.25\u00b0 / -0.50\u00b0'))
+        self.assertEqual(simulation_metric({'sim_scene': 'fast'}, diag, .01),
+                         simulation_metric({'sim_scene': 'single'}, diag, .01))
         for age in (None, -.1, .26):
             self.assertEqual(simulation_metric({'sim_scene': 'single'}, diag, age)[1], 'AIM no track')
         for reason in ('coasting', 'target_invalid', 'manual', 'clock_unavailable'):
@@ -187,7 +189,8 @@ class ScoreTests(unittest.TestCase):
                 self.skipTest('optional Cairo dependency')
             raise
         renderer = PiHudRenderer()
-        for scene in ('swarm', 'single'):
+        for scene in ('swarm', 'single', 'fast'):
+            renderer = PiHudRenderer()  # each scene exercises the tile draw, not its cache
             value = dict(sim_scene=scene, pan=0., tilt=0., home_pan=0., home_tilt=0.)
             if scene == 'swarm':
                 value['swarm_score'] = score()

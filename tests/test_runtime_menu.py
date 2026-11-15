@@ -21,14 +21,14 @@ def wait_for(predicate):
 
 def runtime_fixture():
     transaction,owners,now,calls=fixture()
-    owners['renderer']=ResidentSimRenderer(SimCamera(160,90,renderer_name='cpu'),dict(single={},swarm={}))
+    owners['renderer']=ResidentSimRenderer(SimCamera(160,90,renderer_name='cpu'),dict(single={},fast={},swarm={}))
     runtime=RuntimeMenuActions(transaction,camera_profile=replace(ResidentControlProfile(),yaw_kp=9.))
     return runtime,transaction,owners,calls
 
 
 def test_sim_profile_from_config_reaches_the_controller():
     transaction,owners,now,calls=fixture()
-    owners['renderer']=ResidentSimRenderer(SimCamera(160,90,renderer_name='cpu'),dict(single={},swarm={}))
+    owners['renderer']=ResidentSimRenderer(SimCamera(160,90,renderer_name='cpu'),dict(single={},fast={},swarm={}))
     sim=ResidentControlProfile(source_clock='pc_monotonic',yaw_kp=5.9,pitch_kp=5.9,feedforward_scale=.5,predict=.5)
     runtime=RuntimeMenuActions(transaction,sim_profile=sim)
     try:
@@ -104,4 +104,22 @@ def test_existing_console_adapter_sends_runtime_requests_not_service_actions(con
         snapshot['frame']['tracker_session']='retired'
         agent.on_snapshot(snapshot)
         assert agent.active_catalog() is None
+    finally:runtime.close()
+
+
+def test_applied_scene_label_is_not_inferred_from_the_legacy_service_mode(config):
+    runtime,transaction,owners,calls=runtime_fixture()
+    agent=ResidentOperatorAgent(config,runtime,NS(online=lambda:True,pending=None))
+    try:
+        runtime.start()
+        for revision,scene in enumerate(('single','fast','swarm'),start=1):
+            assert agent.handle(OperatorCommand('set_mode',mode='sim',scene=scene))[0]
+            wait_for(lambda:runtime.status()['revision']==revision and runtime.status()['busy'] is None)
+            state=agent.state()
+            assert state['mode']=='sim' and state['sim_scene']==scene
+            assert state['runtime']['selection']['scene']==scene
+        for revision,mode in enumerate(('camera','standby'),start=4):
+            assert agent.handle(OperatorCommand('set_mode',mode=mode))[0]
+            wait_for(lambda:runtime.status()['revision']==revision and runtime.status()['busy'] is None)
+            assert agent.state()['sim_scene'] is None
     finally:runtime.close()

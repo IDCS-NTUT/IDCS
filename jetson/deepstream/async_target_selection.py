@@ -147,7 +147,9 @@ def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: An
                         print("[intent] " + json.dumps(dict(
                             frames=intent_log["frames"], posed=intent_log["posed"],
                             tracks=len(getattr(planner, "latest_intent", {}) or {}),
-                            stats=dict(getattr(planner, "intent_stats", {}) or {}))), flush=True)
+                            stats=dict(getattr(planner, "intent_stats", {}) or {}),
+                            selection_commitment=dict(getattr(getattr(planner, "_commitment", None),
+                                                              "stats", {}) or {}))), flush=True)
                         intent_log.update(frames=0, posed=0, next_s=time.monotonic() + 10.0)
             _put_latest(
                 results,

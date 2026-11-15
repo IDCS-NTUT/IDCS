@@ -98,3 +98,18 @@ def test_activity_requires_a_render_tick_applying_live_intent_and_can_expire() -
     cap.handle_control_cmd(_intent(.3, .3, lease_ns=0))
     assert cap.read()[0]
     assert not CamState(**cap.build_cam_state(4, 0)).control_activity.applied
+
+
+@pytest.mark.parametrize('scene', ['single', 'fast', 'swarm'])
+def test_configured_scene_name_survives_pose_publication(scene):
+    cfg = {'sim': {'renderer':'cpu', 'use_jetson_cam_state':False,
+        'scene_name':scene, 'plant_model':{'mode':'ideal'},
+        'scene':{'mode':'planner_eval' if scene=='swarm' else 'static_targets',
+                 'targets':[], 'buildings':[], 'cubes':[]}}}
+    cap = open_source('sim',64,36,60,cfg=cfg,sim_control_enabled=True)
+    try:
+        assert cap.read()[0]
+        state=CamState(**cap.build_cam_state(1,0))
+        assert state.sim_scene==scene
+        assert (state.swarm_score is not None)==(scene=='swarm')
+    finally:cap.release()

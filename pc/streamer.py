@@ -381,6 +381,10 @@ def open_source(
                     sim_kwargs["threat_eval"] = control_cfg.threat_eval
                 if laser_mount is not None:
                     sim_kwargs["laser_mount"] = laser_mount
+                self._scene_name = str(sim_cfg.get('scene_name') or
+                    ('swarm' if (scene_cfg or {}).get('mode') == 'planner_eval' else 'single'))
+                if self._scene_name not in ('single', 'fast', 'swarm'):
+                    raise ValueError('sim.scene_name must be single, fast or swarm')
                 self.gen = SimCamera(**sim_kwargs)
                 self._render_frame_by_transport: "OrderedDict[int, int]" = OrderedDict()
                 print(
@@ -619,7 +623,7 @@ def open_source(
                     "home_pan": float(home.get("pan", pose.get("pan", 0.0))),
                     "home_tilt": float(home.get("tilt", pose.get("tilt", 0.0))),
                     **({} if self._encoder_pose_enabled else {
-                        'sim_scene': 'swarm' if self.gen.planner_eval_enabled() else 'single',
+                        'sim_scene': self._scene_name,
                         'swarm_score': (None if not self.gen.planner_eval_enabled() else
                             {k: v for k, v in self.gen.get_planner_eval_stats().items() if k != 'breach_radius_m'}),
                     }),

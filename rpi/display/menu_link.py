@@ -92,18 +92,18 @@ def cv_key_name(code: int) -> str | None:
 
 
 PANEL_FLAGS = ("estop", "manual", "auto", "safety", "fire")
-PANEL_LAMPS = ("fire_control_lamp", "safety_lamp", "yellow_light")
+PANEL_LAMPS = ("fire_control_lamp", "safety_lamp", "green_light", "yellow_light", "red_light")
 
 
 def panel_feedback(mode: str, panel: Mapping) -> dict:
     """The Pi panel's merged state (PanelState) for the PC panel window."""
     remote = panel.get("remote_panel") or {}
-    lamps = panel.get("indicators") or {}
+    lamps = panel.get("lamp_outputs") or {}
     reason = remote.get("reason")
     return dict(mode=str(mode)[:MAX_TEXT], estop=panel.get("emergency") is True,
                 manual=panel.get("manual_active") is True, auto=panel.get("control_cmd_enabled") is True,
                 safety=panel.get("fire_arm") is True, fire=panel.get("fire") is True,
-                lamps={name: lamps.get(name) is True for name in PANEL_LAMPS},
+                lamps={name: lamps.get(name) if type(lamps.get(name)) is bool else None for name in PANEL_LAMPS},
                 remote=dict(connected=remote.get("connected") is True, in_control=remote.get("in_control") is True,
                             reason=None if reason is None else str(reason)[:MAX_TEXT],
                             estop=remote.get("estop") is True,
@@ -291,14 +291,15 @@ def _parse_panel(value: Any) -> dict | None:
         raise ValueError("menu view panel invalid")
     lamps, remote = value.get("lamps"), value.get("remote")
     if (not all(isinstance(value.get(name), bool) for name in PANEL_FLAGS)
-            or not isinstance(lamps, Mapping) or set(lamps) != set(PANEL_LAMPS)
-            or not all(isinstance(lamps[name], bool) for name in PANEL_LAMPS)
+            or not isinstance(lamps, Mapping) or not {"fire_control_lamp","safety_lamp","yellow_light"} <= set(lamps)
+            or not set(lamps) <= set(PANEL_LAMPS)
+            or not all(v is None or type(v) is bool for v in lamps.values())
             or not isinstance(remote, Mapping)
             or not all(isinstance(remote.get(name), bool) for name in ("connected", "in_control", "estop"))
             or not isinstance(remote.get("pending"), list) or len(remote["pending"]) > 8):
         raise ValueError("menu view panel invalid")
     return dict(mode=_text(value.get("mode"), "panel mode"), **{name: value[name] for name in PANEL_FLAGS},
-                lamps=dict(lamps), remote=dict(connected=remote["connected"], in_control=remote["in_control"],
+                lamps={name: lamps.get(name) for name in PANEL_LAMPS}, remote=dict(connected=remote["connected"], in_control=remote["in_control"],
                                                reason=_text(remote.get("reason"), "panel reason", optional=True),
                                                estop=remote["estop"],
                                                pending=[_text(item, "panel pending") for item in remote["pending"]]))

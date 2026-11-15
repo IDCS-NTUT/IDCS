@@ -11,6 +11,7 @@
 # planner default 18-35 m, where it would be ~3-5 px.
 # Load after the OpenGL scene configs (replaces the scene mode).
 sim:
+  scene_name: swarm
   scene:
     mode: planner_eval
     # The base scene's building (v2_scene.yaml, x -5 z -9, 6 m) sat in the

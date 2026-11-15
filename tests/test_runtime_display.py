@@ -244,3 +244,12 @@ def test_status_reader_sends_only_status_and_recovers_without_blocking():
         assert not hasattr(reader,'submit')
     finally:
         reader.close();server.close(0);context.term()
+
+
+def test_all_applied_scene_names_reach_display_pose_without_binary_inference():
+    for name in ('single','fast','swarm'):
+        state,messages=fixture(sim=True)
+        state['runtime']['selection']['scene']=name
+        display=RuntimeDisplayState();assert display.on_agent(state,10.)
+        assert display.receive('pose',messages['pose'].model_dump_json(),10.)
+        assert display.view(10.01).pose['sim_scene']==name

@@ -208,6 +208,8 @@ class SwarmEvalConfig:
     beam_width: int = 8
     switch_absolute_damage_gain: float = 0.25
     switch_relative_improvement: float = 0.10
+    selection_min_dwell_s: float = 0.6
+    switch_confirm_s: float = 0.15
     default_damage_weight: float = 1.0
     excluded_target_classes: Tuple[str, ...] = tuple()
     damage_by_class: Dict[str, float] = field(default_factory=dict)
@@ -506,6 +508,8 @@ def _parse_swarm_eval_config(cfg: Mapping[str, Any]) -> SwarmEvalConfig:
     switch_relative_improvement = _parse_optional_non_negative_float(
         raw, "switch_relative_improvement", 0.10
     )
+    selection_min_dwell_s = _parse_optional_non_negative_float(raw, "selection_min_dwell_s", 0.6)
+    switch_confirm_s = _parse_optional_non_negative_float(raw, "switch_confirm_s", 0.15)
     default_damage_weight = _parse_optional_non_negative_float(
         raw, "default_damage_weight", 1.0
     )
@@ -668,6 +672,8 @@ def _parse_swarm_eval_config(cfg: Mapping[str, Any]) -> SwarmEvalConfig:
         beam_width=beam_width,
         switch_absolute_damage_gain=switch_absolute_damage_gain,
         switch_relative_improvement=switch_relative_improvement,
+        selection_min_dwell_s=selection_min_dwell_s,
+        switch_confirm_s=switch_confirm_s,
         default_damage_weight=default_damage_weight,
         excluded_target_classes=excluded_target_classes,
         damage_by_class=damage_by_class,

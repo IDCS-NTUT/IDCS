@@ -87,7 +87,7 @@ def test_pc_takes_control_only_when_its_switches_match_the_panel():
     observe(merge, message())  # PC switches differ from the panel: no jump, no control
     result = merged(merge)
     assert not result.status["in_control"] and (result.manual, result.auto) == (True, False)
-    assert result.status["reason"] == "set PC MANUAL, AUTO TRACK, FIRE SAFETY, FIRE to match the panel"
+    assert result.status["reason"] == "set PC MANUAL, FIRE CONTROL, SAFETY, FIRE to match the panel"
     observe(merge, message(PanelInput(control=True, manual=True, joystick=(0.3, 0.0))))
     assert merged(merge).status["reason"] == "centre the PC joystick"
     take(merge)
@@ -122,10 +122,10 @@ def test_a_switch_left_on_does_not_turn_its_control_on_after_a_give_back():
     observe(merge, message(PanelInput(control=False)))
     result = merged(merge, auto=True, safety=True, fire=True, joystick=(0.0, 0.0))
     assert (result.auto, result.safety, result.fire) == (False, False, False)
-    assert result.status["pending"] == ["AUTO TRACK OFF", "FIRE SAFETY OFF", "release FIRE"]
+    assert result.status["pending"] == ["FIRE CONTROL OFF", "SAFETY OFF", "release FIRE"]
     merged(merge, auto=False, safety=True, fire=False, joystick=(0.0, 0.0))
     result = merged(merge, auto=True, safety=True, fire=False, joystick=(0.0, 0.0))
-    assert (result.auto, result.safety) == (True, False) and result.status["pending"] == ["FIRE SAFETY OFF"]
+    assert (result.auto, result.safety) == (True, False) and result.status["pending"] == ["SAFETY OFF"]
 
 
 def test_a_link_blip_gives_back_and_the_unchanged_pc_takes_again():
@@ -190,13 +190,13 @@ def test_panel_from_another_address_is_refused(ctx):
 
 def test_view_carries_the_pi_panel_state_back():
     state = dict(type="PanelState", emergency=False, manual_active=False, control_cmd_enabled=True,
-                 fire_arm=True, fire=False, indicators=dict(fire_control_lamp=True, safety_lamp=False,
-                 yellow_light=False, other=True), remote_panel=dict(connected=True, in_control=True, reason=None,
+                 fire_arm=True, fire=False, lamp_outputs=dict(fire_control_lamp=True, safety_lamp=False,
+                 green_light=True, yellow_light=False, red_light=True), remote_panel=dict(connected=True, in_control=True, reason=None,
                  estop=False, pending=["MANUAL ON"]))
     feedback = panel_feedback("ARMED", state)
     remote = parse_view(dict(view_payload(None, notice=None, panel=feedback), type=VIEW_TYPE, last_key=None))
     assert remote.panel == feedback and remote.panel["lamps"] == dict(fire_control_lamp=True, safety_lamp=False,
-                                                                     yellow_light=False)
+                                                                     green_light=True,yellow_light=False,red_light=True)
     assert parse_view(dict(view_payload(None, notice=None), type=VIEW_TYPE, last_key=None)).panel is None
     for bad in (dict(feedback, auto="on"), dict(feedback, lamps={}), dict(feedback, remote=None),
                 dict(feedback, remote=dict(feedback["remote"], pending="MANUAL ON"))):

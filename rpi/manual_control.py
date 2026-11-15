@@ -300,6 +300,17 @@ class ManualSwitchIO:
     def ready(self) -> bool:
         return self._ready
 
+    def lamp_outputs(self) -> dict[str, bool | None]:
+        """Last commanded GPIO lamp levels; no electrical readback or IO.
+
+        Includes quiet suppression and the combined emergency/fault red output.
+        Unknown/uninitialized pins stay unknown instead of appearing off.
+        """
+        active = None if not self._ready or self._gpio is None else self._active_output_level(self._gpio)
+        return {role: (None if active is None or self._outputs.get(role) not in self._last_out
+                       else self._last_out[self._outputs[role]] == active)
+                for role in ('fire_control_lamp','safety_lamp','green_light','yellow_light','red_light')}
+
     def set_indicators(self, state: IndicatorState) -> None:
         self.indicators = state
 

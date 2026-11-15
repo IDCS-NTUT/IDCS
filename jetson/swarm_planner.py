@@ -180,6 +180,7 @@ class PlannerTrackObservation:
     h: float
     class_id: str
     confidence: float
+    missed_frames: int = 0
     distance_m: Optional[float] = None
     distance_src: Optional[str] = None
     threat_level: Optional[str] = None
@@ -244,6 +245,7 @@ class _PlannerWorkingBox:
     cls: str
     conf: float
     track_id: Optional[int]
+    missed_frames: int = 0
     distance_m: Optional[float] = None
     distance_src: Optional[str] = None
     threat_level: Optional[str] = None
@@ -835,6 +837,70 @@ def _is_order_better(
     return False
 
 
+class SelectionCommitment:
+    """Temporal hysteresis after either learned or rules-based proposal.
+
+    Holds only a currently eligible observed candidate; absence releases it at
+    once. An imminent, materially larger preventable loss can interrupt dwell.
+    This never changes track freshness or the controller's loss/age watchdogs.
+    """
+    def __init__(self):
+        self.target_id = None
+        self.since_s = -math.inf
+        self.challenger_id = None
+        self.challenger_since_s = -math.inf
+        self.rank_order = ()
+        self.rank_proposal = ()
+        self.rank_since_s = -math.inf
+        self.stats = {"held_dwell":0,"held_confirmation":0,"urgent_switch":0,"switch":0}
+
+    def apply(self, decision, *, previous_target_id, now_s, min_dwell_s, confirm_s):
+        by_id = {r.target_id:r for r in decision.candidate_results}
+        chosen = by_id.get(decision.chosen_target_id)
+        previous = by_id.get(previous_target_id)
+        # Preserve dwell across the existing short spatial ID carry-over.
+        if previous is not None and self.target_id != previous_target_id:
+            if self.target_id is None:self.since_s = now_s
+            self.target_id = previous_target_id
+        if chosen is None:
+            self.challenger_id = None
+            return decision
+        if previous is not None and previous.within_engage_distance and chosen.target_id != previous.target_id:
+            if self.challenger_id != chosen.target_id:
+                self.challenger_id, self.challenger_since_s = chosen.target_id, now_s
+            remaining = max(0., min_dwell_s - (now_s-self.since_s))
+            gain = previous.expected_total_damage - chosen.expected_total_damage
+            urgent = (chosen.engageable_now and math.isfinite(chosen.breakthrough_time_s)
+                and chosen.breakthrough_time_s <= chosen.time_to_engage_s + max(remaining,confirm_s)
+                and previous.breakthrough_time_s > chosen.breakthrough_time_s + min_dwell_s
+                and gain >= max(1., previous.damage_weight*.5))
+            if urgent:self.stats['urgent_switch'] += 1
+            if not urgent and (remaining > _EPS or now_s-self.challenger_since_s+_EPS < confirm_s):
+                self.stats['held_dwell' if remaining > _EPS else 'held_confirmation'] += 1
+                chosen = previous
+        else:
+            self.challenger_id = None
+        if chosen.target_id != self.target_id:
+            if self.target_id is not None:self.stats['switch'] += 1
+            self.target_id, self.since_s = chosen.target_id, now_s
+            self.challenger_id = None
+        # Display engagement order: committed target is R1, remaining raw order
+        # must persist for the same confirmation interval. Scores remain raw.
+        proposed = tuple(r.target_id for r in decision.candidate_results if r.target_id != chosen.target_id)
+        if proposed != self.rank_proposal:
+            self.rank_proposal, self.rank_since_s = proposed, now_s
+        remaining_ids = set(proposed)
+        if now_s-self.rank_since_s+_EPS >= confirm_s:
+            tail = proposed
+        else:
+            tail = tuple(i for i in self.rank_order if i in remaining_ids)
+            tail += tuple(i for i in proposed if i not in tail)
+        self.rank_order = (chosen.target_id,)+tail
+        return replace(decision,chosen_target_id=chosen.target_id,chosen_box_index=chosen.box_index,
+            expected_total_damage=chosen.expected_total_damage,
+            candidate_results=tuple(by_id[i] for i in self.rank_order))
+
+
 class SwarmPlannerRuntime:
     """Live runtime adapter that annotates boxes and chooses one target."""
 
@@ -852,6 +918,7 @@ class SwarmPlannerRuntime:
         # (target id, image centre, time) of the last choice, to keep the same
         # drone selected when the tracker re-identifies it.
         self._last_choice: Optional[Tuple[int, Tuple[float, float], float]] = None
+        self._commitment = SelectionCommitment()
         self._learned_selector = None
         self._learned_tensorrt = None
         self._latest_model_class_predictions: Dict[int, Tuple[str, float, np.ndarray]] = {}
@@ -908,6 +975,7 @@ class SwarmPlannerRuntime:
         self._track_history.clear()
         self._intent_history={};self.latest_intent={}
         self._last_choice=None
+        self._commitment = SelectionCommitment()
         self._latest_model_class_predictions.clear()
         self._async_latest_result=self._sync_latest_result=None
         self._last_learned_request_started_s=-math.inf
@@ -982,6 +1050,12 @@ class SwarmPlannerRuntime:
             track_key = self._track_key(index, box)
             if track_key > 0:
                 active_track_ids.add(track_key)
+
+            if getattr(box, 'missed_frames', 0) > 0 or float(box.conf) <= 0:
+                # Keep last observed history while NvDCF coasts. A predicted box
+                # is not another range/intent measurement or a challenger.
+                self._clear_swarm_fields(box)
+                continue
 
             history = self._update_track_history(
                 track_key,
@@ -1087,6 +1161,9 @@ class SwarmPlannerRuntime:
                 current_pitch_rate_rad_s=current_rates.pitch,
             )
         decision = self._intent_priority(decision, previous_target_id)
+        decision = self._commitment.apply(decision, previous_target_id=previous_target_id,
+            now_s=current_time_s, min_dwell_s=self._swarm_config.selection_min_dwell_s,
+            confirm_s=self._swarm_config.switch_confirm_s)
         if decision.chosen_target_id is not None and decision.chosen_target_id in self._track_history:
             self._last_choice = (
                 decision.chosen_target_id,
@@ -1145,6 +1222,7 @@ class SwarmPlannerRuntime:
                 cls=track.class_id,
                 conf=track.confidence,
                 track_id=track.track_id,
+                missed_frames=track.missed_frames,
                 distance_m=track.distance_m,
                 distance_src=track.distance_src,
                 threat_level=track.threat_level,
@@ -1218,6 +1296,7 @@ class SwarmPlannerRuntime:
                     h=track.box.h,
                     class_id=track.class_id,
                     confidence=track.confidence,
+                    missed_frames=track.missed_frames,
                     distance_m=(
                         assessments_by_id[track.track_id].distance_m
                         if track.track_id in assessments_by_id

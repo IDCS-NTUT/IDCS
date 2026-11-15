@@ -145,7 +145,9 @@ class ResidentOperatorAgent(OperatorAgent):
     def state(self):
         self.refresh_units()
         state=super().state();runtime=self.runtime.status()
-        state.update(runtime=runtime,recording=False,pc_action_pending=self.pc.pending(),
+        state.update(runtime=runtime,
+            sim_scene=runtime['selection']['scene'] if runtime['selection']['source']=='sim' else None,
+            recording=False,pc_action_pending=self.pc.pending(),
             runtime_process_owner=None if self._process_owner is None else dict(self._process_owner),
             modes=[dict(name='camera',label='Camera'),dict(name='sim',label='Simulator'),
                 dict(name='standby',label='Standby')])

@@ -143,10 +143,17 @@ class SystemStatus:
                        for assessment in catalog.get('assessments', ())
                        if isinstance(assessment, Mapping) and isinstance(assessment.get('track_id'), int)}
                       if catalog.get('source') == 'sim' else {})
+        # Resident SIM catalog is the actual visual selector's own snapshot,
+        # unlike the legacy SIM truth catalog. Use its annotations directly;
+        # never join a truth ID to a separately received visual tracker ID.
+        sim_ranks = ({a['track_id']:a.get('engagement_rank')
+                      for a in catalog.get('assessments', ()) if isinstance(a, Mapping)}
+                     if catalog.get('source') == 'sim'
+                     and catalog.get('policy') in ('swarm_planner','operator_lock') else {})
         return tuple(TrackRow(t["track_id"], t["class_id"], t["confidence"], t.get("missed_frames", 0),
             t["track_id"] == selected, visual[t['track_id']].distance_m if t['track_id'] in visual
             else sim_ranges.get(t['track_id']),
-            _box(t.get("box")), visual[t['track_id']].rank if t['track_id'] in visual else None)
+            _box(t.get("box")), visual[t['track_id']].rank if t['track_id'] in visual else sim_ranks.get(t['track_id']))
             for t in sorted(catalog.get("tracks", ()), key=lambda t: t["track_id"]))
 
     def hud_source_session(self) -> str:
@@ -340,14 +347,14 @@ class SystemStatus:
 
         x, y = panel.get("joystick") or (0.0, 0.0)
         return [
-            f"Auto enable {permission('control_cmd_enabled', 'fire_control')}",
-            f"Fire arm    {permission('fire_arm', 'safety')}",
+            f"Fire control {permission('control_cmd_enabled', 'fire_control')}",
+            f"Safety      {permission('fire_arm', 'safety')}",
             *([f"Safety lamp {panel['safety_reason']}"] if panel.get("safety_reason") else []),
             f"Manual      {on(panel.get('manual_active'))}",
             f"E-stop      {on(panel.get('emergency'))}",
             f"PC panel    {self._remote_text(panel.get('remote_panel') or {})}",
             f"Fire button {on(panel.get('fire'))}",
-            *([f"Lamps auto:{on(indicators.get('fire_control_lamp'))} "
+            *([f"Lamps fire control:{on(indicators.get('fire_control_lamp'))} "
                f"safety:{on(indicators.get('safety_lamp'))} hw:{on(indicators.get('yellow_light'))}"]
               if indicators else []),
             f"Joystick    {float(x):+.2f} {float(y):+.2f}",

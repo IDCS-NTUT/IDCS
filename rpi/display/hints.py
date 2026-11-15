@@ -82,7 +82,7 @@ def lines(hint: HintContext | None, vocabulary: str) -> list[str]:
     # PC switch and stick keys count only while the PC panel is in control;
     # otherwise the PC names the panel's own switches.
     pc = keys and hint.pc_control
-    auto = "F1 (AUTO TRACK)" if pc else "Fire-control switch"
+    auto = "F1 (FIRE CONTROL)" if pc else "FIRE CONTROL switch"
     manual = "F2" if pc else "MANUAL"
     stick = "W A S D" if pc else "Joystick"
     if hint.roi in ("move", "size"):

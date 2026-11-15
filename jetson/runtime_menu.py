@@ -16,8 +16,9 @@ from jetson.control.resident import ResidentControlProfile
 
 
 class RuntimeMenuActions:
-    def __init__(self,transaction,*,camera_profile=None,sim_profile=None):
+    def __init__(self,transaction,*,camera_profile=None,sim_profile=None,hardware_sim_profile=None):
         self.transaction=transaction
+        self.hardware_sim_profile=hardware_sim_profile
         self.camera_profile=camera_profile or ResidentControlProfile()
         if self.camera_profile.source_clock!='jetson_monotonic':raise ValueError('camera profile needs local timing')
         # SIM gains come from controller.sim (resident_operator); this default
@@ -36,9 +37,34 @@ class RuntimeMenuActions:
 
     def status(self):
         import copy
-        with self.lock:return copy.deepcopy(self._status)
+        with self.lock:
+            state=copy.deepcopy(self._status)
+        hil=state.get('hil')
+        if hil:
+            observed=hil.get('bridge_observed_ns')
+            if observed is None or not 0<=self.transaction.clock()-observed<100_000_000:
+                hil.update(state='UNKNOWN',actual_backend='unknown')
+        if (state.get('hil') and state.get('busy') and (state.get('requested') or {}).get('backend')=='real'):
+            state['hil']['state']='HIL PREPARING'
+        return state
 
-    def request(self,mode,scene=None,*,processing=None,request_id=None):
+    def request_backend(self,backend,source=None):
+        if self.hardware_sim_profile is None:return False,'resident HIL capability is OFF'
+        if backend=='disabled':
+            self.transaction.revoke()
+            with self.lock:self._status.update(self.transaction.status())
+            return True,'HIL revoked; explicit source action resumes software after confirmed stop'
+        if backend!='real':return False,'unknown HIL action'
+        state=self.status();selection=state['selection']
+        if state['busy'] is not None:return False,'runtime transition in progress'
+        mode=source or selection['source']
+        if mode not in ('camera','sim'):return False,'choose Camera real or SIM HIL explicitly'
+        self.transaction.enable_request()
+        return self.request(mode,selection['scene'] if mode=='sim' else None,backend='real')
+
+    def request(self,mode,scene=None,*,processing=None,request_id=None,backend=None):
+        if mode=='standby' and self.hardware_sim_profile is not None and self.status()['selection']['backend']=='real':
+            self.transaction.revoke('operator standby')
         if mode not in ('camera','sim','standby'):return False,'unsupported resident preset; physical activation unavailable'
         if scene is not None and (mode!='sim' or scene not in ('single','fast','swarm')):
             return False,'scene requires Simulator / Single, Fast target or Swarm'
@@ -49,15 +75,19 @@ class RuntimeMenuActions:
             processing=old.processing if processing is None else processing
             if processing not in ('yolo','roi'):return False,'unknown processing mode'
             if mode=='standby':processing='yolo'
+            if (backend is None and mode!='standby' and old.backend=='real'
+                    and self.hardware_sim_profile is not None and not self.transaction.revoked.is_set()):
+                backend='real'
+            if backend=='real' and self.hardware_sim_profile is None:return False,'resident HIL capability is OFF'
             selection=RuntimeSelection(source='none' if mode=='standby' else mode,
                 scene=scene or (old.scene if mode=='sim' else 'single'),processing=processing,
-                backend='simulated' if mode=='sim' else 'disabled',
-                execution='active' if mode=='sim' else 'shadow')
+                backend='real' if backend=='real' else 'simulated' if mode=='sim' else 'disabled',
+                execution='active' if backend=='real' or mode=='sim' else 'shadow')
             if selection==old and self._status['revision']>0 and self._status['error'] is None:
                 return True,'runtime preset already applied'
             # Simulator gains are explicit and independent of bench settings.
-            profile=(self.sim_profile
-                if mode=='sim' else self.camera_profile)
+            profile=(self.hardware_sim_profile if backend=='real' and mode=='sim' else
+                self.sim_profile if mode=='sim' else self.camera_profile)
             request_id=request_id or str(uuid.uuid4())
             try:request_id=str(uuid.UUID(request_id))
             except ValueError:return False,'transition request ID must be UUID'
@@ -80,8 +110,8 @@ class RuntimeMenuActions:
                     or command.tracker_session!=self._status['token']['source_session']):
                 return False,'processing source session mismatch'
             selection=RuntimeSelection.model_validate(dict(self._status['selection'],processing=command.mode))
-            profile=(self.sim_profile
-                if selection.source=='sim' else self.camera_profile)
+            profile=(self.hardware_sim_profile if selection.backend=='real' and selection.source=='sim' else
+                self.sim_profile if selection.source=='sim' else self.camera_profile)
             self._status['busy']='switching processing'
             self._status['requested']=self._status['last_requested']=selection.model_dump()
             self.mode_requests[command.command_id]=(command,None)
@@ -129,7 +159,8 @@ class RuntimeMenuActions:
                 except Exception as exc:
                     transaction.error=str(exc)
                     transaction.coordinator.inhibited=True
-                    transaction._stop(str(uuid.uuid4()))
+                    if self.hardware_sim_profile is not None:transaction.revoke('runtime transaction fault: '+str(exc))
+                    else:transaction._stop(str(uuid.uuid4()))
                 with self.lock:
                     if item is not None and item[3] is not None:
                         mode=item[3]

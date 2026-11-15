@@ -1,0 +1,635 @@
+"""Resident HIL SOFTWARE qualification. All wire operations hit this fake bus.
+
+No service lifecycle, serial driver construction, GPIO, camera, GPU or real
+endpoint. Physical stop/timing/load qualification is explicitly outside scope.
+"""
+from dataclasses import replace
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import uuid
+
+import pytest
+
+from common.resident_hil import HilAxis,HilEnvelope,HilGrant,HilPanelSample,enabled
+from common.runtime_ipc import OwnerCommand
+from common.runtime_state import RuntimeSelection
+from jetson.control.resident import ResidentControlProfile
+from jetson.control.resident_runtime import SoftwareControllerOwner
+from jetson.deepstream.runtime_session import ResidentPerceptionSession
+from jetson.hil_transaction import HilRuntimeTransaction
+from jetson.motion.hil_serial import HilSerialOwner
+from jetson.motion.hil_owner import HilMotionOwner
+from jetson.runtime_coordinator import RuntimeCoordinator
+from tools.resident_hil_serial import dispatch
+from tests.test_resident_motion import control_config,command,panel,snapshot
+from tests.test_resident_sim import renderer
+from jetson.motion.backends import SimulatedBackend
+
+NOW=10_000_000_000
+
+
+def envelope():
+    return HilEnvelope(axes=tuple(HilAxis(address=address,axis='yaw' if address==1 else 'pitch',
+        motor_sign=-1 if address==3 else 1,feedback_sign=-1 if address==3 else 1,
+        gear_ratio=1.,counts_per_rev=16384,steps_per_rev=3200,zero_rad=0.) for address in (1,2,3)),
+        yaw_min=-1.,yaw_max=1.,pitch_min=-.2,pitch_max=1.,rate_limit=.8,
+        acceleration_limit=20.,accel_byte=10,runtime_ms=100,feedback_max_age_ns=100_000_000,
+        agreement_rad=.02,pitch_divergence_rad=.03,stop_margin_rad=.01)
+
+
+def grant(profile,now=NOW,**changes):
+    data=dict(grant_id='bench-grant',boot_id='boot',coordinator_session='coordinator',bridge_session='bridge',
+        serial_session='serial',panel_session='panel',profile_digests=(profile.digest,),
+        calibration_digest='a'*64,qualification_digest='b'*64,envelope=envelope(),sources=('camera','sim'),
+        issued_ns=now,expires_ns=now+60_000_000_000,wiring_repaired=True,every_motor_answers=True,loaded_stop_qualified=True)
+    data.update(changes);return HilGrant(**data)
+
+
+class FakeBus:
+    max_retries=0
+    def __init__(self,now):
+        self.now=now;self._serial=SimpleNamespace(timeout=.01,write_timeout=.01)
+        self.calls=[];self.moving=set();self.missing=set();self.fail=None
+        self.counts={1:0,2:0,3:0};self.step_counts={1:0,2:0,3:0}
+        self.last_tx_complete_monotonic_ns=None;self.last_tx_monotonic_ns=None
+    def send_command(self,address,function,payload,**kwargs):
+        self.now[0]+=100_000
+        self.last_tx_monotonic_ns=self.now[0]
+        self.last_tx_complete_monotonic_ns=None
+        self.calls.append((address,function,tuple(payload)))
+        if self.fail==address and function==0xF6:raise OSError('injected broken wire')
+        self.now[0]+=100_000;self.last_tx_complete_monotonic_ns=self.now[0]
+        if address in self.missing:return b''
+        if function==0xF6:
+            if ((payload[0]&15)<<8|payload[1]):self.moving.add(address)
+            else:self.moving.discard(address)
+            return b'\x01'
+        if function==0xF7:self.moving.discard(address);return b''
+        if function==0xF1:return b'\x04' if address in self.moving else b'\x01'
+        if function==0x31:return self.counts[address].to_bytes(6,'big',signed=True)
+        if function==0x33:return self.step_counts[address].to_bytes(4,'big',signed=True)
+        raise AssertionError('forbidden fake bus function '+hex(function))
+
+
+class Peer:
+    """The real service's dispatcher with a deterministic in-process transport."""
+    def __init__(self,owner):self.owner=owner
+    def status(self):return self.owner.status()
+    def authorize(self,grant_id):return dispatch(self.owner,dict(action='authorize',body=grant_id))
+    def activate(self,lease):return dispatch(self.owner,dict(action='activate',body=json.loads(lease.model_dump_json())))
+    def renew(self,lease):return dispatch(self.owner,dict(action='renew',body=json.loads(lease.model_dump_json())))
+    def motion(self,batch):return dispatch(self.owner,dict(action='motion',body=json.loads(batch.model_dump_json())))
+    def stop(self):return dispatch(self.owner,dict(action='stop',body=None))
+    def pause(self):return dispatch(self.owner,dict(action='pause',body=None))
+    def resume(self):return dispatch(self.owner,dict(action='resume',body=None))
+    def revoke(self,reason):return dispatch(self.owner,dict(action='revoke',body=reason))
+    def pump(self):
+        for _ in range(80):
+            if self.owner.runtime is None or not self.owner.runtime.queue:return
+            self.owner.tick()
+        raise AssertionError('fake queue did not drain within80 ticks')
+
+
+def fixture(monkeypatch):
+    from tools import serial_io_service as service
+    now=[NOW];monkeypatch.setattr(service.time,'monotonic_ns',lambda:now[0])
+    profile=ResidentControlProfile(acceleration_limit=20.)
+    receipt=[grant(profile)];bus=FakeBus(now)
+    serial=HilSerialOwner(capable=True,bus_factory=lambda:bus,grant_reader=lambda:receipt[0],
+        boot_id='boot',clock=lambda:now[0],session='serial')
+    peer=Peer(serial)
+    bridge=HilMotionOwner(serial=peer,grant_reader=lambda:receipt[0],boot_id='boot',clock=lambda:now[0],
+        simulated=SimulatedBackend,session='bridge')
+    owners=dict(bridge=bridge,controller=SoftwareControllerOwner(control_config(),real_capable=True),
+        perception=ResidentPerceptionSession(lambda selection,token:selection,lambda prepared,token:None,real_capable=True),renderer=renderer())
+    owners['renderer'].real_capable=True
+    calls=[]
+    def call(role,cmd):
+        calls.append((role,cmd));result=owners[role].handle(cmd,now_ns=now[0])
+        if role=='controller' and cmd.phase=='commit' and cmd.token.backend=='real':
+            # Versioned deterministic inputs: detector and cross-host clock
+            # estimation are not the responsibilities this wire test measures.
+            session=owners[role].session
+            pose=bridge.bridge.sample(now_ns=now[0]);session.pose(pose,now_ns=now[0])
+            frame=snapshot(cmd.token,now[0],1)
+            frame=frame.model_copy(update={'frame':frame.frame.model_copy(update={'source_clock_domain':session.profile.source_clock})})
+            session.observe(frame,now_ns=now[0]);session.panel(panel(control_cmd_enabled=False),now_ns=now[0])
+            from jetson.control.timing import ClockBounds
+            session.tick(now_ns=now[0],clock=ClockBounds.identity(now[0]))
+        return result
+    transaction=HilRuntimeTransaction(call,serial=peer,grant_reader=lambda:receipt[0],boot_id='boot',clock=lambda:now[0],
+        coordinator=RuntimeCoordinator(session='coordinator',real_capable=True))
+    return SimpleNamespace(now=now,profile=profile,grant=receipt,bus=bus,serial=serial,peer=peer,
+        bridge=bridge,owners=owners,transaction=transaction,calls=calls)
+
+
+def physical(f,**changes):
+    seq=0 if f.bridge.panel is None else f.bridge.panel.sequence+1
+    data=dict(panel_session='panel',sequence=seq,received_ns=f.now[0],emergency=False,emergency_valid=True,
+        auto=False,auto_valid=True,manual=False,manual_valid=True,centred=True,pc_override=False,joystick_valid=True)
+    data.update(changes);value=HilPanelSample(**data)
+    f.bridge.on_panel(value,now_ns=f.now[0]);return value
+
+
+def transition(f,source='camera',backend='real',profile=None):
+    return f.transaction.transition(str(uuid.uuid4()),f.transaction.coordinator.revision,
+        RuntimeSelection(source=source,backend=backend,execution='shadow' if backend=='disabled' else 'active'),
+        profile or f.profile,expected_session='coordinator')
+
+
+def enter(f):
+    physical(f)
+    state=transition(f)
+    assert state['error'] is None,state
+    assert f.bridge.hil_state=='ready' and not f.bridge.inhibited
+    assert not f.bus.moving
+    return state
+
+
+def move(f,reason='tracking'):
+    physical(f,auto=reason!='manual',manual=reason=='manual')
+    value=command(f.bridge.bridge.token,now=f.now[0],yaw_rate_rad_s=.3,pitch_rate_rad_s=.3,reason=reason)
+    receipt=f.bridge.apply(value,now_ns=f.now[0]);assert receipt.accepted,receipt
+    assert not receipt.applied
+    f.peer.pump();f.bridge.poll(f.now[0])
+    return value
+
+
+def test_default_off_strict_flag_and_ipc_never_admit_real():
+    assert not enabled({}) and not enabled({'resident_hil':{'enabled':False}})
+    for bad in (1,'true',None):
+        with pytest.raises(ValueError):enabled({'resident_hil':{'enabled':bad}})
+    from tests.test_resident_motion import token
+    with pytest.raises(ValueError,match='unavailable'):
+        OwnerCommand(request_id='x',phase='commit',token=token(backend='real'))
+    with pytest.raises(ValueError,match='disabled'):
+        HilSerialOwner(capable=False,bus_factory=lambda:pytest.fail('bus factory'),grant_reader=lambda:None,
+            boot_id='boot',clock=lambda:NOW)
+
+
+def test_full_authorize_real_intents_actual_fake_wire_and_explicit_software_resume(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        enter(f);move(f)
+        writes=[c for c in f.bus.calls if c[1]==0xF6]
+        assert {v[0] for v in writes}=={1,2,3}
+        assert all(len(v[2])==7 and v[2][-1]==10 for v in writes)
+        assert f.bridge.bridge.pending_application is None
+        assert f.bridge.bridge.sample(now_ns=f.now[0]).state.control_activity.applied
+        assert f.transaction.revoke()
+        assert not f.bus.moving and f.bridge.hil_state=='disabled'
+        assert f.bridge.bridge.backend.kind=='real'  # no automatic simulated substitution
+        physical(f)
+        result=transition(f,backend='simulated')
+        assert result['error'] is None,result
+        assert f.bridge.bridge.backend.kind=='simulated'
+    finally:f.transaction.close()
+
+
+@pytest.mark.parametrize('fault',['revoke','estop','panel_loss','pc_override','manual_unreadable','permit',
+    'grant_missing','grant_changed','pose_stale','pitch_divergence','controller','perception','network','serial_restart','bridge_restart'])
+def test_all_faults_fence_stop_latch_and_never_rearm(monkeypatch,fault):
+    f=fixture(monkeypatch)
+    try:
+        enter(f);move(f)
+        if fault=='revoke':f.bridge.revoke('operator revoke',f.now[0])
+        elif fault=='estop':physical(f,emergency=True)
+        elif fault=='pc_override':physical(f,pc_override=True)
+        elif fault=='manual_unreadable':physical(f,manual_valid=False)
+        elif fault=='panel_loss':f.now[0]+=100_000_001;f.bridge.poll(f.now[0])
+        elif fault=='permit':f.now[0]=f.bridge.permit_until_ns;physical(f);f.bridge.poll(f.now[0])
+        elif fault=='grant_missing':
+            def missing():raise FileNotFoundError('grant removed')
+            f.bridge.grant_reader=missing;f.bridge.poll(f.now[0])
+        elif fault=='grant_changed':f.grant[0]=f.grant[0].model_copy(update={'grant_id':'replacement'});f.bridge.poll(f.now[0])
+        elif fault=='pose_stale':f.now[0]+=100_000_001;physical(f);f.bridge.poll(f.now[0])
+        elif fault=='pitch_divergence':
+            stamp=f.now[0];f.serial.feedback[2]=(stamp,.1,0.);f.serial.feedback[3]=(stamp,-.1,0.);f.bridge.poll(f.now[0])
+        elif fault=='serial_restart':f.serial.session='replacement';f.bridge.poll(f.now[0])
+        elif fault=='bridge_restart':f.bridge.session='replacement';f.bridge.poll(f.now[0])
+        else:
+            original=f.transaction.call
+            def failing(role,cmd):
+                if cmd.phase=='status' and role==('renderer' if fault=='network' else fault):
+                    raise TimeoutError('injected owner/link loss')
+                return original(role,cmd)
+            if fault=='network':
+                # Camera has no required PC; explicitly test loss of Pi/control
+                # link using mandatory controller health instead.
+                def failing(role,cmd):
+                    if role=='controller' and cmd.phase=='status':raise TimeoutError('Pi/control link lost')
+                    return original(role,cmd)
+            f.transaction.call=failing;f.transaction.maintain()
+        assert f.bridge.inhibited and not f.bridge.permit_allowed
+        assert f.bridge.hil_state in ('disabled','fault')
+        assert f.bridge.bridge.backend.kind=='real'
+        assert f.serial.runtime.fence.inhibited
+        assert not f.bus.moving
+        physical(f)  # releasing E-stop/restoring a link does not renew permission
+        f.bridge.poll(f.now[0])
+        assert f.bridge.inhibited and not f.bridge.permit_allowed
+    finally:f.transaction.close()
+
+
+def test_partial_write_unknown_stop_never_becomes_simulated(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        enter(f);physical(f,auto=True);f.bus.fail=2
+        value=command(f.bridge.bridge.token,now=f.now[0],yaw_rate_rad_s=.3,pitch_rate_rad_s=.3)
+        assert f.bridge.apply(value,now_ns=f.now[0]).accepted
+        f.peer.pump();f.bridge.poll(f.now[0]);f.peer.pump()
+        assert f.serial.runtime.fence.uncertain_wire
+        assert f.bridge.hil_state=='fault'
+        assert 'STOP UNCONFIRMED' in f.bridge.bridge.fault
+        f.bridge.revoke('retry',f.now[0]);physical(f)
+        result=transition(f,backend='simulated')
+        assert result['error'] and f.bridge.bridge.backend.kind=='real'
+    finally:f.transaction.close()
+
+
+@pytest.mark.parametrize('address',[1,2,3])
+def test_missing_individual_stop_reply_refuses_return(monkeypatch,address):
+    f=fixture(monkeypatch)
+    try:
+        enter(f);move(f);f.bus.missing.add(address)
+        assert not f.bridge.revoke('missing stop reply',f.now[0])
+        assert f.bridge.hil_state=='fault'
+        assert f.bridge.bridge.backend.kind=='real'
+        assert f.serial.status()['stopped'] is False
+    finally:f.transaction.close()
+
+
+def test_manual_is_independent_of_gpio12_and_gpio16_cannot_authorize(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        enter(f)
+        value=command(f.bridge.bridge.token,now=f.now[0],yaw_rate_rad_s=.3,pitch_rate_rad_s=.3)
+        assert not f.bridge.apply(value,now_ns=f.now[0]).accepted  # no physical edge
+        move(f,'manual')  # GPIO12 OFF; explicit GPIO5 manual edge
+        assert f.bus.moving=={1,2,3}
+        physical(f,manual=True,auto=False,auto_valid=False)
+        assert not f.bridge.inhibited
+    finally:f.bridge.revoke('test cleanup',f.now[0]);f.transaction.close()
+
+
+def test_real_pose_preserves_each_axis_acquisition_time(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        enter(f)
+        pose=f.bridge.bridge.sample(now_ns=f.now[0])
+        assert pose.state.hardware_available is True
+        assert pose.state.pan_sample_monotonic_ns!=pose.state.tilt_sample_monotonic_ns
+        assert min(pose.state.pan_sample_monotonic_ns,pose.state.tilt_sample_monotonic_ns)<pose.state.state_monotonic_ns
+    finally:f.transaction.close()
+
+
+def test_gpio12_withdrawal_cancels_old_queue_then_manual_stays_independent(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        enter(f);physical(f,auto=True)
+        pending=command(f.bridge.bridge.token,now=f.now[0],yaw_rate_rad_s=.3,pitch_rate_rad_s=.3)
+        assert f.bridge.apply(pending,now_ns=f.now[0]).accepted
+        assert len(f.serial.runtime.queue)==3
+        physical(f,auto=False)
+        assert f.bridge.paused and not f.bus.moving
+        assert not any(c[1]==0xF6 for c in f.bus.calls)  # pending nonzero cancelled before wire
+        physical(f,manual=True,auto=False,auto_valid=False)
+        manual=command(pending.token,now=f.now[0],sequence=2,yaw_rate_rad_s=.3,pitch_rate_rad_s=.3,reason='manual')
+        assert f.bridge.apply(manual,now_ns=f.now[0]).accepted
+        f.peer.pump()
+        assert f.bus.moving=={1,2,3} and f.bridge.grant.grant_id not in f.bridge.revoked
+    finally:f.bridge.revoke('test complete',f.now[0]);f.transaction.close()
+
+
+def test_capable_bridge_restart_never_assumes_an_unopened_serial_port_is_stopped(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        status=f.bridge.handle(OwnerCommand(request_id='boot-status',phase='status'),now_ns=f.now[0])
+        assert status['hil_state']=='fault' and not status['stopped']
+        assert not f.bus.calls and f.serial.runtime is None
+        software=transition(f,backend='simulated')
+        assert software['error'] and f.bridge.bridge.backend.kind=='disabled'
+        assert not f.bus.calls
+    finally:f.transaction.close()
+
+
+@pytest.mark.parametrize('change',[{'boot_id':'other'},{'coordinator_session':'other'},
+    {'bridge_session':'other'},{'serial_session':'other'},{'panel_session':'other'},
+    {'sources':('sim',)},{'profile_digests':('0'*64,)},{'expires_ns':NOW+1}])
+def test_authorization_scope_and_expiry_refuse_before_motion(monkeypatch,change):
+    f=fixture(monkeypatch)
+    try:
+        f.grant[0]=f.grant[0].model_copy(update=change)
+        physical(f);f.now[0]+=1
+        try:result=transition(f)
+        except (ValueError,RuntimeError):pass
+        else:assert result['error'] is not None
+        assert not any(c[1]==0xF6 for c in f.bus.calls)
+    finally:f.transaction.close()
+
+
+@pytest.mark.parametrize('change',[{'yaw_rate_rad_s':.9},{'yaw_rate_rad_s':.5},
+    {'reason':'unscoped_motion'},{'issued_monotonic_ns':NOW-200_000_000,'valid_until_monotonic_ns':NOW-150_000_000}])
+def test_limits_and_invalid_intents_fail_closed(monkeypatch,change):
+    f=fixture(monkeypatch)
+    try:
+        enter(f);physical(f,auto=True)
+        values=dict(yaw_rate_rad_s=.3,pitch_rate_rad_s=.3);values.update(change)
+        value=command(f.bridge.bridge.token,now=f.now[0],**values)
+        assert not f.bridge.apply(value,now_ns=f.now[0]).accepted
+        assert f.bridge.inhibited and not f.bus.moving
+        assert not any(c[1]==0xF6 for c in f.bus.calls)
+    finally:f.transaction.close()
+
+
+def test_sim_hil_camera_handover_preserves_owners_and_requires_new_control_edge(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        # Explicit second hardware clock profile, separate from software SIM gains.
+        sim_profile=replace(f.profile,source_clock='pc_monotonic')
+        f.grant[0]=f.grant[0].model_copy(update={'profile_digests':(f.profile.digest,sim_profile.digest)})
+        enter(f);physical(f)
+        result=transition(f,source='sim',profile=sim_profile)
+        assert result['error'] is None,result
+        assert f.bridge.bridge.token.backend=='real' and f.bridge.hil_state=='ready'
+        assert f.owners['renderer'].token==f.bridge.bridge.token
+        assert not f.owners['renderer'].render_inhibited and not f.bus.moving
+        physical(f)
+        result=transition(f)
+        assert result['error'] is None,result
+        assert len({reply.pid if hasattr(reply,'pid') else id(reply) for reply in f.owners.values()})==4
+        assert not f.bus.moving and f.bridge.deliberate is False
+    finally:f.transaction.close()
+
+
+def test_controller_source_clock_failure_latches_even_without_a_target(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        enter(f);session=f.owners['controller'].session
+        assert session.hil_ready
+        f.now[0]+=200_000_000
+        cmd,_=session.tick(now_ns=f.now[0])
+        assert session.hil_fault and cmd.intent.reason=='hil_source_fault'
+        assert (cmd.intent.yaw_rate_rad_s,cmd.intent.pitch_rate_rad_s)==(0.,0.)
+        f.bridge.apply(cmd,now_ns=f.now[0])
+        assert f.bridge.inhibited
+    finally:f.transaction.close()
+
+
+def test_update_and_rollback_refuse_hil_capability_before_any_service_action(tmp_path):
+    from tests.test_resident_update_in_place import fixture as update_fixture,touched
+    owner,files,system,old_source=update_fixture(tmp_path)
+    owner.fake_probe=lambda name:dict(pid=int(system.rows[name]['MainPID']),real_capable=True,
+        hil_state='disabled',stopped=True)  # disabled still isn't a fake owner
+    for operation in (owner.baseline,owner.quiesce_old,owner.start_previous):
+        with pytest.raises(RuntimeError):operation()
+    assert not touched(system.calls,'start') and not touched(system.calls,'stop')
+
+
+def test_real_command_roundtrip_requires_explicit_context_at_each_nested_pc_boundary(monkeypatch):
+    from common.runtime_pc import PcRuntimeTask
+    f=fixture(monkeypatch)
+    try:
+        enter(f)
+        cmd=f.transaction.command(request_id='roundtrip',phase='commit',token=f.bridge.bridge.token)
+        task=PcRuntimeTask.model_validate(dict(task_id='task',peer_session='pc',role='renderer',command=cmd,ttl_ms=100),
+            context={'resident_hil':True})
+        with pytest.raises(ValueError):PcRuntimeTask.model_validate_json(task.model_dump_json())
+        assert PcRuntimeTask.model_validate_json(task.model_dump_json(),context={'resident_hil':True}).command==cmd
+    finally:f.transaction.close()
+
+
+def test_default_off_entrypoint_does_not_import_hil_composition_or_construct_devices():
+    import subprocess,sys
+    code="""import builtins
+real=builtins.__import__
+def guarded(name,*args,**kwargs):
+    if name=='common.resident_hil_rpc' or name.startswith('jetson.motion.hil'):
+        raise AssertionError('OFF imported HIL composition '+name)
+    module=real(name,*args,**kwargs)
+    # Base typed config historically imports the serial speed helper. Preserve
+    # that import behavior while forbidding any actual device construction.
+    def forbidden(*args,**kwargs):raise AssertionError('OFF constructed a physical device')
+    if name=='serial':module.Serial=forbidden
+    if name in ('smbus','smbus2'):module.SMBus=forbidden
+    return module
+builtins.__import__=guarded
+from jetson.motion.runtime import main
+assert main(['--config','configs/base','--check'])==0
+"""
+    result=subprocess.run([sys.executable,'-c',code],capture_output=True,text=True,timeout=15)
+    assert result.returncode==0,result.stderr
+    assert json.loads(result.stdout)['real_capable'] is False
+
+
+def test_capability_flag_is_restart_tier_and_strict_in_authored_config():
+    from common.config_schema import tier,validate_fields
+    assert tier('resident_hil.enabled')=='restart'
+    validate_fields({'resident_hil':{'enabled':False}})
+    with pytest.raises(ValueError):validate_fields({'resident_hil':{'enabled':1}})
+
+
+def test_protected_grant_reader_refuses_user_writable_and_symlink_files(tmp_path):
+    from common.resident_hil import GrantReader
+    marker=tmp_path/'permission';marker.write_text('test-only marker, no authority')
+    grant_path=tmp_path/'grant';grant_path.write_text('{}')
+    reader=GrantReader(grant_path,marker)
+    with pytest.raises((ValueError,PermissionError)):reader()
+    link=tmp_path/'link';link.symlink_to(grant_path)
+    with pytest.raises((ValueError,OSError)):GrantReader(link,marker)()
+
+
+def test_compatible_fresh_grant_can_reenter_after_explicit_software_resume(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        enter(f);move(f);assert f.transaction.revoke()
+        physical(f);assert transition(f,backend='simulated')['error'] is None
+        f.now[0]+=1_000_000_000  # old F1 evidence must not be reused
+        f.grant[0]=f.grant[0].model_copy(update={'grant_id':'new-explicit-bench-grant','issued_ns':f.now[0]})
+        f.transaction.enable_request();physical(f)
+        state=transition(f)
+        assert state['error'] is None,state
+        assert f.bridge.hil_state=='ready'
+        assert not f.bus.moving
+    finally:f.transaction.close()
+
+
+def test_actual_controller_forwards_typed_panel_before_any_source_commit(tmp_path):
+    """Bounded CPU subprocess/loopback integration; no source, bus or GPIO."""
+    import os,socket,subprocess,sys,time
+    import zmq
+    ports=[]
+    for _ in range(5):
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1',0));ports.append(probe.getsockname()[1])
+    commands,intents,pose,panel_port,frames=[f'tcp://127.0.0.1:{p}' for p in ports]
+    import yaml
+    from common.config import load_config_bundle,resolve_config_paths
+    config=load_config_bundle(resolve_config_paths('configs/base')).mutable_copy()
+    config['resident_hil']['enabled']=True
+    flag=tmp_path/'capability.yaml';flag.write_text(yaml.safe_dump(config))
+    env=dict(os.environ,PYTHONDONTWRITEBYTECODE='1',IDCS_LIVE_CONFIG=str(tmp_path/'absent-live.yaml'))
+    child=subprocess.Popen([sys.executable,'-m','jetson.control.resident_runtime',
+        '--config',str(flag),'--commands',commands,'--intents',intents,
+        '--pose',pose,'--panel',panel_port,'--snapshots',frames,'--duration-s','3'],
+        stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=env)
+    context=zmq.Context();sub=context.socket(zmq.SUB);push=context.socket(zmq.PUSH)
+    for s in (sub,push):s.setsockopt(zmq.LINGER,0)
+    sub.setsockopt(zmq.SUBSCRIBE,b'');sub.connect(intents);push.connect(panel_port)
+    push.setsockopt(zmq.SNDTIMEO,20)
+    sample=HilPanelSample(panel_session='physical-fixture',sequence=1,received_ns=0,emergency=False,
+        emergency_valid=True,auto=False,auto_valid=True,manual=False,manual_valid=True,centred=True,
+        pc_override=False,joystick_valid=True)
+    metadata=sample.model_dump(exclude={'received_ns','type'})
+    message=panel(source='rpi.runtime_control',control_cmd_enabled=False,hil=metadata)
+    found=None
+    try:
+        deadline=time.monotonic()+2.5
+        while time.monotonic()<deadline and child.poll() is None:
+            try:push.send_string(message.model_dump_json())
+            except zmq.Again:pass
+            if sub.poll(30):
+                found=HilPanelSample.model_validate_json(sub.recv());break
+        assert found is not None,'no typed physical panel forwarded before first source commit'
+        assert found.type=='HilPanelSample' and found.panel_session=='physical-fixture'
+        assert 0<=time.monotonic_ns()-found.received_ns<100_000_000
+    finally:
+        sub.close(0);push.close(0);context.term()
+        try:output,_=child.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            child.terminate();output,_=child.communicate(timeout=3)
+        (tmp_path/'controller-process.log').write_text(output)
+    assert child.returncode==0,output
+
+
+def test_serial_status_latency_is_not_mistaken_for_future_feedback(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        enter(f)
+        original=f.peer.status
+        def delayed_status():
+            f.now[0]+=200_000
+            return original()
+        f.peer.status=delayed_status
+        move(f)
+        assert f.bridge.hil_state=='active' and f.bridge.bridge.fault is None
+    finally:f.transaction.close()
+
+
+def test_serial_authorize_drains_only_its_finite_read_budget(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        physical(f)
+        # Longer than the periodic feedback interval: background polling must
+        # not make authorization's drain loop self-replenishing/unbounded.
+        original=f.bus.send_command
+        def slow_read(*args,**kwargs):
+            result=original(*args,**kwargs);f.now[0]+=4_000_000;return result
+        f.bus.send_command=slow_read
+        f.peer.authorize('bench-grant')
+        assert len(f.bus.calls)==9
+        assert {v[1] for v in f.bus.calls}=={0xF1,0x31,0x33}
+        assert not f.bus.moving
+    finally:f.transaction.close()
+
+
+def test_hil_operator_actions_are_explicit_and_stale_status_is_unknown(monkeypatch):
+    from common.operator_commands import OperatorCommand,parse_command
+    from jetson.runtime_menu import RuntimeMenuActions
+    from rpi.display.status import SystemStatus
+    with pytest.raises(ValueError):parse_command('{"type":"OperatorCommand","command":"hil_enable"}')
+    assert parse_command(OperatorCommand('hil_enable',mode='sim').to_json()).mode=='sim'
+    f=fixture(monkeypatch)
+    try:
+        enter(f)
+        runtime=RuntimeMenuActions(f.transaction,hardware_sim_profile=replace(f.profile,source_clock='pc_monotonic'))
+        status=SystemStatus();status.on_agent(dict(runtime=runtime.status(),mode='camera'),1.)
+        assert 'REAL:' in status.agent_text(1.,include_source=False)
+        f.now[0]+=100_000_001
+        state=runtime.status()['hil']
+        assert state['state']=='UNKNOWN' and state['actual_backend']=='unknown'
+    finally:f.transaction.close()
+
+
+@pytest.mark.parametrize('attestation',['wiring_repaired','every_motor_answers','loaded_stop_qualified'])
+def test_bench_attestations_require_actual_boolean_true(attestation):
+    with pytest.raises(ValueError):grant(ResidentControlProfile(),**{attestation:1})
+
+
+def sim_enter(f):
+    profile=replace(f.profile,source_clock='pc_monotonic')
+    f.grant[0]=f.grant[0].model_copy(update={'profile_digests':(f.profile.digest,profile.digest)})
+    physical(f)
+    result=transition(f,source='sim',profile=profile)
+    assert result['error'] is None,result
+    return profile
+
+
+def test_required_sim_renderer_link_loss_revokes_real_motion(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        sim_enter(f);move(f)
+        original=f.transaction.call
+        def unavailable(role,cmd):
+            if role=='renderer' and cmd.phase=='status':raise TimeoutError('PC media link lost')
+            return original(role,cmd)
+        f.transaction.call=unavailable;f.transaction.maintain()
+        assert f.transaction.revoked.is_set() and f.bridge.inhibited and not f.bus.moving
+        assert f.bridge.bridge.backend.kind=='real'
+    finally:f.transaction.close()
+
+
+def test_sim_clock_loss_with_no_target_latches_without_fallback(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        sim_enter(f);session=f.owners['controller'].session
+        frame=snapshot(session.token,f.now[0],2)
+        frame=frame.model_copy(update={'tracks':(),'selection':None,
+            'frame':frame.frame.model_copy(update={'source_clock_domain':'pc_monotonic'})})
+        session.observe(frame,now_ns=f.now[0]);f.now[0]+=1_000_000
+        value,_=session.tick(now_ns=f.now[0],clock=None,allow_pose_clock=False)
+        assert session.hil_fault=='clock_unavailable'
+        assert value.intent.reason=='hil_source_fault'
+        f.bridge.apply(value,now_ns=f.now[0])
+        assert f.bridge.inhibited and f.bridge.bridge.backend.kind=='real'
+    finally:f.transaction.close()
+
+
+def test_camera_real_has_no_optional_pc_health_dependency(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        enter(f);move(f)
+        original=f.transaction.call;pc_calls=[]
+        def no_pc(role,cmd):
+            if role=='renderer':pc_calls.append(cmd);raise TimeoutError('optional PC absent')
+            return original(role,cmd)
+        f.transaction.call=no_pc;f.transaction.maintain()
+        assert not pc_calls and not f.transaction.revoked.is_set() and not f.bridge.inhibited
+    finally:f.transaction.close()
+
+
+@pytest.mark.parametrize('address',[1,2,3])
+def test_one_independently_stale_motor_sample_revokes_without_waiting_for_permit(monkeypatch,address):
+    f=fixture(monkeypatch)
+    try:
+        enter(f);move(f)
+        old=f.serial.feedback[address]
+        f.serial.feedback[address]=(f.now[0]-100_000_001,*old[1:])
+        f.bridge.poll(f.now[0])
+        assert 'feedback' in f.bridge.hil_reason
+        assert f.bridge.inhibited and not f.bus.moving
+    finally:f.transaction.close()
+
+
+def test_serial_encoder_step_fault_is_visible_before_the_next_motion_intent(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        enter(f);move(f)
+        f.bus.counts[2]=300
+        f.serial.query_feedback();f.peer.pump()
+        assert f.serial.fault=='encoder/step disagreement'
+        f.bridge.poll(f.now[0])
+        assert f.bridge.inhibited and f.bridge.hil_state in ('disabled','fault')
+        assert not f.bus.moving
+    finally:f.transaction.close()

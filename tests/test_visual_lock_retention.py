@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from jetson.visual_lock.fusion import Proposal
-from test_visual_lock import frame,seeded,proposal
+from tests.test_visual_lock import frame,seeded,proposal
 
 
 def test_absolute_scale_does_not_compound_biased_adjacent_measurement():

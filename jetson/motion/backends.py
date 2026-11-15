@@ -21,11 +21,16 @@ class PoseSample:
     yaw_rate: float
     pitch_rate: float
     hardware_available: bool = False
+    yaw_sample_ns: int | None = None
+    pitch_sample_ns: int | None = None
 
     def __post_init__(self):
         if type(self.sampled_ns) is not int or self.sampled_ns < 0 or not all(math.isfinite(v)
                 for v in (self.yaw, self.pitch, self.yaw_rate, self.pitch_rate)):
             raise ValueError('invalid backend pose')
+        if any(v is not None and (type(v) is not int or not 0<=v<=self.sampled_ns)
+                for v in (self.yaw_sample_ns,self.pitch_sample_ns)):
+            raise ValueError('invalid independent axis sample time')
 
 
 @dataclass(frozen=True)

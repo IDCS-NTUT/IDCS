@@ -141,6 +141,10 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
         # This release adds exactly the dedicated config link, a restart key.
         if "net" in after:
             assert after["net"].pop("zmq_config_link") == "tcp://192.168.0.5:5598"
+        # Resident HIL adds a restart-tier capability only; the shipped
+        # value must preserve the existing software-only path.
+        if 'resident_hil' in after:
+            assert after.pop('resident_hil') == {'enabled': False}
         # Resident ROI is the one new DeepStream restart-tier capability flag.
         if "deepstream" in after:
             assert after["deepstream"].pop("seamless_roi") is True

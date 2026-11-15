@@ -79,13 +79,14 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
 
 
 class ResidentIngestOwner:
-    def __init__(self,native,stats,*,selector=None,clock=time.monotonic_ns,return_routes=None,available_sources=('camera','sim')):
+    def __init__(self,native,stats,*,selector=None,clock=time.monotonic_ns,return_routes=None,available_sources=('camera','sim'),real_capable=False):
+        self.real_capable=real_capable
         self.native,self.stats,self.selector,self.clock=native,stats,selector,clock
         from common.video_health import VideoBufferTrace
         if stats.video_trace is None:stats.video_trace=VideoBufferTrace()
         self.metadata_lock=threading.RLock()
         self.tickets=OrderedDict()
-        self.session=ResidentPerceptionSession(self.prepare,self.apply)
+        self.session=ResidentPerceptionSession(self.prepare,self.apply,real_capable=real_capable)
         self.stop_event=threading.Event()
         self.thread=None
         self.error=None
@@ -269,7 +270,7 @@ class ResidentIngestOwner:
                             if self.return_routes is None:raise ValueError('return registration is not configured')
                             reply=self.return_routes.update(ReturnRouteUpdate.model_validate_json(payload),now_ns=self.clock())
                             socket.send_json(reply);continue
-                        command=OwnerCommand.model_validate_json(payload)
+                        command=OwnerCommand.model_validate_json(payload,context={'resident_hil':self.real_capable})
                         if self.native.fault:self.session.fault=self.native.fault
                         reply=self.session.handle(command,now_ns=self.clock())
                         reply=dict(reply,source_ready={source:self.native.ready(source)

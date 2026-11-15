@@ -8,7 +8,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 import ipaddress
 import re
-from pydantic import Field, model_validator
+from pydantic import Field, model_validator, ValidationInfo
 from common.runtime_state import RuntimeModel, RuntimeSelection, RuntimeToken
 
 
@@ -63,12 +63,13 @@ class OwnerCommand(RuntimeModel):
     expires_ns: int | None=Field(default=None,ge=0)
 
     @model_validator(mode='after')
-    def valid(self):
+    def valid(self, info: ValidationInfo):
         if self.phase in ('prepare','commit','permit') and self.token is None:
             raise ValueError('transition needs runtime token')
         if self.phase=='prepare' and self.selection is None:
             raise ValueError('prepare needs selection')
-        if self.token is not None and self.token.backend=='real':
+        if (self.token is not None and self.token.backend=='real'
+                and not (info.context or {}).get('resident_hil',False)):
             raise ValueError('real backend is unavailable on software owner IPC')
         if self.phase=='permit' and (self.issued_ns is None or self.expires_ns is None
                 or not 0 < self.expires_ns-self.issued_ns <= permit_lease_ns(self.token.backend)):

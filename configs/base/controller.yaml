@@ -71,3 +71,7 @@ controller:
     # 2026-09-28, docs/deepstream_migration_journal.md).
     basis: "slew_limited_ntp"
     drift_ppm: 1500
+
+# Restart-tier capability only; no bus or bench authority.
+resident_hil:
+  enabled: false

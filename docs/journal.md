@@ -6126,3 +6126,29 @@ HIL version with per-axis pose stamps; scene_name fixture additions retained.
 Clock-poller source_clock and HIL real_capable constructor fields coexist. Resident
 HIL stays disabled by default; no grant, serial startup or physical command is
 part of this merge. Combined CPU and later sealed/live qualification still pending.
+
+
+## 2026-11-15 - confirmed FIRE CTRL master and physical panel candidate
+
+The user's22:30 confirmation supersedes the pending semantics/layout draft.
+GPIO12 FIRE CTRL now gates all movement, manual included. GPIO5 remains the
+latched manual/automatic choice; GPIO16 SAFETY remains fire indication/events.
+Controller and default-off resident HIL independently enforce master permission;
+fake-bus queued work is cancelled on withdrawal and readability restoration
+alone cannot rearm. Legacy ROI leases cannot grant movement. E-stop, lamp-power
+unreadability and HIL fault policy remain. Software only; wiring/RS485 hold stays.
+
+The PC replica follows the supplied physical arrangement/names with on-switch
+lamps and separate PC ONLY area. Output cache means last commanded GPIO levels,
+not electrical readback; missing output/contact validity remains unknown.
+GPIO5's configured latch and press-edge behavior are confirmed from code; fault
+acknowledgment may consume a press. Updated operations/HUD/ROI/tuning/SOP docs.
+Rendered preview visually checked. Combined CPU gate1344passed,1skipped,
+7subtests in91.67s, evidence deployments/handoff/small-issues-confirmed-panel-local2.
+
+Installed r137 following anomaly reproduced:60s,0HIT/7BREACH,selectedID0 with no
+truth match. Saved actual sent H.264+index, all3720frames decoded; source pixels
+move but detections recur at empty-sky coordinates. CPU PyTorch/ONNX replay finds
+no targets in those pixels. Investigating transport/decode/inference boundary;
+zero switches here is not selection stability. No candidate install/promote yet.
+LegalID0 planner history retention is separately corrected and regression-tested.

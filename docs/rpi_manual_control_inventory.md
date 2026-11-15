@@ -12,7 +12,8 @@ Current managed entry point: `rpi.runtime_control`, launched by
   to the configured controller endpoint. It does not publish serial commands,
   open RS485, enable motors, home or zero axes.
 - Indicator policy consumes fresh perception/applied-control/hardware feedback.
-  GPIO12 gates auto only; GPIO5 manual selection is independent; GPIO16 gates
+  GPIO12 FIRE CTRL gates all movement, including manual; GPIO5 selects
+  manual/automatic; GPIO16 SAFETY gates
   fire-button indication only. E-stop dominates motion authority.
 - GPIO12/16 are unreadable while their lamps are off; neither an old high nor
   an assumed off state may substitute for a fresh powered sample.

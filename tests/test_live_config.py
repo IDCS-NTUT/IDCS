@@ -159,6 +159,14 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
         # Flight-intent model (System 1, 2026-11-10), restart tier.
         if "swarm_eval" in after:
             assert set(after["swarm_eval"].pop("intent_model")) >= {"enabled", "model_path", "escalate_threshold"}
+        # Reviewed small-issues selection stability and explicit scene identity.
+        if "swarm_eval" in after:
+            assert after["swarm_eval"].pop("selection_min_dwell_s") == .6
+            assert after["swarm_eval"].pop("switch_confirm_s") == .15
+        if "scene_name" in after.get("sim", {}):
+            assert after['sim'].pop('scene_name') == (
+                'swarm' if after['sim'].get('scene',{}).get('mode')=='planner_eval' else
+                'fast' if any(path.name=='target_fast.yaml' for path in spec['paths']) else 'single')
         # Scripted SIM swarm behaviours for the flight-intent trial (2026-11-10).
         planner_eval = ((after.get("sim") or {}).get("scene") or {}).get("planner_eval") or {}
         if "behaviours" in planner_eval:

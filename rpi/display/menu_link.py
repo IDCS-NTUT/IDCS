@@ -104,6 +104,9 @@ def panel_feedback(mode: str, panel: Mapping) -> dict:
                 manual=panel.get("manual_active") is True, auto=panel.get("control_cmd_enabled") is True,
                 safety=panel.get("fire_arm") is True, fire=panel.get("fire") is True,
                 lamps={name: lamps.get(name) if type(lamps.get(name)) is bool else None for name in PANEL_LAMPS},
+                validity={name: (panel.get('inputs_valid') or {}).get(role)
+                          for name,role in dict(auto='fire_control',safety='safety',manual='control_switch',
+                                                fire='fire',estop='emergency').items()},
                 remote=dict(connected=remote.get("connected") is True, in_control=remote.get("in_control") is True,
                             reason=None if reason is None else str(reason)[:MAX_TEXT],
                             estop=remote.get("estop") is True,
@@ -290,6 +293,10 @@ def _parse_panel(value: Any) -> dict | None:
     if not isinstance(value, Mapping):
         raise ValueError("menu view panel invalid")
     lamps, remote = value.get("lamps"), value.get("remote")
+    validity=value.get('validity') or {}
+    if (not isinstance(validity,Mapping) or not set(validity)<=set(PANEL_FLAGS)
+            or not all(v is None or type(v) is bool for v in validity.values())):
+        raise ValueError('menu view panel validity invalid')
     if (not all(isinstance(value.get(name), bool) for name in PANEL_FLAGS)
             or not isinstance(lamps, Mapping) or not {"fire_control_lamp","safety_lamp","yellow_light"} <= set(lamps)
             or not set(lamps) <= set(PANEL_LAMPS)
@@ -299,6 +306,7 @@ def _parse_panel(value: Any) -> dict | None:
             or not isinstance(remote.get("pending"), list) or len(remote["pending"]) > 8):
         raise ValueError("menu view panel invalid")
     return dict(mode=_text(value.get("mode"), "panel mode"), **{name: value[name] for name in PANEL_FLAGS},
+                validity={name:validity.get(name) for name in PANEL_FLAGS},
                 lamps={name: lamps.get(name) for name in PANEL_LAMPS}, remote=dict(connected=remote["connected"], in_control=remote["in_control"],
                                                reason=_text(remote.get("reason"), "panel reason", optional=True),
                                                estop=remote["estop"],

@@ -247,15 +247,15 @@ The native GPU corner-fill/glyph correction is documented in [hud_design.md](hud
 
 | Control | Effect |
 |---|---|
-| Fire-control switch (GPIO12) | Enables automatic tracking only. Off: SAFE in auto mode; it does not block manual joystick slew. |
-| Safety switch (GPIO16) | Enables the fire button and its screen indication. It has no effect on motor movement. |
-| Control switch (GPIO5, latching) | Selects manual mode: the joystick slews through the controller (`controller.manual_rate_limit_rad_s`, `manual_accel_limit_rad_s2`, same travel envelope), even with GPIO12 low. Screen: MANUAL. |
+| FIRE CTRL (GPIO12) | Master movement permission. OFF or unreadable blocks all motion, including manual, tracking, coasting and idle return. |
+| SAFETY (GPIO16) | Enables the fire button and its screen indication. It has no effect on motor movement. |
+| Joystick click (GPIO5, latching) | A debounced press toggles manual/automatic mode unless used to acknowledge a new fault. Manual slew requires fresh readable FIRE CTRL ON and uses `controller.manual_rate_limit_rad_s`, `manual_accel_limit_rad_s2` and the same travel envelope. |
 | Joystick | GPIO5 manual mode: gimbal rate. Otherwise: target picker and menu navigation. |
 | Fire button | With GPIO16 on, shows FIRE BUTTON on the screen. A tracked-target press while ARMED is also recorded as `engage`; other presses are recorded as `engage_refused`. No effector is connected. |
 | E-stop | Blocks all motion; EMERGENCY STOP on screen. |
 
-Status bar mode chip: E-STOP > MANUAL (GPIO5 latched) > SAFE (auto mode,
-GPIO12 off) > ARMED (auto mode, GPIO12 on).
+Status bar mode chip: E-STOP > SAFE (FIRE CTRL OFF or unreadable) > MANUAL
+(GPIO5 latched, FIRE CTRL ON) > ARMED (automatic mode, FIRE CTRL ON).
 In automatic mode with the menu closed, left opens the target picker and
 right opens the ordinary menu; up/down do nothing. In the picker, up/down
 browse with a yellow preview only, right confirms and closes, and left
@@ -328,8 +328,8 @@ page reports the safety reason (sim/gimbal tracking, manual exception,
 off-delay, inactive, stale status or emergency), separately from ARMED/SAFE.
 
 The lamp hysteresis does not hold a controller target alive or bypass its timing
-watchdogs. Loss beyond the off delay removes GPIO12 auto authority, so automatic
-idle-return cannot continue after that cut; manual authority is unchanged.
+watchdogs. Loss beyond the off delay removes GPIO12 movement permission, so both manual
+slew and automatic tracking/coasting/idle return stop after that cut.
 Receive-age checks use same-host monotonic elapsed time, not subtraction of
 PC/Jetson clocks; these are indication watchdogs, not production control-timing
 qualification. Applied-control sessions and progressing sequences reject
@@ -577,7 +577,7 @@ in control, ROI box state, menu open, install lock), so they cannot disagree.
 |---|---|---|
 | Idle, menu closed | Joystick right: menu, left: pick target, click: acknowledge | M or Right: menu, Left: pick target, K: acknowledge |
 | E-stop | release the E-stop button (or the PC E-stop on the PC panel); the joystick does not move the menu | the same, with F12 for the PC E-stop; M: menu |
-| MANUAL | the joystick steers the camera; turn MANUAL off for the menu | W A S D steer (with PC CONTROL), M: menu |
+| MANUAL | FIRE CTRL ON: joystick steers; OFF/unreadable: movement blocked; turn MANUAL off for the menu | W A S D steer (with PC CONTROL), M: menu |
 | ROI box | joystick moves/sizes the box; fire-control ON locks; MANUAL off closes | W A S D, Enter move/size, F1 locks, Esc cancels |
 | ROI locked | fire-control OFF selects again | F1 off selects again |
 
@@ -633,19 +633,19 @@ requests; the Pi decides what counts (`rpi.remote_panel`):
   starts off, so a running PC UI never takes the physical switches by itself),
   the PC sent within 0.35 s, the coordinator's applied backend (fresh within
   5 s) is `disabled` or `simulated`, and no physical bridge reports live motor
-  feedback (yellow lamp). Then they replace the physical auto-tracking,
-  manual, fire-safety and fire inputs; a centred PC stick leaves the physical
+  feedback (yellow lamp). Then they replace the physical FIRE CTRL,
+  manual, SAFETY and fire inputs; a centred PC stick leaves the physical
   stick in use. Otherwise the physical panel applies unchanged. The Pi screen
   shows `PC PANEL IN CONTROL`; Information > Panel shows the reason when not.
 - **Control is a handoff.** The two panels have separate switches for the same
   controls, so control never jumps between their positions:
-  - *Take:* the PC gets control only when its AUTO TRACK, MANUAL and FIRE
+  - *Take:* the PC gets control only when its FIRE CTRL, MANUAL and FIRE
     SAFETY equal the Pi's current values, FIRE is released and the PC stick is
     centred. While PC CONTROL is off the window's switches follow the Pi, so
     F4 normally takes over at once; otherwise the reason names what differs.
   - *Give back* (PC CONTROL off, PC silent, real backend or live motors): each
     control keeps the PC's last value until its physical switch is set to
-    match. Turning AUTO TRACK, FIRE SAFETY or FIRE off at the panel counts at
+    match. Turning FIRE CTRL, SAFETY or FIRE off at the panel counts at
     once; a switch left on never turns its control on until it was first seen
     off. FIRE releases, and the stick holds still until the physical stick is
     centred. The Pi screen shows `TAKE BACK: MANUAL ON, centre joystick` (the
@@ -656,9 +656,9 @@ requests; the Pi decides what counts (`rpi.remote_panel`):
 | PC | Panel |
 |---|---|
 | F4 / click PC CONTROL | take or give back control |
-| F1 / AUTO TRACK | auto tracking (GPIO12) |
-| F2 / MANUAL | manual (GPIO5) |
-| F3 / FIRE SAFETY | fire safety (GPIO16) |
+| F1 / FIRE CTRL | all movement permission (GPIO12) |
+| F2 / joystick click | toggle manual/automatic (GPIO5) |
+| F3 / SAFETY | fire safety (GPIO16) |
 | F (held) / hold FIRE | fire button |
 | F12 / click E-STOP | E-stop on/off |
 | W A S D (held) / drag | joystick: manual slew, otherwise target picker and menu |
@@ -839,8 +839,8 @@ SIM control disabled even if Pi service never connects. Explicit panel-less
 SIM runs omit the physical-panel endpoint and retain synthetic auto enable
 after a short startup guard.
 The bridge output remains PC loopback-only and cannot arm the Jetson gimbal.
-GPIO12 gates SIM automatic tracking just as it gates gimbal automatic tracking;
-GPIO5 selects manual joystick control; GPIO16 only gates the fire-button
+GPIO12 FIRE CTRL gates all SIM and gimbal motion, including manual joystick slew;
+GPIO5 selects manual/automatic control; GPIO16 SAFETY only gates the fire-button
 indication. The Pi mirror is not a path for menu navigation or an exact-frame
 ROI seed; those remain separate display/trial protocols.
 
@@ -922,7 +922,7 @@ The candidate isolated receiver can use verified SIM or native Argus camera
 frames. The trial action requires its fresh control-disabled source status and
 exact displayed identity under **Operations -> Visual ROI tracking (isolated)**.
 It does not switch the operator agent's mode. Enter from Manual ON using a configured menu button or
-keyboard, or enter with Manual OFF and GPIO12 auto authority OFF, then turn
+keyboard, or enter with Manual OFF and FIRE CTRL movement permission OFF, then turn
 Manual ON.
 
 In the trial, readable GPIO12 ON leaves the joystick in the manual-control
@@ -1000,12 +1000,23 @@ resident SIM visual catalog are its own committed engagement order; a legacy
 sim_ground_truth catalog cannot borrow visual tracker ranks. Opening a picker still
 freezes its candidate rows and cannot silently retarget a confirmation.
 
-The PC panel draft uses FIRE CONTROL consistently for GPIO12 / F1, SAFETY for
-GPIO16 / F3, and separates PC CONTROL/status from physical controls. Five lamps use
-the GPIO owner's last commanded output cache, so quiet yellow and fault red agree
-with physical output commands; missing output state is unknown. This is not electrical
-readback. Exact physical grouping/order awaits the user's layout reference.
+The PC panel follows the user-confirmed physical layout: top-left illuminated
+SAFETY and FIRE CTRL switches; top-middle EMERGENCY; top-right GREEN / YELLOW / RED;
+bottom-left FIRE; bottom-right JOYSTICK. PC CONTROL and extra status have a separate
+PC ONLY area. F2 / right-click on the joystick requests its GPIO5 latch operation.
+GPIO5 is configured in latch mode: debounced press edges toggle manual, except a
+new unacknowledged fault can consume the press. The physical mechanism is supplied
+by the user's layout; software inspection confirms the latch behavior.
 
-Permission semantics are unchanged pending the user's decision: GPIO12 gates automatic
-tracking/coasting/idle return today; manual steering remains independent. GPIO16
-gates fire indication/events, not movement. Physical/HIL activation stays prohibited.
+Five lamps use the GPIO owner's last commanded output cache, including quiet yellow
+suppression and fault red. Missing output state is unknown, and this is not
+electrical readback. The two switch indicators remain availability/power lamps,
+not contact-position lamps; unreadable switch state is shown as `?` separately.
+GREEN means panel runtime running, YELLOW means fresh physical motor feedback
+(unless quiet), and RED means E-stop/fault output under the existing fault policy.
+
+FIRE CTRL OFF or unreadable blocks every movement path, manual included. With
+FIRE CTRL ON, GPIO5 selects joystick slew or automatic tracking. SAFETY controls
+fire-button indication/events only. E-stop dominance, lamp-power unreadability,
+watchdogs and HIL deliberate rearm/fault behavior are preserved. No physical/HIL
+activation is authorized. CPU safety tests use only SIM and fake buses.

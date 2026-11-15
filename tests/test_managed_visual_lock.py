@@ -304,7 +304,9 @@ def test_sim_only_lease_needs_fresh_panel_receiver_and_request():
     assert not roi.apply(panel,1.01).control_cmd_enabled
     roi.observe(json.dumps(status),1.,status=True)
     applied=roi.apply(panel,1.01)
-    assert applied.control_cmd_enabled and not applied.active and applied.joystick_rate_cmd==(0.,0.)
+    assert not applied.control_cmd_enabled and applied.active
+    permitted=panel.model_copy(update=dict(active=False,control_cmd_enabled=True))
+    assert roi.apply(permitted,1.01).control_cmd_enabled
     assert not roi.apply(panel.model_copy(update={'emergency':True}),1.01).control_cmd_enabled
     assert not roi.apply(disabled_state('stale panel'),1.01).control_cmd_enabled
     assert not roi.apply(panel,1.26).control_cmd_enabled

@@ -133,8 +133,10 @@ class RoiSimAuthority:
             and lease['tracker_session'] == status.get('tracker_session')
             and panel.source == 'rpi.runtime_control' and panel.control_cmd_valid and not panel.emergency)
         if accepted:
-            return panel.model_copy(update=dict(active=False,control_cmd_enabled=True,
-                joystick_rate_cmd=(0.,0.),fire=False,fire_arm=False,note='managed visual lock; SIM loopback only'))
+            # A visual-lock lease cannot manufacture FIRE CTRL permission or
+            # change the operator's GPIO5 manual/automatic choice.
+            return panel.model_copy(update=dict(fire=False,fire_arm=False,
+                note='managed visual lock; physical FIRE CTRL and manual choice retained'))
         if self.engaged:
             return disabled_state('visual-lock lease absent, stale or released').model_copy(update={'emergency':panel.emergency})
         return panel

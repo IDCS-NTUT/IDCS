@@ -117,3 +117,20 @@ def test_sim_picker_rank_comes_only_from_the_actual_visual_catalog():
     status.on_agent(dict(target_catalog=dict(catalog=catalog,age_ms=0)),10.2)
     assert status.target_rows(10.3)[0].rank is None
     assert not status.target_rows(11.)
+
+
+def test_legal_track_zero_retains_history_like_other_native_ids():
+    from tools.swarm_engagement_sim import build_runtime
+    from jetson.swarm_planner import PlannerTrackObservation,PlannerFrameObservation
+    runtime,_=build_runtime('rules','planner')
+    a=PlannerTrackObservation(track_id=0,x=.45,y=.45,w=.05,h=.05,class_id='drone',
+        confidence=.9,distance_m=6.,distance_src='width')
+    frame=PlannerFrameObservation(frame_id=1,width=1280,height=720,tracks=(a,))
+    runtime.update_and_select_observation(frame,current_time_s=1.,previous_target_id=None)
+    history=runtime._track_history[0]
+    runtime.update_and_select_observation(replace(frame,frame_id=2,tracks=(replace(a,missed_frames=1),)),
+        current_time_s=1.1,previous_target_id=0)
+    assert runtime._track_history[0] is history
+    runtime.update_and_select_observation(replace(frame,frame_id=3,tracks=(replace(a,distance_m=5.),)),
+        current_time_s=1.2,previous_target_id=0)
+    assert runtime._track_history[0].last_seen_time_s==1.2

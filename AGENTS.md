@@ -51,7 +51,7 @@
   One user-approved exception (2026-11-07): `tools.roi_live_trial` places the
   operator's seed box from the loopback-only SIM seed-truth channel; after
   the seed the tracker sees only video, and truth only scores the result.
-- GPIO12 gates automatic tracking; GPIO5 independently selects manual authority;
+- GPIO12 FIRE CTRL gates all motion, including manual; GPIO5 selects manual/automatic;
   GPIO16 gates fire-button indication only (no effector). Only GPIO12/16 share
   lamp power. Lamp-off means unreadable input, not switch-off; preserve fresh
   sampling, hysteresis and fail-closed watchdogs.

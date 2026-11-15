@@ -19,7 +19,7 @@ Rules:
     values, FIRE is released and its stick is centred.
   - Give back (PC control off, PC silent, real backend, live motors): each
     control keeps the PC's last value until its physical switch is set to
-    match. Turning AUTO TRACK, FIRE SAFETY or FIRE off counts at once; turning
+    match. Turning FIRE CTRL, SAFETY or FIRE off counts at once; turning
     one on never does until it was first seen off. FIRE is released and the
     stick holds still until the physical stick is centred.
 """
@@ -40,7 +40,7 @@ SIMULATED_BACKENDS = ("disabled", "simulated")
 SWITCHES = ("control", "estop", "manual", "auto", "safety", "fire")
 HANDOFF = ("manual", "auto", "safety", "fire")   # each panel has its own switch for these
 SAFE_OFF = ("auto", "safety", "fire")            # off is the safe position
-LABELS = dict(manual="MANUAL", auto="FIRE CONTROL", safety="SAFETY", fire="FIRE")
+LABELS = dict(manual="MANUAL", auto="FIRE CTRL", safety="SAFETY", fire="FIRE")
 
 
 @dataclass(frozen=True)

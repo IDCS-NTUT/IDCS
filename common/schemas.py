@@ -95,7 +95,7 @@ class ManualControlState(BaseModel):
     active_changed: bool = False
     emergency_entered: bool = False
     emergency_exited: bool = False
-    # GPIO12: enables automatic tracking, not manual joystick authority.
+    # GPIO12 FIRE CTRL: master movement permission, including manual joystick.
     control_cmd_enabled: bool = False
     control_cmd_valid: bool = False
     control_cmd_changed: bool = False
@@ -196,7 +196,7 @@ class ControlSafetyObservation(_ControlProtocolModel):
     """Authority state; invalid or stale safety input is fail-safe false."""
 
     valid: bool
-    auto_allowed: bool
+    auto_allowed: bool  # Legacy wire name: GPIO12 FIRE CTRL master movement permission.
     manual_active: bool
     emergency_active: bool
     sample_age_ms: Optional[float] = Field(default=None, ge=0.0)

@@ -487,7 +487,8 @@ def main():
         from pc import panel_window
         panel = panel_window.PanelModel()
         cv2.namedWindow(panel_window.NAME, cv2.WINDOW_AUTOSIZE)
-        mouse_events = {cv2.EVENT_LBUTTONDOWN: 'down', cv2.EVENT_LBUTTONUP: 'up'}
+        mouse_events = {cv2.EVENT_LBUTTONDOWN: 'down', cv2.EVENT_LBUTTONUP: 'up',
+                        cv2.EVENT_RBUTTONDOWN: 'press'}
         def on_panel_mouse(event, x, y, flags, _param):
             name = mouse_events.get(event)
             if name is None and event == cv2.EVENT_MOUSEMOVE and flags & cv2.EVENT_FLAG_LBUTTON:

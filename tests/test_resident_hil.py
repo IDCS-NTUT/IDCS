@@ -148,7 +148,7 @@ def enter(f):
 
 
 def move(f,reason='tracking'):
-    physical(f,auto=reason!='manual',manual=reason=='manual')
+    physical(f,auto=True,manual=reason=='manual')
     value=command(f.bridge.bridge.token,now=f.now[0],yaw_rate_rad_s=.3,pitch_rate_rad_s=.3,reason=reason)
     receipt=f.bridge.apply(value,now_ns=f.now[0]);assert receipt.accepted,receipt
     assert not receipt.applied
@@ -260,16 +260,21 @@ def test_missing_individual_stop_reply_refuses_return(monkeypatch,address):
     finally:f.transaction.close()
 
 
-def test_manual_is_independent_of_gpio12_and_gpio16_cannot_authorize(monkeypatch):
+@pytest.mark.parametrize('manual',[False,True])
+@pytest.mark.parametrize('on,readable',[(False,True),(True,False),(False,False),(True,True)])
+def test_fire_ctrl_master_gates_both_authorities_on_fake_bus(monkeypatch,manual,on,readable):
     f=fixture(monkeypatch)
     try:
         enter(f)
-        value=command(f.bridge.bridge.token,now=f.now[0],yaw_rate_rad_s=.3,pitch_rate_rad_s=.3)
-        assert not f.bridge.apply(value,now_ns=f.now[0]).accepted  # no physical edge
-        move(f,'manual')  # GPIO12 OFF; explicit GPIO5 manual edge
-        assert f.bus.moving=={1,2,3}
-        physical(f,manual=True,auto=False,auto_valid=False)
-        assert not f.bridge.inhibited
+        physical(f,manual=manual,auto=on,auto_valid=readable)
+        value=command(f.bridge.bridge.token,now=f.now[0],yaw_rate_rad_s=.3,pitch_rate_rad_s=.3,
+                      reason='manual' if manual else 'tracking')
+        receipt=f.bridge.apply(value,now_ns=f.now[0])
+        assert receipt.accepted == (on and readable)
+        f.peer.pump();f.bridge.poll(f.now[0])
+        assert bool(f.bus.moving) == (on and readable)
+        if not on or not readable:assert not any(c[1]==0xF6 for c in f.bus.calls)
+        # HilPanelSample has no GPIO16 field: it cannot authorize movement.
     finally:f.bridge.revoke('test cleanup',f.now[0]);f.transaction.close()
 
 
@@ -284,21 +289,35 @@ def test_real_pose_preserves_each_axis_acquisition_time(monkeypatch):
     finally:f.transaction.close()
 
 
-def test_gpio12_withdrawal_cancels_old_queue_then_manual_stays_independent(monkeypatch):
+@pytest.mark.parametrize('manual',[False,True])
+@pytest.mark.parametrize('off,readable',[(True,True),(False,False)])
+def test_gpio12_withdrawal_cancels_queued_work_for_both_authorities(monkeypatch,manual,off,readable):
     f=fixture(monkeypatch)
     try:
-        enter(f);physical(f,auto=True)
-        pending=command(f.bridge.bridge.token,now=f.now[0],yaw_rate_rad_s=.3,pitch_rate_rad_s=.3)
+        enter(f);physical(f,auto=True,manual=manual)
+        pending=command(f.bridge.bridge.token,now=f.now[0],yaw_rate_rad_s=.3,pitch_rate_rad_s=.3,
+                        reason='manual' if manual else 'tracking')
         assert f.bridge.apply(pending,now_ns=f.now[0]).accepted
         assert len(f.serial.runtime.queue)==3
-        physical(f,auto=False)
+        physical(f,manual=manual,auto=not off,auto_valid=readable)
         assert f.bridge.paused and not f.bus.moving
-        assert not any(c[1]==0xF6 for c in f.bus.calls)  # pending nonzero cancelled before wire
-        physical(f,manual=True,auto=False,auto_valid=False)
-        manual=command(pending.token,now=f.now[0],sequence=2,yaw_rate_rad_s=.3,pitch_rate_rad_s=.3,reason='manual')
-        assert f.bridge.apply(manual,now_ns=f.now[0]).accepted
-        f.peer.pump()
-        assert f.bus.moving=={1,2,3} and f.bridge.grant.grant_id not in f.bridge.revoked
+        assert not any(c[1]==0xF6 for c in f.bus.calls)
+        denied=command(pending.token,now=f.now[0],sequence=2,yaw_rate_rad_s=.3,pitch_rate_rad_s=.3,
+                       reason='manual' if manual else 'tracking')
+        assert not f.bridge.apply(denied,now_ns=f.now[0]).accepted
+        assert f.bridge.grant.grant_id not in f.bridge.revoked
+        # Readability restoration alone is not an operator action: prove OFF, then ON.
+        if not readable:
+            physical(f,manual=manual,auto=True,auto_valid=True)
+            assert not f.bridge.deliberate
+            assert not f.bridge.apply(denied,now_ns=f.now[0]).accepted
+            assert not f.bus.moving
+        physical(f,manual=manual,auto=False,auto_valid=True)
+        physical(f,manual=manual,auto=True,auto_valid=True)
+        resumed=command(pending.token,now=f.now[0],sequence=3,yaw_rate_rad_s=.3,pitch_rate_rad_s=.3,
+                        reason='manual' if manual else 'tracking')
+        assert f.bridge.apply(resumed,now_ns=f.now[0]).accepted
+        f.peer.pump();assert f.bus.moving=={1,2,3}
     finally:f.bridge.revoke('test complete',f.now[0]);f.transaction.close()
 
 

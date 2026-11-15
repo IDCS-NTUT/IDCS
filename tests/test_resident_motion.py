@@ -164,3 +164,28 @@ def test_sim_profile_has_no_hardware_quantization_floor_or_bench_gain_import():
     assert profile.core(active=True).policy.max_travel_rad==3.
     with pytest.raises(ValueError,match='profile mismatch'):
         ResidentController(token(),control_config(),profile)
+
+
+@pytest.mark.parametrize('manual',[False,True])
+@pytest.mark.parametrize('enabled,readable',[(False,True),(True,False),(False,False)])
+def test_fire_ctrl_withdrawal_stops_sim_mount_manual_and_auto(manual,enabled,readable):
+    profile=ResidentControlProfile();tok=token(profile);bridge=ResidentMotionBridge()
+    bridge.switch(tok,SimulatedBackend(),now_ns=1_000_000_000)
+    session=ResidentController(tok,control_config(),profile,active=True)
+    moving=False
+    for tick in range(12):
+        now=1_000_000_000+tick*20_000_000
+        pose=bridge.sample(now_ns=now);assert session.pose(pose,now_ns=now)
+        assert session.observe(snapshot(tok,now,tick,pose.state.pan,pose.state.tilt),now_ns=now)
+        session.panel(panel(active=manual,control_cmd_enabled=True if tick<6 else enabled,
+            control_cmd_valid=True if tick<6 else readable,joystick_rate_cmd=(.3,.2)),now_ns=now)
+        intent,_=session.tick(now_ns=now)
+        if tick<6:moving |= bool(intent.intent.yaw_rate_rad_s or intent.intent.pitch_rate_rad_s)
+        else:assert (intent.intent.yaw_rate_rad_s,intent.intent.pitch_rate_rad_s)==(0.,0.)
+        assert bridge.apply(intent,now_ns=now).accepted
+    assert moving  # the denied segment follows real simulated movement
+    assert bridge.backend.demand == [0., 0.]
+    # A zero demand follows the versioned first-order SIM dynamics; do not
+    # mistake its bounded deceleration for newly permitted motion.
+    stopped=bridge.sample(now_ns=now+500_000_000).state
+    assert abs(stopped.pan_rate)<1e-4 and abs(stopped.tilt_rate)<1e-4

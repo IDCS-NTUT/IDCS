@@ -71,8 +71,8 @@ Loss behavior is explicit:
   pose/envelope centre. This is **not hardware homing or encoder zeroing**.
 - All such motion remains subject to panel, E-stop, feedback, timing and
   envelope gates. GPIO12 authority loss cannot be bypassed by lamp hysteresis.
-- GPIO5 manual slew is independent of the auto-enable switch but uses the same
-  safety/travel constraints.
+- GPIO12 FIRE CTRL gates every movement, including GPIO5 manual slew. OFF or
+  unreadable denies both authorities; the same safety/travel constraints remain.
 - `configs/controller/pid_only.yaml` disables feedforward/prediction; it does
   not by itself disable inherited coasting or idle return.
 

@@ -20,7 +20,7 @@ def _core(**policy) -> VideoControllerCore:
 
 
 def _obs(tick: int, *, manual=True, fire_arm=True, emergency=False, joystick=(0.4, -0.2), yaw=0.0,
-         auto=False, fire=False, target_valid=False) -> ControlObservation:
+         auto=True, fire=False, target_valid=False) -> ControlObservation:
     return ControlObservation(
         sequence=tick + 1, created_monotonic_ns=1_000_000_000 + tick * 20_000_000,
         target=(ControlTargetObservation(
@@ -79,17 +79,19 @@ def test_roi_capture_removes_manual_authority_for_immediate_hold() -> None:
     assert (selecting.yaw_rate_rad_s, selecting.pitch_rate_rad_s) == (0.0, 0.0)
 
 
-def test_manual_ignores_fire_and_auto_switches() -> None:
+def test_manual_requires_fire_ctrl_but_is_independent_of_gpio16() -> None:
     core = _core()
     intent = core.decide(_obs(0, fire_arm=False), None).intent
     assert intent.reason == "manual"
-    assert not _obs(0, fire_arm=False).safety.auto_allowed
+    assert _obs(0, fire_arm=False).safety.auto_allowed
+    denied=core.decide(_obs(1,fire_arm=True,auto=False),None).intent
+    assert (denied.yaw_rate_rad_s,denied.pitch_rate_rad_s)==(0.,0.)
 
 
 def test_auto_requires_gpio12_but_not_fire_arm() -> None:
     def state(auto_enable: bool, fire_arm: bool, *, manual: bool = False) -> ManualControlState:
         return ManualControlState(src_ts_ms=0, source="test", active=manual, emergency=False,
-                                  control_cmd_enabled=auto_enable, fire_arm=fire_arm,
+                                  control_cmd_enabled=auto_enable, control_cmd_valid=True, fire_arm=fire_arm,
                                   joystick_raw=(128, 128), joystick_rate_cmd=(0.0, 0.0))
 
     assembler = ControlObservationAssembler(ControlConfig(
@@ -105,7 +107,9 @@ def test_auto_requires_gpio12_but_not_fire_arm() -> None:
     observation = assembler.build(now=10.01)
     safety = observation.safety
     assert safety.valid and safety.manual_active and not safety.auto_allowed
-    assert _core().manual_allowed(observation)
+    assert not _core().manual_allowed(observation)
+    assembler.update_manual_state(state(True,False,manual=True),received_at=10.)
+    assert _core().manual_allowed(assembler.build(now=10.01))
 
 
 def test_fire_engages_tracked_target_once_per_press() -> None:

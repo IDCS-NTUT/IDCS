@@ -42,7 +42,7 @@ class HilMotionOwner(SoftwareMotionOwner):
         if self.bridge.backend.kind=='real':
             if not sample.safe(now_ns):self.revoke('E-stop or unreadable/foreign panel',now_ns)
             elif old is not None:
-                authority_changed=(sample.manual!=old.manual or not sample.manual and old.auto
+                authority_changed=(sample.manual!=old.manual or old.auto
                     and (not sample.auto_valid or not sample.auto))
                 if authority_changed and not self.bridge.gate.stopped:
                     try:
@@ -50,8 +50,10 @@ class HilMotionOwner(SoftwareMotionOwner):
                         self.bridge.backend.pause();self.bridge.gate.mark_stopped();self.paused=True
                         self.deliberate=False;self.hil_state='ready'
                     except (OSError,ValueError,RuntimeError,TimeoutError):self.revoke('panel stop unconfirmed',now_ns)
-                if ((sample.manual and not old.manual) or old.handback(now_ns)
-                        and sample.auto_valid and sample.auto and not sample.manual):self.deliberate=True
+                if (sample.auto_valid and sample.auto
+                        and ((sample.manual and not old.manual)
+                             or (old.auto_valid and not old.auto
+                                 and (sample.manual or old.handback(now_ns))))):self.deliberate=True
         return True
 
     def revoke(self,reason,now_ns):
@@ -118,11 +120,11 @@ class HilMotionOwner(SoftwareMotionOwner):
         motion=bool(intent.yaw_rate_rad_s or intent.pitch_rate_rad_s)
         if intent.reason=='hil_source_fault':
             self.revoke('controller/source/clock fault',now_ns);return ApplyReceipt(False,self.hil_reason)
-        allowed=(self.deliberate and (sample.manual if intent.reason=='manual' else
-            sample.auto_valid and sample.auto and not sample.manual))
+        allowed=(self.deliberate and sample.auto_valid and sample.auto
+            and (sample.manual if intent.reason=='manual' else not sample.manual))
         if motion and not allowed:
-            # GPIO12 is independent of manual. Readability is never inferred
-            # from a lamp, and GPIO16 cannot enter this movement decision.
+            # FIRE CTRL gates every movement, including manual. Readability
+            # is never inferred from a lamp; GPIO16 cannot authorize movement.
             if not self.bridge.gate.stopped:
                 self.revoke('panel motion permission withdrawn',now_ns)
             return ApplyReceipt(False,'physical panel edge/permission required')

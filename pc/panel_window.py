@@ -11,7 +11,7 @@ a jump; after giving control back, the Pi lists the physical switches that
 must be set to match.
 
 Mouse: click switches, hold FIRE, drag the joystick. Keys (any IDCS window):
-F1 fire control (automatic tracking gate today), F2 manual, F3 safety, F4 PC control, F12 E-stop,
+F1 FIRE CTRL (all movement), F2 joystick click / manual, F3 SAFETY, F4 PC control, F12 E-stop,
 F fire (held), W/A/S/D joystick (held).
 """
 
@@ -25,7 +25,7 @@ import numpy as np
 from rpi.remote_panel import PanelInput
 
 NAME = "Panel"
-WIDTH, HEIGHT = 560, 612
+WIDTH, HEIGHT = 680, 620
 HOLD_S = 0.25        # a key press holds fire / a stick direction this long (auto-repeat extends it)
 TOGGLE_DEBOUNCE_S = 0.4
 SEND_PERIOD_S = 0.1
@@ -50,15 +50,18 @@ class Rect:
         return self.x <= x < self.x + self.w and self.y <= y < self.y + self.h
 
 
-SWITCHES = {  # name -> (label, key, rect)
-    "control": ("PC CONTROL", "F4", Rect(16, 418, 236, 52)),
-    "auto": ("FIRE CONTROL", "F1", Rect(16, 118, 150, 52)),
-    "manual": ("MANUAL", "F2", Rect(174, 118, 104, 52)),
-    "safety": ("SAFETY", "F3", Rect(16, 186, 150, 52)),
+# Physical layout supplied by the user: two illuminated switches at top-left,
+# emergency at top-middle, three status lights at top-right, fire below-left,
+# joystick below-right. PC CONTROL has no physical counterpart.
+SWITCHES = {
+    "safety": ("SAFETY", "F3", Rect(16, 54, 116, 78)),
+    "auto": ("FIRE CTRL", "F1", Rect(144, 54, 116, 78)),
+    "control": ("PC CONTROL", "F4", Rect(16, 474, 236, 52)),
 }
-FIRE = Rect(174, 186, 104, 52)
-ESTOP = Rect(300, 126, 244, 70)
-STICK_CENTER, STICK_RADIUS = (422, 280), 68
+FIRE = Rect(40, 216, 212, 120)
+ESTOP = Rect(282, 54, 176, 78)
+STICK_CENTER, STICK_RADIUS = (510, 274), 80
+
 
 
 class PanelModel:
@@ -102,8 +105,10 @@ class PanelModel:
         return False
 
     def mouse(self, event: str, x: int, y: int, now_s: float) -> None:
-        """event: 'down', 'move' (button held) or 'up'."""
-        if event == "down":
+        """event: 'down', 'move' (button held), 'up', or 'press' (joystick click)."""
+        if event == "press" and math.dist((x, y), STICK_CENTER) <= STICK_RADIUS:
+            self.toggle("manual", now_s)  # joystick click (F2), no extra panel switch
+        elif event == "down":
             for name, (_label, _key, rect) in SWITCHES.items():
                 if rect.contains(x, y):
                     self.toggle(name, now_s)
@@ -148,7 +153,12 @@ class PanelModel:
 
 
 def render(model: PanelModel, feedback: dict | None, now_s: float, *, link_ok: bool) -> np.ndarray:
-    """The panel picture (BGR). feedback: the Pi panel state (menu view ``panel``)."""
+    """Physical panel replica plus a separate PC-only area; requests are not proof.
+
+    GREEN is GPIO-runtime running, YELLOW is commanded motor-feedback indication
+    (including quiet suppression), RED is E-stop/fault output. Lamp values are
+    the Pi owner's last GPIO commands, not electrical readback. Unknown stays ?.
+    """
     import cv2
     from common import ui_style as style
     from pc.ui_text import text
@@ -158,78 +168,79 @@ def render(model: PanelModel, feedback: dict | None, now_s: float, *, link_ok: b
     green, amber, red = style.bgr(style.GREEN), style.bgr(style.AMBER), style.bgr(style.RED)
     white, dim, gray = style.bgr(style.WHITE), style.bgr(style.DIM), style.bgr(style.GRAY)
     remote = (feedback or {}).get("remote") or {}
-
-    text(image, "CONTROL PANEL", (16, 26), white, size=17, bold=True)
-    if not link_ok or feedback is None:
-        status, colour = "Pi panel not reachable", red
-    elif remote.get("in_control"):
-        status, colour = "IN CONTROL", green
-    elif not model.switches["control"]:
-        status, colour = "following the Pi panel", dim
-    else:
-        status, colour = "not in control: " + str(remote.get("reason") or "?"), amber
-    text(image, status, (16, 495), colour, size=13, max_width=WIDTH - 32)
-
-    def pi_value(name: str) -> str:
-        return "Pi: ?" if feedback is None else ("Pi: on" if feedback.get(name) else "Pi: off")
-
-    for name, (label, key, rect) in SWITCHES.items():
-        on = model.switches[name]
-        cv2.rectangle(image, (rect.x, rect.y), (rect.x + rect.w, rect.y + rect.h),
-                      (40, 110, 40) if on else (45, 45, 50), -1)
-        cv2.rectangle(image, (rect.x, rect.y), (rect.x + rect.w, rect.y + rect.h), green if on else gray, 1)
-        text(image, f"{label} [{key}]", (rect.x + 6, rect.y + 18), white, size=11, max_width=rect.w - 8)
-        detail = "ON" if on else "OFF"
-        if name != "control":
-            detail += "   " + pi_value(name)
-        text(image, detail, (rect.x + 6, rect.y + 40), white if on else dim, size=11, max_width=rect.w - 8)
-
-    firing = model.fire(now_s)
-    cv2.rectangle(image, (FIRE.x, FIRE.y), (FIRE.x + FIRE.w, FIRE.y + FIRE.h), red if firing else (45, 45, 50), -1)
-    cv2.rectangle(image, (FIRE.x, FIRE.y), (FIRE.x + FIRE.w, FIRE.y + FIRE.h), red, 1)
-    text(image, "FIRE [F] hold", (FIRE.x + 6, FIRE.y + 18), white, size=11)
-    text(image, pi_value("fire"), (FIRE.x + 6, FIRE.y + 40), dim, size=11)
-
-    estop = model.switches["estop"]
-    cv2.rectangle(image, (ESTOP.x, ESTOP.y), (ESTOP.x + ESTOP.w, ESTOP.y + ESTOP.h),
-                  red if estop else (30, 30, 90), -1)
-    text(image, "E-STOP [F12]", (ESTOP.x + 10, ESTOP.y + 26), white, size=17, bold=True)
-    text(image, ("PRESSED - click to release" if estop else "click to stop")
-         + ("" if feedback is None else ("   Pi: STOPPED" if feedback.get("estop") else "   Pi: clear")),
-         (ESTOP.x + 10, ESTOP.y + 52), white, size=11, max_width=ESTOP.w - 16)
-
-    cx, cy = STICK_CENTER
-    cv2.circle(image, (cx, cy), STICK_RADIUS, gray, 1, cv2.LINE_AA)
-    cv2.line(image, (cx - STICK_RADIUS, cy), (cx + STICK_RADIUS, cy), (60, 60, 66), 1)
-    cv2.line(image, (cx, cy - STICK_RADIUS), (cx, cy + STICK_RADIUS), (60, 60, 66), 1)
-    jx, jy = model.joystick(now_s)
-    cv2.circle(image, (int(cx + jx * STICK_RADIUS), int(cy - jy * STICK_RADIUS)), 14, white, -1, cv2.LINE_AA)
-    text(image, "JOYSTICK [W A S D]", (cx - 70, cy + STICK_RADIUS + 22), dim, size=11)
-
     lamps = (feedback or {}).get("lamps") or {}
-    for index, (label, on, colour) in enumerate((
-            ("FIRE CONTROL", lamps.get("fire_control_lamp"), green),
-            ("SAFETY", lamps.get("safety_lamp"), green),
-            ("GREEN", lamps.get("green_light"), green),
-            ("YELLOW", lamps.get("yellow_light"), amber),
-            ("RED", lamps.get("red_light"), red))):
-        x = 54 + index * 104
-        cv2.circle(image, (x, 72), 13, colour if on else (50, 50, 55), -1, cv2.LINE_AA)
-        cv2.circle(image, (x, 72), 13, gray, 1, cv2.LINE_AA)
-        if on is None:text(image, "?", (x-4,78), white, size=12)
-        text(image, label, (x - 46, 104), dim, size=10, max_width=96)
+    text(image, "CONTROL PANEL", (16, 26), white, size=17, bold=True)
 
-    mode = "--" if feedback is None else str(feedback.get("mode") or "?")
-    text(image, "Pi panel: " + mode, (300, 446), white, size=13, bold=True)
-    pending = remote.get("pending") or []
-    if pending:
-        text(image, "Panel take back: " + ", ".join(map(str, pending)), (16, 518), amber, size=11,
-             max_width=WIDTH - 32)
-    else:
-        text(image, "SIM panel requests; no real motors. E-STOP always counts.", (16, 518), dim, size=11)
-    cv2.line(image, (16,386), (WIDTH-16,386), gray, 1)
-    text(image, "PC ONLY - control handoff and status", (16,407), white, size=13, bold=True)
-    text(image, "YELLOW: motor feedback; RED: fault / E-stop", (16,550), dim, size=11)
-    text(image, "FIRE CONTROL gates auto tracking today.", (16,572), dim, size=11)
-    text(image, "Manual movement remains independent.", (16,594), dim, size=11)
+    def lamp(x, y, value, colour, radius=11):
+        cv2.circle(image, (x,y), radius, colour if value is True else (50,50,55), -1, cv2.LINE_AA)
+        cv2.circle(image, (x,y), radius, gray, 1, cv2.LINE_AA)
+        if value is None:text(image, "?", (x-4,y+5), white, size=12)
+
+    def pi_value(name):
+        validity = (feedback or {}).get('validity') or {}
+        if feedback is None or validity.get(name) is not True:return "Pi: ?"
+        return "Pi: on" if feedback.get(name) else "Pi: off"
+
+    for name in ('safety','auto'):
+        label,key,rect=SWITCHES[name]
+        requested=model.switches[name]
+        cv2.rectangle(image,(rect.x,rect.y),(rect.x+rect.w,rect.y+rect.h),
+                      (65,55,35) if requested else (45,45,50),-1)
+        cv2.rectangle(image,(rect.x,rect.y),(rect.x+rect.w,rect.y+rect.h),gray,1)
+        lamp(rect.x+20,rect.y+18,lamps.get('safety_lamp' if name=='safety' else 'fire_control_lamp'),green,9)
+        text(image,'['+key+']',(rect.x+76,rect.y+22),dim,size=10)
+        text(image,label,(rect.x+5,rect.y+46),white,size=13,bold=True,max_width=rect.w-10)
+        text(image,('PC ON' if requested else 'PC OFF')+'  '+pi_value(name),
+             (rect.x+5,rect.y+67),dim,size=9,max_width=rect.w-10)
+
+    estop=model.switches['estop']
+    cv2.rectangle(image,(ESTOP.x,ESTOP.y),(ESTOP.x+ESTOP.w,ESTOP.y+ESTOP.h),
+                  red if estop else (30,30,90),-1)
+    text(image,'EMERGENCY',(ESTOP.x+10,ESTOP.y+24),white,size=17,bold=True)
+    text(image,'[F12] '+('release' if estop else 'press to stop'),(ESTOP.x+10,ESTOP.y+46),white,size=11)
+    text(image,'Pi: ?' if feedback is None or ((feedback.get('validity') or {}).get('estop') is not True)
+         else 'Pi: STOPPED' if feedback.get('estop') else 'Pi: clear',
+         (ESTOP.x+10,ESTOP.y+67),white,size=11)
+    for x,label,key,colour in ((505,'GREEN','green_light',green),(566,'YELLOW','yellow_light',amber),
+                               (627,'RED','red_light',red)):
+        lamp(x,82,lamps.get(key),colour,13)
+        text(image,label,(x-25,116),dim,size=10,max_width=56)
+
+    firing=model.fire(now_s)
+    cv2.rectangle(image,(FIRE.x,FIRE.y),(FIRE.x+FIRE.w,FIRE.y+FIRE.h),red if firing else (45,45,50),-1)
+    cv2.rectangle(image,(FIRE.x,FIRE.y),(FIRE.x+FIRE.w,FIRE.y+FIRE.h),gray,1)
+    text(image,'FIRE',(FIRE.x+65,FIRE.y+38),white,size=24,bold=True)
+    text(image,'hold [F]',(FIRE.x+68,FIRE.y+66),dim,size=13)
+    text(image,pi_value('fire'),(FIRE.x+65,FIRE.y+95),dim,size=12)
+
+    cx,cy=STICK_CENTER
+    cv2.circle(image,(cx,cy),STICK_RADIUS,gray,1,cv2.LINE_AA)
+    cv2.line(image,(cx-STICK_RADIUS,cy),(cx+STICK_RADIUS,cy),(60,60,66),1)
+    cv2.line(image,(cx,cy-STICK_RADIUS),(cx,cy+STICK_RADIUS),(60,60,66),1)
+    jx,jy=model.joystick(now_s)
+    cv2.circle(image,(int(cx+jx*STICK_RADIUS),int(cy-jy*STICK_RADIUS)),14,white,-1,cv2.LINE_AA)
+    text(image,'JOYSTICK [W A S D]',(cx-85,cy+STICK_RADIUS+28),dim,size=13)
+    text(image,'click [F2 / right mouse]: '+('MANUAL' if model.switches['manual'] else 'AUTO'),
+         (cx-120,cy+STICK_RADIUS+52),dim,size=11,max_width=240)
+
+    cv2.line(image,(16,435),(WIDTH-16,435),gray,1)
+    text(image,'PC ONLY - control handoff and status',(16,458),white,size=13,bold=True)
+    label,key,rect=SWITCHES['control'];requested=model.switches['control']
+    cv2.rectangle(image,(rect.x,rect.y),(rect.x+rect.w,rect.y+rect.h),(40,110,40) if requested else (45,45,50),-1)
+    text(image,label+' ['+key+']',(rect.x+6,rect.y+20),white,size=13)
+    text(image,'ON' if requested else 'OFF',(rect.x+6,rect.y+43),white,size=12)
+    if not link_ok or feedback is None:status,colour='Pi panel not reachable',red
+    elif remote.get('in_control'):status,colour='IN CONTROL',green
+    elif not requested:status,colour='following the Pi panel',dim
+    else:status,colour='not in control: '+str(remote.get('reason') or '?'),amber
+    text(image,status,(270,495),colour,size=13,max_width=WIDTH-286)
+    text(image,'Pi panel: '+('--' if feedback is None else str(feedback.get('mode') or '?')),
+         (270,520),white,size=13,bold=True)
+    pending=remote.get('pending') or []
+    text(image,'Panel take back: '+', '.join(map(str,pending)) if pending else
+         'PC control requests count only without real motors. E-stop always counts.',
+         (16,551),amber if pending else dim,size=11,max_width=WIDTH-32)
+    text(image,'FIRE CTRL OFF / unreadable: no movement, including manual.',(16,576),dim,size=11)
+    text(image,'GREEN: panel running   YELLOW: motor feedback   RED: fault / emergency',
+         (16,601),dim,size=11,max_width=WIDTH-32)
     return image

@@ -126,8 +126,8 @@ new grant and never restart the stack.
 | Trigger | Behavior |
 |---|---|
 | E-stop, unreadable/stale E-stop, panel/joystick fault | Revoke and stop; release never re-arms; a stale joystick cannot grant handback/manual movement |
-| GPIO12 OFF/unreadable | Cancel queued automatic commands and priority stop; no tracking/coast/idle-return; healthy manual authority remains independent |
-| GPIO5 authority change | Stop/cancel the old authority's queued work first; a deliberate manual edge may resume with confirmed stop and a still-live grant/lease, independent of GPIO12 |
+| GPIO12 OFF/unreadable | Cancel all queued movement and priority stop; no manual, tracking, coast or idle-return; readable FIRE CTRL ON and a deliberate edge are required to resume |
+| GPIO5 authority change | Stop/cancel the old authority's queued work first; a deliberate manual edge may resume only with readable FIRE CTRL ON, confirmed stop and a still-live grant/lease |
 | Ordinary automatic/manual pause | New dispatch blocked, old tickets invalidated, all-address stop proved; resume needs a new deliberate panel action; expiry/fault during pause invokes R1, never a pause-resume shortcut |
 | GPIO16/fire | Indication/recording only; never movement permission or an effector |
 | PC panel takeover | Refuse/revoke real operation; physical Pi panel only, with PC E-stop still contributing |

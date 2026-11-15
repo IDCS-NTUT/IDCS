@@ -975,7 +975,7 @@ live system in SIM: it selects Simulator / Fast target through the operator
 agent, switches tracking to ROI as the Pi toggle does, and per lock opens the
 selection, seeds a 96x72 box (centre jittered +-8 px) on an exact return
 frame, holds it while the SIM mount follows, and releases. The SIM mount only
-follows while the panel's automatic-tracking switch allows it (GPIO12); the
+follows while the panel's FIRE CTRL master movement permission allows it (GPIO12); the
 script reads nothing from and sends nothing to the panel. The seed box comes
 from the target's SIM box on that frame, published by `pc.sim_runtime
 --seed-truth-bind` (loopback only, computed only while subscribed); the same
@@ -1103,7 +1103,7 @@ seeding, connect Pi joystick ROI editing/confirm/cancel and explicit release, ex
 quality/status overlays, replace selected observation authority without YOLO fallback,
 and route actual visual V2 observations to the stable simulator controller (not its
 ground-truth path). Measure return-video alignment, drop/age watchdogs and sustained
-cadence, then test pure-software closed-loop motion. Manual motor authority and
+cadence, then test pure-software closed-loop motion. Manual movement requires fresh readable FIRE CTRL ON. Motor authority and
 physical engagement interlocks remain separate and untouched.
 
 ## Control-free live return trial
@@ -1299,3 +1299,19 @@ production image-readback path. Truth is used for the initial test operator seed
 and offline scoring only; fixture clocks are synthetic, not host timing surveys.
 Expected loss children exit normally with status1, not by abort. See the newest
 journal entry for measured results and current service restoration.
+
+
+## FIRE CTRL and panel contract (2026-11-15 candidate)
+
+FIRE CTRL (GPIO12) is the master movement permission: OFF or unreadable blocks
+manual slew and automatic tracking/coasting/idle return. With FIRE CTRL ON,
+GPIO5's debounced latch chooses manual joystick or automatic tracking. SAFETY
+(GPIO16) enables fire-button indication/events only. E-stop remains dominant;
+lamp-off makes the powered GPIO12/16 contacts unreadable, not known OFF. The HIL
+fault, withdrawal and deliberate-rearm rules remain in force. Software SIM and
+fake-bus checks do not authorize physical operation; the wiring hold still applies.
+
+The PC panel uses the physical names/layout and a separate PC ONLY area. Switch
+lamps and GREEN/YELLOW/RED show the Pi owner's commanded outputs (unknown when
+missing), not electrical readback or requested PC state. See
+[operator display](operator_display.md) for exact lamp meanings and layout.

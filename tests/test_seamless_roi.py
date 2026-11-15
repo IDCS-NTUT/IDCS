@@ -2157,7 +2157,8 @@ def test_normal_sim_lease_is_still_sim_only_and_fail_closed():
         active_request_id="box", tracker_session="run", sequence=1)
     assert roi.observe(json.dumps(lease), 1.)
     assert roi.observe(json.dumps(status), 1., status=True)
-    assert roi.apply(panel, 1.01).control_cmd_enabled
+    assert not roi.apply(panel, 1.01).control_cmd_enabled
+    assert roi.apply(panel, 1.01).active  # lease cannot change manual choice
     assert not roi.apply(panel, 1.26).control_cmd_enabled
     assert not roi.apply(panel.model_copy(update={"emergency": True}), 1.01).control_cmd_enabled
     status.update(source_mode="camera", managed_mode="camera", sequence=2)

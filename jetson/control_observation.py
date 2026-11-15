@@ -125,7 +125,9 @@ class ControlObservationAssembler:
         valid = age_ms <= self._limits.safety_s * 1000.0
         return ControlSafetyObservation(
             valid=valid,
-            auto_allowed=bool(valid and not state.active and not state.emergency
+            # Legacy wire name: this is GPIO12 FIRE CTRL master permission.
+            # Automatic vs manual selection is checked separately by consumers.
+            auto_allowed=bool(valid and not state.emergency and state.control_cmd_valid
                               and state.control_cmd_enabled),
             manual_active=bool(state.active), emergency_active=bool(state.emergency), sample_age_ms=age_ms,
             fire_arm=bool(state.fire_arm), fire=bool(state.fire),

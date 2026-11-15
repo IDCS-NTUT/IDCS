@@ -181,16 +181,17 @@ class SystemStatus:
     # --- derived state for the display -------------------------------------
 
     def panel_mode(self, now_s: float) -> str:
-        """E-STOP > MANUAL > SAFE (auto off) > ARMED, or NO PANEL."""
+        """E-STOP > SAFE (FIRE CTRL off/unreadable) > MANUAL > ARMED."""
         if not self.panel.live(now_s):
             return "NO PANEL"
         panel = self.panel_state
         if panel.get("emergency"):
             return "E-STOP"
+        if (not panel.get("control_cmd_enabled")
+                or (panel.get('inputs_valid') or {}).get('fire_control') is False):
+            return "SAFE"
         if panel.get("manual_active"):
             return "MANUAL"
-        if not panel.get("control_cmd_enabled"):
-            return "SAFE"
         return "ARMED"
 
     def fire_text(self, now_s: float) -> str:

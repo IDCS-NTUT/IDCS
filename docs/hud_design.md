@@ -189,3 +189,19 @@ cadence. Normal 720p synthetic receiver-affected pixel fraction: PC 1.424%,
 Pi 1.692%, excluding Jetson's existing annotations. Menus/alerts intentionally
 occupy more video. This measures changed pixels, not perceived readability or
 all-scene coverage. Actual backend fixtures were visually inspected.
+
+
+## FIRE CTRL and panel contract (2026-11-15 candidate)
+
+FIRE CTRL (GPIO12) is the master movement permission: OFF or unreadable blocks
+manual slew and automatic tracking/coasting/idle return. With FIRE CTRL ON,
+GPIO5's debounced latch chooses manual joystick or automatic tracking. SAFETY
+(GPIO16) enables fire-button indication/events only. E-stop remains dominant;
+lamp-off makes the powered GPIO12/16 contacts unreadable, not known OFF. The HIL
+fault, withdrawal and deliberate-rearm rules remain in force. Software SIM and
+fake-bus checks do not authorize physical operation; the wiring hold still applies.
+
+The PC panel uses the physical names/layout and a separate PC ONLY area. Switch
+lamps and GREEN/YELLOW/RED show the Pi owner's commanded outputs (unknown when
+missing), not electrical readback or requested PC state. See
+[operator display](operator_display.md) for exact lamp meanings and layout.

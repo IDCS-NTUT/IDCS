@@ -25,7 +25,8 @@ class HintContext:
     panel: bool = False  # panel state is live
     estop: bool = False  # any E-stop (physical or PC)
     pc_estop: bool = False  # the PC panel's E-stop
-    manual: bool = False  # MANUAL: the joystick steers the camera
+    manual: bool = False  # GPIO5 manual choice; FIRE CTRL must also permit movement
+    fire_control: bool | None = None
     pc_control: bool = False  # the PC panel window's switches and stick count
     roi: str | None = None  # ROI target box, one of ROI_STATES
     menu_open: bool = False
@@ -44,6 +45,8 @@ def context(panel: Mapping | None, *, menu_open: bool, roi: str | None = None,
     return HintContext(panel=True, estop=panel.get("emergency") is True,
                        pc_estop=panel.get("emergency") is True and remote.get("estop") is True,
                        manual=panel.get("manual_active") is True, pc_control=remote.get("in_control") is True,
+                       fire_control=(panel.get("control_cmd_enabled") is True
+                           and (panel.get("inputs_valid") or {}).get("fire_control") is not False),
                        roi=roi, menu_open=menu_open, locked=locked)
 
 
@@ -59,7 +62,9 @@ def parse_context(value: Any) -> HintContext | None:
     roi = value.get("roi")
     if roi is not None and roi not in ROI_STATES:
         raise ValueError("menu view hint roi invalid")
-    return HintContext(**{name: value.get(name, False) for name in flags}, roi=roi)
+    if value.get("fire_control") is not None and type(value["fire_control"]) is not bool:
+        raise ValueError("menu view FIRE CTRL permission invalid")
+    return HintContext(**{name: value.get(name, False) for name in flags}, roi=roi,fire_control=value.get("fire_control"))
 
 
 def lines(hint: HintContext | None, vocabulary: str) -> list[str]:
@@ -82,7 +87,7 @@ def lines(hint: HintContext | None, vocabulary: str) -> list[str]:
     # PC switch and stick keys count only while the PC panel is in control;
     # otherwise the PC names the panel's own switches.
     pc = keys and hint.pc_control
-    auto = "F1 (FIRE CONTROL)" if pc else "FIRE CONTROL switch"
+    auto = "F1 (FIRE CTRL)" if pc else "FIRE CTRL switch"
     manual = "F2" if pc else "MANUAL"
     stick = "W A S D" if pc else "Joystick"
     if hint.roi in ("move", "size"):
@@ -94,6 +99,9 @@ def lines(hint: HintContext | None, vocabulary: str) -> list[str]:
     if hint.roi in ("pending", "tracking"):
         return [f"{auto} OFF: select again   {manual} off: close"]
     if hint.manual:
+        if hint.fire_control is not True:
+            return ["MANUAL: FIRE CTRL off / unreadable; movement blocked",
+                    "M: menu   K: acknowledge" if keys else "Turn MANUAL off to use the joystick for the menu"]
         if keys:
             return [f"MANUAL: {stick} steers   {manual} off: end manual", "M: menu   K: acknowledge"]
         return ["MANUAL: the joystick steers the camera",

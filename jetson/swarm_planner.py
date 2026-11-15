@@ -1048,7 +1048,7 @@ class SwarmPlannerRuntime:
 
         for index, box in enumerated:
             track_key = self._track_key(index, box)
-            if track_key > 0:
+            if track_key >= 0:
                 active_track_ids.add(track_key)
 
             if getattr(box, 'missed_frames', 0) > 0 or float(box.conf) <= 0:

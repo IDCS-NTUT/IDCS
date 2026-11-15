@@ -167,7 +167,7 @@ class HilPanelSample(RuntimeModel):
     received_ns:int=Field(ge=0)
     emergency:bool
     emergency_valid:bool
-    auto:bool
+    auto:bool  # Legacy field name: GPIO12 FIRE CTRL master movement permission.
     auto_valid:bool
     manual:bool
     manual_valid:bool

@@ -87,7 +87,7 @@ def test_pc_takes_control_only_when_its_switches_match_the_panel():
     observe(merge, message())  # PC switches differ from the panel: no jump, no control
     result = merged(merge)
     assert not result.status["in_control"] and (result.manual, result.auto) == (True, False)
-    assert result.status["reason"] == "set PC MANUAL, FIRE CONTROL, SAFETY, FIRE to match the panel"
+    assert result.status["reason"] == "set PC MANUAL, FIRE CTRL, SAFETY, FIRE to match the panel"
     observe(merge, message(PanelInput(control=True, manual=True, joystick=(0.3, 0.0))))
     assert merged(merge).status["reason"] == "centre the PC joystick"
     take(merge)
@@ -122,7 +122,7 @@ def test_a_switch_left_on_does_not_turn_its_control_on_after_a_give_back():
     observe(merge, message(PanelInput(control=False)))
     result = merged(merge, auto=True, safety=True, fire=True, joystick=(0.0, 0.0))
     assert (result.auto, result.safety, result.fire) == (False, False, False)
-    assert result.status["pending"] == ["FIRE CONTROL OFF", "SAFETY OFF", "release FIRE"]
+    assert result.status["pending"] == ["FIRE CTRL OFF", "SAFETY OFF", "release FIRE"]
     merged(merge, auto=False, safety=True, fire=False, joystick=(0.0, 0.0))
     result = merged(merge, auto=True, safety=True, fire=False, joystick=(0.0, 0.0))
     assert (result.auto, result.safety) == (True, False) and result.status["pending"] == ["SAFETY OFF"]
@@ -365,3 +365,13 @@ def test_runtime_process_merges_the_gated_pc_panel_into_panel_state(tmp_path, ct
         process.wait(10)
         remote.close(0)
         panel.close(0)
+
+
+def test_joystick_click_selects_manual_without_a_separate_physical_switch():
+    model=PanelModel();model.toggle('control',0.)
+    assert 'manual' not in SWITCHES
+    model.mouse('press',STICK_CENTER[0],STICK_CENTER[1],1.)
+    assert model.state(1.).manual
+    # Deflecting the stick is not another click or mode change.
+    model.mouse('down',STICK_CENTER[0]+20,STICK_CENTER[1],2.)
+    assert model.state(2.).manual

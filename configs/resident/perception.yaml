@@ -13,6 +13,9 @@ deepstream:
   argus_flip_method: 2
   argus_wb_mode: 3
   resident:
+    # Addendum I provisional age trial; keep120 as rollback until all gates pass.
+    sim_decoded_queue_buffers: 1
+    sim_playout_delay_ms: 0
     sim_repeat_headers: true
     yolo_latest: true
     camera_branch_enabled: true

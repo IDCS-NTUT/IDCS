@@ -1,7 +1,8 @@
 # Source-to-inference-input age proposal (Addendum H)
 
-This is an uninstalled proposal. Keep installed release120 and the Argus teardown
-question unchanged. The new settings default to the existing4-buffer raw queue
+Addendum I authorizes a provisional installed trial of the paired knobs after
+the scoped native teardown diagnostic. Release120 remains its rollback target;
+this candidate is not a baseline until the required stability gates pass. The new settings default to the existing4-buffer raw queue
 and30ms pacing, and are restart-only. RTP jitter remains50ms; packet queue limits,
 socket reserve, headers, model, source FPS and resolution remain unchanged.
 
@@ -39,8 +40,9 @@ to the detector: matched old/new detector+NvDCF replay is still required.
 
 ## Candidate and future gates
 
-The opt-in config configs/experiments/resident_sim_age_trial.yaml selects queue1
-and pacing0. The constructor/runtime/CLI keep defaults4/30, validate bounds, and
+The experimental config configs/experiments/resident_sim_age_trial.yaml selects
+queue1 and pacing0. The user-approved Addendum I candidate now selects the same
+pair in configs/resident/perception.yaml for its provisional installation. The constructor/runtime/CLI keep defaults4/30, validate bounds, and
 refuse nonresident overrides. The raw queue remains leaky downstream, packet
 queues remain ordered nonleaky, and no identity/PTS is rewritten. The existing
 GPU/ROI guards, source barriers and publication ownership are unchanged.

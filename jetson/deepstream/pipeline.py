@@ -1629,8 +1629,10 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
             routes=NativeReturnRoutes(pipeline,static_hosts=tuple(args.return_mirror_host),
                 rtp_port=args.return_udp_port,report_port=args.return_sender_report_port)
             return_routes=ReturnRouteOwner(routes.apply)
+        from common.resident_hil import enabled
         stats.resident_ingest=ResidentIngestOwner(native,stats,selector=target_selector,return_routes=return_routes,
-                                                   available_sources=available_sources)
+                                                   available_sources=available_sources,
+                                                   real_capable=initial_bundle is not None and enabled(initial_bundle.data))
         from jetson.deepstream.source_branches import NativeSourceBranches
         stats.resident_ingest.branches=NativeSourceBranches(pipeline,Gst,on_fault=native.input_failed,sources=native_sources)
     if args.seamless_roi:

@@ -944,5 +944,7 @@
   "repair.systemctl": {"tier": "restart", "types": ["str"]},
   "repair.watch": {"items": "declared below", "tier": "restart", "types": ["list"]},
   "repair.watch[]": {"tier": "restart", "types": ["str"]},
-  "repair.window_s": {"tier": "restart", "types": ["number"]}
+  "repair.window_s": {"tier": "restart", "types": ["number"]},
+  "resident_hil": {"tier": "restart", "types": ["map"]},
+  "resident_hil.enabled": {"tier": "restart", "types": ["bool"]}
 }

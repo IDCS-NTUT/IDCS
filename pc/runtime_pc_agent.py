@@ -12,11 +12,11 @@ from pc.runtime_pc_worker import RuntimePcWorker
 
 class RuntimePcAgent:
     def __init__(self,endpoint,renderer,*,call=None,interval_s=.005,allowed_roles=frozenset(('renderer','clock')),
-                 session=None,return_receiver=None):
+                 session=None,return_receiver=None,real_capable=False):
         self.endpoint=endpoint
         if not .001<=interval_s<=.02:raise ValueError('PC polling interval must be [1,20]ms')
         self.interval_s=interval_s
-        self.worker=RuntimePcWorker(call or LocalOwnerRpc(dict(renderer=renderer)),allowed_roles=allowed_roles,session=session)
+        self.worker=RuntimePcWorker(call or LocalOwnerRpc(dict(renderer=renderer)),allowed_roles=allowed_roles,session=session,real_capable=real_capable)
         self.stop=threading.Event()
         self.thread=threading.Thread(target=self.run,name='resident-pc-outbound',daemon=True)
         self.config_ready=True
@@ -140,7 +140,9 @@ def run_configured(args,bundle,endpoint):
         receiver=(local_return_receiver(endpoint,int(bundle.data['net']['rtp_return_port']),
             int(bundle.data['net'].get('return_rtcp_sender_report_port',5004)))
             if getattr(args,'return_register',False) else None)
-        agent=RuntimePcAgent(endpoint,renderer,allowed_roles={'renderer'},session=session,return_receiver=receiver)
+        from common.resident_hil import enabled
+        agent=RuntimePcAgent(endpoint,renderer,allowed_roles={'renderer'},session=session,return_receiver=receiver,
+            real_capable=enabled(bundle.data))
         agent.config_ready=False
         stack.callback(agent.close);agent.start()
         auxiliary=RuntimePcAgent(aux_endpoint,renderer,

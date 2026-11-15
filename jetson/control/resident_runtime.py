@@ -1,6 +1,7 @@
 """Persistent software controller owner for camera/SIM V2; local isolated IPC.
 
-Physical activation is deliberately unavailable here. Normal panel state is
+Real tokens require the explicit default-off resident_hil capability. This
+controller never grants physical permission. Normal physical panel state is
 required; no built-in armed publisher or synthetic observation generator.
 """
 from __future__ import annotations
@@ -26,7 +27,8 @@ from jetson.control.clock_watchdog import ClockWatchdogConfig
 
 
 class SoftwareControllerOwner:
-    def __init__(self,control,laser_mount=None,*,config_digest=None):
+    def __init__(self,control,laser_mount=None,*,config_digest=None,real_capable=False):
+        self.real_capable=real_capable
         self.control,self.laser_mount=control,laser_mount
         self.config_digest=config_digest
         self.session=None
@@ -51,6 +53,8 @@ class SoftwareControllerOwner:
         return dict(token=None if session is None else session.token.model_dump(),panel=panel)
 
     def handle(self,command:OwnerCommand,*,now_ns):
+        if command.token is not None and command.token.backend=='real' and not self.real_capable:
+            raise ValueError('real controller capability is OFF')
         if command.phase=='permit':raise ValueError('only bridge accepts motion permits')
         key=(command.request_id,command.phase)
         if key in self.receipts:
@@ -84,10 +88,12 @@ class SoftwareControllerOwner:
         sample=None if self.session is None else self.session.last_telemetry
         result=dict(ok=True,owner='controller',pid=os.getpid(),phase=command.phase,request_id=command.request_id,
             token=None if self.session is None else self.session.token.model_dump(),inhibited=self.inhibited,
-            prepared=None if self.prepared is None else self.prepared[0].token.model_dump(),real_capable=False,
+            prepared=None if self.prepared is None else self.prepared[0].token.model_dump(),real_capable=self.real_capable,
             counts=dict(self.counts),last_reason=self.last_reason,
             config_safety=self.config_safety(),
             telemetry_sample_ns=None if sample is None else sample.observation.created_monotonic_ns)
+        if self.real_capable and self.session is not None and self.session.token.backend=='real':
+            result.update(hil_ready=self.session.hil_ready,fault=self.session.hil_fault)
         if command.phase!='status':
             self.receipts[key]=(command,result)
             while len(self.receipts)>128:self.receipts.popitem(last=False)
@@ -115,7 +121,9 @@ def main(argv=None):
     if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
     paths=resolve_config_paths(args.config);bundle=runtime_bundle(paths);config=bundle.mutable_copy()
     control=ControlConfig.from_raw_config(config,(1280,720));laser=LaserMountConfig.from_raw_config(config)
-    if args.check:print(json.dumps(dict(real_capable=False,panel_required=True,device_access=False,
+    from common.resident_hil import enabled,command_context
+    hil_capable=enabled(config)
+    if args.check:print(json.dumps(dict(real_capable=hil_capable,panel_required=True,device_access=False,
         panel=args.panel,telemetry=args.telemetry_bind,records=args.record_bind)));return 0
     stop=install_signal_handlers();context=keepalive_context();sockets=[]
     def socket(kind,endpoint,bind):
@@ -123,7 +131,7 @@ def main(argv=None):
         sock.setsockopt(zmq.SNDHWM,4);sock.setsockopt(zmq.RCVHWM,4)
         if kind==zmq.SUB:sock.setsockopt(zmq.SUBSCRIBE,b'')
         (sock.bind if bind else sock.connect)(endpoint);sockets.append(sock);return sock
-    owner=SoftwareControllerOwner(control,laser,config_digest=bundle.digest)
+    owner=SoftwareControllerOwner(control,laser,config_digest=bundle.digest,real_capable=hil_capable)
     settings=resident_settings('jetson.control.resident_runtime',paths,bundle)
     clock=None
     try:
@@ -148,23 +156,30 @@ def main(argv=None):
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
             settings.tick(engaged=owner.session is not None and not owner.inhibited)
             if commands.poll(1):
-                try:reply=owner.handle(OwnerCommand.model_validate_json(commands.recv()),now_ns=time.monotonic_ns())
+                try:reply=owner.handle(OwnerCommand.model_validate_json(commands.recv(),context=command_context(hil_capable)),now_ns=time.monotonic_ns())
                 except (ValueError,RuntimeError,TypeError) as exc:reply=dict(ok=False,error=str(exc))
                 commands.send_json(reply)
             for sock,kind in ((snapshots,'frame'),(pose,'pose'),(panel,'panel')):
                 for _ in range(8):
                     try:payload=sock.recv(zmq.NOBLOCK)
                     except zmq.Again:break
-                    if owner.session is None or owner.inhibited:continue
                     now=time.monotonic_ns()
                     try:
+                        if kind=='panel' and hil_capable:
+                            panel_sample=manual_control_state_from_json(payload)
+                            if panel_sample.source=='rpi.runtime_control' and panel_sample.hil is not None:
+                                from common.resident_hil import HilPanelSample
+                                physical=HilPanelSample.model_validate(dict(panel_sample.hil,received_ns=now))
+                                intents.send_string(physical.model_dump_json(),flags=zmq.NOBLOCK)
+                        if owner.session is None or owner.inhibited:continue
                         if kind=='frame':
                             observation=RuntimePerception.model_validate_json(payload)
                             accepted=(observation.token==owner.session.token and
                                 owner.session.observe(observation.snapshot,now_ns=now))
                         elif kind=='pose':accepted=owner.session.pose(MotionPose.model_validate_json(payload),now_ns=now)
                         else:
-                            accepted=owner.panel(manual_control_state_from_json(payload),now_ns=now)
+                            panel_sample=manual_control_state_from_json(payload)
+                            accepted=owner.panel(panel_sample,now_ns=now)
                         owner.counts[kind if accepted else 'rejected_'+kind]+=1
                     except (ValueError,TypeError):
                         owner.counts['invalid_'+kind]+=1
@@ -177,7 +192,8 @@ def main(argv=None):
                         allow_pose_clock=clock is None,clock_reason=reason)
                     owner.counts['ticks']+=1
                     owner.last_reason=command.intent.reason
-                    intents.send_string(command.model_dump_json(),flags=zmq.NOBLOCK)
+                    if (owner.session.token.backend!='real' or owner.session.hil_ready):
+                        intents.send_string(command.model_dump_json(),flags=zmq.NOBLOCK)
                     if telemetry is not None or records is not None:
                         message=owner.session.last_telemetry.model_dump_json()
                         for publisher in (telemetry,records):

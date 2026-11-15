@@ -28,7 +28,8 @@ class Transition:
 
 
 class RuntimeCoordinator:
-    def __init__(self, *, session: str | None = None):
+    def __init__(self, *, session: str | None = None, real_capable=False):
+        self.real_capable=real_capable
         self.session = session or uuid.uuid4().hex
         self.selection = RuntimeSelection()
         self.token = RuntimeToken(coordinator_session=self.session,source_session=uuid.uuid4().hex,
@@ -63,9 +64,9 @@ class RuntimeCoordinator:
             raise ValueError('state revision mismatch')
         if type(timeout_ns) is not int or not 0<timeout_ns<=30_000_000_000:
             raise ValueError('transition timeout must be in (0,30s]')
-        # Enabling real motion remains deliberately absent from this software
-        # coordinator until the separately authorized real-permit path exists.
-        if selection.backend=='real':raise ValueError('real activation is not qualified')
+        # Default software coordinators refuse real tokens. The opt-in HIL
+        # transaction independently validates the protected physical grant.
+        if selection.backend=='real' and not self.real_capable:raise ValueError('real activation is not qualified')
         owners=frozenset(owners)
         required={'controller','bridge'} | ({'perception'}
             if selection.source!='none' or self.selection.source!='none' else set())

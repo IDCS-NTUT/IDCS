@@ -60,7 +60,8 @@ POSE_DELAY_NS=18_000_000
 
 
 class ResidentSimRenderer:
-    def __init__(self,camera,scenes,*,pose_delay_ns=POSE_DELAY_NS):
+    def __init__(self,camera,scenes,*,pose_delay_ns=POSE_DELAY_NS,real_capable=False):
+        self.real_capable=real_capable
         if camera.get_plant_model_info()['mode']!='ideal':
             raise ValueError('resident renderer must not own a motion plant')
         self.camera=camera
@@ -94,6 +95,8 @@ class ResidentSimRenderer:
         self.last_score_epoch=-1
 
     def handle(self,command,*,now_ns):
+        if command.token is not None and command.token.backend=='real' and not self.real_capable:
+            raise ValueError('resident HIL renderer capability is OFF')
         key=(command.request_id,command.phase)
         if key in self.receipts:
             body,reply=self.receipts[key]
@@ -169,6 +172,8 @@ class ResidentSimRenderer:
             swarm_stats=(self.camera.get_planner_eval_stats() if self.selection is not None
                          and self.selection.scene=='swarm' else None),
             uplink_headers=None if self.header_sender_status is None else dict(self.header_sender_status))
+        if self.real_capable:
+            reply['use_jetson_cam_state']=self.selection is not None and self.selection.backend=='real'
         if command.phase!='status':
             self.receipts[key]=(command,reply)
             while len(self.receipts)>128:self.receipts.popitem(last=False)
@@ -243,6 +248,8 @@ class ResidentSimRenderer:
             self.pose_reason=str(exc)
             return False
         state=pose.state
+        if pose.token.backend=='real' and state.hardware_available is not True:
+            self.pose_reason='physical feedback unavailable';return False
         sampled=min(state.pan_sample_monotonic_ns,state.tilt_sample_monotonic_ns)
         if sampled<=self.last_pose_ns:return False
         if state.state_monotonic_ns is None or state.state_monotonic_ns<sampled:return False

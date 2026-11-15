@@ -1,0 +1,184 @@
+"""Opt-in resident HIL contracts. Importing these never accesses a device.
+
+A protected, volatile bench grant is an attestation, not a motor command or a
+substitute for hardware qualification. Nothing in this module creates it.
+"""
+from __future__ import annotations
+
+import hashlib
+import math
+import os
+from pathlib import Path
+import stat
+from typing import Literal
+
+from pydantic import Field, model_validator, field_validator
+from common.runtime_state import RuntimeModel
+
+
+def enabled(config):
+    section=config.get('resident_hil',{})
+    if not isinstance(section,dict) and not hasattr(section,'get'):
+        raise ValueError('resident_hil must be a map')
+    value=section.get('enabled',False)
+    if type(value) is not bool:raise ValueError('resident_hil.enabled must be a strict boolean')
+    return value
+
+
+def command_context(capable):
+    return {'resident_hil':capable is True}
+
+
+class HilAxis(RuntimeModel):
+    address:int=Field(ge=1,le=255)
+    axis:Literal['yaw','pitch']
+    motor_sign:Literal[-1,1]
+    feedback_sign:Literal[-1,1]
+    gear_ratio:float=Field(gt=0,le=1000)
+    counts_per_rev:int=Field(gt=0)
+    steps_per_rev:int=Field(gt=0)
+    zero_rad:float
+
+    @field_validator('motor_sign','feedback_sign',mode='before')
+    @classmethod
+    def integer_sign(cls,value):
+        if type(value) is not int:raise ValueError('explicit integer motor/feedback sign required')
+        return value
+
+
+class HilEnvelope(RuntimeModel):
+    """No default physical limits. Bench qualification must supply every field."""
+    axes:tuple[HilAxis,...]=Field(min_length=2,max_length=3)
+    yaw_min:float
+    yaw_max:float
+    pitch_min:float
+    pitch_max:float
+    rate_limit:float=Field(gt=0,le=1)
+    acceleration_limit:float=Field(gt=0,le=20)
+    accel_byte:int=Field(ge=0,le=255)
+    runtime_ms:int=Field(ge=10,le=100)
+    feedback_max_age_ns:int=Field(gt=0,le=100_000_000)
+    agreement_rad:float=Field(gt=0,le=.2)
+    pitch_divergence_rad:float=Field(gt=0,le=.2)
+    stop_margin_rad:float=Field(gt=0)
+
+    @model_validator(mode='after')
+    def valid(self):
+        addresses=[a.address for a in self.axes]
+        if len(set(addresses))!=len(addresses) or sum(a.axis=='yaw' for a in self.axes)!=1:
+            raise ValueError('one yaw and one or two individually addressed pitch axes required')
+        if self.yaw_min>=self.yaw_max or self.pitch_min>=self.pitch_max or self.runtime_ms%10:
+            raise ValueError('finite ordered travel limits and exact 10ms timer units required')
+        numbers=(self.yaw_min,self.yaw_max,self.pitch_min,self.pitch_max,self.rate_limit,
+            self.acceleration_limit,self.agreement_rad,self.pitch_divergence_rad,self.stop_margin_rad,
+            *(v for a in self.axes for v in (a.gear_ratio,a.zero_rad)))
+        if not all(math.isfinite(v) for v in numbers):raise ValueError('non-finite physical envelope')
+        return self
+
+    @property
+    def addresses(self):return tuple(a.address for a in self.axes)
+
+    @property
+    def digest(self):return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
+
+
+class HilGrant(RuntimeModel):
+    version:Literal[1]=1
+    grant_id:str=Field(min_length=1,max_length=80)
+    boot_id:str=Field(min_length=1,max_length=80)
+    coordinator_session:str=Field(min_length=1,max_length=80)
+    bridge_session:str=Field(min_length=1,max_length=80)
+    serial_session:str=Field(min_length=1,max_length=80)
+    panel_session:str=Field(min_length=1,max_length=80)
+    profile_digests:tuple[str,...]=Field(min_length=1,max_length=2)
+    calibration_digest:str=Field(pattern=r'^[0-9a-f]{64}$')
+    qualification_digest:str=Field(pattern=r'^[0-9a-f]{64}$')
+    envelope:HilEnvelope
+    sources:tuple[Literal['sim','camera'],...]=Field(min_length=1,max_length=2)
+    issued_ns:int=Field(ge=0)
+    expires_ns:int=Field(ge=0)
+    wiring_repaired:Literal[True]
+    every_motor_answers:Literal[True]
+    loaded_stop_qualified:Literal[True]
+
+    @field_validator('wiring_repaired','every_motor_answers','loaded_stop_qualified',mode='before')
+    @classmethod
+    def explicit_attestation(cls,value):
+        if type(value) is not bool:raise ValueError('explicit boolean bench attestation required')
+        return value
+
+    @model_validator(mode='after')
+    def valid(self):
+        if not 0<self.expires_ns-self.issued_ns<=3_600_000_000_000:
+            raise ValueError('bench grant must expire within one hour')
+        if (len(set(self.sources))!=len(self.sources) or
+                len(set(self.profile_digests))!=len(self.profile_digests) or
+                any(len(v)!=64 or any(c not in '0123456789abcdef' for c in v) for v in self.profile_digests)):
+            raise ValueError('unique sources and exact profile SHA256 digests required')
+        return self
+
+    def check(self,*,boot_id,coordinator_session,bridge_session,serial_session,now_ns,token=None,source=None):
+        if ((self.boot_id,self.coordinator_session,self.bridge_session,self.serial_session)!=
+                (boot_id,coordinator_session,bridge_session,serial_session)
+                or not self.issued_ns<=now_ns<self.expires_ns):
+            raise ValueError('bench grant expired or owner/boot identity differs')
+        if token is not None and (token.coordinator_session!=self.coordinator_session
+                or token.profile_digest not in self.profile_digests or token.backend!='real'):
+            raise ValueError('bench grant runtime/profile scope differs')
+        if source is not None and source not in self.sources:raise ValueError('source outside bench grant')
+
+
+class GrantReader:
+    """Read-only root-owned tmpfs grant; no symlink, persistent restore or writes.
+
+    The existing real-bus systemd marker is independently required. An ordinary
+    operator/LAN message cannot mint or renew either prerequisite.
+    """
+    def __init__(self,path='/run/idcs/resident-hil-grant.json',permission='/run/idcs/real-bus-authorized'):
+        self.path=Path(path);self.permission=Path(permission)
+
+    def __call__(self):
+        marker=self.permission.lstat()
+        if not stat.S_ISREG(marker.st_mode) or marker.st_uid!=0 or marker.st_mode&0o137:
+            raise ValueError('real-bus permission must be a protected root-owned regular file')
+        for path in (self.path,):
+            fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            try:
+                meta=os.fstat(fd)
+                if not stat.S_ISREG(meta.st_mode) or meta.st_uid!=0 or meta.st_mode&0o137:
+                    raise ValueError('bench grant must be root-owned regular mode0600/0640')
+                if meta.st_size>16384:raise ValueError('oversized bench grant/permission')
+                data=os.read(fd,16385)
+            finally:os.close(fd)
+            if path==self.path:grant=HilGrant.model_validate_json(data)
+        return grant
+
+
+class HilPanelSample(RuntimeModel):
+    """Physical panel evidence in Jetson receive time, never a PC override.
+
+    The existing trusted panel link supplies its process session and advancing
+    sequence; each receiver records its own time. Source age is not relabelled
+    by status polls. No GPIO16 field can confer movement authority.
+    """
+    type:Literal['HilPanelSample']='HilPanelSample'
+    panel_session:str=Field(min_length=1,max_length=80)
+    sequence:int=Field(ge=0)
+    received_ns:int=Field(ge=0)
+    emergency:bool
+    emergency_valid:bool
+    auto:bool
+    auto_valid:bool
+    manual:bool
+    manual_valid:bool
+    centred:bool
+    pc_override:bool
+    joystick_valid:bool
+
+    def safe(self,now_ns):
+        return (0<=now_ns-self.received_ns<100_000_000 and self.emergency_valid
+            and self.manual_valid and (not self.manual or self.joystick_valid)
+            and not self.emergency and not self.pc_override)
+
+    def handback(self,now_ns):
+        return self.safe(now_ns) and self.joystick_valid and self.auto_valid and not self.auto and not self.manual and self.centred

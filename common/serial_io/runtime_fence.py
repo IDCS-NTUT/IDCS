@@ -3,7 +3,8 @@
 Explicit real permission is supplied by a separately authorized caller. This
 module neither grants it nor treats queue ACKs or wire writes as proof of stop.
 Firmware-status evidence must be built by the serial owner from actual replies.
-No physical service currently constructs this fence or accepts its contracts.
+Only the explicit default-off resident HIL composition accepts these contracts;
+legacy unfenced producers cannot acquire resident dispatch authority.
 """
 from dataclasses import dataclass
 import hashlib

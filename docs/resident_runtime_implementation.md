@@ -1211,3 +1211,24 @@ new tracker epoch. Source stamps and observed/received timestamp meanings stay
 unchanged. Explicit `ReturnQueueDiagnostics` reads native levels and counters
 without packet/stream measurement callbacks. Live age, queue residence, ROI and
 stability acceptance must be recorded before this candidate becomes a baseline.
+
+### 2026-11-15 — cold ROI preparation with the newest-frame worker
+
+Release132's clean nine-window controller age passes (96.480ms p50,
+141.438ms p95,1.248% >175ms), but the first ROI seed loses after cold
+acquisition. Device evidence shows496.468ms frame work (188.678ms across
+four VPI seed/catch-up steps), followed by a483.469ms source-frame jump.
+The one-slot worker retired21 pending images; it correctly refused the real
+>150ms gap. Matching release120 ROI acquires and holds the same SIM scene.
+
+The resident newest-frame path now prepares the evidence directory/logs and
+one **unseeded** VPI backend on its existing ROI worker when the operator opens
+Select box. It retires the image that predates preparation, then caches fresh
+verified images. Only the subsequent explicit exact-frame seed initializes
+features, reference and tracking. The prepared backend is consumed once and
+closed on cancellation/source retirement/loss by the same owner. This keeps
+roi_owner and the worker pending slot at one, without replaying a processing
+backlog, adding an owner, inventing an image, weakening the150ms gate or
+reseeding after loss. Legacy/non-newest adapters retain their lazy setup.
+Native libraries, YOLO/NvDCF bypass, model, geometry,60fps uplink and clocks
+are unchanged. Live acceptance of this follow-up is pending.

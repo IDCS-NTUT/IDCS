@@ -239,6 +239,7 @@ class ResidentRoiPipeline(RoiPipeline):
         self.yolo_latest = yolo_latest
         self.control_before_display=control_before_display
         self.newest_frame=newest_frame
+        self.roi.prepare_on_select = newest_frame
         self.roi.managed_window = False
         self.roi.explicit_modes = True
         self.owner = self.pipeline.get_by_name('roi_owner')

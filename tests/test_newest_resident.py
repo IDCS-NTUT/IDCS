@@ -108,3 +108,65 @@ def test_roi_exact_seed_and_uneven_real_frames_work_without_a_history_queue(adap
         assert worker.latest()[1].selection is None
         assert worker.error is None
     finally:worker.close()
+
+
+def test_cold_resources_are_prepared_before_selectable_images_without_a_history_queue(adapter):
+    roi,_,backends,_=adapter
+    roi.prepare_on_select=True
+    roi.explicit_modes=True
+    entered=threading.Event();finish=threading.Event()
+    factory=roi.backend_factory
+    owners=[]
+    def cold_factory(*args):
+        owners.append(threading.get_ident());entered.set()
+        assert finish.wait(2)
+        return factory(*args)
+    roi.backend_factory=cold_factory
+    worker=RoiWorker(roi,capacity=1)
+    old=Pixels();pending=[Pixels() for _ in range(30)]
+    try:
+        roi.enqueue(command(roi,'roi').as_message());worker.wake();wait_for(lambda:roi.processing_mode=='roi')
+        from common.visual_roi_seed import VisualRoiSelect
+        roi.enqueue(VisualRoiSelect(str(uuid.uuid4()),roi.tracker_session,True).as_message());worker.wake();wait_for(lambda:roi.cache_enabled)
+        worker.submit(image_frame(0),old,100)
+        assert entered.wait(1)
+        # Native preparation is deliberately paused while half a second of
+        # real source frames arrive. Only the newest may wait; none is seeded.
+        for index,pixels in enumerate(pending,start=1):
+            worker.submit(image_frame(index),pixels,100+index)
+        assert len(worker.pending)==1 and worker.dropped==29
+        assert not roi.cache._frames and roi.active is roi.acquiring is roi.pending is None
+        finish.set();wait_for(lambda:worker.processed>=2)
+        assert old.closed and all(p.closed for p in pending[:-1])
+        assert [f.frame_id for f,_ in roi.cache._frames]==[image_frame(30).frame_id]
+        assert len(backends)==1 and backends[0].box is None
+        assert owners==[worker.thread.ident]
+        roi.enqueue(seed(image_frame(30)).as_message())
+        for count,index in enumerate([31,32,33],start=3):
+            worker.submit(image_frame(index),Pixels(),100+index)
+            wait_for(lambda:worker.processed>=count)
+        assert len(backends)==1 and worker.latest()[1].selection is not None
+        assert roi.counts['selection_preparations']==roi.counts['preparation_frames_retired']==1
+        # The prepared handle does not weaken source-gap loss or reseed it.
+        worker.submit(image_frame(50),Pixels(),150);wait_for(lambda:worker.processed>=6)
+        assert not roi.owns_selection and backends[0].closed
+        assert len(backends)==1 and worker.latest()[1].selection is None
+    finally:finish.set();worker.close()
+
+
+def test_cancelling_select_closes_unseeded_preparation_on_its_owner(adapter):
+    roi,_,backends,_=adapter
+    roi.prepare_on_select=True;roi.explicit_modes=True
+    worker=RoiWorker(roi,capacity=1)
+    try:
+        roi.enqueue(command(roi,'roi').as_message());worker.wake();wait_for(lambda:roi.processing_mode=='roi')
+        from common.visual_roi_seed import VisualRoiSelect
+        lease=VisualRoiSelect(str(uuid.uuid4()),roi.tracker_session,True)
+        roi.enqueue(lease.as_message());worker.wake();wait_for(lambda:roi.cache_enabled)
+        worker.submit(image_frame(),Pixels(),100);wait_for(lambda:worker.processed>=1)
+        assert len(backends)==1 and backends[0].box is None
+        roi.enqueue(VisualRoiSelect(lease.selection_id,lease.tracker_session,False).as_message());worker.wake()
+        wait_for(lambda:backends[0].closed)
+        assert roi.session is None and not roi.cache._frames and not roi.owns_selection
+        assert len(backends)==1 and worker.error is None
+    finally:worker.close()

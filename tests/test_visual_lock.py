@@ -370,3 +370,35 @@ def test_a_lock_that_never_tracked_gets_no_lead():
         d = lock.evaluate(frame(i), proposal(lock, psr=2.))
         assert not d.accepted
     assert d.state == "lost"
+
+
+def test_prepared_backend_is_unseeded_reused_once_and_closed_on_release():
+    from unittest.mock import Mock
+    from jetson.visual_lock.session import VisualLockSession
+    back=Mock()
+    back.process.return_value=Proposal((.25,.25,.25,.25),0.,0.,np.zeros((0,2)),np.zeros((0,2)),np.zeros(0),seed_features=16)
+    factory=Mock(return_value=back)
+    session=VisualLockSession(factory)
+    f=frame()
+    session.prepare(f.width,f.height);session.prepare(f.width,f.height)
+    factory.assert_called_once_with(f.width,f.height)
+    back.process.assert_not_called()
+    assert session.lock.frame is None
+    result=session.seed(f,None,NormalizedBoxV2(x=.25,y=.25,w=.25,h=.25))
+    assert result.decision.state=='acquiring'
+    assert factory.call_count==back.process.call_count==1
+    with pytest.raises(RuntimeError,match='active'):
+        session.prepare(f.width,f.height)
+    session.close();back.close.assert_called_once()
+
+
+def test_invalid_explicit_seed_closes_prepared_backend_without_gpu_work():
+    from unittest.mock import Mock
+    from jetson.visual_lock.session import VisualLockSession
+    back=Mock();factory=Mock(return_value=back);session=VisualLockSession(factory)
+    f=frame(source_identity_verified=False)
+    session.prepare(f.width,f.height)
+    with pytest.raises(ValueError,match='verified'):
+        session.seed(f,None,NormalizedBoxV2(x=.25,y=.25,w=.25,h=.25))
+    back.process.assert_not_called();back.close.assert_called_once()
+    assert factory.call_count==1

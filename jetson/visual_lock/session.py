@@ -28,14 +28,30 @@ class VisualLockSession:
     def __init__(self, backend_factory: Callable, gates: Gates = Gates(), *, seed_output=None):
         self._factory = backend_factory
         self._backend = None
+        self._prepared_size = None
         self.lock = VisualLock(gates)
         self.sequence = 0
         self.seed_diagnostics = SeedDiagnostics(seed_output) if seed_output is not None else None
 
     def _close_backend(self):
         backend, self._backend = self._backend, None
+        self._prepared_size = None
         if backend is not None:
             backend.close()
+
+    def prepare(self, width: int, height: int) -> None:
+        """Allocate an unseeded backend on its owner before opening the cache.
+
+        No image, feature, box or tracking state is supplied here. Selection
+        still requires one explicit seed on its exact verified source image.
+        """
+        size = (width, height)
+        if self._backend is not None:
+            if self._prepared_size == size:
+                return
+            raise RuntimeError("cannot prepare an active visual lock backend")
+        self._backend = self._factory(width, height)
+        self._prepared_size = size
 
     def close(self):
         self.lock.fail("session closed")
@@ -55,15 +71,24 @@ class VisualLockSession:
     def seed(self, frame: PerceptionFrameV2, rgba, box: NormalizedBoxV2) -> Output:
         start = time.perf_counter_ns()
         self.lock.fail("new operator seed")
-        self._close_backend()
+        prepared = self._prepared_size == (frame.width, frame.height)
+        self._prepared_size = None
+        if not prepared:
+            self._close_backend()
         p = None
         # Validate identity/geometry before any native work. Initial texture
         # count is only a placeholder here; actual count decides acquisition.
-        d = self.lock.seed(frame,box,self.lock.gates.min_points)
+        try:
+            d = self.lock.seed(frame,box,self.lock.gates.min_points)
+        except Exception:
+            self._close_backend()
+            raise
         if d.state == "lost":
+            self._close_backend()
             return self._output(frame,d,None,start)
         try:
-            self._backend = self._factory(frame.width,frame.height)
+            if self._backend is None:
+                self._backend = self._factory(frame.width,frame.height)
             self._backend.seed_min_points = self.lock.gates.min_points
             p = self._backend.process(rgba,seed=self.lock.box)
             if p.seed_features < self.lock.gates.min_points:

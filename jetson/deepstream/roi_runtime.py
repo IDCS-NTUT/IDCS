@@ -98,6 +98,8 @@ class RoiRuntime:
         self.selection_started_s = self.selection_seen_s = 0.0
         self.expired_selection = None
         self.session = None
+        self.prepare_on_select = False
+        self.selection_prepare_ms = 0.0
         self.borrower = None
         self.evidence_root = Path(evidence_root)
         self.logs = {}
@@ -513,6 +515,29 @@ class RoiRuntime:
             os.environ.pop("IDCS_VPI_PROFILE", None)
             os.environ.pop("IDCS_VPI_PROFILE_EVERY", None)
 
+    def _prepare_lock(self, frame, *, allocate_backend=False):
+        """Prepare evidence and optional unseeded resources on the ROI owner.
+
+        Directory scans, log startup and cold VPI allocation can exceed the
+        frame gap budget. Resident newest-frame selection does this before
+        caching any selectable image, rather than after its explicit seed.
+        """
+        if self.session is not None:
+            return
+        self.output = evidence_directory(self.evidence_root)
+        self.output.mkdir()
+        for name, filename, limit in (("frames", "frames.jsonl", 32_000_000),
+                ("acquisitions", "roi-acquisitions.jsonl", 8_000_000)):
+            writer = QueuedBoundedLog if name == 'frames' else BoundedLog
+            self.logs[name] = writer(self.output / filename, limit)
+        self._arm_native_profile()
+        self.session = VisualLockSession(self.backend_factory, seed_output=self.output)
+        self.lock_epoch += 1
+        self.session.lock.track_id = (1 << 60) + self.lock_epoch * 1024
+        self.session.seed_diagnostics.max_writes = 64
+        if allocate_backend:
+            self.session.prepare(frame.width, frame.height)
+
     @on_native_owner
     def rebind_source(self, source, tracker_session, processing_mode):
         """Retire source-scoped resources on the existing native owner only.
@@ -648,6 +673,15 @@ class RoiRuntime:
                 self.expire_cache()
                 return None
             if self.active is None:
+                if self.prepare_on_select and self.cache_enabled and self.session is None:
+                    prepare_started = time.perf_counter_ns()
+                    self._prepare_lock(frame, allocate_backend=True)
+                    self.counts["selection_preparations"] += 1
+                    self.selection_prepare_ms = (time.perf_counter_ns()-prepare_started)/1e6
+                    # This image predates cold preparation. Retire it; the
+                    # one-slot worker will cache fresh real images next.
+                    self.counts["preparation_frames_retired"] += 1
+                    return None
                 self.cache.add(frame, owned_image if owned_image is not None else self.borrower.clone(buffer),
                                decoded_pts_ns=decoded_pts_ns)
                 self.counts["cache_copies"] += 1
@@ -660,19 +694,9 @@ class RoiRuntime:
                         self._cancel("exact source frame absent or stale")
                         self._close_lock()
                         return None
-                    self.output = evidence_directory(self.evidence_root)
-                    self.output.mkdir()
-                    for name, filename, limit in (("frames", "frames.jsonl", 32_000_000),
-                            ("acquisitions", "roi-acquisitions.jsonl", 8_000_000)):
-                        writer = QueuedBoundedLog if name == 'frames' else BoundedLog
-                        self.logs[name] = writer(self.output / filename, limit)
-                    self._arm_native_profile()
-                    self.session = VisualLockSession(self.backend_factory, seed_output=self.output)
-                    self.lock_epoch += 1
+                    self._prepare_lock(frame)
                     # Visual IDs cannot collide with YOLO IDs or a previous ROI
                     # lock: controller PID/estimator histories key on identity.
-                    self.session.lock.track_id = (1 << 60) + self.lock_epoch * 1024
-                    self.session.seed_diagnostics.max_writes = 64
                     box = NormalizedBoxV2(x=request.x/frame.width, y=request.y/frame.height,
                         w=request.w/frame.width, h=request.h/frame.height)
                     # Every cached image, not 75 ms steps: a fast target moves too far
@@ -754,6 +778,8 @@ class RoiRuntime:
             roi_timing_scope="ROI workflow only; no idle ROI frame/packet callbacks",
             yolo_skipped=self.yolo_skipped, roi_counts=dict(self.counts),
             roi_cache_enabled=self.cache_enabled, roi_cache_frames=len(self.cache._frames),
+            roi_prepare_on_select=self.prepare_on_select,
+            roi_selection_prepare_ms=self.selection_prepare_ms,
             roi_cache_capacity=self.cache.capacity, roi_cache_rgba_bytes=16*1280*720*4)
 
     def next_status_sequence(self):

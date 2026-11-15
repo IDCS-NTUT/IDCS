@@ -40,7 +40,10 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
     shared=(
         'input-selector name=source_selector sync-streams=true sync-mode=clock '
         'cache-buffers=false drop-backwards=true ! '
-        'nvvideoconvert name=source_normalize disable-passthrough=true '
+        # Test an explicit GPU transform before inference. Default compute uses
+        # VIC on Jetson; copy-hw already defaults to GPU. This isolates the
+        # transform path, not a proven cache/synchronization fault.
+        'nvvideoconvert name=source_normalize compute-hw=1 disable-passthrough=true '
         + ('output-buffers=8 ' if newest_frame else '') + '! '
         'video/x-raw(memory:NVMM),format=NV12,width=1280,height=720 ! mux.sink_0 ')
     # Request the host's unprivileged rmem_max explicitly. Linux doubles this

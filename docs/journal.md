@@ -6171,3 +6171,36 @@ keeps this frame's primary objects; ROI bypass and retired epochs stay fenced.
 Qualification must demonstrate whether stale-input removals occur and whether
 this fixes the recurring outputs; otherwise continue at inference conversion/
 output buffers rather than hiding ghost detections in selection.
+
+
+## 2026-11-16 - r138 rejected by end-frame coherence, repair attempt2
+
+r138(4a5fd00f) staged with1380/1380/1375tests passing onPC/Jetson/Pi
+(respective skips1/1/6), plus152controller/recorder contracts. Sealed activation
+passed without an old-provider teardown exception. SIM ROI Single/Fast passed,
+correct labels and0/0YOLO/NvDCF entries while ROI ran. Nine minimal age windows
+passed aggregate: controllerp50101.236ms,p95156.604ms,3.6275%>175ms; unavailable
+ages5340/13748ticks reported, not fabricated. One window tail17.701% is retained.
+3mincontrol-free switches20->13/min and top-two reversals195->12; healthyfollowing
+still56HIT/2BREACH. Raw following ID transitions28.33->31/min include loss/re-ID,
+so not a claim that all identity changes fell. Visible-previous switches9->1.
+
+However, live progress/age alone missed the old inference/image mismatch.
+First12 frames also miss it: recordedr137 startup7/12matches then corrupts later.
+The same subscriber now retains final12 current frames at window boundaries,
+with PC-only bounded loopback truth labels for exact offline joins. Its negative
+control detectsr137's empty-view detections. r138 short cycles pass liveness but
+fail this check (Fasttail2/12matches; Swarmtailnonemptydetections on emptytruth).
+No primary input objects were removed over247kframes, and pretracked detector
+count0. The metadata carryover hypothesis is refuted for this recurrence. r138
+is unaccepted; sealed rollback to137 is required before continuing. No full
+stability gate or baseline promotion is claimed. Evidence remains external in
+small-issues-20261115; failed synthetic key delivery is marked invalid evidence.
+
+Attempt2 forces source_normalize's NV12 compute transform ontoGPU(compute-hw1), keeping its
+one-slot/no-passthrough graph, model, interpolation, resolution,60fps uplink,
+SDK and power/clock settings unchanged. This tests the conversion/GPU image
+coherency boundary; its exact driver-level cause remains a hypothesis until
+same-frame detector evidence and the full gates pass. Keep137 rollback/120protected.
+
+Installed nvvideoconvert property audit: compute-hw=0 defaults to VIC on Jetson; copy-hw already defaults to GPU. Attempt 2 changes the compute transform to GPU, not the copy-hw default. A synchronization/cache fault remains a hypothesis, not an established driver defect.

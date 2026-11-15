@@ -30,8 +30,10 @@ activation recipe or evidence of physical qualification.
   encoder/step reads as appropriate. No enable, stop write, timed motion,
   broadcast/group write or startup parameter sequence is allowed in this gate.
   The current serial service's base startup sends F6 stop writes, so starting
-  it is **not** a read-only first-contact procedure. A future read-only path
-  must omit those startup writes and reject non-read requests at dispatch.
+  it is **not** a read-only first-contact procedure. The isolated
+  [read-only diagnostic](rs485_first_contact.md) omits those startup writes and
+  rejects non-read requests at dispatch; its offline qualification does not
+  authorize opening a physical port.
 - Record multiple independently received valid replies per required address,
   actual request/reply times, raw status, encoder/step readings and errors.
   No queue ACK or another motor's reply qualifies a silent address.

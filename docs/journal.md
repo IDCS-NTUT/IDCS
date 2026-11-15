@@ -5816,3 +5816,39 @@ your work"; then "proceed".
   push or email transmission. The handoff explicitly authorizes a local commit
   with the required Codex trailer. Report:
   `deployments/handoff/codex-resident-hil-report.md`.
+
+## 2026-11-15 — Read-only first-contact diagnostic, offline qualification
+
+- Followed `deployments/handoff/codex-hil-integration.md` on
+  `codex/resident-hil`, starting at `733032b0`. Added isolated
+  `tools.rs485_first_contact` and its operating boundary document. No reuse of
+  serial-service, controller or RS485Bus startup/shutdown; only payload-free,
+  individually addressed F1/31/33 reads can pass the dispatch allowlist.
+- Required yaw/pitch-A/pitch-B addresses default to 1/2/3 and are individually
+  configurable; missing, duplicated or reserved addresses cannot be dropped
+  to pass. Every role needs repeated independent valid stopped-status,
+  signed-encoder and signed-step replies. Any corrupt, intermittent, missing,
+  stale, mismatched or duplicate reply fails. JSON retains raw request/reply
+  chunks, host request/receipt times, per-attempt errors and per-role results;
+  human summary and exit status agree. Communications PASS is not hardware
+  qualification; physical observation and user confirmations remain required.
+- Exclusive ownership uses pre/post-open descriptor scans, device `flock` and
+  `TIOCEXCL`; incomplete process visibility fails closed. Bounded nonblocking
+  waits, input sizes and total session budget; clean close restores terminal
+  settings and releases exclusivity. CLI requires existing separate wiring
+  repair/read-only authorizations and never overwrites evidence.
+- Tests ran with `nice -n 10`, fake inputs/private PTYs only. First attempt:
+  **31 passed, 1 failed**, a wrong-function fixture tried encoding a negative
+  unsigned status; corrected the fixture, retained the failed log. Combined
+  diagnostic/HIL/runtime-fence/application regressions: **127 passed in 8.03 s**.
+  Final diagnostic suite (added real silent-PTY deadline): **33 passed in
+  0.55 s**. Exhaustively rejected every non-read function byte at dispatch.
+- Evidence: `deployments/handoff/hil-integration-20261115/first-contact-0*.log`.
+  PC Python 3.14.4; fake monotonic clock for protocol faults, local monotonic
+  time for PTY receipts; no learned model, device or plant under test. Physical
+  bus timing and protocol nonce limitations are explicitly unqualified.
+- Existing local software owners and another perception job were left alone.
+  No SSH, remote command, install, service change, stage/capture/activation,
+  real port opening, physical command, push or email transmission. The handoff
+  explicitly authorizes commits with the Codex trailer. Trial integration and
+  its full local suite follow separately from release-120 provenance.

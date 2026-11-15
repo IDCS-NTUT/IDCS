@@ -316,7 +316,17 @@ class ResidentRoiPipeline(RoiPipeline):
             if buffer is not None and resident is not None and not resident.native.gpu_input_current(buffer):
                 self.roi.counts['retired_gpu_inputs']+=1
                 return self.gst.PadProbeReturn.DROP
-        return super()._gpu_entry_impl(pad,info,data)
+        result = super()._gpu_entry_impl(pad,info,data)
+        name = data if isinstance(data,str) else pad.get_parent_element().get_name()
+        if result != self.gst.PadProbeReturn.DROP and name == 'primary':
+            buffer = info.get_buffer()
+            if buffer is not None:
+                from jetson.deepstream.metadata_adapter import clear_primary_input_objects
+                removed = clear_primary_input_objects(self.pyds,buffer)
+                if removed:
+                    self.roi.counts['primary_input_frames_with_objects'] += 1
+                    self.roi.counts['primary_input_objects_removed'] += removed
+        return result
 
     def lifecycle(self):
         if not hasattr(self,'worker'): return

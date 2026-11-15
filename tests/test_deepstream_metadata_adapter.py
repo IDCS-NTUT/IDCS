@@ -595,3 +595,26 @@ def test_stitcher_reports_published_ids():
     assert stitcher.stable_id(12) == 12
     stitcher._stable_of[13] = 12
     assert stitcher.stable_id(13) == 12
+
+
+def test_primary_input_guard_removes_only_objects_and_preserves_current_frame_identity():
+    from types import SimpleNamespace as NS
+    from jetson.deepstream.metadata_adapter import clear_primary_input_objects
+    one,two=object(),object()
+    tail=NS(data=two,next=None);head=NS(data=one,next=tail)
+    frame=NS(obj_meta_list=head,buf_pts=12345,frame_num=7,user_meta=object())
+    original_user_meta=frame.user_meta;batch=NS(frame_meta_list=NS(data=frame,next=None));removed=[]
+    def remove(current,obj):
+        assert current is frame
+        removed.append(obj)
+        # Simulate invalidation of the link being returned to the native pool.
+        link=current.obj_meta_list;current.obj_meta_list=link.next;link.next=None
+    api=NS(gst_buffer_get_nvds_batch_meta=lambda _:batch,
+        NvDsFrameMeta=NS(cast=lambda x:x),NvDsObjectMeta=NS(cast=lambda x:x),
+        nvds_remove_obj_meta_from_frame=remove)
+    assert clear_primary_input_objects(api,object())==2
+    assert removed==[one,two] and frame.obj_meta_list is None
+    assert (frame.buf_pts,frame.frame_num,frame.user_meta)==(12345,7,original_user_meta)
+    assert clear_primary_input_objects(api,object())==0
+    api.gst_buffer_get_nvds_batch_meta=lambda _:None
+    assert clear_primary_input_objects(api,object())==0

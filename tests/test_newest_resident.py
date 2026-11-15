@@ -185,3 +185,27 @@ def test_exact_return_identity_waits_for_selection_preparation():
     pipeline.roi.selection_resources_ready=False
     pipeline.sync_identity()
     assert not pipeline.identity_live and pipeline.identity_generation==2
+
+
+def test_fresh_primary_retires_recycled_objects_but_tracker_keeps_current_detections():
+    old=object();frame=NS(obj_meta_list=NS(data=old,next=None))
+    removed=[]
+    def remove(current,obj):
+        removed.append(obj);current.obj_meta_list=None
+    p=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
+    p.newest_frame=False;p.frames_lock=threading.Lock();p.frames={}
+    p.roi=NS(counts=Counter());p.gst=NS(PadProbeReturn=NS(OK='ok',DROP='drop'))
+    p.pyds=NS(gst_buffer_get_nvds_batch_meta=lambda _:NS(frame_meta_list=NS(data=frame,next=None)),
+        NvDsFrameMeta=NS(cast=lambda x:x),NvDsObjectMeta=NS(cast=lambda x:x),
+        nvds_remove_obj_meta_from_frame=remove)
+    info=NS()
+    # The ordinary GPU guard reads PTS before the primary ownership boundary.
+    class Buffer:
+        pts=7
+    info.get_buffer=lambda:Buffer()
+    assert p._gpu_entry_impl(None,info,'tracker')=='ok'
+    assert not removed and frame.obj_meta_list.data is old
+    assert p._gpu_entry_impl(None,info,'primary')=='ok'
+    assert removed==[old] and frame.obj_meta_list is None
+    assert p.roi.counts['primary_input_objects_removed']==1
+    assert p.roi.counts['primary_input_frames_with_objects']==1

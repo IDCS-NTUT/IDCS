@@ -6152,3 +6152,22 @@ move but detections recur at empty-sky coordinates. CPU PyTorch/ONNX replay find
 no targets in those pixels. Investigating transport/decode/inference boundary;
 zero switches here is not selection stability. No candidate install/promote yet.
 LegalID0 planner history retention is separately corrected and regression-tested.
+
+
+Following anomaly boundary update: a passive10s capture triggered only after the
+fault appeared on r137. Received uplink H.264 decodes to current empty sky; the
+existing Jetson return encodes the same sky with stale target rectangles. This
+rules out PC send/Jetson input freeze as the explanation in this reproduction;
+selected truth matches0/10699,0HIT/16BREACH over180s. No capture workload preceded
+the fault; it persisted through capture. Raw packet/index/video evidence stays
+outside source. CPU replay of saved pixels does not detect those targets.
+
+First candidate repair hypothesis: old object metadata may survive a pooled
+Camera/SIM buffer into full-frame primary inference. Make the primary input
+object boundary explicit, preserving timing/user metadata, and count removals
+plus already-tracked IDs at detector output. This is not yet a proven root cause.
+It changes no model, thresholds, SDK, GPU owner or packet path. The tracker input
+keeps this frame's primary objects; ROI bypass and retired epochs stay fenced.
+Qualification must demonstrate whether stale-input removals occur and whether
+this fixes the recurring outputs; otherwise continue at inference conversion/
+output buffers rather than hiding ghost detections in selection.

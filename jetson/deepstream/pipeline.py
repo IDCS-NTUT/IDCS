@@ -703,6 +703,11 @@ def _detector_probe_impl(pad: Any, info: Any, user_data: tuple[Any, "Verificatio
             observation = object_meta_to_observation_v2(object_meta, img_w=width, img_h=height)
             if observation is not None:
                 observations.append(observation)
+        if getattr(stats,'roi',None) is not None:
+            # Primary output normally consists only of untracked detections.
+            # A tracked ID here exposes recycled metadata before NvDCF runs.
+            stats.roi.counts['detector_pretracked_objects'] += sum(
+                observation.track_id is not None for observation in observations)
         stats.raw_detections[int(frame_meta.frame_num)] = observations
         stats.detector_output_at_s[int(frame_meta.frame_num)] = time.monotonic()
         while len(stats.raw_detections) > 64:  # bounded if the tracker side stalls

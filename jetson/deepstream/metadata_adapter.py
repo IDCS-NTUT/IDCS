@@ -289,6 +289,33 @@ class TrackIdStitcher:
         self._stable_of = {t: s for t, s in self._stable_of.items() if s in live}
 
 
+def clear_primary_input_objects(pyds: Any, buffer: Any) -> int:
+    """A fresh full-frame primary owns detections; upstream objects are stale.
+
+    The Camera/SIM source path has no upstream detector. Pool reuse or source
+    handover must not carry an earlier inference/tracker object into an empty
+    current frame. Leave source timing/user metadata intact and never call this
+    on the tracker input (whose objects are this frame's real detections).
+    """
+    batch = pyds.gst_buffer_get_nvds_batch_meta(hash(buffer))
+    if batch is None:
+        return 0
+    frames = batch.frame_meta_list
+    removed = 0
+    while frames is not None:
+        frame = pyds.NvDsFrameMeta.cast(frames.data)
+        objects = frame.obj_meta_list
+        while objects is not None:
+            obj = pyds.NvDsObjectMeta.cast(objects.data)
+            # Removal returns the GList link to its pool; advance first.
+            following = objects.next
+            pyds.nvds_remove_obj_meta_from_frame(frame, obj)
+            removed += 1
+            objects = following
+        frames = frames.next
+    return removed
+
+
 class MissedFrameCounter:
     """Consecutive frames each track has gone without a detector match."""
 

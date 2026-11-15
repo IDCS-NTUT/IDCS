@@ -70,6 +70,7 @@ class RuntimeSettings:
     resident_sim_decoded_queue_buffers: int = 4
     resident_sim_playout_delay_ms: int = 30
     resident_python_switch_interval_ms: float = 5.0
+    resident_newest_frame: bool = False
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -255,6 +256,11 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         yolo_latest=resident.get('yolo_latest',False)
         if type(yolo_latest) is not bool:
             raise ValueError('deepstream.resident.yolo_latest must be boolean')
+        newest_frame=resident.get('newest_frame',False)
+        if type(newest_frame) is not bool:
+            raise ValueError('deepstream.resident.newest_frame must be boolean')
+        if newest_frame and (decoded_queue_buffers,playout_delay_ms)!=(1,0):
+            raise ValueError('newest_frame requires one decoded slot and no playout hold')
     elif resident:
         raise ValueError('deepstream.resident requires resident input mode')
     frame_trace = _frame_trace(ds)
@@ -304,6 +310,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         decoded_queue_buffers if mode == 'resident' else 4,
         playout_delay_ms if mode == 'resident' else 30,
         python_switch_ms if mode == 'resident' else 5.0,
+        newest_frame if mode == 'resident' else False,
     )
 
 
@@ -438,6 +445,7 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
                      '--resident-sim-playout-delay-ms',str(settings.resident_sim_playout_delay_ms)])
         if settings.resident_sim_repeat_headers:argv.append('--resident-sim-repeat-headers')
         if settings.resident_yolo_latest:argv.append('--resident-yolo-latest')
+        if settings.resident_newest_frame:argv.append('--resident-newest-frame')
         argv.extend(['--resident-sources','--resident-owner-bind',settings.resident_owner_bind,
             '--runtime-snapshot-bind',settings.runtime_snapshot_bind,
             '--resident-mode-connect',settings.resident_mode_connect])

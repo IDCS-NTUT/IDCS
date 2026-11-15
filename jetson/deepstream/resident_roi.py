@@ -234,10 +234,11 @@ class ResidentRoiPipeline(RoiPipeline):
         probe=pad.add_probe(flags or self.gst.PadProbeType.BUFFER,resident,data)
         self.probes[name,pad_name,callback.__name__]=(pad,probe)
 
-    def __init__(self, *args, yolo_latest=False, control_before_display=False, **kwargs):
+    def __init__(self, *args, yolo_latest=False, control_before_display=False, newest_frame=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.yolo_latest = yolo_latest
         self.control_before_display=control_before_display
+        self.newest_frame=newest_frame
         self.roi.managed_window = False
         self.roi.explicit_modes = True
         self.owner = self.pipeline.get_by_name('roi_owner')
@@ -250,7 +251,7 @@ class ResidentRoiPipeline(RoiPipeline):
         except Exception as exc:
             self.pool=None
             self.roi.fault('resident native pool unavailable: '+str(exc))
-        self.worker = RoiWorker(self.roi)
+        self.worker = RoiWorker(self.roi,capacity=1 if newest_frame else 16)
         self.desired_mode = 'yolo'
         self.pending_mode = None
         self.completed = None
@@ -291,6 +292,10 @@ class ResidentRoiPipeline(RoiPipeline):
         YOLO still tracks and publishes every input; only its queued display
         outputs can be superseded. ROI delivers admitted frames in order.
         """
+        if getattr(self,'newest_frame',False):
+            self.owner.set_property('max-size-buffers',1)
+            self.owner.set_property('leaky',2)
+            return
         if not getattr(self, 'yolo_latest', False):
             return
         latest = processing_mode == 'yolo'
@@ -300,6 +305,15 @@ class ResidentRoiPipeline(RoiPipeline):
         else:
             self.owner.set_property('max-size-buffers', 2)
             self.owner.set_property('leaky', 0)
+
+    def _gpu_entry_impl(self,pad,info,data):
+        if getattr(self,'newest_frame',False):
+            buffer=info.get_buffer()
+            resident=getattr(self.metadata_data[1],'resident_ingest',None)
+            if buffer is not None and resident is not None and not resident.native.gpu_input_current(buffer):
+                self.roi.counts['retired_gpu_inputs']+=1
+                return self.gst.PadProbeReturn.DROP
+        return super()._gpu_entry_impl(pad,info,data)
 
     def lifecycle(self):
         if not hasattr(self,'worker'): return
@@ -373,7 +387,7 @@ class ResidentRoiPipeline(RoiPipeline):
         with self.frames_lock:
             self.frames[pts]=(None,skipped)
             # Bound the route ledger if inference/control stops completely.
-            if getattr(self, 'yolo_latest', False) and not skipped:
+            if (getattr(self,'newest_frame',False) or getattr(self, 'yolo_latest', False)) and not skipped:
                 while len(self.frames)>512:
                     self.frames.pop(next(iter(self.frames)))
                     self.roi.counts['yolo_route_retired'] += 1
@@ -517,7 +531,8 @@ class ResidentRoiPipeline(RoiPipeline):
     def probe_state(self):
         value=super().probe_state()
         if hasattr(self,'worker'):
-            value.update(resident=True,roi_worker_pending=len(self.worker.pending),
+            value.update(resident=True,newest_frame=getattr(self,'newest_frame',False),
+                roi_worker_capacity=self.worker.capacity,roi_worker_pending=len(self.worker.pending),
                 roi_worker_processed=self.worker.processed,roi_worker_dropped=self.worker.dropped,
                 roi_worker_coalesced=self.worker.coalesced,
                 roi_worker_error=self.worker.error)

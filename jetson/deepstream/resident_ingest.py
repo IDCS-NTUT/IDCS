@@ -8,6 +8,7 @@ from collections import OrderedDict
 import threading
 import time
 import json
+import re
 
 from common.runtime_ipc import OwnerCommand,loopback_endpoint
 from jetson.deepstream.runtime_session import ResidentPerceptionSession
@@ -16,21 +17,31 @@ from common.runtime_return import ReturnRouteUpdate
 from common.uplink_rtp import uplink_receiver_head
 
 
-def resident_source_description(camera_source,*,width,height,port,camera_enabled=True,sim_repeat_headers=False,sim_decoded_queue_buffers=4):
+def resident_source_description(camera_source,*,width,height,port,camera_enabled=True,sim_repeat_headers=False,sim_decoded_queue_buffers=4,newest_frame=False):
     if (width,height)!=(1280,720):
         raise ValueError('resident source contract requires 1280x720')
     if not 1<=port<=65535:raise ValueError('invalid RTP port')
     if type(camera_enabled) is not bool:raise ValueError('camera_enabled must be boolean')
     if type(sim_repeat_headers) is not bool:raise ValueError('sim_repeat_headers must be boolean')
+    if type(newest_frame) is not bool:raise ValueError('newest_frame must be boolean')
     if camera_enabled:
         if not camera_source or '! mux.sink_0' not in camera_source:raise ValueError('camera source link missing')
         camera=camera_source.replace('name=source_queue','name=camera_queue').replace('! mux.sink_0','').strip()
+        if newest_frame:
+            # The final decoded hand-off, after mux, owns the single slot.
+            # No earlier source task may retain another waiting image.
+            camera,count=re.subn(r'queue name=camera_queue\b[^!]*',
+                                 'identity name=camera_queue silent=true ',camera,count=1)
+            if count!=1:raise ValueError('newest camera source hand-off missing')
     if type(sim_decoded_queue_buffers) is not int or not 1<=sim_decoded_queue_buffers<=4:
         raise ValueError('sim_decoded_queue_buffers must be an integer in1..4')
+    if newest_frame and sim_decoded_queue_buffers!=1:
+        raise ValueError('newest_frame requires one decoded slot')
     shared=(
         'input-selector name=source_selector sync-streams=true sync-mode=clock '
         'cache-buffers=false drop-backwards=true ! '
-        'nvvideoconvert name=source_normalize disable-passthrough=true ! '
+        'nvvideoconvert name=source_normalize disable-passthrough=true '
+        + ('output-buffers=8 ' if newest_frame else '') + '! '
         'video/x-raw(memory:NVMM),format=NV12,width=1280,height=720 ! mux.sink_0 ')
     # Request the host's unprivileged rmem_max explicitly. Linux doubles this
     # SO_RCVBUF request for skb accounting (425984 here versus the inherited
@@ -47,8 +58,9 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
         # on sim_queue's src; the default four buffers cover held frames/arrivals.
         # A smaller experimental bound must be assessed with pacing/cadence together.
         'num-extra-surfaces=4 ! '
-        f'queue name=sim_queue max-size-buffers={sim_decoded_queue_buffers} max-size-bytes=0 max-size-time=0 '
-        'leaky=downstream ) ! source_selector.sink_1 ')
+        + ('identity name=sim_queue silent=true ' if newest_frame else
+           f'queue name=sim_queue max-size-buffers={sim_decoded_queue_buffers} max-size-bytes=0 max-size-time=0 leaky=downstream ')
+        + ') ! source_selector.sink_1 ')
     if camera_enabled:
         return shared + f'bin.( name=camera_ingest {camera} ) ! source_selector.sink_0 ' + sim
     # Camera-off measurement builds still need an inactive Standby stream: the
@@ -209,6 +221,21 @@ class ResidentIngestOwner:
                          else self.stats.sim_playout.diagnostics()),
             scope='diagnostic only; no source identity, readiness, display or motion proof')
 
+    def queue_diagnostics(self,request):
+        """Small, explicitly requested native levels; no streaming callbacks."""
+        if request!={'type':'ReturnQueueDiagnostics'}:raise ValueError('exact read-only queue diagnostic request required')
+        pipeline=getattr(self.stats,'roi_pipeline',None)
+        worker=None if pipeline is None else getattr(pipeline,'worker',None)
+        roi=None if pipeline is None else pipeline.roi
+        return dict(ok=True,type='ReturnQueueDiagnostics',monotonic_ns=self.clock(),
+            inputs=self.native.input_diagnostics(),
+            processing=None if roi is None else dict(mode=roi.processing_mode,counts=dict(roi.counts),
+                worker_pending=None if worker is None else len(worker.pending),
+                worker_capacity=None if worker is None else worker.capacity,
+                worker_processed=None if worker is None else worker.processed,
+                worker_dropped=None if worker is None else worker.dropped),
+            scope='non-atomic read-only queue levels and cumulative counters; no readiness or motion authority')
+
     def start(self,endpoint):
         endpoint=loopback_endpoint(endpoint)
         def run():
@@ -236,6 +263,8 @@ class ResidentIngestOwner:
                         watch.phase='handle '+str(message.get('phase') or message.get('type'))
                         if message.get('type')=='ReturnVideoDiagnostics':
                             socket.send_json(self.video_diagnostics(message));continue
+                        if message.get('type')=='ReturnQueueDiagnostics':
+                            socket.send_json(self.queue_diagnostics(message));continue
                         if message.get('type')=='ReturnRouteUpdate':
                             if self.return_routes is None:raise ValueError('return registration is not configured')
                             reply=self.return_routes.update(ReturnRouteUpdate.model_validate_json(payload),now_ns=self.clock())

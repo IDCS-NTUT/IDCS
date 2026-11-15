@@ -47,6 +47,7 @@ def review(source: Path, overlay, *, queue_buffers, playout_ms):
     if validation.get('native_opened') is not False:
         raise RuntimeError('profile validation unexpectedly opened native runtime')
     return dict(result, source=str(source), config_digest=bundle.digest,
+                newest_frame=getattr(settings,'resident_newest_frame',False),
                 native_opened=False)
 
 

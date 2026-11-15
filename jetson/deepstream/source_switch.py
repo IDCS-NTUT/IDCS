@@ -123,8 +123,49 @@ class NativeSourceSwitch:
             result['sim_rtp']={key:int(stats.get_value(key)) for key in
                 ('num-pushed','num-lost','num-late','num-duplicates','avg-jitter') if stats.has_field(key)}
         queue=self.pipeline.get_by_name('sim_queue')
-        if queue is not None:result['sim_decoded_queue_buffers']=int(queue.get_property('current-level-buffers'))
+        if queue is not None:
+            result['sim_decoded_queue_buffers']=(int(queue.get_property('current-level-buffers'))
+                if queue.find_property('current-level-buffers') is not None else 0)
+        result['decoded_handoffs']={}
+        for name in ('camera_queue','sim_queue','latest_infer','control_owner','roi_owner'):
+            element=self.pipeline.get_by_name(name)
+            if element is not None:
+                queued=element.find_property('current-level-buffers') is not None
+                result['decoded_handoffs'][name]=dict(queued=queued,
+                    buffers=int(element.get_property('current-level-buffers')) if queued else 0,
+                    time_ns=int(element.get_property('current-level-time')) if queued else 0,
+                    max_buffers=int(element.get_property('max-size-buffers')) if queued else 0,
+                    leaky=int(element.get_property('leaky')) if queued else None)
+        result['packet_handoffs']={}
+        for name in ('rtp_receive','rtp_packets'):
+            element=self.pipeline.get_by_name(name)
+            if element is not None:
+                result['packet_handoffs'][name]=dict(buffers=int(element.get_property('current-level-buffers')),
+                    time_ns=int(element.get_property('current-level-time')),leaky=int(element.get_property('leaky')))
         return result
+
+    def gpu_input_current(self,buffer):
+        """Fence queued old batches on the GPU elements' existing sink probes.
+
+        A latest-frame hand-off after mux can outlive a source/reset barrier.
+        Source PTS in NvDsFrameMeta remains the exact original join key. Never
+        let that queued batch seed a tracker after its source was retired.
+        """
+        try:
+            batch=self.pyds.gst_buffer_get_nvds_batch_meta(hash(buffer))
+            head=batch.frame_meta_list
+            if head is None or head.next is not None:raise ValueError('resident batch must contain one frame')
+            frame=self.pyds.NvDsFrameMeta.cast(head.data)
+            source_pts=int(frame.buf_pts)
+        except Exception as exc:
+            with self.lock:self.fault='GPU entry identity: '+str(exc)
+            return False
+        with self.lock:
+            if self.switching:return False
+            stamp=self.pending.get(source_pts)
+            if self.current is None:return source_pts not in self.pending
+            return (stamp is not None and self.current==(stamp.source,stamp.token)
+                    and stamp.source not in self.input_faults)
 
     def observe_input_stage(self,name,pad):
         """Read-only cold-start counters, independent of selected-source admission."""

@@ -189,6 +189,7 @@
   "deepstream.return_vbv_bits": {"integer": true, "max": 4000000, "min": 0, "tier": "restart", "types": ["number"]},
   "deepstream.frame_trace": {"tier": "restart", "types": ["map"]},
   "deepstream.resident.yolo_latest": {"tier": "restart", "types": ["bool"]},
+  "deepstream.resident.newest_frame": {"tier": "restart", "types": ["bool"]},
   "deepstream.frame_trace.enabled": {"tier": "restart", "types": ["bool"]},
   "deepstream.frame_trace.split": {"tier": "restart", "types": ["bool"]},
   "deepstream.frame_trace.path": {"tier": "restart", "types": ["str"]},

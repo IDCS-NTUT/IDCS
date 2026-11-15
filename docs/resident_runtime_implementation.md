@@ -1185,3 +1185,29 @@ packet work is installed. Native push to Python entry includes GIL admission and
 the intervening link; GPU-entry exit to native tracker output still includes
 closed-library CPU scheduling and GPU work, rather than isolating a GPU kernel.
 The clean profile creates none of these records.
+
+### Newest decoded-frame hand-offs (Addenda M/M2 candidate)
+
+`deepstream.resident.newest_frame` is restart-only. The resident overlay enables
+it with decoded slot1/playout0 and retains the60fps SIM profile, model, geometry
+and deadlines. Compressed RTP queues remain ordered/non-leaky. Source queues
+become identities; normalization and mux have bounded eight-surface allocation
+pools, and YOLO has one downstream-leaky decoded-batch hand-off immediately
+before nvinfer. Pool capacity is ownership/allocation capacity, not a FIFO delay.
+
+Control publication is synchronous at the old `control_owner` location, now an
+identity. Thus no tracked frame waits behind another publication. The separate
+ROI/display hand-off is depth1/leaky in both processing modes. Resident ROI's
+existing mux-output bypass still routes around both nvinfer and NvDCF; it is not
+a tracker-interval approximation. The VPI owner has one pending newest image.
+The bounded exact-image acquisition cache is retained for operator seeds; it is
+not replayed as a processing backlog. Real frame gaps over150ms and nonmonotonic
+identities still terminate the lock; no interpolation, retimestamp or reseed.
+
+The new pre-inference hand-off can survive a source-reset barrier. Both existing
+GPU-entry guards check the exact original source PTS/token before allowing a
+queued batch into either GPU element. Retired batches cannot contaminate the
+new tracker epoch. Source stamps and observed/received timestamp meanings stay
+unchanged. Explicit `ReturnQueueDiagnostics` reads native levels and counters
+without packet/stream measurement callbacks. Live age, queue residence, ROI and
+stability acceptance must be recorded before this candidate becomes a baseline.

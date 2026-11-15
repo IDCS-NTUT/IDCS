@@ -422,6 +422,7 @@ def _pipeline_description(
     resident_no_camera: bool = False,
     resident_sim_repeat_headers: bool = False,
     resident_sim_decoded_queue_buffers: int = 4,
+    resident_newest_frame: bool = False,
     resident_return_register: bool = False,
     native_split_trace: bool = False,
 ) -> str:
@@ -471,7 +472,12 @@ def _pipeline_description(
         source=resident_source_description(source if live_argus else None,width=argus_width,height=argus_height,
                                            port=rtp_input_port,camera_enabled=not resident_no_camera,
                                            sim_repeat_headers=resident_sim_repeat_headers,
-                                           sim_decoded_queue_buffers=resident_sim_decoded_queue_buffers)
+                                           sim_decoded_queue_buffers=resident_sim_decoded_queue_buffers,
+                                           newest_frame=resident_newest_frame)
+        if resident_newest_frame:
+            # Pools hold surfaces still owned by downstream native work; they
+            # are not FIFO storage. Leave room to replace the one waiting batch.
+            mux=mux.replace('batched-push-timeout=16666','buffer-pool-size=8 batched-push-timeout=16666')
     tracker_element = ""
     if tracker != "none":
         tracker_element = (
@@ -523,13 +529,18 @@ def _pipeline_description(
     return (
         source
         + mux
+        + ('queue name=latest_infer max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! '
+           if resident_newest_frame else '')
         + f"nvinfer name=primary config-file-path={nvinfer_config.resolve()} {tracker_element}"
-        # Publication must neither wait for display nor run on NvDCF's native
-        # output worker. This one-buffer ordered owner overlaps native tracking
-        # with Python metadata work, without dropping/reordering control frames.
-        + ("! queue name=control_owner max-size-buffers=1 max-size-bytes=0 max-size-time=0 "
+        # Newest-frame mode publishes synchronously: there is no tracked frame
+        # queued behind publication of another. The older graph retains its
+        # ordered publication worker for compatibility.
+        + ("! identity name=control_owner silent=true " if resident_newest_frame and seamless_roi else
+           "! queue name=control_owner max-size-buffers=1 max-size-bytes=0 max-size-time=0 "
            if resident_sources and seamless_roi else "")
-        + ("! queue name=roi_owner max-size-buffers=2 max-size-bytes=0 max-size-time=0 " if seamless_roi else "")
+        + ("! queue name=roi_owner max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream "
+           if resident_newest_frame and seamless_roi else
+           "! queue name=roi_owner max-size-buffers=2 max-size-bytes=0 max-size-time=0 " if seamless_roi else "")
         + tail
     )
 
@@ -1362,6 +1373,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         help='restart-only pre-inference SIM pacing experiment; default preserves30ms')
     parser.add_argument('--resident-yolo-latest', action='store_true',
         help='keep only the latest queued YOLO output; ROI remains ordered')
+    parser.add_argument('--resident-newest-frame',action='store_true',
+        help='one latest decoded batch before inference; synchronous control publication')
     parser.add_argument('--resident-return-register',action='store_true',
         help='PC return recipient registered on private RPC; static mirrors are preserved')
     parser.add_argument('--resident-owner-bind')
@@ -1410,6 +1423,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         parser.error('SIM queue/playout overrides require --resident-sources')
     if args.resident_yolo_latest and not args.resident_sources:
         parser.error('--resident-yolo-latest requires --resident-sources')
+    if args.resident_newest_frame and (not args.resident_sources or
+            (args.resident_sim_decoded_queue_buffers,args.resident_sim_playout_delay_ms)!=(1,0)):
+        parser.error('--resident-newest-frame requires resident decoded slot1/playout0')
     if args.resident_sources:
         if (args.rtp_input_port is None or args.input is not None or (not args.resident_no_camera and not args.live_argus)
                 or not args.verified_rtp_headers or not args.resident_owner_bind
@@ -1566,6 +1582,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                 resident_no_camera=args.resident_no_camera,
                 resident_sim_repeat_headers=args.resident_sim_repeat_headers,
                 resident_sim_decoded_queue_buffers=args.resident_sim_decoded_queue_buffers,
+                resident_newest_frame=args.resident_newest_frame,
                 native_split_trace=args.frame_trace_split,
             )
         )
@@ -1647,8 +1664,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
             native.observe_input_stage(stage,pipeline.get_by_name(element).get_static_pad('src'))
         from jetson.deepstream.sim_playout import SimPlayoutPacer
         stats.sim_playout=SimPlayoutPacer(delay_ns=args.resident_sim_playout_delay_ms*1_000_000)
-        pipeline.get_by_name('sim_queue').get_static_pad('src').add_probe(
-            Gst.PadProbeType.BUFFER,stats.sim_playout.probe(Gst))
+        if args.resident_sim_playout_delay_ms:
+            pipeline.get_by_name('sim_queue').get_static_pad('src').add_probe(
+                Gst.PadProbeType.BUFFER,stats.sim_playout.probe(Gst))
         return_routes=None
         if args.resident_return_register:
             from common.runtime_return import ReturnRouteOwner
@@ -1676,7 +1694,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                 identity_bind=args.return_identity_bind, seed_bind=args.roi_bind, fail=roi_fail,
                 stage_clock=stage_clock, selector=target_selector, metadata_id=metadata_id,
                 metadata_pad=src_pad, metadata_data=metadata_data,
-                yolo_latest=args.resident_yolo_latest,control_before_display=args.resident_sources)
+                yolo_latest=args.resident_yolo_latest,control_before_display=args.resident_sources,
+                newest_frame=args.resident_newest_frame)
         except Exception as exc:
             reason = f"ROI attach fault: {exc}"
             if stats.roi is not None:

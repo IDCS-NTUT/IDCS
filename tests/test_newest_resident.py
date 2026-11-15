@@ -170,3 +170,18 @@ def test_cancelling_select_closes_unseeded_preparation_on_its_owner(adapter):
         assert roi.session is None and not roi.cache._frames and not roi.owns_selection
         assert len(backends)==1 and worker.error is None
     finally:worker.close()
+
+
+def test_exact_return_identity_waits_for_selection_preparation():
+    pipeline=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
+    pipeline.roi=NS(cache_enabled=True,prepare_on_select=True,selection_resources_ready=False)
+    pipeline.identity_live=False;pipeline.identity_generation=0
+    pipeline.frames_lock=threading.Lock();pipeline.identity_frames={}
+    pipeline.sync_identity()
+    assert not pipeline.identity_live and pipeline.identity_generation==0
+    pipeline.roi.selection_resources_ready=True
+    pipeline.sync_identity()
+    assert pipeline.identity_live and pipeline.identity_generation==1
+    pipeline.roi.selection_resources_ready=False
+    pipeline.sync_identity()
+    assert not pipeline.identity_live and pipeline.identity_generation==2

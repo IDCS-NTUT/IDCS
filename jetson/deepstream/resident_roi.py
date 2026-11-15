@@ -278,7 +278,9 @@ class ResidentRoiPipeline(RoiPipeline):
     def sync_identity(self):
         # Fixed probes, cheap disabled branch. Never relink or remove an owner
         # while the video is running. History is still per selecting lease.
-        wanted = self.roi.cache_enabled
+        wanted = (self.roi.cache_enabled
+            and (not getattr(self.roi,'prepare_on_select',False)
+                 or getattr(self.roi,'selection_resources_ready',False)))
         if wanted != self.identity_live:
             from jetson.visual_lock.return_identity import ReturnRtpMapper
             with self.frames_lock:

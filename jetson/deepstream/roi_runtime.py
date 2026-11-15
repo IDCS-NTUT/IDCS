@@ -100,6 +100,7 @@ class RoiRuntime:
         self.session = None
         self.prepare_on_select = False
         self.selection_prepare_ms = 0.0
+        self.selection_resources_ready = False
         self.borrower = None
         self.evidence_root = Path(evidence_root)
         self.logs = {}
@@ -463,6 +464,7 @@ class RoiRuntime:
         # One failed destructor must not strand the rest of the resources or
         # escape into the ordinary metadata/pipeline owner. Never retry an
         # uncertain native destructor from a different thread.
+        self.selection_resources_ready = False
         errors = []
         def cleanup(action):
             try:
@@ -537,6 +539,7 @@ class RoiRuntime:
         self.session.seed_diagnostics.max_writes = 64
         if allocate_backend:
             self.session.prepare(frame.width, frame.height)
+        self.selection_resources_ready = True
 
     @on_native_owner
     def rebind_source(self, source, tracker_session, processing_mode):
@@ -780,6 +783,7 @@ class RoiRuntime:
             roi_cache_enabled=self.cache_enabled, roi_cache_frames=len(self.cache._frames),
             roi_prepare_on_select=self.prepare_on_select,
             roi_selection_prepare_ms=self.selection_prepare_ms,
+            roi_selection_resources_ready=self.selection_resources_ready,
             roi_cache_capacity=self.cache.capacity, roi_cache_rgba_bytes=16*1280*720*4)
 
     def next_status_sequence(self):

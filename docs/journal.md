@@ -5852,3 +5852,12 @@ your work"; then "proceed".
   resolved-clean preflight remain read-only. No detector/NvDCF algorithm, SDK,
   identity, ROI order, readiness deadline or error allowance changes. Focused
   139pass/1skip22.68s; fullgate/staging remain required before installation.
+
+
+## 2026-11-15 Addendum O: source pose throughput proposal
+
+Accepted baseline135/ada7b9d0 remains rollback, additionally protected120 until Camera ROI bench verification. Overlap-only136/f60b74f3 passed minimal age but completed/sent fractions were unchanged; reverted through sealed procedure to135 without native error.
+
+Separate passive20s pose capture on135 received4000 messages,168 with no mapping. Those21 gaps span20-76ms, while last qualified mapping is only25-45ms old;5-phase60Hz offline replay makes only97.0-97.5% of18ms frame instants bracketable. Normal pose cadence5ms;>18ms tail arises during mapping requalification. Missing-map pattern is consistent with over-wide clock exchanges clearing valid history, not150ms expiry; attribution will be checked with existing poller counters exposed on status. Evidence: external handoff/addendum-o-20261115/r135-pose-delivery*.json.
+
+Proposal treats over-wide clock exchanges like failed exchanges: reject before observing them, retain the previously qualified mapping at its actual timestamp only until existing150ms expiry. No wide measurement qualifies, refreshes time, widens bounds, clears a latched fault or bypasses two-clean-sample initial warmup. Clean drift contradictions remain checked against retained history and latch. Watchdog direct-observation rejection,15ms exchange-width limit,20ms mapping-uncertainty budget,100ms pose-age bound,18ms interpolation delay, timestamps and no-extrapolation rule remain unchanged. No queue-overlap change included. Source clock counters are returned only with the existing owner status; no additional sampling thread. CPU/live/stability validation pending; nothing promoted. HIL/serial/real-bus remain inactive.

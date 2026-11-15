@@ -9,25 +9,45 @@ def _sample(at_ns: int, *, width_ns: int = 2_000_000, offset_ns: int = 100_000_0
     return ClockBounds(offset_ns, offset_ns + width_ns, at_ns)
 
 
-def test_overwide_exchange_holds_then_requalifies_from_two_fresh_samples() -> None:
+def test_overwide_exchange_keeps_only_previously_qualified_unexpired_bounds() -> None:
     poller = ClockPoller("tcp://127.0.0.1:1", ClockWatchdogConfig(
-        max_exchange_age_ns=150_000_000,
-        configured_max_drift_ppm=1000,
-        max_interval_width_ns=15_000_000,
-        required_samples=2,
-    ))
+        max_exchange_age_ns=150_000_000, configured_max_drift_ppm=1000,
+        max_interval_width_ns=15_000_000, required_samples=2))
     poller._observe_sample(_sample(1_000_000_000))
     poller._observe_sample(_sample(1_050_000_000))
-    assert poller.bounds(now_ns=1_050_000_000)[1] == "verified_under_configured_policy"
-    poller._observe_sample(_sample(1_100_000_000, width_ns=18_000_000))
-    assert poller.bounds(now_ns=1_100_000_000)[1] == "clock_warmup"
-    poller._observe_sample(_sample(1_150_000_000))
-    assert poller.bounds(now_ns=1_150_000_000)[1] == "clock_warmup"
-    poller._observe_sample(_sample(1_200_000_000))
-    assert poller.bounds(now_ns=1_200_000_000)[1] == "verified_under_configured_policy"
-    assert poller.stats()["clock_exchange_uncertainty_exceeded"] == 1
-    assert poller.stats()["clock_requalifications"] == 1
-    assert poller.stats()["max_exchange_width_ns"] == 18_000_000
+    accepted = poller.bounds(now_ns=1_050_000_000)[0]
+    assert accepted is not None
+    # A rejected measurement grants neither new time nor wider uncertainty.
+    for at in [1_100_000_000,1_150_000_000,1_200_000_000]:
+        poller._observe_sample(_sample(at,width_ns=18_000_000))
+        assert poller.bounds(now_ns=at)[0] == accepted
+    assert poller.bounds(now_ns=1_200_000_001) == (None,'clock_sample_stale')
+    # Fresh clean measurements recover immediately under retained history.
+    poller._observe_sample(_sample(1_210_000_000))
+    assert poller.bounds(now_ns=1_210_000_000)[0].observed_jetson_ns == 1_210_000_000
+    assert poller.stats()['clock_exchange_uncertainty_exceeded'] == 3
+    assert poller.stats()['max_exchange_width_ns'] == 18_000_000
+    assert poller.stats().get('clock_requalifications',0) == 0
+
+
+def test_rejected_wide_exchanges_cannot_qualify_warmup_or_erase_a_drift_fault():
+    poller = ClockPoller('tcp://127.0.0.1:1',ClockWatchdogConfig(
+        max_exchange_age_ns=150_000_000, configured_max_drift_ppm=1000,
+        max_interval_width_ns=15_000_000, required_samples=2))
+    poller._observe_sample(_sample(1_000_000_000,width_ns=18_000_000))
+    poller._observe_sample(_sample(1_010_000_000))
+    assert poller.bounds(now_ns=1_010_000_000) == (None,'clock_warmup')
+    poller._observe_sample(_sample(1_020_000_000,width_ns=18_000_000))
+    assert poller.bounds(now_ns=1_020_000_000) == (None,'clock_warmup')
+    poller._observe_sample(_sample(1_030_000_000))
+    assert poller.bounds(now_ns=1_030_000_000)[0] is not None
+    # Rejected wide data cannot clear history against which a clean clock
+    # discontinuity must be detected. Its own later wide data cannot un-latch.
+    poller._observe_sample(_sample(1_040_000_000,width_ns=18_000_000))
+    poller._observe_sample(_sample(1_050_000_000,width_ns=100,offset_ns=104_000_000))
+    assert poller.bounds(now_ns=1_050_000_000) == (None,'clock_drift_policy_violated')
+    poller._observe_sample(_sample(1_060_000_000,width_ns=18_000_000))
+    assert poller.bounds(now_ns=1_060_000_000) == (None,'clock_drift_policy_violated')
 
 
 def test_clock_drift_contradiction_remains_latched() -> None:

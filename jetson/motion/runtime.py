@@ -25,6 +25,7 @@ class SoftwareMotionOwner:
     def __init__(self,simulated=SimulatedBackend):
         # simulated: factory for a fresh simulated mount (jetson.motion.plant).
         self.simulated=simulated
+        self.source_clock=None
         self.bridge=ResidentMotionBridge()
         self.prepared=None
         self.receipts=OrderedDict()
@@ -111,6 +112,8 @@ class SoftwareMotionOwner:
             backend=self.bridge.backend.kind,fault=self.bridge.fault,last_request=self.last_request,
             real_capable=False,inhibited=self.inhibited,permit_until_ns=self.permit_until_ns,
             stopped=self.bridge.gate.stopped)
+        if command.phase=='status' and self.source_clock is not None:
+            result['source_clock']=self.source_clock.stats()
         if command.phase!='status':
             self.receipts[key]=(command,result)
             while len(self.receipts)>128:self.receipts.popitem(last=False)
@@ -165,6 +168,7 @@ def main(argv=None):
                 configured_max_drift_ppm=float(policy['drift_ppm']),max_interval_width_ns=15_000_000,
                 max_capture_age_ns=250_000_000,max_mapping_uncertainty_ns=20_000_000),interval_s=.02)
             clock.start()
+            owner.source_clock=clock
         commands=socket(zmq.REP,args.commands,True);intents=socket(zmq.SUB,args.intents,False)
         pose=socket(zmq.PUB,args.pose,True)
         if args.pose_export:pose.bind(args.pose_export)

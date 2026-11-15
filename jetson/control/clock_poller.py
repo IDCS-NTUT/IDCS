@@ -115,11 +115,13 @@ class ClockPoller:
             self._stats["max_exchange_width_ns"] = max(
                 self._stats["max_exchange_width_ns"], width_ns,
             )
+            limit = self.watchdog.config.max_interval_width_ns
+            if limit is not None and width_ns > limit:
+                # An unusable exchange cannot refresh or contradict qualified
+                # bounds. Treat it like a failed exchange: retain their actual
+                # timestamp, expiry, drift budget and history. Repeated bad
+                # samples still expire; clean contradictions still latch.
+                self._stats["clock_exchange_uncertainty_exceeded"] += 1
+                return
             outcome = self.watchdog.observe(sample)
             self._stats[outcome] += 1
-            if outcome == "clock_exchange_uncertainty_exceeded":
-                # One over-wide software-timestamp exchange is unusable, but
-                # does not prove oscillator drift. Drop all previous bounds;
-                # the controller holds until fresh clean samples requalify.
-                self.watchdog.reset()
-                self._stats["clock_requalifications"] += 1

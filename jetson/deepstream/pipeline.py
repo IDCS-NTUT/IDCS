@@ -1598,6 +1598,12 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     except Exception as exc:
         raise RuntimeError("unable to create DeepStream verification pipeline") from exc
 
+    from common.raw_freshness import RawFreshness
+    raw_return = pipeline.get_by_name('return_raw')
+    return_freshness = (RawFreshness(Gst, raw_return.get_static_pad('sink'),
+        pipeline.get_by_name('encoder').get_static_pad('sink'),
+        period_ns=(Gst.SECOND + args.return_fps - 1)//args.return_fps)
+        if args.return_h264 and raw_return is not None else None)
     from common.return_rtp import NvidiaKeyframeBridge
     return_recovery=NvidiaKeyframeBridge(pipeline.get_by_name('encoder')) if args.return_h264 else None
     metadata_source = (pipeline.get_by_name("control_owner") or

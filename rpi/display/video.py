@@ -67,7 +67,7 @@ def receiver_description(*, port: int, jitter_ms: int, feedback_host: str | None
     return (receiver_head(port, jitter_ms, feedback_host=feedback_host,
                           feedback_port=feedback_port, sender_report_port=sender_report_port)
             + f"h264parse name=return_parse ! {tee}v4l2h264dec name=return_decoder ! video/x-raw,format=I420 ! "
-            "queue leaky=downstream max-size-buffers=1 ! identity name=decoded")
+            "queue name=return_decoded leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0 ! identity name=decoded")
 
 
 class ReturnVideo:
@@ -153,6 +153,17 @@ class ReturnVideo:
             return Gst.PadProbeReturn.OK
         receiver.get_by_name("decoded").get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, decoded)
         receiver.get_static_pad("src").add_probe(Gst.PadProbeType.EVENT_DOWNSTREAM, event)
+        # Decode availability is independent of a blocked display consumer.
+        # Otherwise the UI switches input-selector to fallback while its live
+        # pad is still blocked, introducing a selector/consumer lock cycle.
+        def available(_pad, info):
+            if current():
+                buffer=info.get_buffer()
+                if buffer is not None:
+                    self.decoded_cadence.mark(time.monotonic_ns(),int(buffer.pts),generation)
+                    self._on_frame()
+            return Gst.PadProbeReturn.OK
+        receiver.get_by_name('return_decoder').get_static_pad('src').add_probe(Gst.PadProbeType.BUFFER,available)
         self.recovery = ReceiverRecovery(receiver, bus=self.pipeline.get_bus())
         self._packet_pad = receiver.get_by_name('return_depay').get_static_pad('sink')
         self._packet_callback = packet
@@ -341,14 +352,12 @@ class ReturnVideo:
 
     def _on_decoded_frame(self, _pad, info):
         buffer = info.get_buffer()
-        if buffer is not None:self.decoded_cadence.mark(time.monotonic_ns(),int(buffer.pts),self._generation)
         now = time.monotonic()
         self._state = "live"
         if self._live_since is None:
             self._live_since = now
         elif now-self._live_since >= 10.:
             self._attempts = 0  # Only sustained healthy decoding resets a fault burst.
-        self._on_frame()
         if buffer is not None and self._identity_enabled:
             pts = int(buffer.pts)
             if 0 <= pts < (1 << 63) - 1:

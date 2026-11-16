@@ -155,6 +155,10 @@ class GstReturnVideo:
         for name,stage in (('return_parse','access_unit'),('return_decoder','decoder_output')):
             self.receiver_trace.attach(Gst,self._pipeline.get_by_name(name),stage)
         self._appsink.get_static_pad('sink').add_probe(Gst.PadProbeType.BUFFER,self._on_decoded_buffer)
+        from common.raw_freshness import RawFreshness
+        self._raw_freshness = RawFreshness(Gst,
+            self._pipeline.get_by_name('return_decoded').get_static_pad('sink'),
+            self._appsink.get_static_pad('sink'),period_ns=Gst.SECOND//30+1)
         self._pipeline.set_state(Gst.State.PLAYING)
         self._eos = False
         self._pull_timeout_ns = pull_timeout_ns

@@ -6320,3 +6320,13 @@ serial/motor activation; no push.
 Full report: `deployments/handoff/codex-roi-hotfix-r154-report.md` under project
 root. Evidence: `deployments/handoff/roi-hotfix-r154-20261116/`, including native
 acquisitions, final stall decision/faults, sealed rollback and restored audit.
+
+
+## 2026-11-16 ? Week phase 1: paired r150 stall checks
+
+Exactly two 1000 ms SIM stalls on installed r150. Encoder resumes 998.442 ms stale (r155 971.727 ms): pre-existing. Pi resumes 74 distinct frames / 2.586 s (r155 zero / 2.610 s): queue-policy-era regression, mechanism still under investigation. Corrected egress packet capture and all three RTP streams CPU-decode clean in both windows. Final audit safe Standby, same owners, no restarts; hooks removed. See `deployments/handoff/codex-week-1-report.md` and external `week-1-20261116/` evidence. Moving to phase 2; no install or promotion in phase 1.
+
+
+## 2026-11-16 ? Week phase 2 candidate: return consumer recovery
+
+Based on r155. A native final raw hand-off fence rejects frames more than one return period behind current raw admission, including buffers already held inside conversion/pool/consumer calls; builtin leaky queues cannot revoke those in-flight frames and unsynchronised consumers provide no useful QoS lateness clock. No frame copy/PTS rewrite or extra owner. Pi availability now follows decoder output independently of a blocked display consumer, avoiding fallback switching based solely on consumer silence. PC keeps builtin dropping appsink; CPU production-reader stalls 100/250/1000 ms resume fresh. First affected PC set: 89 passed; added reader cases 3 passed. Pi CPU wiring case awaits target GstVideo typelib. Target checks and sealed live qualification pending; r150 stays rollback.

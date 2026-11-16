@@ -6204,3 +6204,33 @@ coherency boundary; its exact driver-level cause remains a hypothesis until
 same-frame detector evidence and the full gates pass. Keep137 rollback/120protected.
 
 Installed nvvideoconvert property audit: compute-hw=0 defaults to VIC on Jetson; copy-hw already defaults to GPU. Attempt 2 changes the compute transform to GPU, not the copy-hw default. A synchronization/cache fault remains a hypothesis, not an established driver defect.
+
+## 2026-11-16 ? Offline ROI menu recovery with Manual OFF
+
+Based on r139 provenance commit `5c1f0b17389dea7512939bbde4e526898a632130`,
+branch `codex/roi-menu-manual-off`. With Manual OFF and FIRE CTRL OFF, the
+old display opened a direct-select editor, closed the menu and started its
+selection cache. The workflow rejected editing without Manual, but the active
+editor still consumed directional navigation; its camera state also ignored
+Select. FIRE CTRL ON already refused entry through `control_cmd_enabled`.
+Resident ROI additionally kept an unsubmitted editor open after Manual OFF.
+
+Require Manual before entering ROI selection and show
+`ROI unavailable: Select ROI needs Manual` while leaving the menu usable.
+An unsubmitted editor closes on Manual OFF, including a switch change before
+the next panel update. Resident pending/tracking requests keep their existing
+Manual-OFF behavior. Readable FIRE CTRL OFF edits, OFF-to-ON locks, initial
+ON/unreadable OFF cannot lock. No workflow, lease, identity or motion gate was
+relaxed. Updated the operator workflow, including the isolated trial entry text.
+
+Software-only tests on the lab PC with `/home/idcs/Desktop/project/venv/bin/python3`:
+new Camera/SIM x PC-key/Pi-stick entry/navigation, E-stop, Manual/FIRE CTRL,
+rapid Manual-OFF and pending/tracking lock regressions reproduce the old
+capture (first three baseline cases failed), then pass. Final focused suite:
+401 passed, 4 skipped, 1 deselected (16.97 s). The deselected pre-existing
+`tests/test_operator_display.py::test_status_modes_alerts_and_links` expects
+MANUAL with FIRE CTRL OFF, conflicting with r139's SAFE movement-master chip;
+it fails identically in untouched r139 (verified separately). Four optional
+GstVideo display tests skip in this PC environment. `git diff --check` passed.
+No device activity, installs, service changes, deployment or push. Full report:
+`/home/idcs/Desktop/project/deployments/handoff/codex-roi-menu-manual-off-report.md`.

@@ -848,7 +848,7 @@ class OperatorDisplay:
                       'return video stale' if not self.status.video.live(now) else
                       'panel state stale' if not self.status.panel.live(now) else
                       'E-stop active' if self.status.panel_state.get('emergency') else
-                      'select Manual or disable automatic control')
+                      'Select ROI needs Manual')
             self.status.show_notice('ROI unavailable: '+reason, now)
             return
         normal_roi = not self.visual_roi_trial and self.status.agent_state.get('mode') in ('camera', 'sim')
@@ -866,7 +866,7 @@ class OperatorDisplay:
             self.roi_workflow.open()
             self._roi_open_cache = True
             self._publish_roi_select(now)
-            self._roi_manual_seen = False
+            self._roi_manual_seen = True  # entry already requires Manual
             if self.roi_lamp_pub is not None:
                 try:
                     self.roi_lamp_pub.send_json(dict(type='roi_lamp_v1', available=False,
@@ -894,7 +894,11 @@ class OperatorDisplay:
         if panel.get('manual_active') is True:
             self._roi_manual_seen = True
         elif (panel.get('manual_active') is False and getattr(self,'_roi_manual_seen',False)
-                and getattr(self,'_processing_status',{}).get('processing_mode')!='roi'):
+                and not (getattr(self,'_processing_status',{}).get('processing_mode') == 'roi'
+                         and self.roi_workflow.state in ('pending', 'tracking')
+                         and self.roi_workflow.request_id is not None)):
+            # Only an explicit resident lock may survive leaving Manual.
+            # An unsubmitted editor must return the stick to menu navigation.
             request_id = self.roi_workflow.request_id
             self.roi_workflow.close()
             self._release_roi(request_id)
@@ -948,11 +952,10 @@ class OperatorDisplay:
 
     def _roi_preview_allowed(self, now: float) -> bool:
         panel = self.status.panel_state
-        # The joystick can open the menu before Manual is selected, provided
-        # auto control is already off. Manual may then be selected on the panel.
-        permitted_panel = (panel.get('manual_active') is True or
-                           panel.get('control_cmd_enabled') is False) if self.roi_tracking else (
-                               panel.get('manual_active') is False)
+        # An editor opened without Manual cannot edit or lock, but captures
+        # menu navigation. Refuse entry before closing the usable menu.
+        permitted_panel = (panel.get('manual_active') is True if self.roi_tracking else
+                           panel.get('manual_active') is False)
         return (self._sim_roi_source_available(now)
                 and self.status.video.live(now)
                 and self.status.panel.live(now)

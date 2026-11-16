@@ -13,8 +13,13 @@ detection/planning. Source/encoder/services do not restart. Missing readiness
 has a specific refusal, not a hidden source fallback or a generic panel warning.
 
 Selection requires Manual, readable OFF then ON and the exact displayed source
-frame. Resident mode retains an explicit lock after Manual OFF and follows only
-through the ordinary auto gate; Auto cannot seed/edit. Manual retains steering
+frame. With Manual OFF, Select ROI leaves the menu usable and shows
+`ROI unavailable: Select ROI needs Manual`, with FIRE CTRL either OFF or ON.
+Turn Manual ON, choose Select ROI with the PC/Pi keyboard or a configured menu
+button, then use readable FIRE CTRL OFF to edit and OFF-to-ON to lock. Turning
+Manual OFF before submitting a lock closes the editor and restores ordinary
+menu navigation. Resident mode retains an explicit lock after Manual OFF and
+follows only through the ordinary auto gate; Auto cannot seed/edit. Manual retains steering
 when not editing; editing captures the stick without mount motion. E-stop,
 unreadable-input, freshness and lease guards remain. This release is not
 physical switch/motor acceptance. See newest journal entries.
@@ -922,8 +927,8 @@ The candidate isolated receiver can use verified SIM or native Argus camera
 frames. The trial action requires its fresh control-disabled source status and
 exact displayed identity under **Operations -> Visual ROI tracking (isolated)**.
 It does not switch the operator agent's mode. Enter from Manual ON using a configured menu button or
-keyboard, or enter with Manual OFF and FIRE CTRL movement permission OFF, then turn
-Manual ON.
+keyboard. With Manual OFF, entry is refused with `Select ROI needs Manual`;
+the menu remains usable with FIRE CTRL either OFF or ON.
 
 In the trial, readable GPIO12 ON leaves the joystick in the manual-control
 path (if a separately authorized software mount owner is active). Readable
@@ -938,9 +943,9 @@ joystick; ordinary auto control requires a fresh readable GPIO12 OFF after
 the trial ends. GPIO16/fire-button behavior is unchanged. This is not live
 panel or motor qualification.
 
-For the current bounded ROI session, open Operations -> Visual ROI tracking
-(isolated), then select Manual. GPIO12 OFF moves the selection box; OFF-to-ON locks
-the current exact image, and OFF releases it. After Manual has been selected,
+For the current bounded ROI session, select Manual, then open
+Operations -> Visual ROI tracking (isolated) using a keyboard or menu button.
+GPIO12 OFF moves the selection box; OFF-to-ON locks the current exact image, and OFF releases it. After Manual has been selected,
 Manual OFF closes the editor and restores joystick menu navigation. Tracking
 geometry/reticle/status are burned into the Jetson return; Pi draws only its
 panel, menu, E-stop and fire information over that ROI view. The session is

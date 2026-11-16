@@ -7,7 +7,7 @@ motor command. Kalman state remains separate; optional feedforward is explicit.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from common.schemas import ControlIntent, ControlIntentLimits, ControlObservation
 from jetson.control.pid import BasicPID, PIDDecision, PIDInput
@@ -97,6 +97,12 @@ class ShadowPIDController:
             max_capture_age_ns=self._max_capture_age_ns,
         )
 
+    def frame_timing(self, obs: ControlObservation, clock: ClockBounds | None) -> TimingVerdict:
+        """Read-only admission check before a frame can update estimation."""
+        if self._last_sequence is not None and obs.sequence <= self._last_sequence:
+            return TimingVerdict(False, "observation_sequence_nonmonotonic")
+        return self._timing(obs, clock)
+
     def decide(
         self, obs: ControlObservation, clock: ClockBounds | None,
         *, feedforward_rad_s: tuple[float, float] = (0.0, 0.0),
@@ -106,9 +112,7 @@ class ShadowPIDController:
         """``error_override_rad`` replaces the frame bearing (e.g. a latency-
         compensated prediction); all timing, target, gimbal, and safety gates
         still apply unchanged."""
-        timing = self._timing(obs, clock)
-        if self._last_sequence is not None and obs.sequence <= self._last_sequence:
-            timing = TimingVerdict(False, "observation_sequence_nonmonotonic")
+        timing = self.frame_timing(obs, clock)
         self._last_sequence = max(obs.sequence, self._last_sequence or 0)
         if timing.valid and obs.source_frame_id is not None:
             self._last_source_frame_id = obs.source_frame_id
@@ -120,14 +124,18 @@ class ShadowPIDController:
         sequence_ok = timing.reason != "observation_sequence_nonmonotonic"
         track_id = target.track_id
         error = error_override_rad if error_override_rad is not None else target.bearing_error_rad
-        if not target.valid or target.track_id is None or target.bearing_error_rad is None:
-            timing = TimingVerdict(False, "target_invalid")
+        missing_target = not target.valid or target.track_id is None or target.bearing_error_rad is None
+        late_frame = timing.capture_too_old
+        if missing_target or late_frame:
+            if missing_target:
+                timing = TimingVerdict(False, "target_invalid")
             if coast_error_rad is not None and self._pid.track_id is not None and sequence_ok:
-                # No detection this tick: keep steering the same track on the
+                # No usable detection this tick: keep steering the same track on the
                 # caller's predicted error, with the PID state (and its rate
                 # continuity) intact. Safety and gimbal gates still apply.
                 coasting = True
-                timing = TimingVerdict(True, "coasting")
+                # Preserve measured lateness for telemetry and future age gates.
+                timing = replace(timing, valid=True, reason="coasting")
                 track_id = self._pid.track_id
                 error = coast_error_rad
         gimbal_valid = bool(

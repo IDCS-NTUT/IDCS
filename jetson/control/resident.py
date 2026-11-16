@@ -119,6 +119,8 @@ class ResidentController:
         self.last_telemetry=None
         self.hil_ready=False
         self.hil_fault=None
+        self._hil_last_on_time_ns=None
+        self._hil_last_on_time_frame_id=None
 
     def observe(self, snapshot: PerceptionSnapshotV2, *, now_ns: int):
         frame = snapshot.frame
@@ -178,13 +180,25 @@ class ResidentController:
                     max_clock_sample_age_ns=150_000_000,max_capture_age_ns=self.profile.max_capture_age_ms*1_000_000)
                 valid=verdict.valid and observation.gimbal.valid
                 reason=verdict.reason if not verdict.valid else 'physical pose unavailable'
-            if valid and self.hil_fault is None:self.hil_ready=True
-            elif self.hil_ready:self.hil_fault=reason
+            if valid and self.hil_fault is None:
+                self.hil_ready=True
+                if observation.source_frame_id != self._hil_last_on_time_frame_id:
+                    self._hil_last_on_time_ns=now_ns
+                    self._hil_last_on_time_frame_id=observation.source_frame_id
+            elif self.hil_ready and self.hil_fault is None:
+                coast_ns=None if self.profile.coast_s is None else int(self.profile.coast_s*1e9)
+                late_grace=(all(v is not None for v in fields)
+                    and verdict.capture_too_old and observation.gimbal.valid
+                    and self.core.pid.frame_timing(observation,clock).capture_too_old
+                    and coast_ns is not None and self._hil_last_on_time_ns is not None
+                    and 0 <= now_ns-self._hil_last_on_time_ns <= coast_ns)
+                if not late_grace:self.hil_fault=reason
         decision = self.core.decide(observation, clock)
         if self.token.backend=='real' and self.hil_fault is not None:
             decision=replace(decision,intent=decision.intent.model_copy(update={
                 'yaw_rate_rad_s':0.,'pitch_rate_rad_s':0.,'reason':'hil_source_fault'}))
-        event=self.engagement.update(observation,decision.intent)
+        event=self.engagement.update(observation,decision.intent,
+            steering_track_id=self.core.pid.track_id if decision.intent.reason=='coasting' else None)
         diagnostics=build_diagnostics(observation,decision,feedforward_scale=self.profile.feedforward_scale,
             created_monotonic_ns=now_ns,frame_size_px=self.frame_size_px,
             engagement=self.engagement.last,config_digest=self.config_digest)

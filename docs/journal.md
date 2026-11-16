@@ -6234,3 +6234,13 @@ it fails identically in untouched r139 (verified separately). Four optional
 GstVideo display tests skip in this PC environment. `git diff --check` passed.
 No device activity, installs, service changes, deployment or push. Full report:
 `/home/idcs/Desktop/project/deployments/handoff/codex-roi-menu-manual-off-report.md`.
+
+
+### 2026-11-16 evening ? combined ROI menu and late-frame coast candidate
+
+Build requested from139 plus29e6b61b and the preserved late-frame-coast patch.
+No PC SIM queue or VIC/r148 changes. Late positive-age frames cannot update
+the estimator, redirect steering, refresh the0.5s coast deadline or hide measured
+ages. HIL changes are fake-fixture only while physical authority remains held.
+Candidate is provisional pending age, ROI, following, stability and Camera ROI
+gates;139 remains rollback. Evidence external handoff/evening-20261116.

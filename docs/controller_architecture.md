@@ -178,3 +178,33 @@ chronologies without promoting unloaded evidence to production acceptance.
 See [tuning procedure](tuning_procedure.md),
 [verification strategy](verification_strategy.md) and the
 [journal](deepstream_migration_journal.md) for methods and retained artifacts.
+
+
+### Late-frame coasting (qualification pending, branch from r139, 2026-11-16)
+
+A frame whose conservative positive capture age exceeds `max_capture_age_ms`
+(default150 ms) is excluded from target-estimator updates. If the configured
+`coast_s` window (default0.5 s) still contains a newly admitted on-time target
+frame, control uses the existing world-angle prediction and the same PID track
+and rate limits. The late target's bearing and ID cannot redirect that coast.
+The deadline starts at first admission of that on-time frame; repeated frames,
+late arrivals and coast ticks cannot extend it. Prediction still accounts for
+the admitted frame's capture-to-admission age. With no usable prediction or
+after the window, the controller holds at zero rate. A fresh on-time frame can
+resume software SIM tracking. The configured capture-age limit is unchanged. Measured late capture age remains
+in telemetry during coasting, so future age gates cannot hide these frames.
+
+For an already-ready HIL controller, only this verified positive-lateness case
+receives the same bounded source-timing grace. Persistence past the last newly
+admitted on-time source frame plus `coast_s` latches `hil_source_fault`; fresh
+frames do not clear a latched fault. Missing/stale clock evidence, invalid or
+missing identity/timestamps, unavailable physical pose, and all bridge/link,
+unconfirmed-stop and E-stop rules retain their immediate failure behavior.
+With `coast_s` disabled there is no lateness grace. A late frame naming a
+different ID cannot turn coasting on the old track into an engagement record
+for that new ID.
+
+This change is code and deterministic tests only. r139 remains installed; no
+physical/HIL qualification or authority is granted. It needs the normal
+qualification gates on a future candidate. SIM ROI endurance and a moving
+Camera ROI session are deferred until tomorrow as instructed.

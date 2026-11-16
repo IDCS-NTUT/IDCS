@@ -103,6 +103,13 @@ class TimingVerdict:
     receive_to_observe_ns: int | None = None
     observe_to_decision_ns: int | None = None
 
+    @property
+    def capture_too_old(self) -> bool:
+        """Only excess positive capture age, after the other timing checks."""
+        return (self.reason == "capture_age_out_of_bounds"
+                and self.capture_age_ns is not None
+                and self.capture_age_ns.earliest_ns >= 0)
+
 
 def verify_frame_timing(
     evidence: FrameTimingEvidence,

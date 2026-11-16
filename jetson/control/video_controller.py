@@ -101,6 +101,8 @@ class VideoControllerCore:
         )
         self._origin_rad: tuple[float, float] | None = None
         self._last_target_ns: int | None = None
+        self._last_on_time_target_ns: int | None = None
+        self._last_on_time_frame_id: int | None = None
         self._manual_rates: tuple[float, float] = (0.0, 0.0)
         self._manual_ns: int | None = None
 
@@ -140,6 +142,8 @@ class VideoControllerCore:
         self.pid.reset()
         self._origin_rad = None
         self._last_target_ns = None
+        self._last_on_time_target_ns = None
+        self._last_on_time_frame_id = None
         self._manual_rates = (0.0, 0.0)
         self._manual_ns = None
 
@@ -227,9 +231,17 @@ class VideoControllerCore:
         scale = self.policy.feedforward_scale if feedforward_scale is None else feedforward_scale
         if not math.isfinite(scale) or not 0 <= scale <= 1:
             raise ValueError("feedforward scale must be in [0, 1]")
-        estimate = self.feedforward.estimate(
+        timing = self.pid.frame_timing(observation, clock)
+        # A rejected frame must not overwrite the last on-time target state.
+        estimate = (self.feedforward.estimate(
             observation, clock, predict=self.policy.predict,
-        )
+        ) if timing.valid else VideoFeedforwardEstimate(False, timing.reason))
+        target = observation.target
+        if (timing.valid and target.valid and target.track_id is not None
+                and target.bearing_error_rad is not None
+                and observation.source_frame_id != self._last_on_time_frame_id):
+            self._last_on_time_target_ns = observation.created_monotonic_ns
+            self._last_on_time_frame_id = observation.source_frame_id
         applied = (
             (scale * estimate.yaw_rate_rad_s,
              scale * estimate.pitch_rate_rad_s)
@@ -237,9 +249,14 @@ class VideoControllerCore:
         )
         predicted = estimate.predicted_bearing_error_rad if estimate.valid else None
         coast_error = None
-        if self.policy.coast_ns is not None and not observation.target.valid:
-            # The prediction is from the last capture, which is up to one
-            # capture-age older than the last decision on it.
+        if (self.policy.coast_ns is not None
+                and (not target.valid or timing.capture_too_old)
+                and self._last_on_time_target_ns is not None
+                and 0 <= observation.created_monotonic_ns - self._last_on_time_target_ns
+                <= self.policy.coast_ns):
+            # Prediction uses capture time; the separate receipt deadline above
+            # bounds coasting from the last newly admitted on-time target frame.
+            # Repeated frames, late arrivals and coast ticks never refresh it.
             coast = self.feedforward.coast(
                 observation, track_id=self.pid.track_id,
                 max_age_s=(self.policy.coast_ns + self.policy.max_capture_age_ns) / 1e9,

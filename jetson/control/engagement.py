@@ -26,7 +26,8 @@ class EngagementMonitor:
         self._fire_was_pressed = False
         self.last: Engagement | None = None
 
-    def update(self, observation: ControlObservation, intent: ControlIntent) -> dict[str, Any] | None:
+    def update(self, observation: ControlObservation, intent: ControlIntent,
+               *, steering_track_id: int | None = None) -> dict[str, Any] | None:
         """A record for a press this tick (engage or engage_refused), else None."""
         safety = observation.safety
         pressed = bool(safety.valid and safety.fire)
@@ -47,6 +48,10 @@ class EngagementMonitor:
             refused = "auto_not_armed"
         elif intent.reason not in ("tracking", "coasting") or target.track_id is None:
             refused = f"not_tracking:{intent.reason}"
+        elif steering_track_id is not None and target.track_id != steering_track_id:
+            # A late frame can name a different target while control coasts on
+            # the last admitted track. Never record that as engaging the new ID.
+            refused = "coasted_track_mismatch"
         record: dict[str, Any] = {
             "monotonic_ns": now_ns,
             "track_id": target.track_id,

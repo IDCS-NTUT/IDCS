@@ -1534,7 +1534,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         from common.ui_fonts import configure_fonts
         configure_fonts()
     if args.resident_sources:
-        os.environ["NVDS_ENABLE_LATENCY_MEASUREMENT"] = "1"
+        # Component metadata is sufficient here; the broader frame switch also
+        # enables noisy per-frame encoder logging on the installed SDK.
+        os.environ.pop("NVDS_ENABLE_LATENCY_MEASUREMENT", None)
         os.environ["NVDS_LATENCY_MEASUREMENT_SILENT"] = "1"
         os.environ["NVDS_ENABLE_COMPONENT_LATENCY_MEASUREMENT"] = "1"
     Gst, GLib, pyds = _require_bindings()

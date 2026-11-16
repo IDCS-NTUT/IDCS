@@ -332,6 +332,7 @@ class MenuLinkServer:
         self.view = ctx.socket(zmq.PUB)
         self.view.setsockopt(zmq.LINGER, 0)
         self.view.setsockopt(zmq.SNDHWM, 4)
+        self.view.setsockopt(zmq.CONFLATE, 1)
         try:
             self.keys.bind(keys_bind)
             self.view.bind(view_bind)

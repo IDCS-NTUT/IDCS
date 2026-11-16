@@ -367,7 +367,8 @@ class Deployment:
             native['dependencies']=dependencies
             native['visual_lock']=visual_lock_assets(self.source)
         env = dict(os.environ,PYTHONPATH=str(self.source),PYTHONDONTWRITEBYTECODE='1')
-        tests = ['tests/test_operator_agent.py','tests/test_pc_mode.py','tests/test_target_authority.py',
+        tests = ['tests/test_live_queue_policy.py','tests/test_encoded_queue.py','tests/test_queue_policy_native.py',
+            'tests/test_operator_agent.py','tests/test_pc_mode.py','tests/test_target_authority.py',
             'tests/test_panel_indicators.py','tests/test_rpi_gpio_config.py','tests/test_operator_menu.py',
             'tests/test_panel_hud.py','tests/test_tracking_reticle.py','tests/test_deepstream_metadata_adapter.py',
             'tests/test_deepstream_accepted_osd.py','tests/test_flight_recorder.py','tests/test_sim_truth_capture.py',

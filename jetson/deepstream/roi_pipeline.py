@@ -145,6 +145,7 @@ class RoiPipeline:
         if owner is None:
             raise RuntimeError("ROI owner queue unavailable")
         owner.set_property("max-size-buffers", 1)
+        owner.set_property("leaky", 2)
         owner.set_property("max-size-bytes", 0)
         owner.set_property("max-size-time", 0)
         self.owner = owner

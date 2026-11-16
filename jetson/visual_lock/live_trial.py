@@ -84,8 +84,9 @@ def warm_kernels(library, image):
 def pipeline_description(input_port,return_hosts,return_port,return_fps,nvdcf_config=None,
                          return_keyframe_interval=1, feedback_port=5003, sender_report_port=5004,
                          *, source="sim", sensor_id=0, sensor_mode=4, flip_method=0, wb_mode=1,
-                         overlay_queue=False):
+                         overlay_queue=False,uplink_feedback_host=None):
     from common.return_rtp import sender_tail
+    from common.uplink_rtp import uplink_receiver_head
     if not 1 <= input_port <= 65535 or not 1 <= return_port <= 65535:
         raise ValueError("invalid RTP port")
     if input_port==feedback_port:
@@ -106,13 +107,13 @@ def pipeline_description(input_port,return_hosts,return_port,return_fps,nvdcf_co
             'video/x-raw(memory:NVMM),width=1280,height=720,framerate=60/1,format=NV12 ! '
             + (f'nvvideoconvert name=camera_flip flip-method={flip_method} ! '
                'video/x-raw(memory:NVMM),format=NV12 ! ' if flip_method else '')
-            + 'queue max-size-buffers=2 leaky=downstream ! mux.sink_0 ')
+            + 'queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! mux.sink_0 ')
     else:
         input_chain = (
-            f'udpsrc port={input_port} caps="application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000" ! '
-            'rtpjitterbuffer name=rtp_jitter latency=50 drop-on-latency=true ! rtph264depay ! '
+            uplink_receiver_head(
+                input_port,feedback_host=uplink_feedback_host or hosts[0]) +
             'h264parse name=input_parse ! video/x-h264,stream-format=byte-stream,alignment=au ! '
-            'nvv4l2decoder name=decoder enable-max-performance=1 ! queue max-size-buffers=2 leaky=downstream ! mux.sink_0 ')
+            'nvv4l2decoder name=decoder enable-max-performance=1 ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! mux.sink_0 ')
     tracker = ""
     if nvdcf_config is not None:
         path = str(Path(nvdcf_config).resolve()).replace('\\','/').replace('"','\\"')
@@ -128,7 +129,7 @@ def pipeline_description(input_port,return_hosts,return_port,return_fps,nvdcf_co
         # Trial: run overlay, conversion and encode on their own thread so they
         # overlap the tracker instead of adding to it (~6.8 ms per frame, 2026-10-19).
         # Leaky: a slow return path drops return frames, never stalls tracking.
-        + ('queue name=overlay_queue max-size-buffers=2 leaky=downstream ! ' if overlay_queue else '')
+        + ('queue name=overlay_queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! ' if overlay_queue else '')
         + tracker +
         'nvdsosd process-mode=1 ! nvvideoconvert ! video/x-raw(memory:NVMM),format=NV12,width=1280,height=720 ! '
         'identity name=return_rate ! '

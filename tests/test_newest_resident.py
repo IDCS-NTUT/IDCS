@@ -23,14 +23,14 @@ def description():
         resident_sim_decoded_queue_buffers=1,resident_newest_frame=True)
 
 
-def test_only_yolo_waiting_slot_is_after_mux_before_inference_and_control_cannot_queue():
+def test_decoder_isolated_before_newest_infer_and_synchronous_control():
     text=description()
     pre=text.split('nvinfer name=primary')[0]
     decoded=pre.split('nvv4l2decoder name=decoder')[1]
-    assert 'identity name=sim_queue' in decoded and 'identity name=camera_queue' in pre
+    assert 'queue name=sim_queue max-size-buffers=1' in decoded and 'queue name=camera_queue max-size-buffers=1' in pre
     assert 'nvvideoconvert name=source_normalize compute-hw=1 disable-passthrough=true' in pre
-    assert 'queue name=sim_queue' not in text and 'queue name=camera_queue' not in text
-    assert 'queue name=control_owner' not in text and 'identity name=control_owner' in text
+    assert 'identity name=sim_queue' not in text and 'identity name=camera_queue' not in text
+    assert 'queue name=control_owner max-size-buffers=1' in text and 'identity name=control_owner' not in text
     slot='queue name=latest_infer max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream'
     assert text.index('nvstreammux name=mux')<text.index(slot)<text.index('nvinfer name=primary')
     assert 'queue name=roi_owner max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream' in text

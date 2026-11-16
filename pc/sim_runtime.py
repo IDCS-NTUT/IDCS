@@ -155,6 +155,7 @@ def main(argv=None):
         pose=PoseReceiver(context,args.pose);pose.start()
         feedback=None if args.feedback is None else socket(zmq.SUB,args.feedback,False)
         scene=None if args.scene_bind is None else socket(zmq.PUB,args.scene_bind,True)
+        if scene is not None:scene.setsockopt(zmq.CONFLATE,1)
         seed_truth=None if args.seed_truth_bind is None else socket(zmq.XPUB,args.seed_truth_bind,True)
         seed_subscribers=0
         clock=ClockSyncResponder(args.clock);clock.start()

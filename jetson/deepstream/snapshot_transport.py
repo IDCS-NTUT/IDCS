@@ -51,6 +51,7 @@ class SnapshotTransport:
             self._pull.bind(header_bind)
         self._snapshot_pub = self._ctx.socket(zmq.PUB)
         self._snapshot_pub.setsockopt(zmq.SNDHWM, 1)
+        self._snapshot_pub.setsockopt(zmq.CONFLATE, 1)
         self._snapshot_pub.setsockopt(zmq.LINGER, 0)
         self._snapshot_pub.bind(snapshot_bind)
         self._runtime_pub=None
@@ -58,6 +59,7 @@ class SnapshotTransport:
             from common.runtime_ipc import loopback_endpoint
             self._runtime_pub=self._ctx.socket(zmq.PUB)
             self._runtime_pub.setsockopt(zmq.SNDHWM,1)
+            self._runtime_pub.setsockopt(zmq.CONFLATE,1)
             self._runtime_pub.setsockopt(zmq.LINGER,0)
             self._runtime_pub.bind(loopback_endpoint(runtime_bind))
             if runtime_export is not None:

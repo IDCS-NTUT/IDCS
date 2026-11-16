@@ -34,9 +34,9 @@ def test_standalone_receiver_still_waits_for_keyframes_without_claiming_feedback
 def test_packet_drain_is_decoupled_before_callbacks_and_depay(feedback_host):
     text=receiver_head(5002,20,feedback_host=feedback_host)
     assert text.index('queue name=return_packets') < text.index('rtph264depay name=return_depay')
-    assert 'max-size-buffers=0 max-size-bytes=524288 max-size-time=100000000' in text
+    assert 'idcsresyncqueue name=return_packets mode=rtp' in text
     assert 'latency=20' in text and 'drop-on-latency=false' in text
-    assert 'leaky' not in text  # Gst queue defaults to non-leaky; never drop reference AUs.
+    assert 'leaky' not in text  # Complete-AU resync replaces arbitrary compressed leaking.
 
 
 @pytest.mark.parametrize('ports',[(5002,5002,5004),(0,5003,5004),(65536,5003,5004),(True,5003,5004)])
@@ -92,7 +92,7 @@ def test_nvidia_action_bridge_never_forces_before_output_and_coalesces_storms(mo
     assert bridge._request(None,info)=='drop'
     bridge._request(None,info)
     bridge._before_input(None,None)
-    assert actions==['force-IDR']
+    assert actions==['force-IDR','force-IDR']  # next input honors the request immediately
     clock[0]=1.2;bridge._before_input(None,None)
     assert actions==['force-IDR','force-IDR']
     assert bridge.stats()==dict(native_action=True,requests=3,forced=2,coalesced=1)

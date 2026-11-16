@@ -71,6 +71,7 @@ class RuntimeSettings:
     resident_sim_playout_delay_ms: int = 30
     resident_python_switch_interval_ms: float = 5.0
     resident_newest_frame: bool = False
+    uplink_feedback_host: str = "192.168.0.1"
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -311,6 +312,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         playout_delay_ms if mode == 'resident' else 30,
         python_switch_ms if mode == 'resident' else 5.0,
         newest_frame if mode == 'resident' else False,
+        str(net.get('pc_bind_ip') or urlsplit(str(net.get('zmq_source_clock_sync','tcp://192.168.0.1:5575'))).hostname),
     )
 
 
@@ -423,7 +425,8 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
     if settings.id_stitch_max_gap is not None:
         argv.extend(["--id-stitch-max-gap", str(settings.id_stitch_max_gap)])
     if settings.input_mode in ("rtp","resident"):
-        argv.extend(["--rtp-input-port", str(settings.rtp_input_port), "--header-bind", settings.header_bind])
+        argv.extend(["--rtp-input-port", str(settings.rtp_input_port), "--header-bind", settings.header_bind,
+                     "--uplink-feedback-host",settings.uplink_feedback_host])
         if settings.verified_rtp_headers:
             # Frame id and source time travel inside the RTP stream; the
             # streamer must also run with --verified-rtp-headers.

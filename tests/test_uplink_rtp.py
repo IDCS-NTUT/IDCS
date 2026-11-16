@@ -4,14 +4,14 @@ from common.uplink_rtp import uplink_receiver_head, UPLINK_PACKET_QUEUE, UPLINK_
 from types import SimpleNamespace
 
 
-def test_uplink_queue_is_bounded_nonleaky_before_identity_and_depay():
+def test_uplink_queue_has_complete_au_resync_before_identity_and_depay():
     text = uplink_receiver_head(5000)
-    assert text.index('rtp_jitter') < text.index('rtp_packets') < text.index('rtp_depay')
-    assert 'max-size-buffers=0 max-size-bytes=524288 max-size-time=100000000' in text
+    assert text.index('uplink_session') < text.index('rtp_packets') < text.index('rtp_depay')
+    assert 'idcsresyncqueue name=rtp_packets mode=rtp' in text
     assert UPLINK_PACKET_QUEUE in text and 'leaky' not in text
     assert 'latency=50 drop-on-latency=false' in text
     assert 'payload=96,clock-rate=90000' in text
-    assert text.index('rtp_receive') < text.index('rtp_jitter')
+    assert text.index('rtp_receive') < text.index('uplink_session')
     assert UPLINK_RECEIVE_QUEUE in text
 
 
@@ -30,7 +30,7 @@ def test_explicit_socket_reserve_retains_packet_timing_and_is_not_a_host_change(
 
 def test_packet_diagnostics_are_native_and_polled_without_python_packet_callbacks():
     text = uplink_receiver_head(5000, native_counters=True)
-    assert text.index('sim_udp_counter') < text.index('rtp_jitter') < text.index('sim_jitter_counter') < text.index('rtp_packets')
+    assert text.index('sim_udp_counter') < text.index('rtpbin name=uplink_session') < text.index('sim_jitter_counter') < text.index('rtp_packets')
     # The original packet timing/queue policy is retained around the counters.
     assert text.replace('identity name=sim_udp_counter silent=true ! ', '').replace(
         'identity name=sim_jitter_counter silent=true ! ', '') == uplink_receiver_head(5000)

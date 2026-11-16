@@ -29,6 +29,8 @@ video:
 
 net:
   jetson_ip: 192.168.0.5
+  # Uplink RTCP: Jetson -> PC port5001; PC -> Jetson SR port5005.
+  # Feedback destination derives from pc_bind_ip/source clock host.
   rtp_port: 5000
   zmq_perception_v2: "tcp://192.168.0.5:5564"  # Jetson PUB → V2 controller/trace consumers
   header_push: "tcp://192.168.0.5:5555"    # PC PUSH → Jetson PULL

@@ -172,6 +172,7 @@ def run() -> int:
     diagnostics_pub = context.socket(zmq.PUB)
     diagnostics_pub.setsockopt(zmq.LINGER, 0)
     diagnostics_pub.setsockopt(zmq.SNDHWM, 2)
+    diagnostics_pub.setsockopt(zmq.CONFLATE, 1)
     diagnostics_pub.bind(_bind(cfg.diagnostics_bind))
     # Flight-recorder stream: every tick and panel state; never blocks control.
     record_pub = None

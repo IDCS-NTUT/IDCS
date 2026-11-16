@@ -12,25 +12,10 @@ from collections import deque
 RTP_CAPS = ('application/x-rtp,media=video,encoding-name=H264,payload=97,'
             'clock-rate=90000,rtcp-fb-nack-pli=(boolean)true')
 
-# Packet callbacks as well as depay/parser/decoder work must run downstream of
-# a native task boundary. Otherwise Python/GIL or decoder stalls block the
-# jitterbuffer's drain and trigger packet loss inside a complete frame. Bound
-# the non-leaky queue by three nominal 30fps timestamp intervals and 512KiB;
-# Gst also retains the buffer crossing a limit. Recorded mixed-source bursts
-# plus a24ms consumer exhaust a one-frame queue despite service being faster
-# than the nominal frame period. Three frames absorb that burst without making
-# the jitterbuffer discard compressed reference packets. No timed playout delay.
-# Sustained overload still backpressures; reference packets are never leaked.
-RETURN_PACKET_QUEUE = ('queue name=return_packets max-size-buffers=0 '
-                       'max-size-bytes=524288 max-size-time=100000000 ! ')
+from common.encoded_queue import encoded_queue
 
-# GstIdentity (a BaseTransform) flattens RTP buffer lists. A Python source-pad
-# callback then reacquires the GIL for EVERY fragment, even when metadata is
-# idle, stretching a keyframe's UDP send over100ms on the Jetson. Queue preserves
-# the native lists, adds a task boundary and remains bounded/non-leaky. The
-# observed packets are still the actual post-rtpbin SSRC/timestamp bytes.
-RETURN_WIRE_QUEUE = ('queue name=return_wire max-size-buffers=0 '
-                     'max-size-bytes=524288 max-size-time=100000000 ! ')
+RETURN_PACKET_QUEUE = 'idcsresyncqueue name=return_packets mode=rtp ! '
+RETURN_WIRE_QUEUE = 'idcsresyncqueue name=return_wire mode=rtp ! '
 
 
 def validate_ports(rtp_port: int, feedback_port: int, sender_report_port: int) -> None:
@@ -55,6 +40,7 @@ def sender_rtp_path(*,pay_name: str) -> str:
     in the RECEIVER caps (RTP_CAPS); the sender consumes incoming native RTCP
     feedback without that filter. Preserve the final post-session identity.
     """
+    encoded_queue('return_wire',rtp=True)
     return (
         f'rtph264pay name={pay_name} pt=97 config-interval=1 ! '
         'return_session.send_rtp_sink_0 '
@@ -89,6 +75,7 @@ def receiver_head(rtp_port: int, jitter_ms: int, *, feedback_host: str | None = 
     Standalone mode still waits for periodic keyframes, but cannot request one
     remotely. Queue/latency bounds remain enabled; no unbounded buffering fix.
     """
+    encoded_queue('return_packets',rtp=True)
     validate_ports(rtp_port, feedback_port, sender_report_port)
     if type(jitter_ms) is not int or not 0 <= jitter_ms <= 2000:
         raise ValueError('return jitter must be 0..2000 ms')
@@ -158,6 +145,7 @@ class ReceiverRecovery:
         gi.require_version('Gst', '1.0')
         from gi.repository import Gst
         self._Gst = Gst
+        self._encoded = pipeline.get_by_name('return_packets')
         self._jitters = []
         self._on_rtp_packet = on_rtp_packet
         self._closed = False
@@ -169,7 +157,7 @@ class ReceiverRecovery:
         # return_packets; their PTS/SSRC/timestamp identity is unchanged.
         if on_rtp_packet is not None:
             pipeline.get_by_name('return_depay').get_static_pad('sink').add_probe(
-                Gst.PadProbeType.BUFFER,on_rtp_packet)
+                Gst.PadProbeType.BUFFER|Gst.PadProbeType.BUFFER_LIST,on_rtp_packet)
         session = pipeline.get_by_name('return_session')
         if session is not None:
             session.connect('new-jitterbuffer', self._new_jitter)
@@ -220,6 +208,11 @@ class ReceiverRecovery:
 
     def stats(self):
         result = dict(self.drops, keyframe_requests=self.keyframe_requests)
+        if getattr(self,'_encoded',None) is not None:
+            with self._encoded.mailbox.condition:
+                box=self._encoded.mailbox
+                result['resync']=dict(box.counts,waiting_for_idr=box.waiting,
+                    pending_aus=int(box.pending is not None),partial_packets=len(box.partial))
         for jitter in self._jitters:
             stats = jitter.get_property('stats')
             for key in ('num-pushed', 'num-lost', 'num-late', 'num-duplicates'):
@@ -234,7 +227,8 @@ class NvidiaKeyframeBridge:
     """Adapt native GstForceKeyUnit feedback to NVIDIA's native force-IDR action.
 
     Some installed NVIDIA versions expose the action without implementing the
-    standard event. Only act after encoder output has started; coalesce storms.
+    standard event. Only act after encoder output has started; requests coalesce
+    until the next actual encoder input, without a100ms recovery delay.
     No bitstream manipulation, artificial frame identity or decoder reseeding.
     """
     def __init__(self, encoder):
@@ -273,7 +267,7 @@ class NvidiaKeyframeBridge:
         # Apply on the encoder input owner, after its first encoded output.
         # No action can fire from RTCP while the encoder is starting/stopping.
         now=time.monotonic()
-        if self.pending and self.started and (self.last_force_s is None or now-self.last_force_s>=.1):
+        if self.pending and self.started:
             self.encoder.emit('force-IDR')
             self.last_force_s=now;self.forced+=1;self.pending=False
         return self._Gst.PadProbeReturn.OK

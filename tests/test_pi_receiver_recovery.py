@@ -17,7 +17,7 @@ def recovery(monkeypatch):
     gst=NS(State=NS(NULL='NULL',PLAYING='PLAYING'),StateChangeReturn=NS(FAILURE='failure'),
            PadLinkReturn=NS(OK='ok'),MessageType=NS(ERROR='error'),
            PadProbeReturn=NS(OK='ok',DROP='drop'),
-           PadProbeType=NS(BUFFER='buffer',EVENT_DOWNSTREAM='event'),EventType=NS(EOS='eos'))
+           PadProbeType=NS(BUFFER=1,BUFFER_LIST=2,EVENT_DOWNSTREAM=4),EventType=NS(EOS='eos'))
     repository.Gst=gst;repository.GstVideo=NS();repository.GLib=NS(idle_add=Mock())
     monkeypatch.setitem(sys.modules,'gi',gi);monkeypatch.setitem(sys.modules,'gi.repository',repository)
     render=ModuleType('rpi.display.render');render.OverlayImage=object
@@ -157,7 +157,7 @@ def test_receiver_eos_is_dropped_and_recovery_dispatched_on_ui_thread(recovery):
     v.pipeline.get_bus=lambda:object()
     recovery.module.ReceiverRecovery=Mock(return_value=v.recovery)
     v._wire_receiver()
-    event_callback=next(c.args[1] for c in v.receiver.get_static_pad('src').add_probe.call_args_list if c.args[0]=='event')
+    event_callback=next(c.args[1] for c in v.receiver.get_static_pad('src').add_probe.call_args_list if c.args[0]==recovery.gst.PadProbeType.EVENT_DOWNSTREAM)
     assert event_callback(None,NS(get_event=lambda:NS(type='eos'))) == 'drop'
     recovery.module.GLib.idle_add.assert_called_once_with(v._receiver_fault,'return stream EOS',0)
     assert v._attempts==0

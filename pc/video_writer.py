@@ -13,20 +13,25 @@ gi.require_version("Gst", "1.0")
 from gi.repository import Gst
 from common.rtp_identity import parse_rtp_identity
 from common.source_frame_ids import SourceFrameIds
+from common.encoded_queue import encoded_queue
 
 PIPELINE_TEMPLATE = (
-    "appsrc name=src is-live=true block=false do-timestamp=true format=time "  # <-- non-blocking, self timestamps
+    "appsrc name=src is-live=true block=false do-timestamp=true format=time max-buffers=1 max-bytes=0 max-time=0 leaky-type=downstream "  # <-- non-blocking, self timestamps
     "caps=video/x-raw,format=BGR,width={w},height={h},framerate={fps}/1 ! "
     "videoconvert ! "
     "{pre_encode_caps} ! "
     "{encoder_chain} ! "
-    "h264parse ! {capture_tee}"
-    "queue leaky=downstream max-size-buffers=120 max-size-bytes=0 max-size-time=0 ! "  # <-- drop if downstream slow
-    "rtph264pay name=rtp_pay pt=96 config-interval=1 aggregate-mode=none ! "
+    "h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! {capture_tee}"
+    "{encoded_send}"
+    "rtph264pay name=rtp_pay pt=96 config-interval=1 aggregate-mode=none ! uplink_session.send_rtp_sink_0 "
+    "rtpbin name=uplink_session rtp-profile=avpf "
+    "uplink_session.send_rtp_src_0 ! "
     "udpsink name=video_udp {udp_bind}host={host} port={port} sync=false async=false"
+    " udpsrc name=uplink_feedback port=5001 caps=application/x-rtcp ! uplink_session.recv_rtcp_sink_0 "
+    "uplink_session.send_rtcp_src_0 ! udpsink host={host} port=5005 sync=false async=false "
     "{capture_branch}"
 )
-# Optional copy of the exact access units sent (tools.roi_live_trial --capture):
+# Optional encoder-output AU evidence copy (tools.roi_live_trial --capture):
 # a leaky branch into an appsink drained by a writer thread, so the send path
 # never waits for Python or the disk.
 CAPTURE_TEE = "tee name=au_tee ! "
@@ -42,17 +47,17 @@ ENCODER_CANDIDATES = (
     {
         "name": "nvh264enc",
         "pre_encode_caps": "video/x-raw,format=NV12,colorimetry=bt709,interlace-mode=progressive,chromasite=mpeg2",
-        "encoder_chain": "nvh264enc preset=low-latency-hq zerolatency=true rc-mode=cbr bframes=0 gop-size=30 bitrate={br}",
+        "encoder_chain": "nvh264enc name=uplink_encoder preset=low-latency-hq zerolatency=true rc-mode=cbr bframes=0 gop-size=30 bitrate={br}",
     },
     {
         "name": "vah264enc",
         "pre_encode_caps": "video/x-raw,format=NV12,colorimetry=bt709,interlace-mode=progressive,chromasite=mpeg2",
-        "encoder_chain": "vah264enc rate-control=cbr bitrate={br} keyframe-period=30",
+        "encoder_chain": "vah264enc name=uplink_encoder rate-control=cbr bitrate={br} keyframe-period=30",
     },
     {
         "name": "x264enc",
         "pre_encode_caps": "video/x-raw,format=I420,colorimetry=bt709,interlace-mode=progressive,chromasite=mpeg2",
-        "encoder_chain": "x264enc tune=zerolatency speed-preset=ultrafast key-int-max=30 bitrate={br} byte-stream=true",
+        "encoder_chain": "x264enc name=uplink_encoder tune=zerolatency speed-preset=ultrafast key-int-max=30 bitrate={br} byte-stream=true",
     },
 )
 
@@ -81,6 +86,7 @@ def build_uplink_pipeline(
         host=host,
         port=port,
         udp_bind=udp_bind,
+        encoded_send=encoded_queue("uplink_send"),
         capture_tee=CAPTURE_TEE if capture else "",
         capture_branch=CAPTURE_BRANCH if capture else "",
         pre_encode_caps=pre_encode_caps_resolved,
@@ -151,7 +157,8 @@ class GstVideoWriter:
         self._last_pts = -1
         self._frame_duration_ns = int(1e9 / fps) if fps > 0 else None
         self._verified_rtp_headers = verified_rtp_headers
-        self._identity_headers: queue.SimpleQueue[dict[str, int | str]] = queue.SimpleQueue()
+        self._identity_headers: queue.Queue = queue.Queue(maxsize=8)
+        self._identity_dropped = 0
         self._rtp_packets = 0
         self._rtp_markers = 0
         self._rtp_missing_meta = 0
@@ -166,7 +173,11 @@ class GstVideoWriter:
             if (payloader.get_factory().get_name() != 'rtph264pay'
                     or int(payloader.get_property('aggregate-mode')) != 0):
                 raise RuntimeError('verified RTP writer requires non-aggregating H264 payloader')
-            payloader.get_static_pad("src").add_probe(
+            # Observe final native session bytes; SSRC collision handling belongs
+            # to rtpbin, so the pre-session payloader is not the wire oracle.
+            udp=self._pipeline.get_by_name('video_udp')
+            packet_pad=payloader.get_static_pad('src') if udp is None else udp.get_static_pad('sink')
+            packet_pad.add_probe(
                 Gst.PadProbeType.BUFFER | Gst.PadProbeType.BUFFER_LIST, self._rtp_probe
             )
         self._capture_sink = self._pipeline.get_by_name("au_copy")
@@ -217,7 +228,7 @@ class GstVideoWriter:
             self._rtp_missing_meta += 1
             return
         source_time_ns = int(time_meta.timestamp)
-        self._identity_headers.put({
+        header = {
             "origin": "pc",
             "frame_id": int(frame_meta.timestamp),
             "src_ts_ms": source_time_ns // 1_000_000,
@@ -225,21 +236,35 @@ class GstVideoWriter:
             "source_clock_domain": "pc_monotonic",
             "rtp_ssrc": packet.key.ssrc,
             "rtp_timestamp": packet.key.timestamp,
-        })
+        }
+        try:self._identity_headers.put_nowait(header)
+        except queue.Full:
+            try:self._identity_headers.get_nowait()
+            except queue.Empty:pass
+            self._identity_dropped += 1
+            self._identity_headers.put_nowait(header)
         self._identity_queued += 1
 
-    def identity_report(self) -> dict[str, int | None]:
+    def identity_report(self) -> dict[str, object]:
         udp = self._pipeline.get_by_name('video_udp')
         return {
             "rtp_packets": self._rtp_packets,
             "rtp_markers": self._rtp_markers,
             "rtp_missing_meta": self._rtp_missing_meta,
             "identity_queued": self._identity_queued,
+            "identity_dropped": self._identity_dropped,
+            "encoded_queue": self._encoded_queue_status(),
             "first_input_local_ns": self._first_input_ns,
             "first_packet_local_ns": self._first_packet_ns,
             "first_marker_local_ns": self._first_marker_ns,
             "udp_bytes_served": None if udp is None else int(udp.get_property('bytes-served')),
         }
+
+    def _encoded_queue_status(self):
+        element=self._pipeline.get_by_name("uplink_send")
+        if element is None:return None
+        with element.mailbox.condition:
+            return dict(element.mailbox.counts,waiting_for_idr=element.mailbox.waiting)
 
     def wait_identity_header(self, timeout_s: float) -> dict[str, int | str] | None:
         try:
@@ -287,7 +312,11 @@ class GstVideoWriter:
         return True
 
     def start_capture(self, directory: Path) -> dict:
-        """Write each sent access unit, from the next keyframe, to ``directory``."""
+        """Write encoder-output AUs, from the next keyframe, to ``directory``.
+
+        Queue resync may retire an AU after this evidence tee; the wire oracle
+        remains the final RTP marker probe.
+        """
         if self._capture_sink is None:
             raise RuntimeError("writer was built without the capture branch")
         directory = Path(directory)

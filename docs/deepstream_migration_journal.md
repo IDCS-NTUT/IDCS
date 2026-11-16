@@ -11142,3 +11142,32 @@ directories. Local commit only, as requested.
 
 This journal is closed as of 2026-10-20. New entries go in
 [docs/journal.md](journal.md).
+
+
+### 2026-11-16 ? live queue policy (Codex; offline candidate)
+
+Base a2e60d1b, isolated branch codex/queue-policy. Added depth-one leaky raw
+handoffs through PC/Jetson/Pi live graphs, directly isolated every live decoder,
+and replaced compressed FIFOs/120-AU leakage with native bounded complete-AU
+mailboxes and SPS/PPS+IDR recovery. Native streaming/loss events/feedback do not
+acquire the GIL. Added PC uplink AVPF feedback5001/SR5005, next-input encoder
+keyframe handling, exact buffer-list identity probes and resident GPU epoch
+fences. Bounded header/evidence histories; latest telemetry conflates; command
+ACK/expiry and deterministic file replay retain their own rules.
+
+Inventory: docs/live_queue_policy_inventory.md (67 reviewed entries). Report:
+deployments/handoff/codex-queue-policy-report.md, also copied to the canonical
+parent-project handoff. Evidence: parent-project deployments/handoff/
+queue-policy-20261116/. Final reproduction65 passed. Full RTP/CPU decoder
+consumer stall1669.901ms: all10871 packets/64 decoded frames continued;
+newest source age6.639ms and recovery1.088ms (<16.667ms).
+Pixel hashes match pristine decode after fragment-loss/keyframe resync; native
+jitter also drains while Python holds the GIL for350ms, including packet loss.
+
+85-file regression:1414 passed,5 skipped,11 subtests, one panel-status failure
+also reproduced unchanged on clean a2e60d1b. Final affected focused set253 pass.
+New permanent graph/source guards and native tests join the deployment test
+selection. Native engine requires target build/preflight/hashes before later
+activation; no Python streaming fallback. No push, stage/install, service action,
+live window, remote Jetson/Pi contact, motor/serial/HIL or external network use.
+Claude authorization remains required for all live validation in the report.

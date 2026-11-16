@@ -207,3 +207,11 @@ class ScoreTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_planner_evidence_history_is_bounded_with_visible_overflow_accounting():
+    scenario=_PlannerEvalScenario({},fps_hz=60.)
+    for index in range(5000):scenario._record_event({'event':'fixture','index':index})
+    assert len(scenario.events)==4096
+    assert scenario.events[0]['index']==904 and scenario.events[-1]['index']==4999
+    assert scenario.events_dropped==904

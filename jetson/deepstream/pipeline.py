@@ -425,6 +425,7 @@ def _pipeline_description(
     resident_newest_frame: bool = False,
     resident_return_register: bool = False,
     native_split_trace: bool = False,
+    uplink_feedback_host: str = "192.168.0.1",
 ) -> str:
     if input_file is not None and "'" in str(input_file):
         raise ValueError("input path cannot contain a single quote")
@@ -440,7 +441,7 @@ def _pipeline_description(
             # join on the camera pad is unaffected.
             + (f"nvvideoconvert name=camera_flip flip-method={argus_flip_method} ! "
                "video/x-raw(memory:NVMM),format=NV12 ! " if argus_flip_method else "")
-            + "queue name=source_queue max-size-buffers=2 leaky=downstream ! mux.sink_0 "
+            + "queue name=source_queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! mux.sink_0 "
         )
         mux = (
             f"nvstreammux name=mux batch-size=1 width={argus_width} height={argus_height} "
@@ -448,9 +449,9 @@ def _pipeline_description(
         )
     elif rtp_input_port is not None:
         source = (
-            uplink_receiver_head(rtp_input_port) + "h264parse ! "
+            uplink_receiver_head(rtp_input_port,feedback_host=uplink_feedback_host) + "h264parse ! "
             "nvv4l2decoder name=decoder enable-max-performance=1 ! "
-            "queue name=source_queue max-size-buffers=2 leaky=downstream ! mux.sink_0 "
+            "queue name=source_queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! mux.sink_0 "
         )
         mux = "nvstreammux name=mux batch-size=1 width=1280 height=720 live-source=true batched-push-timeout=16666 ! "
     else:
@@ -473,7 +474,7 @@ def _pipeline_description(
                                            port=rtp_input_port,camera_enabled=not resident_no_camera,
                                            sim_repeat_headers=resident_sim_repeat_headers,
                                            sim_decoded_queue_buffers=resident_sim_decoded_queue_buffers,
-                                           newest_frame=resident_newest_frame)
+                                           newest_frame=resident_newest_frame,uplink_feedback_host=uplink_feedback_host)
         if resident_newest_frame:
             # Pools hold surfaces still owned by downstream native work; they
             # are not FIFO storage. Leave room to replace the one waiting batch.
@@ -482,6 +483,8 @@ def _pipeline_description(
     if tracker != "none":
         tracker_element = (
             ('! identity name=tracker_input silent=true ' if native_split_trace else '') +
+            ("! queue name=latest_tracker max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream "
+             if live_argus or rtp_input_port is not None else "") +
             f"! nvtracker name=tracker "
             f"ll-lib-file={DS_ROOT}/lib/libnvds_nvmultiobjecttracker.so "
             f"ll-config-file={tracker_config or TRACKER_CONFIGS[tracker]} "
@@ -512,7 +515,10 @@ def _pipeline_description(
         rate = _return_rate_description(return_fps,file_replay=not live_argus and rtp_input_port is None,
             resident=resident_sources)
         tail = (
-            f"{osd}! nvvideoconvert ! "
+            f"{osd}! "
+            + ("queue name=return_raw max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! "
+               if live_argus or rtp_input_port is not None else "")
+            + "nvvideoconvert ! "
             f"video/x-raw(memory:NVMM),format=NV12,width={return_width},height={return_height} ! "
             f"{rate}"
             f"video/x-raw(memory:NVMM),format=NV12,width={return_width},height={return_height},"
@@ -526,21 +532,23 @@ def _pipeline_description(
         )
     else:
         tail = f"{osd}! fakesink name=sink sync=false"
+    roi_handoff=("! queue name=roi_owner max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream "
+                 if seamless_roi else "")
+    if input_file is not None:
+        # Offline replay preserves every admitted frame, including ROI output.
+        roi_handoff=("! queue name=roi_owner max-size-buffers=2 max-size-bytes=0 max-size-time=0 "
+                     if seamless_roi else "")
     return (
         source
         + mux
         + ('queue name=latest_infer max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! '
-           if resident_newest_frame else '')
+           if (live_argus or rtp_input_port is not None) else '')
         + f"nvinfer name=primary config-file-path={nvinfer_config.resolve()} {tracker_element}"
-        # Newest-frame mode publishes synchronously: there is no tracked frame
-        # queued behind publication of another. The older graph retains its
-        # ordered publication worker for compatibility.
-        + ("! identity name=control_owner silent=true " if resident_newest_frame and seamless_roi else
-           "! queue name=control_owner max-size-buffers=1 max-size-bytes=0 max-size-time=0 "
-           if resident_sources and seamless_roi else "")
-        + ("! queue name=roi_owner max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream "
-           if resident_newest_frame and seamless_roi else
-           "! queue name=roi_owner max-size-buffers=2 max-size-bytes=0 max-size-time=0 " if seamless_roi else "")
+        # Publication cannot make NvDCF wait. Surviving frames remain ordered;
+        # retired-source GPU work is fenced separately at native entry.
+        + ("! queue name=control_owner max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream "
+           if (live_argus or rtp_input_port is not None) else "")
+        + roi_handoff
         + tail
     )
 
@@ -614,22 +622,16 @@ def _argus_sensor_probe(pad: Any, info: Any,
 
 def _rtp_identity_probe(pad: Any, info: Any, user_data: tuple[Any, SnapshotTransport]):
     gst, transport = user_data
-    buffer = info.get_buffer()
-    if buffer is None:
-        return gst.PadProbeReturn.OK
-    ok, mapping = buffer.map(gst.MapFlags.READ)
-    if not ok:
-        return gst.PadProbeReturn.OK
-    try:
-        packet = parse_rtp_identity(bytes(mapping.data[:12]))
-    except ValueError:
-        return gst.PadProbeReturn.OK
-    finally:
-        buffer.unmap(mapping)
-    pts_ns = _valid_pts_ns(buffer.pts)
-    if packet.marker and pts_ns is not None:
-        transport.push_rtp_marker(decoded_pts_ns=pts_ns, key=packet.key)
+    from common.gst_buffer_probe import probe_buffers
+    for buffer in probe_buffers(info,buffer_flag=gst.PadProbeType.BUFFER,
+                                buffer_list_flag=gst.PadProbeType.BUFFER_LIST):
+        try:packet = parse_rtp_identity(buffer.extract_dup(0,12))
+        except ValueError:continue
+        pts_ns = _valid_pts_ns(buffer.pts)
+        if packet.marker and pts_ns is not None:
+            transport.push_rtp_marker(decoded_pts_ns=pts_ns, key=packet.key)
     return gst.PadProbeReturn.OK
+
 
 
 # NVDS_TRACKER_SHADOW_LIST_META (nvdsmeta.h); pyds exposes the data classes
@@ -1372,8 +1374,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         help='measurement-only resident SIM/RTP graph without the Argus branch')
     parser.add_argument('--resident-sim-repeat-headers', action='store_true',
         help='repeat cached SPS/PPS on SIM IDRs before native decoding')
+    parser.add_argument('--uplink-feedback-host',default='192.168.0.1',help='PC RTP sender RTCP destination (port5001; SR port5005)')
     parser.add_argument('--resident-sim-decoded-queue-buffers',type=int,choices=range(1,5),default=4,
-        help='restart-only raw decoded SIM queue bound; default preserves four buffers')
+        help='legacy compatibility input; live decoded boundary is always depth1')
     parser.add_argument('--resident-sim-playout-delay-ms',type=int,choices=range(0,31),default=30,
         help='restart-only pre-inference SIM pacing experiment; default preserves30ms')
     parser.add_argument('--resident-yolo-latest', action='store_true',
@@ -1587,6 +1590,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                 resident_no_camera=args.resident_no_camera,
                 resident_sim_repeat_headers=args.resident_sim_repeat_headers,
                 resident_sim_decoded_queue_buffers=args.resident_sim_decoded_queue_buffers,
+                uplink_feedback_host=args.uplink_feedback_host,
                 resident_newest_frame=args.resident_newest_frame,
                 native_split_trace=args.frame_trace_split,
             )
@@ -1596,7 +1600,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
 
     from common.return_rtp import NvidiaKeyframeBridge
     return_recovery=NvidiaKeyframeBridge(pipeline.get_by_name('encoder')) if args.return_h264 else None
-    metadata_source = pipeline.get_by_name("tracker" if args.tracker != "none" else "primary")
+    metadata_source = (pipeline.get_by_name("control_owner") or
+                       pipeline.get_by_name("tracker" if args.tracker != "none" else "primary"))
     if metadata_source is None:
         raise RuntimeError("metadata source element is unavailable")
     src_pad = metadata_source.get_static_pad("src")
@@ -1617,7 +1622,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         # Identical ordered RTP bytes/PTS after the native packet task boundary.
         # Python/GIL waits must not stall the jitterbuffer's timed drain.
         depay.get_static_pad("sink").add_probe(
-            Gst.PadProbeType.BUFFER,
+            Gst.PadProbeType.BUFFER | Gst.PadProbeType.BUFFER_LIST,
             _rtp_identity_probe,
             (Gst, snapshot_transport),
         )
@@ -1665,6 +1670,10 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         native=NativeSourceSwitch(pipeline,Gst,pyds,sources=native_sources,reset_sender=NativeResetSender(),
             batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=(('idle',) if args.resident_no_camera else ('camera',)),
             header_source=snapshot_transport.next_header)
+        for name in ('primary','tracker'):
+            element=pipeline.get_by_name(name)
+            if element is not None:native.observe_gpu_entry(element.get_static_pad('sink'))
+        native.entry_fenced=True
         for element,stage in (('sim_parse','sim_parsed'),('decoder','sim_decoded')):
             native.observe_input_stage(stage,pipeline.get_by_name(element).get_static_pad('src'))
         from jetson.deepstream.sim_playout import SimPlayoutPacer

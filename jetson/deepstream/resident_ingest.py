@@ -17,7 +17,7 @@ from common.runtime_return import ReturnRouteUpdate
 from common.uplink_rtp import uplink_receiver_head
 
 
-def resident_source_description(camera_source,*,width,height,port,camera_enabled=True,sim_repeat_headers=False,sim_decoded_queue_buffers=4,newest_frame=False):
+def resident_source_description(camera_source,*,width,height,port,camera_enabled=True,sim_repeat_headers=False,sim_decoded_queue_buffers=4,newest_frame=False,uplink_feedback_host="192.168.0.1"):
     if (width,height)!=(1280,720):
         raise ValueError('resident source contract requires 1280x720')
     if not 1<=port<=65535:raise ValueError('invalid RTP port')
@@ -27,12 +27,8 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
     if camera_enabled:
         if not camera_source or '! mux.sink_0' not in camera_source:raise ValueError('camera source link missing')
         camera=camera_source.replace('name=source_queue','name=camera_queue').replace('! mux.sink_0','').strip()
-        if newest_frame:
-            # The final decoded hand-off, after mux, owns the single slot.
-            # No earlier source task may retain another waiting image.
-            camera,count=re.subn(r'queue name=camera_queue\b[^!]*',
-                                 'identity name=camera_queue silent=true ',camera,count=1)
-            if count!=1:raise ValueError('newest camera source hand-off missing')
+        camera=re.sub(r'queue name=camera_queue\b[^!]*',
+            'queue name=camera_queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ',camera,count=1)
     if type(sim_decoded_queue_buffers) is not int or not 1<=sim_decoded_queue_buffers<=4:
         raise ValueError('sim_decoded_queue_buffers must be an integer in1..4')
     if newest_frame and sim_decoded_queue_buffers!=1:
@@ -51,18 +47,16 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
     # 212992 default), retaining an initial IDR burst during cold negotiation.
     # This is a bounded socket reserve, not playout delay or a sysctl change.
     sim=('bin.( name=sim_ingest ' + uplink_receiver_head(port, native_counters=True,
-                                                    socket_buffer_bytes=212992) +
+                                                    socket_buffer_bytes=212992,feedback_host=uplink_feedback_host) +
         # The decoder discards parameter sets carried by pre-IDR delta AUs.
         # Let the native parser repeat its cached SPS/PPS at the next IDR;
         # neither frame timestamps nor RTP identity are changed.
         'h264parse name=sim_parse ' + ('config-interval=-1 ' if sim_repeat_headers else '') +
         '! nvv4l2decoder name=decoder enable-max-performance=1 '
-        # Extra surfaces cover frames held by the SIM playout pacer (sim_playout.py)
-        # on sim_queue's src; the default four buffers cover held frames/arrivals.
-        # A smaller experimental bound must be assessed with pacing/cadence together.
+        # Decoder allocation reserve is distinct from the depth-one pending
+        # decoded handoff. The playout pacer can hold one executing raw frame.
         'num-extra-surfaces=4 ! '
-        + ('identity name=sim_queue silent=true ' if newest_frame else
-           f'queue name=sim_queue max-size-buffers={sim_decoded_queue_buffers} max-size-bytes=0 max-size-time=0 leaky=downstream ')
+        + 'queue name=sim_queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream '
         + ') ! source_selector.sink_1 ')
     if camera_enabled:
         return shared + f'bin.( name=camera_ingest {camera} ) ! source_selector.sink_0 ' + sim

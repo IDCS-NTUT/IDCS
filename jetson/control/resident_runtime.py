@@ -149,6 +149,7 @@ def main(argv=None):
         pose=socket(zmq.SUB,args.pose,False);panel=socket(zmq.PULL,args.panel,True)
         intents=socket(zmq.PUB,args.intents,True)
         telemetry=None if args.telemetry_bind is None else socket(zmq.PUB,args.telemetry_bind,True)
+        if telemetry is not None:telemetry.setsockopt(zmq.CONFLATE,1)
         records=None if args.record_bind is None else socket(zmq.PUB,args.record_bind,True)
         if records is not None:records.setsockopt(zmq.SNDHWM,1000)
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s

@@ -103,6 +103,23 @@ def return_decoder_description(gst):
     raise RuntimeError('no supported return-video decoder installed')
 
 
+def return_pipeline_description(port, jitter_ms, decoder_text, *, bind_ip=None,
+                                feedback_host=None, feedback_port=5003,
+                                sender_report_port=5004, queue_buffers=1):
+    from common.return_rtp import receiver_head
+    return (
+        # 4 MB receive buffer: a 20 Mbps keyframe arrives as a burst larger than
+        # the 212 KB kernel default and would lose packets.
+        receiver_head(port,jitter_ms,bind_ip=bind_ip,feedback_host=feedback_host,
+                  feedback_port=feedback_port,sender_report_port=sender_report_port) +
+        f"h264parse name=return_parse ! {decoder_text} ! "
+        "queue name=return_decoded max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! "
+        "videoconvert ! video/x-raw,format=BGR ! "
+        "queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0 ! "
+        "appsink name=sink drop=true sync=false max-buffers=1"
+        )
+
+
 class GstReturnVideo:
     def __init__(
         self,
@@ -120,16 +137,9 @@ class GstReturnVideo:
         from common.return_rtp import receiver_head, ReceiverRecovery
         decoder,decoder_text = return_decoder_description(Gst)
         self.decoder_name = decoder
-        pipeline = (
-            # 4 MB receive buffer: a 20 Mbps keyframe arrives as a burst larger than
-            # the 212 KB kernel default and would lose packets.
-            receiver_head(port,jitter_ms,bind_ip=bind_ip,feedback_host=feedback_host,
-                          feedback_port=feedback_port,sender_report_port=sender_report_port) +
-            f"h264parse name=return_parse ! {decoder_text} ! "
-            "videoconvert ! video/x-raw,format=BGR ! "
-            f"queue leaky=downstream max-size-buffers={queue_buffers} ! "
-            "appsink name=sink drop=true sync=false max-buffers=1"
-        )
+        pipeline = return_pipeline_description(port,jitter_ms,decoder_text,bind_ip=bind_ip,
+            feedback_host=feedback_host,feedback_port=feedback_port,
+            sender_report_port=sender_report_port,queue_buffers=queue_buffers)
         print(f"[ui] return video decoder: {decoder}")
         self._pipeline = Gst.parse_launch(pipeline)
         self.recovery = ReceiverRecovery(self._pipeline)

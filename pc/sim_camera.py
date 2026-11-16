@@ -199,6 +199,7 @@ class _PlannerEvalScenario:
         self.score_epoch = 0
         # Spawn / eliminated / breach events for the flight recorder.
         self.events: list[Dict[str, Any]] = []
+        self.events_dropped = 0
         self._next_target_id = 1
         self._next_spawn_time_s = 0.0
         self._last_frame_id = 0
@@ -215,6 +216,12 @@ class _PlannerEvalScenario:
             **({"outcomes": dict(self.outcomes)} if self.behaviours else {}),
         }
 
+    def _record_event(self, event):
+        if len(self.events)>=4096:
+            del self.events[0]
+            self.events_dropped += 1
+        self.events.append(event)
+
     def clear_score(self) -> int:
         # Existing targets form the starting population of the new score epoch.
         # Keep motion, dwell, RNG, identities, schedule and recorder history.
@@ -222,7 +229,7 @@ class _PlannerEvalScenario:
         self.total_spawned = len(self.active)
         self.eliminated_count = self.breach_count = 0
         self.outcomes = {}
-        self.events.append({'event': 'score_reset', 'epoch': self.score_epoch,
+        self._record_event({'event': 'score_reset', 'epoch': self.score_epoch,
                             'active': len(self.active), 'frame': self._last_frame_id,
                             'time_s': self._time_for_frame(self._last_frame_id)})
         return self.score_epoch
@@ -279,7 +286,7 @@ class _PlannerEvalScenario:
                 index = int(round(elapsed_s * self._fps_hz))
                 if index >= len(target.trajectory) and target.breach_index is None:
                     self._count(target, "exited")
-                    self.events.append({"event": "exit", "target_id": target.target_id,
+                    self._record_event({"event": "exit", "target_id": target.target_id,
                                         "behaviour": target.behaviour, "frame": requested_frame,
                                         "time_s": time_s})
                     continue
@@ -299,7 +306,7 @@ class _PlannerEvalScenario:
             ):
                 self.breach_count += 1
                 self._count(target, "breached")
-                self.events.append({"event": "breach", "target_id": target.target_id,
+                self._record_event({"event": "breach", "target_id": target.target_id,
                                     "behaviour": target.behaviour,
                                     "frame": requested_frame, "time_s": time_s,
                                     "position": [float(v) for v in target.position]})
@@ -338,7 +345,7 @@ class _PlannerEvalScenario:
             self.active = [item for item in self.active if item.target_id != target_id]
             self.eliminated_count += 1
             self._count(target, "eliminated")
-            self.events.append({"event": "eliminated", "target_id": target_id, "frame": frame_id,
+            self._record_event({"event": "eliminated", "target_id": target_id, "frame": frame_id,
                                 "behaviour": target.behaviour,
                                 "time_s": self._time_for_frame(frame_id),
                                 "position": [float(v) for v in target.position],
@@ -428,7 +435,7 @@ class _PlannerEvalScenario:
         self._next_target_id += 1
         self.total_spawned += 1
         self.active.append(target)
-        self.events.append({"event": "spawn", "target_id": target.target_id,
+        self._record_event({"event": "spawn", "target_id": target.target_id,
                             "behaviour": behaviour, "intent": intent,
                             "time_s": float(spawn_time_s),
                             "position": [float(v) for v in spawn_position],
@@ -1139,6 +1146,10 @@ class SimCamera:
             return []
         events, self._planner_eval.events = self._planner_eval.events, []
         return events
+
+    def planner_evidence_status(self):
+        return (dict(pending=len(self._planner_eval.events),dropped=self._planner_eval.events_dropped)
+                if self._planner_eval is not None else dict(pending=0,dropped=0))
 
     def get_planner_eval_stats(self) -> Optional[Dict[str, Any]]:
         """Return live planner-eval counters when the mode is active."""

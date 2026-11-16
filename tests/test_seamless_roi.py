@@ -1462,7 +1462,7 @@ def test_enabled_pipeline_has_one_permanent_video_queue(tmp_path, tracker, sourc
         return_h264_file=None)
     enabled = _pipeline_description(**kwargs, seamless_roi=True)
     off = _pipeline_description(**kwargs, seamless_roi=False)
-    queue = '! queue name=roi_owner max-size-buffers=2 max-size-bytes=0 max-size-time=0 '
+    queue = '! queue name=roi_owner max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream '
     assert enabled.count(queue)==1 and enabled.replace(queue,'')==off
 
 

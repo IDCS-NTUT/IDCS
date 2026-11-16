@@ -166,6 +166,7 @@ class ResidentSimRenderer:
             pose_reason=self.pose_reason,local_plant=False,video_holds=dict(self.video_holds),
             pose_delay_ns=self.pose_delay_ns,
             render_inhibited=self.render_inhibited,
+            planner_evidence=getattr(self.camera,"planner_evidence_status",lambda:None)(),
             uplink_encoder=None if self.encoder_status is None else dict(self.encoder_status),
             startup_warmup=self.startup_warmup,loop_timing=dict(self.loop_timing),
             # Loopback-only scoring for tools.swarm_intent_trial (per-intent outcomes).

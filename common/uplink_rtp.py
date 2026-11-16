@@ -1,19 +1,17 @@
 """SIM RTP receive task boundary; no payload, timestamp or identity rewriting."""
 
-# Do not run Python identity probes or decoder negotiation on the jitterbuffer's
-# timed drain. Its drop-on-latency policy can otherwise remove a fragment from
-# an in-flight IDR even when its network-loss counters remain zero. This bounded
-# non-leaky queue absorbs bursts without waiting to fill or leaking references.
-UPLINK_PACKET_QUEUE = ('queue name=rtp_packets max-size-buffers=0 '
-                       'max-size-bytes=524288 max-size-time=100000000 ! ')
-# Keep cold jitter/depay negotiation off the socket receive task as well.
-# A bounded, non-leaky native queue preserves packet order/PTS and drains
-# immediately; it adds no target playout delay and runs no Python callback.
-UPLINK_RECEIVE_QUEUE = ('queue name=rtp_receive max-size-buffers=0 '
-                        'max-size-bytes=1048576 max-size-time=0 ! ')
+from common.encoded_queue import encoded_queue
+
+# No packet FIFO before jitter. Its native drain hands complete AUs to a
+# nonblocking resync mailbox before Python identity inspection or decode.
+UPLINK_RECEIVE_QUEUE = 'identity name=rtp_receive silent=true ! '
+UPLINK_PACKET_QUEUE = 'idcsresyncqueue name=rtp_packets mode=rtp ! '
 
 
-def uplink_receiver_head(port, *, native_counters=False, socket_buffer_bytes=0):
+def uplink_receiver_head(port, *, native_counters=False, socket_buffer_bytes=0, feedback_host="192.168.0.1"):
+    from common.return_rtp import _host
+    encoded_queue("rtp_packets",rtp=True)
+    feedback_host=_host(feedback_host)
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError('invalid RTP port')
     if type(native_counters) is not bool:
@@ -23,17 +21,20 @@ def uplink_receiver_head(port, *, native_counters=False, socket_buffer_bytes=0):
     return (
         f'udpsrc name=rtp_input port={port} '
         + (f'buffer-size={socket_buffer_bytes} ' if socket_buffer_bytes else '') +
-        'caps=application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000 ! '
+        'caps=\"application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000,rtcp-fb-nack-pli=(boolean)true\" ! '
         + ('identity name=sim_udp_counter silent=true ! ' if native_counters else '') +
         UPLINK_RECEIVE_QUEUE +
-        # A packet-time latency eviction can remove only the SPS or one IDR
-        # fragment during cold native negotiation. num-lost stays zero for
-        # those evictions; even the downstream repeat-headers parser cannot
-        # recover a parameter set it never received. Preserve ordered packets
-        # here; the decoded queue discards old complete frames downstream.
-        'rtpjitterbuffer name=rtp_jitter latency=50 drop-on-latency=false ! '
+        'uplink_session.recv_rtp_sink_0 '
+        'udpsrc port=5005 caps=application/x-rtcp ! uplink_session.recv_rtcp_sink_0 '
+        'uplink_session.send_rtcp_src_0 ! '
+        f'udpsink host={feedback_host} port=5001 sync=false async=false '
+        'rtpbin name=uplink_session rtp-profile=avpf latency=50 drop-on-latency=false do-lost=true '
+        'uplink_session. ! application/x-rtp,media=video,encoding-name=H264,payload=96 ! '
         + ('identity name=sim_jitter_counter silent=true ! ' if native_counters else '') +
-        UPLINK_PACKET_QUEUE + 'rtph264depay name=rtp_depay ! ')
+        UPLINK_PACKET_QUEUE +
+        'rtph264depay name=rtp_depay wait-for-keyframe=true request-keyframe=true ! '
+        'video/x-h264,stream-format=byte-stream,alignment=au ! ')
+
 
 
 def native_packet_counters(pipeline):

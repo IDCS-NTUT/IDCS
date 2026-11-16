@@ -416,14 +416,14 @@ def test_selecting_backlog_preserves_every_exact_image_and_real_gap_is_not_hidde
 
 
 @pytest.mark.parametrize('enabled', [False, True])
-def test_yolo_latest_queue_is_disabled_for_ordered_roi(enabled):
+def test_yolo_and_roi_keep_newest_ordered_frames_in_every_profile(enabled):
     from jetson.deepstream.resident_roi import ResidentRoiPipeline
     p=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
     calls=[];p.yolo_latest=enabled;p.owner=NS(set_property=lambda k,v:calls.append((k,v)))
     p.queue_policy('yolo')
-    assert calls==([('leaky',2),('max-size-buffers',1)] if enabled else [])
+    assert dict(calls)=={'leaky':2,'max-size-buffers':1}
     calls.clear();p.queue_policy('roi')
-    assert calls==([('max-size-buffers',2),('leaky',0)] if enabled else [])
+    assert dict(calls)=={'leaky':2,'max-size-buffers':1}
 
 
 def test_control_metadata_retires_exact_route_before_display_without_crossing_source(monkeypatch):
@@ -570,5 +570,5 @@ def test_resident_control_owner_is_ordered_and_before_the_independent_display_qu
     ordered='queue name=control_owner max-size-buffers=1 max-size-bytes=0 max-size-time=0'
     assert ordered in resident
     assert resident.index('nvtracker name=tracker')<resident.index(ordered)<resident.index('queue name=roi_owner')<resident.index('osd_rgba_convert')
-    assert 'leaky' not in resident.split(ordered,1)[1].split('! queue name=roi_owner',1)[0]
-    assert 'control_owner' not in _pipeline_description(**common,resident_sources=False)
+    assert 'leaky=downstream' in resident.split(ordered,1)[1].split('! queue name=roi_owner',1)[0]
+    assert ordered in _pipeline_description(**common,resident_sources=False)

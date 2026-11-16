@@ -116,6 +116,17 @@ class NativeSourceSwitch:
                 stages={name:dict(value) for name,value in self.input_stages.items()},
                 switch_timings=[dict(row) for row in self.switch_timings])
         jitter=self.pipeline.get_by_name('rtp_jitter')
+        if jitter is None:
+            session=self.pipeline.get_by_name('uplink_session')
+            if session is not None:
+                # rtpbin owns its SSRC-scoped jitterbuffer dynamically.
+                iterator=session.iterate_recurse()
+                while True:
+                    result,element=iterator.next()
+                    if result!=self.gst.IteratorResult.OK:break
+                    factory=element.get_factory()
+                    if factory is not None and factory.get_name()=='rtpjitterbuffer':
+                        jitter=element;break
         from common.uplink_rtp import native_packet_counters
         result['stages'].update(native_packet_counters(self.pipeline))
         if jitter is not None:
@@ -127,7 +138,7 @@ class NativeSourceSwitch:
             result['sim_decoded_queue_buffers']=(int(queue.get_property('current-level-buffers'))
                 if queue.find_property('current-level-buffers') is not None else 0)
         result['decoded_handoffs']={}
-        for name in ('camera_queue','sim_queue','latest_infer','control_owner','roi_owner'):
+        for name in ('camera_queue','sim_queue','latest_infer','latest_tracker','control_owner','roi_owner','return_raw'):
             element=self.pipeline.get_by_name(name)
             if element is not None:
                 queued=element.find_property('current-level-buffers') is not None
@@ -139,9 +150,18 @@ class NativeSourceSwitch:
         result['packet_handoffs']={}
         for name in ('rtp_receive','rtp_packets'):
             element=self.pipeline.get_by_name(name)
-            if element is not None:
+            if element is not None and element.find_property('current-level-buffers') is not None:
                 result['packet_handoffs'][name]=dict(buffers=int(element.get_property('current-level-buffers')),
                     time_ns=int(element.get_property('current-level-time')),leaky=int(element.get_property('leaky')))
+        result['encoded_handoffs']={}
+        for name in ('rtp_packets','return_wire'):
+            element=self.pipeline.get_by_name(name)
+            if element is not None and hasattr(element,'mailbox'):
+                with element.mailbox.condition:
+                    box=element.mailbox
+                    result['encoded_handoffs'][name]=dict(box.counts,
+                        waiting_for_idr=box.waiting,pending_aus=int(box.pending is not None),
+                        partial_packets=len(box.partial),max_age_ns=75_000_000)
         return result
 
     def gpu_input_current(self,buffer):
@@ -166,6 +186,16 @@ class NativeSourceSwitch:
             if self.current is None:return source_pts not in self.pending
             return (stamp is not None and self.current==(stamp.source,stamp.token)
                     and stamp.source not in self.input_faults)
+
+    def observe_gpu_entry(self,pad):
+        """A raw queue drop/switch cannot let retired work seed native history."""
+        def guard(_pad,info):
+            buffer=info.get_buffer()
+            if buffer is not None and not self.gpu_input_current(buffer):
+                with self.lock:self.epoch_rejected+=1
+                return self.gst.PadProbeReturn.DROP
+            return self.gst.PadProbeReturn.OK
+        self.probes.append((pad,pad.add_probe(self.gst.PadProbeType.BUFFER,guard)))
 
     def observe_input_stage(self,name,pad):
         """Read-only cold-start counters, independent of selected-source admission."""

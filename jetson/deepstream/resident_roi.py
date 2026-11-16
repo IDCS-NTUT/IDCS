@@ -17,7 +17,7 @@ from jetson.deepstream.roi_pipeline import RoiPipeline, roi_probe
 
 class RoiWorker:
     """Single native owner, bounded pending images; no socket or GPIO access."""
-    def __init__(self, roi, capacity=16):
+    def __init__(self, roi, capacity=1):
         self.roi = roi
         self.pending = deque()
         self.controls = deque()
@@ -252,7 +252,7 @@ class ResidentRoiPipeline(RoiPipeline):
         except Exception as exc:
             self.pool=None
             self.roi.fault('resident native pool unavailable: '+str(exc))
-        self.worker = RoiWorker(self.roi,capacity=1 if newest_frame else 16)
+        self.worker = RoiWorker(self.roi,capacity=1)
         self.desired_mode = 'yolo'
         self.pending_mode = None
         self.completed = None
@@ -290,30 +290,21 @@ class ResidentRoiPipeline(RoiPipeline):
                 self.mapper = ReturnRtpMapper()
 
     def queue_policy(self, processing_mode):
-        """Called at startup or the fenced source/processing rebind only.
+        """Every live raw handoff keeps only the latest admitted frame.
 
-        YOLO still tracks and publishes every input; only its queued display
-        outputs can be superseded. ROI delivers admitted frames in order.
+        ROI validates strictly increasing identity and its150ms gap separately;
+        an overload may end a lock, but may never turn into a stale FIFO.
         """
-        if getattr(self,'newest_frame',False):
-            self.owner.set_property('max-size-buffers',1)
-            self.owner.set_property('leaky',2)
-            return
-        if not getattr(self, 'yolo_latest', False):
-            return
-        latest = processing_mode == 'yolo'
-        if latest:
-            self.owner.set_property('leaky', 2)  # downstream: discard oldest
-            self.owner.set_property('max-size-buffers', 1)
-        else:
-            self.owner.set_property('max-size-buffers', 2)
-            self.owner.set_property('leaky', 0)
+        self.owner.set_property('max-size-buffers',1)
+        self.owner.set_property('leaky',2)
 
     def _gpu_entry_impl(self,pad,info,data):
-        if getattr(self,'newest_frame',False):
+        if getattr(self,'metadata_data',None) is not None:
             buffer=info.get_buffer()
             resident=getattr(self.metadata_data[1],'resident_ingest',None)
-            if buffer is not None and resident is not None and not resident.native.gpu_input_current(buffer):
+            if (buffer is not None and resident is not None
+                    and not getattr(resident.native,'entry_fenced',False)
+                    and not resident.native.gpu_input_current(buffer)):
                 self.roi.counts['retired_gpu_inputs']+=1
                 return self.gst.PadProbeReturn.DROP
         result = super()._gpu_entry_impl(pad,info,data)
@@ -400,10 +391,9 @@ class ResidentRoiPipeline(RoiPipeline):
         with self.frames_lock:
             self.frames[pts]=(None,skipped)
             # Bound the route ledger if inference/control stops completely.
-            if (getattr(self,'newest_frame',False) or getattr(self, 'yolo_latest', False)) and not skipped:
-                while len(self.frames)>512:
-                    self.frames.pop(next(iter(self.frames)))
-                    self.roi.counts['yolo_route_retired'] += 1
+            while len(self.frames)>512:
+                self.frames.pop(next(iter(self.frames)))
+                self.roi.counts['yolo_route_retired'] += 1
         self.roi.yolo_skipped = skipped
         if self.selector is not None and self.selector_paused != skipped:
             self.selector.pause_for_roi() if skipped else self.selector.resume_from_roi()

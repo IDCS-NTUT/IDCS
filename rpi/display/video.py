@@ -41,6 +41,9 @@ log = logging.getLogger(__name__)
 
 
 def missing_elements(sink: str, *, recording: bool = False) -> list[str]:
+    from common.encoded_queue import register
+    from common.encoded_queue_native import load
+    register();load()
     names = [*REQUIRED_ELEMENTS, sink.split()[0], *(RECORDING_ELEMENTS if recording else ())]
     return [name for name in names if Gst.ElementFactory.find(name) is None]
 
@@ -153,7 +156,7 @@ class ReturnVideo:
         self.recovery = ReceiverRecovery(receiver, bus=self.pipeline.get_bus())
         self._packet_pad = receiver.get_by_name('return_depay').get_static_pad('sink')
         self._packet_callback = packet
-        self._packet_probe = (self._packet_pad.add_probe(Gst.PadProbeType.BUFFER, packet)
+        self._packet_probe = (self._packet_pad.add_probe(Gst.PadProbeType.BUFFER|Gst.PadProbeType.BUFFER_LIST, packet)
                               if self._identity_enabled else None)
         for name,stage in (('return_parse','access_unit'),('return_decoder','decoder_output')):
             self.receiver_trace.attach(Gst,receiver.get_by_name(name),stage,
@@ -184,7 +187,7 @@ class ReturnVideo:
             self._packet_pad.remove_probe(self._packet_probe)
             self._packet_probe = None
         if enabled and not self._closed and self.receiver is not None:
-            self._packet_probe = self._packet_pad.add_probe(Gst.PadProbeType.BUFFER, self._packet_callback)
+            self._packet_probe = self._packet_pad.add_probe(Gst.PadProbeType.BUFFER|Gst.PadProbeType.BUFFER_LIST, self._packet_callback)
 
     def start(self) -> None:
         if self.pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
@@ -307,7 +310,13 @@ class ReturnVideo:
         self._select.set_property("active-pad", self._live_pad if live else self._fallback_pad)
 
     def _on_return_rtp(self, _pad, info):
-        buffer = info.get_buffer()
+        from common.gst_buffer_probe import probe_buffers
+        for buffer in probe_buffers(info,buffer_flag=Gst.PadProbeType.BUFFER,
+                                    buffer_list_flag=Gst.PadProbeType.BUFFER_LIST):
+            self._observe_return_rtp_buffer(buffer)
+        return Gst.PadProbeReturn.OK
+
+    def _observe_return_rtp_buffer(self, buffer):
         if buffer is None:
             return Gst.PadProbeReturn.OK
         try:

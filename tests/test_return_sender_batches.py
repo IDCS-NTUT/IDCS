@@ -6,7 +6,7 @@ import threading
 from common.return_rtp import sender_rtp_path
 
 
-def test_final_wire_queue_preserves_native_batches_bytes_and_pts():
+def test_final_wire_resync_preserves_bytes_and_pts_while_grouping_complete_aus():
     gi=pytest.importorskip('gi')
     try:gi.require_version('Gst','1.0')
     except ValueError:pytest.skip('Gst typelib unavailable')
@@ -41,9 +41,11 @@ def test_final_wire_queue_preserves_native_batches_bytes_and_pts():
     try:
         pipeline.set_state(Gst.State.PLAYING);source=pipeline.get_by_name('source')
         for index in range(3):
+            first.clear()
             data=np.random.default_rng(index).integers(0,256,512*384*3//2,dtype=np.uint8).tobytes()
             buffer=Gst.Buffer.new_wrapped(data);buffer.pts=index*33_333_333;buffer.duration=33_333_333
             assert source.emit('push-buffer',buffer)==Gst.FlowReturn.OK
+            assert first.wait(2)
         assert first.wait(2)
         # Native compound RR+PLI for this exact sender, no UDP/network sockets.
         # Removing the sender capsfilter must not remove keyframe recovery.
@@ -54,12 +56,12 @@ def test_final_wire_queue_preserves_native_batches_bytes_and_pts():
         source.emit('end-of-stream');pipeline.get_by_name('feedback').emit('end-of-stream')
         message=pipeline.get_bus().timed_pop_filtered(5*Gst.SECOND,Gst.MessageType.EOS|Gst.MessageType.ERROR)
         assert message is not None and message.type==Gst.MessageType.EOS
-        assert batches['return_session']==batches['return_wire']
+        assert [item for batch in batches['return_session'] for item in batch]==[item for batch in batches['return_wire'] for item in batch]
         assert list(map(len,batches['pay']))==list(map(len,batches['return_session']))
         assert max(map(len,batches['return_wire']))>20
         assert sum(map(len,batches['return_wire']))>10*len(batches['return_wire'])
         queue=pipeline.get_by_name('return_wire')
-        assert queue.get_property('leaky')==0
-        assert queue.get_property('max-size-bytes')==524288
-        assert queue.get_property('max-size-time')==100_000_000
+        with queue.mailbox.condition:
+            assert queue.mailbox.pending is None and not queue.mailbox.partial
+            assert queue.mailbox.counts['admitted']==3
     finally:pipeline.set_state(Gst.State.NULL);pipeline.get_state(Gst.SECOND)

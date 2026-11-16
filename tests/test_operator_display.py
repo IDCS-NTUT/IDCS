@@ -348,7 +348,7 @@ def test_rtp_identity_fastpath_keeps_conflicting_pts_and_marker_without_pts():
     video.frame_identity=NS(push_rtp_packet=lambda pts,packet:calls.append((pts,packet.marker)))
     def packet(pts,marker=False):
         header=bytes([128,224 if marker else 96,0,1])+b'\0\0\0\x04\0\0\0\x03'
-        return NS(get_buffer=lambda:NS(pts=pts,extract_dup=lambda off,size:header))
+        return NS(type=Gst.PadProbeType.BUFFER, get_buffer=lambda:NS(pts=pts,extract_dup=lambda off,size:header))
     for _ in range(200):video._on_return_rtp(None,packet(100))
     video._on_return_rtp(None,packet(101))  # never skip conflicting PTS
     video._on_return_rtp(None,packet(int(Gst.CLOCK_TIME_NONE),True))

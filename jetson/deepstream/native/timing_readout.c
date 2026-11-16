@@ -36,6 +36,15 @@ static GstPadProbeReturn observe(GstPad *pad,GstPadProbeInfo *info,gpointer valu
  if((h->stage==1||h->stage==STAGES)&&GST_CLOCK_TIME_IS_VALID(pts)&&pts<G_MAXINT64){input(t,pts,ns);}
  g_mutex_unlock(&t->mutex);return GST_PAD_PROBE_OK;
 }
+/* Prime SDK process-wide settings through its public GstMeta initializer,
+ * before any codec element is constructed. Codec g_getenv diagnostics can then
+ * be cleared while SDK component measurement/silence stay initialized. */
+int idcs_timing_initialize_sdk(void){
+ GstBuffer *buffer=gst_buffer_new();if(!buffer){return 0;}
+ GstNvDsMeta *meta=gst_buffer_add_nvds_meta(buffer,NULL,NULL,NULL,NULL);
+ int enabled=meta&&nvds_get_enable_latency_measurement()&&nvds_get_latency_measurement_silent();
+ gst_buffer_unref(buffer);return enabled;
+}
 void *idcs_timing_new(void){Timing *t=g_new0(Timing,1);g_mutex_init(&t->mutex);t->refs=1;return t;}
 void idcs_timing_unref(void *p){release(p);}
 gulong idcs_timing_attach(void *p,GstPad *pad,guint stage){

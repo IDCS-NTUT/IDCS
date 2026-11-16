@@ -1543,6 +1543,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         os.environ["NVDS_ENABLE_COMPONENT_LATENCY_MEASUREMENT"] = "1"
     Gst, GLib, pyds = _require_bindings()
     Gst.init(None)
+    if args.resident_sources:
+        from jetson.deepstream.native_timing import initialize_sdk_measurement
+        initialize_sdk_measurement()
     if args.ready_file is not None:
         try:
             args.ready_file.unlink(missing_ok=True)

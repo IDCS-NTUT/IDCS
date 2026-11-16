@@ -41,6 +41,7 @@ def load():
                 tmp.replace(path)
             finally:tmp.unlink(missing_ok=True)
         lib=ctypes.CDLL(str(path))
+        lib.idcs_timing_initialize_sdk.argtypes=[];lib.idcs_timing_initialize_sdk.restype=ctypes.c_int
         lib.idcs_timing_new.restype=ctypes.c_void_p
         lib.idcs_timing_unref.argtypes=[ctypes.c_void_p]
         lib.idcs_timing_attach.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_uint];lib.idcs_timing_attach.restype=ctypes.c_ulong
@@ -48,6 +49,24 @@ def load():
         lib.idcs_timing_consume.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_uint64,ctypes.POINTER(ctypes.c_double)]
         lib.idcs_timing_counts.argtypes=[ctypes.c_void_p,ctypes.POINTER(ctypes.c_uint64)]
         lib.source_path=str(path);_library=lib;return lib
+
+def initialize_sdk_measurement():
+    """Initialize public SDK metadata settings before constructing codecs.
+
+    The SDK snapshots flags on its first GstNvDsMeta initialization. The codec
+    plugin instead tests their presence during construction, including SILENT.
+    A CPU-only empty buffer initializes the SDK; clearing the codec switches
+    afterward avoids encoder per-frame prints without filtering process output.
+    """
+    flags=('NVDS_ENABLE_LATENCY_MEASUREMENT','NVDS_LATENCY_MEASUREMENT_SILENT',
+           'NVDS_ENABLE_LATENCY_PRINT')
+    os.environ['NVDS_ENABLE_COMPONENT_LATENCY_MEASUREMENT']='1'
+    os.environ[flags[0]]=os.environ[flags[1]]='1'
+    try:
+        if not load().idcs_timing_initialize_sdk():
+            raise RuntimeError('SDK component latency/silence initialization unavailable')
+    finally:
+        for flag in flags:os.environ.pop(flag,None)
 
 class NativeStageTiming:
     native=True

@@ -67,3 +67,23 @@ def test_sdk_component_readout_uses_current_buffer_without_fabricating_identity(
         '-Wl,-rpath,'+str(sdk/'lib'),'-lnvdsgst_meta','-lnvds_meta','-lnvds_utils'],check=True,capture_output=True,text=True,timeout=30)
     result=subprocess.run([str(binary)],env={**os.environ,'NVDS_LATENCY_MEASUREMENT_SILENT':'1'},check=True,capture_output=True,text=True,timeout=10)
     assert 'adapter_rx_unavailable=1' in result.stdout and 'adapter_tracker_unavailable=1' in result.stdout
+
+
+def test_sdk_initialization_survives_cleared_codec_diagnostic_environment():
+    import subprocess, sys
+    script = """
+import ctypes, os, gi
+gi.require_version('Gst','1.0')
+from gi.repository import Gst
+from jetson.deepstream.native_timing import initialize_sdk_measurement
+Gst.init(None)
+initialize_sdk_measurement()
+lib=ctypes.CDLL('/opt/nvidia/deepstream/deepstream/lib/libnvdsgst_meta.so')
+assert lib.nvds_get_enable_latency_measurement()==1
+assert lib.nvds_get_latency_measurement_silent()==1
+assert all(k not in os.environ for k in ('NVDS_ENABLE_LATENCY_MEASUREMENT',
+ 'NVDS_LATENCY_MEASUREMENT_SILENT','NVDS_ENABLE_LATENCY_PRINT'))
+print('SDK_INITIALIZED_CODEC_FLAGS_CLEARED')
+"""
+    result=subprocess.run([sys.executable,'-c',script],check=True,capture_output=True,text=True,timeout=20)
+    assert result.stdout.strip()=='SDK_INITIALIZED_CODEC_FLAGS_CLEARED'

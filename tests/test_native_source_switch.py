@@ -241,3 +241,19 @@ def test_buffers_arriving_during_a_switch_are_dropped_under_either_token():
     assert arrived==[1] and switch.switch_dropped==1 and switch.consume(200) is None
     admit(switch,201)
     assert switch.consume(201).token=='epoch2'  # admission resumes after the switch
+
+
+def test_rtpbin_iterator_status_does_not_replace_input_diagnostics():
+    switch,now,reset,pads=setup()
+    switch.gst.IteratorResult=SimpleNamespace(OK=1,DONE=0)
+    stats=SimpleNamespace(has_field=lambda key:key=='num-pushed',get_value=lambda key:23)
+    jitter=SimpleNamespace(get_factory=lambda:SimpleNamespace(get_name=lambda:'rtpjitterbuffer'),
+                           get_property=lambda name:stats)
+    iterator=iter([(1,jitter),(0,None)])
+    session=SimpleNamespace(iterate_recurse=lambda:SimpleNamespace(next=lambda:next(iterator)))
+    switch.pipeline.get_by_name=lambda name:session if name=='uplink_session' else None
+    result=switch.input_diagnostics()
+    assert result['clock']=='jetson-local monotonic_ns'
+    assert result['sim_rtp']=={'num-pushed':23}
+    assert result['last_decoded_ns']==dict(switch.seen)
+    assert result['decoded_handoffs']=={} and result['encoded_handoffs']=={}

@@ -122,8 +122,8 @@ class NativeSourceSwitch:
                 # rtpbin owns its SSRC-scoped jitterbuffer dynamically.
                 iterator=session.iterate_recurse()
                 while True:
-                    result,element=iterator.next()
-                    if result!=self.gst.IteratorResult.OK:break
+                    iteration_result,element=iterator.next()
+                    if iteration_result!=self.gst.IteratorResult.OK:break
                     factory=element.get_factory()
                     if factory is not None and factory.get_name()=='rtpjitterbuffer':
                         jitter=element;break

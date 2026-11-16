@@ -6388,3 +6388,30 @@ r161 never installed: target CPU compile rejected the nonexistent GstNvDsMeta
 typedef. The installed public SDK declares gst_buffer_add_nvds_meta as NvDsMeta*.
 r162 corrects that type; all other initialization behavior is unchanged.
 r160 remains the installed trial until sealed r162 validation.
+
+
+### 2026-11-17 ? phase 3 experiment 2, native Pi recorder candidate
+
+Replaced per-segment branches, Python keyframe/PTS probes and fixed finalization
+sleeps with splitmuxsink async-finalize and native Matroska offset-to-zero.
+Kept the existing native AU mailbox: plain leaky encoded queues cannot fence
+lost reference chains or isolate blocked storage. A second h264parse negotiates
+Matroska AVC after the mailbox's byte-stream/AU boundary. Configure splitmux
+before linking/requesting pads on the installed Gst versions.
+
+Application code retains byte quota, protected active/finalizing paths, global
+recording acknowledgements and receiver recovery. EOS/fragment receipts plus
+confirmed asynchronous NULL govern retirement. Progress/receipt bounds and a
+fault latch prevent accumulating finalizers; bounded exact child ownership
+handles late filesink errors without killing the display.
+
+Offline evidence: deployments/handoff/week-3-20261116/02-splitmux. Real CPU Gst
+contracts: 8 passed, 1 display-import skip (20 s): sparse IDRs, repeated start,
+empty stop, blocked storage, ENOSPC, lost oldest close receipt and retention.
+Ten earlier produced fragments independently decoded with Gst avdec_h264, all
+first PTS zero/non-delta, complete EOS, encoded/decoded counts equal, no errors,
+warnings or corrupt frames. These are CPU contracts, not Pi live acceptance.
+Related display suite: 37 passed, 5 skipped, one unchanged baseline failure;
+matched untouched source reproduced it. The stale fixture tested display
+delivery for decoder availability; corrected callback fixture passed alone.
+No product cadence change. Live target qualification remains pending.

@@ -1359,6 +1359,7 @@ def main() -> int:
         loop.quit()
 
     bus.connect("message::error", on_error)
+    bus.connect("message::element", lambda _bus, message: display.video.handle_message(message))
     def on_output_eos(_bus, _message) -> None:
         # Receiver EOS is intercepted before the display branch. An EOS here
         # means the persistent output itself stopped, not a recoverable sender.

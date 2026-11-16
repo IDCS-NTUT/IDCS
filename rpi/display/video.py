@@ -36,7 +36,7 @@ REQUIRED_ELEMENTS = (
     "udpsrc", "rtpbin", "rtpjitterbuffer", "rtph264depay", "h264parse", "v4l2h264dec",
     "videotestsrc", "input-selector", "overlaycomposition", "videoconvert",
 )
-RECORDING_ELEMENTS = ("tee", "queue", "h264parse", "matroskamux", "filesink")
+RECORDING_ELEMENTS = ("tee", "h264parse", "splitmuxsink", "matroskamux", "filesink")
 log = logging.getLogger(__name__)
 
 
@@ -218,7 +218,10 @@ class ReturnVideo:
         self.pipeline.set_state(Gst.State.NULL)
 
     def handle_message(self, message) -> bool:
-        """True for receiver-local errors; output/sink failures remain fatal."""
+        """Dispatch recorder receipts/errors before generic receiver recovery."""
+        for recorder in (self.recorder, self._retiring_recorder):
+            if recorder is not None and recorder.handle_message(message):
+                return True
         if message.type != Gst.MessageType.ERROR:
             return False
         for receiver in (self.receiver, *self._retired):
@@ -257,6 +260,8 @@ class ReturnVideo:
 
     def service(self, now: float) -> None:
         """GLib/UI thread only; never rebuild from a streaming callback."""
+        if self.recorder is not None:
+            self.recorder.service(now)
         if self._closed or self._restart_at is None or now < self._restart_at:
             return
         if self._retiring_recorder is not None:

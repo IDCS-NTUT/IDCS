@@ -68,9 +68,23 @@ def test_decode_probe_records_pts_and_receiver_generation_not_fallback_frames(re
     v=recovery.video;v.decoded_cadence=DecodedCadence();v._on_frame=Mock()
     v.frame_identity.push_decoded=Mock();v._generation=2
     monkeypatch.setattr(recovery.module.time,'monotonic_ns',lambda:1000)
+    # Delivery may stall after decode. Availability belongs to the decoder
+    # output callback, while the decoded/display callback owns frame identity.
     assert v._on_decoded_frame(None,NS(get_buffer=lambda:NS(pts=321)))=='ok'
-    assert v.decoded_cadence.snapshot()['samples']==[dict(received_ns=1000,pts_ns=321,generation=2)]
+    assert v.decoded_cadence.snapshot()['samples']==[]
     v.frame_identity.push_decoded.assert_called_once_with(321)
+    del v._wire_receiver
+    v.pipeline.get_bus=lambda:object()
+    recovery.module.ReceiverRecovery=Mock(return_value=v.recovery)
+    v._wire_receiver()
+    callback=next(c.args[1] for c in v.receiver.get_by_name('return_decoder').get_static_pad('src').add_probe.call_args_list
+                  if c.args[1].__name__=='available')
+    assert callback(None,NS(get_buffer=lambda:NS(pts=321)))=='ok'
+    assert v.decoded_cadence.snapshot()['samples']==[dict(received_ns=1000,pts_ns=321,generation=2)]
+    v._on_frame.assert_called_once()
+    v._generation=3
+    callback(None,NS(get_buffer=lambda:NS(pts=654)))
+    assert len(v.decoded_cadence.snapshot()['samples'])==1
 
 
 def test_receiver_start_failure_does_not_stop_successful_fallback_output(recovery):

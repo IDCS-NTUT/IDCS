@@ -781,16 +781,28 @@ separate outbound path.
 While the menu's **Operations -> Recording** is on (the Jetson flight
 recorder runs), the Pi also saves the return video it receives to
 `rpi.operator_display.recording.dir` (`/home/idcs/idcs-recordings/video`).
-The encoded stream is tapped before decoding (no re-encode); each recording
-starts at a keyframe and is written as 60 s Matroska segments named
-`<recording start>-<segment>-return.mkv`; every segment starts at 0:00 and
-plays on its own (no gap between segments, at most a few frames repeated). Stopping finalises the last segment;
-a segment cut off by power loss remains playable. Oldest files are removed
-first beyond `max_total_gb` (15). The video contains the Jetson's OSD (boxes,
-labels, lock box), not the Pi's own HUD or menu, which are drawn locally. It
-lines up with the flight-recorder data by wall-clock time. The display report
-(`~/.local/state/idcs/operator-display.json`) shows `recording` state and the
-current file. The Pi records even when the PC is absent.
+The encoded stream is tapped before decoding, without re-encoding. Native
+`splitmuxsink` owns keyframe boundaries, zero-based Matroska timestamps and
+asynchronous finalization. Configured 60 s segments can extend to the next
+keyframe. Files use `<start>-<session>-<segment>-return.mkv`; each completed
+fragment plays independently. Fragment-closed and EOS receipts confirm
+completion; a power loss or failed finalizer can leave an incomplete fragment.
+
+Oldest closed files are removed first beyond `max_total_gb` (15); active and
+finalizing files stay protected. A bounded native AU mailbox isolates slow
+storage and resumes at a complete keyframe after dropping encoded references.
+Storage errors stop the recording branch while display and menus continue.
+The recording fault stays latched until the request is turned off. Receiver
+recovery waits for the old recording bin to reach NULL before starting a new
+receiver; a stuck owner cannot stack another recorder or decoder.
+
+The video includes the Jetson's OSD, but excludes the Pi's local HUD/menu.
+Wall-clock filenames are approximate session labels, not exact frame joins to
+flight telemetry. The display report
+(`~/.local/state/idcs/operator-display.json`) includes recording state, current
+file, finalizing count, completed files, errors and incomplete fragments. The
+Pi follows the existing confirmed Recording switch, including when the PC UI
+is absent.
 
 ### Recording state and indicator (2026-10-26)
 

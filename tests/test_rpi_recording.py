@@ -1,9 +1,9 @@
-"""Pi return-video recording: retention, keyframe gate, pipeline and config (no GStreamer)."""
+"""Pi return-video recording: retention, pipeline and config (no GStreamer)."""
 import os
 
 import pytest
 
-from rpi.display.recording import KeyframeGate, prune
+from rpi.display.recording import prune
 
 
 def test_prune_removes_oldest_recordings_only(tmp_path):
@@ -16,10 +16,12 @@ def test_prune_removes_oldest_recordings_only(tmp_path):
     assert deleted == files[:2] and all(f.exists() for f in files[2:]) and other.exists()
 
 
-def test_each_recording_starts_at_a_keyframe():
-    g = KeyframeGate()
-    assert not g.accept(is_delta=True) and not g.accept(is_delta=True)
-    assert g.accept(is_delta=False) and g.accept(is_delta=True) and g.passed == 2
+def test_retention_preserves_owned_and_symlink_fragments(tmp_path):
+    active = tmp_path / 'active-return.mkv'; active.write_bytes(b'x' * 100)
+    closed = tmp_path / 'closed-return.mkv'; closed.write_bytes(b'x' * 100)
+    link = tmp_path / 'link-return.mkv'; link.symlink_to(active)
+    assert prune(tmp_path, 0, 0, exclude=[active]) == [closed]
+    assert active.exists() and link.is_symlink()
 
 
 def test_pipeline_has_recording_branch_only_when_configured():

@@ -36,10 +36,12 @@ class MountPoseHistory:
         self._poses: deque = deque()
         self._offset_ns: Optional[float] = None  # PC minus Jetson (mapping midpoint)
 
-    def poll(self) -> int:
-        """Drain received pose messages; returns how many were added."""
+    def poll(self, *, max_messages: int = 256) -> int:
+        """Receive a bounded batch, including malformed messages in the bound."""
+        if type(max_messages) is not int or max_messages < 1:
+            raise ValueError("max_messages must be a positive integer")
         added = 0
-        while True:
+        for _ in range(max_messages):
             try:
                 raw = self._socket.recv(self._zmq.NOBLOCK)
             except self._zmq.Again:

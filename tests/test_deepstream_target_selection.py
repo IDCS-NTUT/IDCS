@@ -87,7 +87,7 @@ def test_source_reset_invalidates_async_jobs_without_restarting_selector():
     selector._config=load_config_bundle(BASE).data
     selector._labels={}
     selector._operator=object()
-    worker=object();selector._process=worker
+    worker=SimpleNamespace(is_alive=lambda: True);selector._process=worker
     selector.reset_source('sim',processing_mode='roi')
     assert selector._source=='sim' and selector._operator is None
     assert selector._latest is None and selector._roi_gate[0].is_set()
@@ -499,3 +499,52 @@ def test_carry_respects_session_target_classes_and_operator_lock():
     assert sel._carry_planner_choice(_carry_snapshot([3]), ("person",), 1.1).selection is None
     sel._carry_planner_choice(_carry_snapshot([3], selected=3, policy="operator_lock"), None, 1.2)
     assert sel._carry_planner_choice(_carry_snapshot([3]), None, 1.3).selection is None
+
+
+def test_dead_selection_worker_cannot_apply_cached_or_operator_selection():
+    selector = _selector_stub(_selected_snapshot(), 10_000_000_000)
+    selector._process = SimpleNamespace(is_alive=lambda: False, exitcode=-6)
+    selector._planner_carry = object()
+    selector.carried = 0
+    source = _selected_snapshot()
+    result = selector.submit_and_apply_snapshot(source)
+    assert result.selection is None and selector._latest is None
+    assert selector._planner_carry is None and selector._requests.empty()
+    assert 'exitcode=-6' in selector.report()['error']
+    with pytest.raises(RuntimeError, match='selection worker exited'):
+        selector.pause_for_roi()
+
+
+def test_pose_receiver_drains_during_idle_and_roi_pause_and_closes(monkeypatch):
+    import threading
+    from jetson.deepstream import mount_pose
+    calls = []
+    class Pose:
+        def __init__(self, endpoint):
+            assert endpoint == 'fixture-only'
+        def poll(self, *, max_messages):
+            assert not gate[1].locked()
+            calls.append(('poll', max_messages))
+        def pose_at(self, *args):
+            pytest.fail('paused policy must not run')
+        def close(self): calls.append(('close',))
+    monkeypatch.setattr(mount_pose, 'MountPoseHistory', Pose)
+    monkeypatch.setattr(async_module, 'DeepStreamTargetSelector', lambda _: object())
+    gate = (threading.Event(), threading.Lock(), SimpleNamespace(value=1))
+    gate[0].set()
+    class Requests:
+        count = 0
+        def get(self, *, timeout):
+            assert 0 <= timeout <= .05
+            self.count += 1
+            if self.count == 1: raise queue.Empty
+            if self.count == 2: return {'roi_epoch': 1}
+            return {'type': 'stop'}
+        def get_nowait(self): raise queue.Empty
+    results = queue.Queue()
+    async_module._worker({'swarm_eval': {'intent_model': {'enabled': True}},
+                          'net': {'zmq_gimbal_state': 'fixture-only'}},
+                         'digest', Requests(), results, gate)
+    assert calls == [('poll', 256)] * 3 + [('close',)]
+    assert results.get_nowait()['type'] == 'ready'
+    assert results.empty()

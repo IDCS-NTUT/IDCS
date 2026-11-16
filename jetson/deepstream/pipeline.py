@@ -1876,6 +1876,14 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     # systemd and Ctrl+C must take the same orderly path as EOS: release
     # DeepStream resources, emit the final report, and remove health files.
     GLib.timeout_add(100, lambda: (loop.quit(), False)[1] if stop_event.is_set() else True)
+    if args.resident_sources:
+        # The resident graph and its model/config wrappers live until process
+        # teardown. Exclude that startup heap from later cyclic-GC scans: a
+        # measured gen-2 scan held Python streaming callbacks for 149.5 ms.
+        # Automatic GC remains enabled for transient frame/control objects.
+        import gc
+        gc.collect(2)
+        gc.freeze()
     pipeline.set_state(Gst.State.PLAYING)
     try:
         if stats.resident_ingest is not None:stats.resident_ingest.branches.start()

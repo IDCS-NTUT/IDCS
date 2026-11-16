@@ -53,3 +53,22 @@ def test_ignores_malformed_and_out_of_order_messages(history):
     assert history.ingest(b"not json") == 0
     assert history.ingest(_pose(2_000_000_000, 0.0, 0.0)) == 1
     assert history.ingest(_pose(1_000_000_000, 0.0, 0.0)) == 0
+
+
+def test_poll_bounds_malformed_backlog_without_disabling_later_receives():
+    # All malformed messages must consume budget too; a bad publisher cannot
+    # turn one poll into an unbounded loop inside selection scheduling.
+    from types import SimpleNamespace
+    history = MountPoseHistory.__new__(MountPoseHistory)
+    class Receiver:
+        reads = 0
+        def recv(self, flags):
+            self.reads += 1
+            return b'invalid'
+    receiver = Receiver()
+    history._socket = receiver
+    history._zmq = SimpleNamespace(NOBLOCK=1, Again=zmq.Again)
+    assert history.poll(max_messages=7) == 0 and receiver.reads == 7
+    assert history.poll(max_messages=3) == 0 and receiver.reads == 10
+    for bad in [0, -1, True, 1.5]:
+        with pytest.raises(ValueError): history.poll(max_messages=bad)

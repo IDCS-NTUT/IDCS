@@ -61,6 +61,7 @@ def _put_latest(target: Any, value: object) -> None:
 
 def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: Any, results: Any,
             roi_gate=None) -> None:
+    mount_pose = None
     try:
         config = copy.deepcopy(config_snapshot)
         learned = config.setdefault("swarm_eval", {}).setdefault("learned_model", {})
@@ -68,7 +69,6 @@ def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: An
         learned["async_worker"] = False
         selector = DeepStreamTargetSelector(config)
         # Mount pose for the flight-intent model (read-only pose subscriber).
-        mount_pose = None
         if (config.get("swarm_eval", {}).get("intent_model") or {}).get("enabled"):
             from jetson.deepstream.mount_pose import MountPoseHistory
             mount_pose = MountPoseHistory(str(config["net"]["zmq_gimbal_state"]))
@@ -79,7 +79,14 @@ def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: An
         pending: Mapping[str, Any] | None = None
         _put_latest(results, {"type": "ready", "config_digest": config_digest})
         while True:
+            # Pose reception is independent of GPU policy work. ROI may pause
+            # policy for minutes; it must not leave this SUB at its high-water
+            # mark and then drain an unbounded backlog inside the ROI gate.
+            if mount_pose is not None:
+                mount_pose.poll(max_messages=256)
             timeout_s = max(0.0, next_run_s - time.monotonic()) if pending is not None else None
+            if mount_pose is not None:
+                timeout_s = min(.05, timeout_s) if timeout_s is not None else .05
             try:
                 incoming = requests.get(timeout=timeout_s)
             except queue.Empty:
@@ -132,7 +139,6 @@ def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: An
                                       lock_track_id=operator.get("lock_track_id"))
                 intent_pose = None
                 if mount_pose is not None:
-                    mount_pose.poll()
                     intent_pose = mount_pose.pose_at(source.frame.source_time_ns, source.frame.source_clock_domain)
                 planner_started_ns = time.monotonic_ns()
                 selected = selector.select_snapshot(source, now_s=time.monotonic(), intent_pose=intent_pose,
@@ -170,6 +176,9 @@ def _worker(config_snapshot: Mapping[str, Any], config_digest: str, requests: An
             next_run_s = time.monotonic() + interval_s
     except Exception as exc:
         _put_latest(results, {"type": "error", "message": str(exc)})
+    finally:
+        if mount_pose is not None:
+            mount_pose.close()
 
 
 def _apply_completed_snapshot(
@@ -307,7 +316,16 @@ class AsyncDeepStreamTargetSelector:
         )
         self._process.start()
 
+    def _worker_fault(self):
+        process = getattr(self, '_process', None)
+        if process is not None and not process.is_alive():
+            return f"selection worker exited (exitcode={process.exitcode})"
+        return None
+
     def pause_for_roi(self):
+        fault = self._worker_fault()
+        if fault is not None:
+            raise RuntimeError(fault)
         gate = self._roi_gate
         if gate is None or gate[0].is_set():
             return
@@ -383,6 +401,11 @@ class AsyncDeepStreamTargetSelector:
         # Semantic labels are immediate and deterministic; expensive policy
         # work remains in the latest-only service process.
         current = normalize_snapshot_class_labels(snapshot, self._labels)
+        fault = self._worker_fault()
+        if fault is not None:
+            self._error = fault
+            self._latest = self._latest_received_ns = self._planner_carry = None
+            return current.model_copy(update={"selection": None})
         now_s = time.monotonic()
         lock, classes = self._poll_operator()
         # Range is qualified here on every frame (the worker sees one in six);
@@ -512,7 +535,7 @@ class AsyncDeepStreamTargetSelector:
             "submitted": self.submitted,
             "applied": self.applied,
             "worker_alive": self._process.is_alive(),
-            "error": self._error,
+            "error": self._worker_fault() or self._error,
             "operator_connected": self._operator is not None,
             "operator_target_classes": None if self._operator is None else list(self._operator.target_classes),
             "operator_locked_frames": self.operator_locked_frames,

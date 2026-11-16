@@ -6486,3 +6486,33 @@ The controlled receiver-recovery generation change was expected and verified.
 Evidence: deployments/handoff/week-3-20261116/02a-splitmux-live/acceptance.json.
 Direct rollback r162 and protected r150 recovery remain retained. Physical/HIL
 permission absent. The next source change (unused pacer) remains pending gates.
+
+
+## 2026-11-17 ? phase 3 combined gates held; r164 rejected, r163 restored
+
+- Combined r164 age nine windows, 2 x 180 s following, 45 starts/30 cycles,
+  30-minute mixed-mode soak and current Camera fixture mechanics passed.
+  Old Camera coordinates were unsuitable for the current bench; refusals were
+  fixture failures, retained. Single 8 s then lost at 7.299 s on a real
+  216.589242 ms source gap after a 174 ms receive pause. Prior unchanged
+  successful ROI repeats do not erase that failure.
+- Two bounded 15 s native ROI traces held, but the second cleanup caught a
+  selection-child SIGABRT: libzmq `_input_stopped`, stream_engine_base.cpp:396.
+  Parent PID stayed alive. Preserved full Apport/core; offline Python-frame
+  extraction confirms MountPoseHistory.poll in _worker at abort. Hooks closed
+  and removed. Sealed rollback 164 attempt2 restored r163 on all three hosts;
+  fresh manifests intentionally say restored-unverified. r150 retained.
+- On restored r163, six bounded 8 s Single traces held. A 149.503776 ms gen2
+  collection after ROI release overlapped 154?168 ms parser/decode/normalizer/
+  selector pauses. This establishes a harmful GC boundary, not proof that GC
+  caused the earlier uninstrumented source gap. CPU idle/backpressure pose
+  fixtures did not reproduce the libzmq abort. Its exact trigger remains open.
+- Candidate r165 keeps automatic transient GC enabled but freezes the long-
+  lived startup heap before PLAYING; bounded pose reception runs outside the
+  ROI GPU gate even when policy is idle; child death clears cached selection
+  and reports its exit code without waiting on an abandoned ROI gate. These
+  are measured-boundary mitigations, not a claimed vendor root-cause fix.
+  Offline affected suite 262 passed; one new stub missed `carried`, corrected
+  and only that check rerun: passed. Live/three-host checks pending.
+- Evidence: deployments/handoff/week-3-20261116/06-combined-gates and
+  07-runtime-pause. Phase 4 remains unstarted. No physical/HIL activation.

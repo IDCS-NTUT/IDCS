@@ -168,16 +168,17 @@ def test_mux_resource_rekey_is_exact_and_does_not_rewrite_source_identity():
     assert switch.fault and switch.unmatched_completion==1
 
 
-def test_capture_reconfigure_is_only_blocked_after_first_frame_other_events_unchanged():
+@pytest.mark.parametrize("source", ["camera", "sim", "idle"])
+def test_capture_reconfigure_is_only_blocked_after_first_frame_other_events_unchanged(source):
     switch,now,reset,pads=setup()
-    switch.seen.clear();switch.reconfigure_blocked={'camera':0}
+    switch.seen.clear();switch.reconfigure_blocked={source:0}
     info=SimpleNamespace(get_event=lambda:SimpleNamespace(type='reconfigure'))
-    assert switch._upstream(None,info,'camera')==0
-    switch._seen(None,None,'camera')
-    assert switch._upstream(None,info,'camera')==1
-    assert switch.reconfigure_blocked['camera']==1
+    assert switch._upstream(None,info,source)==0
+    switch._seen(None,None,source)
+    assert switch._upstream(None,info,source)==1
+    assert switch.reconfigure_blocked[source]==1
     other=SimpleNamespace(get_event=lambda:SimpleNamespace(type='flush-start'))
-    assert switch._upstream(None,other,'camera')==0
+    assert switch._upstream(None,other,source)==0
 
 
 def test_async_encoded_tail_is_fenced_not_required_to_empty_before_tracker_reset():

@@ -33,15 +33,17 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
         raise ValueError('sim_decoded_queue_buffers must be an integer in1..4')
     if newest_frame and sim_decoded_queue_buffers!=1:
         raise ValueError('newest_frame requires one decoded slot')
+    def normalize(name):
+        # r156's shared transform returned zero pixels for textured input at
+        # the same PTS after a source switch. Keep each fixed-profile input's
+        # GPU context and allocation pool alive independently of selection.
+        return (
+            f'nvvideoconvert name={name} compute-hw=1 disable-passthrough=true '
+            + ('output-buffers=8 ' if newest_frame else '') + '! '
+            f'capsfilter name={name}_caps caps="video/x-raw(memory:NVMM),format=NV12,width=1280,height=720" ')
     shared=(
         'input-selector name=source_selector sync-streams=true sync-mode=clock '
-        'cache-buffers=false drop-backwards=true ! '
-        # Test an explicit GPU transform before inference. Default compute uses
-        # VIC on Jetson; copy-hw already defaults to GPU. This isolates the
-        # transform path, not a proven cache/synchronization fault.
-        'nvvideoconvert name=source_normalize compute-hw=1 disable-passthrough=true '
-        + ('output-buffers=8 ' if newest_frame else '') + '! '
-        'video/x-raw(memory:NVMM),format=NV12,width=1280,height=720 ! mux.sink_0 ')
+        'cache-buffers=false drop-backwards=true ! mux.sink_0 ')
     # Request the host's unprivileged rmem_max explicitly. Linux doubles this
     # SO_RCVBUF request for skb accounting (425984 here versus the inherited
     # 212992 default), retaining an initial IDR burst during cold negotiation.
@@ -57,9 +59,9 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
         # decoded handoff. The playout pacer can hold one executing raw frame.
         'num-extra-surfaces=4 ! '
         + 'queue name=sim_queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream '
-        + ') ! source_selector.sink_1 ')
+        + '! ' + normalize('sim_normalize') + ') ! source_selector.sink_1 ')
     if camera_enabled:
-        return shared + f'bin.( name=camera_ingest {camera} ) ! source_selector.sink_0 ' + sim
+        return shared + f'bin.( name=camera_ingest {camera} ! ' + normalize('camera_normalize') + ') ! source_selector.sink_0 ' + sim
     # Camera-off measurement builds still need an inactive Standby stream: the
     # resident readiness receipt and H.264 return proof are frame-driven.  This
     # internal black source is not an operator-selectable source and never has a
@@ -69,7 +71,7 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
     idle=(
         'bin.( name=idle_ingest videotestsrc name=idle_black is-live=true do-timestamp=true pattern=black ! '
         'video/x-raw,format=I420,width=1280,height=720,framerate=5/1 ! '
-        'nvvideoconvert ! video/x-raw(memory:NVMM),format=NV12 ! '
+        'nvvideoconvert name=idle_normalize compute-hw=1 disable-passthrough=true ! video/x-raw(memory:NVMM),format=NV12 ! '
         'queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ) '
         '! source_selector.sink_0 ')
     return shared + idle + sim

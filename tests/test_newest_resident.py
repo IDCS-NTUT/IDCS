@@ -28,7 +28,9 @@ def test_decoder_isolated_before_newest_infer_and_synchronous_control():
     pre=text.split('nvinfer name=primary')[0]
     decoded=pre.split('nvv4l2decoder name=decoder')[1]
     assert 'queue name=sim_queue max-size-buffers=1' in decoded and 'queue name=camera_queue max-size-buffers=1' in pre
-    assert 'nvvideoconvert name=source_normalize compute-hw=1 disable-passthrough=true' in pre
+    assert 'name=source_normalize' not in pre
+    for name in ['camera_normalize','sim_normalize']:
+        assert f'nvvideoconvert name={name} compute-hw=1 disable-passthrough=true output-buffers=8' in pre
     assert 'identity name=sim_queue' not in text and 'identity name=camera_queue' not in text
     assert 'queue name=control_owner max-size-buffers=1' in text and 'identity name=control_owner' not in text
     slot='queue name=latest_infer max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream'

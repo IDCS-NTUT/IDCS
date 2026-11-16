@@ -295,7 +295,7 @@ def test_display_pipeline_description():
     text=display+receiver_description(port=5002,jitter_ms=20)
     assert "port=5002" in text and "v4l2h264dec" in text and "overlaycomposition" in text
     assert "waylandsink fullscreen=true" in text
-    assert text.index('v4l2convert') < text.index('overlaycomposition')  # blend RGB, not repeated YUV conversion
+    assert text.index('videoconvert') < text.index('overlaycomposition')  # blend RGB, not repeated YUV conversion
     assert 'post-drop-messages=true drop-messages-interval=100' in text
     assert 'latency=20 drop-on-latency=false' in text  # no larger playout delay
 

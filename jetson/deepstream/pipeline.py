@@ -1674,7 +1674,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         native_sources=('idle','sim') if args.resident_no_camera else ('camera','sim')
         available_sources=('sim',) if args.resident_no_camera else ('camera','sim')
         native=NativeSourceSwitch(pipeline,Gst,pyds,sources=native_sources,reset_sender=NativeResetSender(),
-            batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=(('idle',) if args.resident_no_camera else ('camera',)),
+            batch_pad=pipeline.get_by_name('mux').get_static_pad('src'),fixed_sources=native_sources,
             header_source=snapshot_transport.next_header)
         for name in ('primary','tracker'):
             element=pipeline.get_by_name(name)

@@ -74,7 +74,8 @@ def test_idle_stale_frame_is_rejected_without_new_source():
     finally:p.set_state(Gst.State.NULL)
 
 
-def test_pi_decode_availability_continues_while_overlay_consumer_is_held(monkeypatch):
+@pytest.mark.parametrize('hold_ms',[100,250,1000])
+def test_pi_decode_availability_continues_while_overlay_consumer_is_held(monkeypatch,hold_ms):
     Gst=gst()
     import gi
     try:gi.require_version("GstVideo","1.0")
@@ -82,8 +83,6 @@ def test_pi_decode_availability_continues_while_overlay_consumer_is_held(monkeyp
     import rpi.display.video as video
     required=['videotestsrc','videoconvert','overlaycomposition','input-selector']
     if any(Gst.ElementFactory.find(n) is None for n in required):pytest.skip('CPU Pi display fixture plugins unavailable')
-    description=video.display_description
-    monkeypatch.setattr(video,'display_description',lambda **kw:description(**kw).replace('v4l2convert','videoconvert'))
     monkeypatch.setattr(video,'receiver_description',lambda **kw:
         'videotestsrc is-live=true ! video/x-raw,format=I420,width=64,height=64,framerate=30/1 ! '
         'identity name=return_depay ! identity name=return_parse ! identity name=return_decoder ! '
@@ -103,8 +102,8 @@ def test_pi_decode_availability_continues_while_overlay_consumer_is_held(monkeyp
     overlay.get_static_pad('src').add_probe(Gst.PadProbeType.BUFFER,seen)
     try:
         v.start();v.show_live(True);assert entered.wait(2)
-        initial=len(available);time.sleep(1)
-        assert len(available)-initial>=20
+        initial=len(available);time.sleep(hold_ms/1000)
+        assert len(available)-initial>=max(1,hold_ms//50)
         release.set();until(lambda:len(output)>=5)
         assert len(set(output[-5:]))==5
     finally:release.set();v.stop()

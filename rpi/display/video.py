@@ -3,13 +3,13 @@
     udpsrc -> rtpjitterbuffer -> depay -> parse -> v4l2h264dec (hardware) --\\
                                                                            input-selector
     videotestsrc black (shown while the stream is absent) -----------------/
-        -> v4l2convert (hardware I420 -> BGRx; the desktop's Wayland only takes RGB)
+        -> videoconvert (I420 -> BGRx; the desktop's Wayland only takes RGB)
         -> overlaycomposition (status bar, alerts, menu, HUD) -> sink
 
-The overlay is blended only inside its own rectangles, so the Pi's CPU cost
-is decode bookkeeping plus a few small blends (about 5% of one core at
-720p30). The black fallback keeps the overlay visible, with its NO VIDEO
-alert, when the Jetson is not sending.
+The overlay is blended only inside its own rectangles. Conversion uses the
+standard CPU element: the shared V4L2 conversion pool stalled across a source
+switch after an encoder hold in r156. The black fallback keeps the overlay
+visible, with its NO VIDEO alert, when the Jetson is not sending.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from common.video_health import DecodedCadence,ReceiverBufferTrace  # noqa: E402
 
 REQUIRED_ELEMENTS = (
     "udpsrc", "rtpbin", "rtpjitterbuffer", "rtph264depay", "h264parse", "v4l2h264dec",
-    "videotestsrc", "input-selector", "overlaycomposition", "v4l2convert",
+    "videotestsrc", "input-selector", "overlaycomposition", "videoconvert",
 )
 RECORDING_ELEMENTS = ("tee", "queue", "h264parse", "matroskamux", "filesink")
 log = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ def missing_elements(sink: str, *, recording: bool = False) -> list[str]:
 def display_description(*, sink: str, width: int, height: int) -> str:
     return (
         "input-selector name=select sync-streams=false ! "
-        "v4l2convert ! video/x-raw,format=BGRx ! "
+        "videoconvert n-threads=2 ! video/x-raw,format=BGRx ! "
         "overlaycomposition name=overlay ! "
         f"{sink} "
         "videotestsrc is-live=true pattern=black ! "

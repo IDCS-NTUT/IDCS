@@ -232,10 +232,10 @@ class NativeSourceSwitch:
 
     def _upstream(self,pad,info,source):
         event=info.get_event()
-        # input-selector sends RECONFIGURE to both old and new inputs during
-        # active-pad changes. Once a fixed Argus capture is producing frames,
-        # that renegotiation can recreate its CaptureSession while buffers are
-        # still live. Initial negotiation and all other events remain intact.
+        # Selection does not change either input's fixed profile. Keep each
+        # warm capture/decoder and its normalizer pool negotiated independently
+        # of active-pad changes. Initial negotiation before the first frame
+        # and every other event remain intact.
         if event is not None and event.type==self.gst.EventType.RECONFIGURE:
             with self.lock:
                 if source in self.seen:

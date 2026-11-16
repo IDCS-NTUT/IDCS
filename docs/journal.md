@@ -6244,3 +6244,7 @@ the estimator, redirect steering, refresh the0.5s coast deadline or hide measure
 ages. HIL changes are fake-fixture only while physical authority remains held.
 Candidate is provisional pending age, ROI, following, stability and Camera ROI
 gates;139 remains rollback. Evidence external handoff/evening-20261116.
+
+## 2026-11-16 Queue policy live candidate preparation
+
+User/Claude released offline-only restriction via `deployments/handoff/codex-queue-policy-live-20261116.md`. Candidate is r150 + 8ec9626e + test corrections only: FIRE CTRL without movement permission expects SAFE; loopback runtime fixture supplies its constructed ROI queue. Authority implementation unchanged. Initial three-host owner/Standby/panel audit passed, physical authority remains disabled. Actual bounded UDP 5001 PC <-> 5005 Jetson checks passed without firewall changes. Local 92-file suite: 1561 passed, 5 skipped, 7 subtests; one incomplete fixture corrected, failed check rerun with 13 native queue fixtures: 14 passed. PC excludes unavailable GstVideo operator-menu typelib as before. All artifacts: `/home/idcs/Desktop/project/deployments/handoff/queue-policy-live-20261116/`. Sealed staging/live qualification pending; r150 rollback and r139 retained.

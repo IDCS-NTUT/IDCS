@@ -181,6 +181,9 @@ def test_status_modes_alerts_and_links():
     assert status.panel_mode(10.2) == "SAFE"
     assert status.fire_text(10.2) == "fire ready"
     status.on_panel({"fire_arm": False, "manual_active": True, "control_cmd_enabled": False}, 10.0)
+    # FIRE CTRL master permission gates manual movement too.
+    assert status.panel_mode(10.2) == "SAFE"
+    status.on_panel({"fire_arm": False, "manual_active": True, "control_cmd_enabled": True}, 10.0)
     assert status.panel_mode(10.2) == "MANUAL"
     assert status.fire_text(10.2) == "fire off"
     status.on_panel({"fire_arm": False, "fire": True, "manual_active": False,

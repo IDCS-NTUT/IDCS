@@ -18,6 +18,7 @@ from tests.test_seamless_roi import adapter
 def connect_native(runtime,transaction,owners,roi):
     wire=ResidentRoiPipeline.__new__(ResidentRoiPipeline)
     wire.roi=roi;wire.worker=RoiWorker(roi)
+    wire.owner=Mock()  # Model the constructed native ROI queue for mode commits.
     wire.frames_lock=threading.Lock();wire.frames={};wire.display_frames=OrderedDict()
     wire.identity_frames=deque(maxlen=128);wire.identity_generation=0
     wire.desired_mode='yolo';wire.pending_mode=None

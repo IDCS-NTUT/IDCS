@@ -436,7 +436,8 @@ class ResidentRoiPipeline(RoiPipeline):
             self.selector.pause_for_roi() if skipped else self.selector.resume_from_roi()
             self.selector_paused = skipped
         if skipped:
-            self.stage_clock.record_infer_input(time.monotonic(),pts_ns=pts)
+            if not (getattr(self.stage_clock, "native", False) is True):
+                self.stage_clock.record_infer_input(time.monotonic(),pts_ns=pts)
             self.roi.counts['yolo_skipped'] += 1
             if self.owner.get_static_pad('sink').chain(buffer) != self.gst.FlowReturn.OK:
                 self.fault('resident ROI video bypass failed')

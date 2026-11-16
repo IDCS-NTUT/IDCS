@@ -19,6 +19,7 @@ import argparse
 import json
 import re
 import sys
+import os
 import threading
 import time
 import uuid
@@ -711,7 +712,8 @@ def _detector_probe_impl(pad: Any, info: Any, user_data: tuple[Any, "Verificatio
             stats.roi.counts['detector_pretracked_objects'] += sum(
                 observation.track_id is not None for observation in observations)
         stats.raw_detections[int(frame_meta.frame_num)] = observations
-        stats.detector_output_at_s[int(frame_meta.frame_num)] = time.monotonic()
+        if not (getattr(stats.video_trace, "native", False) is True):
+            stats.detector_output_at_s[int(frame_meta.frame_num)] = time.monotonic()
         while len(stats.raw_detections) > 64:  # bounded if the tracker side stalls
             del stats.raw_detections[next(iter(stats.raw_detections))]
         while len(stats.detector_output_at_s) > 64:
@@ -771,11 +773,23 @@ def _metadata_probe_impl(pad,info,user_data,*,control_before_display=False):
         resident=getattr(stats,'resident_ingest',None)
         stamp=None if resident is None else resident.stamp(pts_ns)
         if resident is not None and stamp is None:continue
-        decode_to_infer_input_ms, infer_stage_ms, rx_ts_ms = stage_clock.consume(
-            infer_output_at_s, pts_ns=_valid_pts_ns(buffer.pts))
+        if (getattr(stage_clock, "native", False) is True):
+            decode_to_infer_input_ms, infer_stage_ms, rx_ts_ms = stage_clock.consume_buffer(
+                buffer, pts_ns=_valid_pts_ns(buffer.pts))
+            if rx_ts_ms is None:
+                rx_ts_ms = infer_output_at_s * 1000.0
+        else:
+            decode_to_infer_input_ms, infer_stage_ms, rx_ts_ms = stage_clock.consume(
+                infer_output_at_s, pts_ns=_valid_pts_ns(buffer.pts))
         detector_at_s = stats.detector_output_at_s.pop(int(frame_meta.frame_num), None)
         tracker_stage_ms = None
-        if detector_at_s is not None and infer_stage_ms is not None:
+        if (getattr(stage_clock, "native", False) is True):
+            primary_ms, tracker_stage_ms = stage_clock.last_components
+            if primary_ms is not None and tracker_stage_ms is not None:
+                stats.detector_ms_total += primary_ms
+                stats.tracker_ms_total += tracker_stage_ms
+                stats.split_frames += 1
+        elif detector_at_s is not None and infer_stage_ms is not None:
             tracker_stage_ms = max(0.0, (infer_output_at_s - detector_at_s) * 1000.0)
             stats.tracker_ms_total += tracker_stage_ms
             stats.detector_ms_total += max(0.0, infer_stage_ms - tracker_stage_ms)
@@ -1215,7 +1229,7 @@ def _encoded_output_probe(pad: Any, info: Any, user_data: tuple[Any, Verificatio
     buffer=info.get_buffer()
     if buffer is not None:
         stats.encoded_buffers += 1
-        if stats.video_trace is not None:
+        if stats.video_trace is not None and not (getattr(stats.video_trace, "native", False) is True):
             stats.video_trace.mark('encoded_output',time.monotonic_ns(),int(buffer.pts))
         if stats.frame_trace is not None:stats.frame_trace.emit_stage('encoder_output',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
     return gst.PadProbeReturn.OK
@@ -1251,7 +1265,7 @@ class ReturnRateGate:
 def _return_gate_probe(pad: Any, info: Any, user_data: tuple[Any, ReturnRateGate]):
     gst, gate, *traces = user_data
     buffer=info.get_buffer()
-    if buffer is not None and traces and traces[0] is not None:
+    if buffer is not None and traces and traces[0] is not None and not (getattr(traces[0], "native", False) is True):
         traces[0].mark('return_input',time.monotonic_ns(),int(buffer.pts))
     if buffer is None or gate is None or gate.admit(time.monotonic()):
         return gst.PadProbeReturn.OK
@@ -1272,7 +1286,7 @@ def _return_rate_probe(
     if buffer is not None:
         stats.return_frames += 1
         trace=getattr(stats,'video_trace',None)
-        if trace is not None:trace.mark('return_output',time.monotonic_ns(),int(buffer.pts))
+        if trace is not None and not (getattr(trace, "native", False) is True):trace.mark('return_output',time.monotonic_ns(),int(buffer.pts))
         if stats.frame_trace is not None:stats.frame_trace.emit_stage('osd_return_output',time.monotonic_ns(),_valid_pts_ns(buffer.pts))
     return gst.PadProbeReturn.OK
 
@@ -1519,6 +1533,10 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     if args.gpu_osd:
         from common.ui_fonts import configure_fonts
         configure_fonts()
+    if args.resident_sources:
+        os.environ["NVDS_ENABLE_LATENCY_MEASUREMENT"] = "1"
+        os.environ["NVDS_LATENCY_MEASUREMENT_SILENT"] = "1"
+        os.environ["NVDS_ENABLE_COMPONENT_LATENCY_MEASUREMENT"] = "1"
     Gst, GLib, pyds = _require_bindings()
     Gst.init(None)
     if args.ready_file is not None:
@@ -1550,7 +1568,12 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         stats.shadow_policy = ShadowTrackPolicy(args.shadow_min_confidence, args.shadow_max_age)
     if args.id_stitch_max_gap is not None:
         stats.stitcher = TrackIdStitcher(max_gap_frames=args.id_stitch_max_gap)
-    stage_clock = StageClock()
+    if args.resident_sources:
+        from jetson.deepstream.native_timing import NativeStageTiming
+        stage_clock = NativeStageTiming()
+        stats.video_trace = stage_clock
+    else:
+        stage_clock = StageClock()
     snapshot_transport: SnapshotTransport | None = None
     target_selector: AsyncDeepStreamTargetSelector | None = None
     try:
@@ -1700,6 +1723,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                                                    real_capable=initial_bundle is not None and enabled(initial_bundle.data))
         from jetson.deepstream.source_branches import NativeSourceBranches
         stats.resident_ingest.branches=NativeSourceBranches(pipeline,Gst,on_fault=native.input_failed,sources=native_sources)
+    if (getattr(stage_clock, "native", False) is True):
+        stage_clock.attach(pipeline.get_by_name("mux").get_static_pad("src"), "roi_input")
     if args.seamless_roi:
         metadata_id = src_pad.add_probe(Gst.PadProbeType.BUFFER, _metadata_probe, metadata_data)
         def roi_fail(reason):
@@ -1733,6 +1758,10 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         # cannot be an all-input completion ledger. The serialized tracker
         # reset and admission tokens fence async work independently of return fps.
         stats.resident_ingest.start(args.resident_owner_bind)
+    if args.return_h264 and (getattr(stage_clock, "native", False) is True):
+        stage_clock.attach(pipeline.get_by_name("return_rate").get_static_pad("sink"), "return_input")
+        stage_clock.attach(pipeline.get_by_name("return_rate").get_static_pad("src"), "return_output")
+        stage_clock.attach(pipeline.get_by_name("h264parse").get_static_pad("src"), "encoded_output")
     if args.return_h264:
         _attach_return_rate_probes(Gst, pipeline, stats, fps=args.return_fps,resident=args.resident_sources)
         h264parse = pipeline.get_by_name("h264parse")
@@ -1758,7 +1787,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         raise RuntimeError("unable to attach DeepStream stage timing probes")
     decode_pad=(pipeline.get_by_name('source_selector').get_static_pad('src')
                 if args.resident_sources else source_src_pad)
-    decode_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "decode",stats.video_trace))
+    if not (getattr(stage_clock, "native", False) is True):
+        decode_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "decode",stats.video_trace))
     if stats.frame_trace is not None:
         def trace_decoder(_pad,info):
             buffer=info.get_buffer()
@@ -1778,7 +1808,11 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         stats.sensor_frames = SensorFrameIndex()
         source_src_pad.add_probe(Gst.PadProbeType.BUFFER, _argus_sensor_probe,
                                  (Gst, ArgusSensorMetaReader(), stats.sensor_frames, stats.lock_trace))
-    primary_sink_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "infer_input",stats.video_trace))
+    if (getattr(stage_clock, "native", False) is True):
+        for stage, pad in [("decode", decode_pad), ("infer_input", primary_sink_pad)]:
+            stage_clock.attach(pad, stage)
+    else:
+        primary_sink_pad.add_probe(Gst.PadProbeType.BUFFER, _stage_probe, (Gst, stage_clock, "infer_input",stats.video_trace))
     if stats.frame_trace is not None:
         mux = pipeline.get_by_name('mux')
         mux_src_pad = None if mux is None else mux.get_static_pad('src')

@@ -431,7 +431,8 @@ class RoiPipeline:
             self.selector_paused = skipped
         if skipped:
             from jetson.deepstream.pipeline import _valid_pts_ns
-            self.stage_clock.record_infer_input(time.monotonic(), pts_ns=_valid_pts_ns(buffer.pts))
+            if not (getattr(self.stage_clock, "native", False) is True):
+                self.stage_clock.record_infer_input(time.monotonic(), pts_ns=_valid_pts_ns(buffer.pts))
             # Same NV12 caps and batch-size=1 on both paths. Calling the common
             # queue sink directly transfers this buffer around BOTH GPU elements;
             # no interval approximation and no fake detector metadata.

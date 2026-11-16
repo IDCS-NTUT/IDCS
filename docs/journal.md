@@ -6380,3 +6380,11 @@ r158 passed all 22 stalls, all 66 packet/pixel streams and short age/ROI gates; 
 ### 2026-11-17 - SDK initialization and codec diagnostic settings
 
 r160 removed encoder spam but also left primary/tracker component metadata unavailable; its explicit availability gate stopped qualification, retaining 2,449 exact input joins and no fabricated elapsed values. A CPU-only public-API experiment shows SDK flags initialize on first GstNvDsMeta construction, then persist after environment flags are cleared. r161 primes that SDK initializer on one empty CPU GstBuffer, validates enabled/silent state, clears codec diagnostic flags, then constructs the real pipeline. It neither modifies SDK internals nor filters output. New target CPU test verifies settings remain enabled/silent while all codec presence switches are absent. Full r158 passes stand; r161 still requires affected live checks.
+
+
+### 2026-11-17 ? r161 staging rejected; r162 SDK type correction
+
+r161 never installed: target CPU compile rejected the nonexistent GstNvDsMeta
+typedef. The installed public SDK declares gst_buffer_add_nvds_meta as NvDsMeta*.
+r162 corrects that type; all other initialization behavior is unchanged.
+r160 remains the installed trial until sealed r162 validation.

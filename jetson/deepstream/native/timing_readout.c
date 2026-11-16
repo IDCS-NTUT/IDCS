@@ -41,7 +41,7 @@ static GstPadProbeReturn observe(GstPad *pad,GstPadProbeInfo *info,gpointer valu
  * be cleared while SDK component measurement/silence stay initialized. */
 int idcs_timing_initialize_sdk(void){
  GstBuffer *buffer=gst_buffer_new();if(!buffer){return 0;}
- GstNvDsMeta *meta=gst_buffer_add_nvds_meta(buffer,NULL,NULL,NULL,NULL);
+ NvDsMeta *meta=gst_buffer_add_nvds_meta(buffer,NULL,NULL,NULL,NULL);
  int enabled=meta&&nvds_get_enable_latency_measurement()&&nvds_get_latency_measurement_silent();
  gst_buffer_unref(buffer);return enabled;
 }

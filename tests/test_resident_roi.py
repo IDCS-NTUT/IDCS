@@ -572,3 +572,100 @@ def test_resident_control_owner_is_ordered_and_before_the_independent_display_qu
     assert resident.index('nvtracker name=tracker')<resident.index(ordered)<resident.index('queue name=roi_owner')<resident.index('osd_rgba_convert')
     assert 'leaky=downstream' in resident.split(ordered,1)[1].split('! queue name=roi_owner',1)[0]
     assert ordered in _pipeline_description(**common,resident_sources=False)
+
+
+@pytest.mark.parametrize('tail', ['ordered', 'real_gap', 'duplicate', 'reordered', 'overflow', 'capacity'])
+def test_seed_keeps_bounded_exact_order_until_caught_up(adapter, tail):
+    roi,*_=adapter
+    roi.explicit_modes=True
+    entered,finish=threading.Event(),threading.Event()
+    original=roi.process
+    seen=[]
+    def blocked(frame,*args,**kwargs):
+        if roi.pending is not None:
+            entered.set()
+            assert finish.wait(2)
+        seen.append(frame)
+        return original(frame,*args,**kwargs)
+    roi.process=blocked
+    worker=RoiWorker(roi)
+    images=[]
+    def submit(frame):
+        image=Pixels();images.append(image);worker.submit(frame,image,frame.frame_id)
+    try:
+        roi.enqueue(command(roi,'roi').as_message());worker.wake()
+        wait_for(lambda:roi.processing_mode=='roi')
+        roi.enqueue(VisualRoiSelect(str(uuid.uuid4()),roi.tracker_session,True).as_message())
+        worker.wake();wait_for(lambda:roi.cache_enabled)
+        submit(image_frame(0));wait_for(lambda:len(roi.cache._frames)==1)
+        roi.enqueue(seed(image_frame(0)).as_message());submit(image_frame(1))
+        assert entered.wait(1)
+        # Nine 60 Hz frames arrive while the cold seed/catch-up is blocked:
+        # 150 ms of source progress, matching the measured 149 ms failure.
+        for i in range(2,11):submit(image_frame(i))
+        assert len(worker.pending)==9
+        assert worker.catching_up
+        assert worker.dropped==0 and not any(p.closed for p in images[2:])
+        if tail=='real_gap':
+            submit(image_frame(11).model_copy(update={
+                'source_time_ns':image_frame(10).source_time_ns+151_000_000}))
+        elif tail=='duplicate':submit(image_frame(10))
+        elif tail=='reordered':submit(image_frame(9))
+        elif tail=='capacity':
+            for i in range(11,31):
+                submit(image_frame(i).model_copy(update={
+                    'source_time_ns':image_frame(10).source_time_ns+(i-10)*1000}))
+        elif tail=='overflow':
+            for i in range(11,25):submit(image_frame(i))
+        assert len(worker.pending)<=worker.CATCHUP_CAPACITY
+        assert (abs(worker.pending[-1][0].source_time_ns-worker.pending[0][0].source_time_ns)
+                <=worker.LAG_BOUND_NS)
+        finish.set()
+        wait_for(lambda:not worker.busy and not worker.pending)
+        if tail=='ordered':
+            assert roi.active is not None and worker.dropped==0
+            assert [f.frame_id for f in seen]==[image_frame(i).frame_id for i in range(11)]
+            assert [f.source_time_ns for f in seen]==[image_frame(i).source_time_ns for i in range(11)]
+            assert not worker.catching_up
+            # Steady tracking resumes the one-frame admission policy.
+            gate,held_entered=threading.Event(),threading.Event()
+            held=threading.Thread(target=lambda:worker.call(
+                lambda:(held_entered.set(),gate.wait(2)),timeout_s=3))
+            try:
+                held.start();assert held_entered.wait(1)
+                for i in range(11,15):submit(image_frame(i))
+                assert len(worker.pending)==1 and worker.dropped==3
+            finally:gate.set();held.join(1)
+        else:
+            assert roi.active is None and roi.pending is None and roi.acquiring is None
+            assert roi.terminal is not None
+            assert not worker.catching_up
+            if tail in ('real_gap','overflow','capacity'):
+                assert worker.catchup_overflows==1
+            else:
+                assert worker.catchup_overflows==0
+    finally:
+        finish.set();worker.close()
+    assert worker.error is None and all(p.closed for p in images)
+
+
+def test_real_gap_over_150ms_still_ends_seeded_lock(adapter):
+    roi,*_=adapter
+    roi.explicit_modes=True
+    worker=RoiWorker(roi)
+    try:
+        roi.enqueue(command(roi,'roi').as_message());worker.wake()
+        wait_for(lambda:roi.processing_mode=='roi')
+        roi.enqueue(VisualRoiSelect(str(uuid.uuid4()),roi.tracker_session,True).as_message())
+        worker.wake();wait_for(lambda:roi.cache_enabled)
+        worker.submit(image_frame(0),Pixels(),0)
+        wait_for(lambda:len(roi.cache._frames)==1)
+        roi.enqueue(seed(image_frame(0)).as_message())
+        worker.submit(image_frame(1),Pixels(),1)
+        wait_for(lambda:roi.active is not None)
+        worker.submit(image_frame(2).model_copy(update={
+            'source_time_ns':image_frame(1).source_time_ns+151_000_000}),Pixels(),2)
+        wait_for(lambda:roi.active is None)
+        assert roi.terminal['reason']=='source frame gap'
+        assert not worker.catching_up and worker.catchup_overflows==0
+    finally:worker.close()

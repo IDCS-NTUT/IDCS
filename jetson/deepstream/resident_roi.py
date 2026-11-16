@@ -24,6 +24,9 @@ class RoiWorker:
         self.results = deque(maxlen=4)
         self.condition = threading.Condition()
         self.capacity = capacity
+        self.catching_up = False
+        self.catchup_overflow = False
+        self.catchup_high_water = self.catchup_overflows = 0
         self.stopping = False
         self.busy = False
         self.error = None
@@ -41,11 +44,24 @@ class RoiWorker:
             if self.stopping:
                 image.close()
                 return
-            if len(self.pending) >= self.capacity:
+            # Gst still admits newest raw frames. These are independently
+            # owned pixel clones for exact-frame acquisition, not transport.
+            # Arm as soon as begin_frame accepts a seed, before native work
+            # can block. Retain this mode until its ordered backlog drains.
+            if self.roi.pending is not None or self.roi.acquiring is not None:
+                self.catching_up = True
+            self.pending.append((frame,image,pts,self.roi.generation))
+            limit = self.CATCHUP_CAPACITY if self.catching_up else self.capacity
+            while (len(self.pending) > limit or (self.catching_up and len(self.pending)>1
+                    and abs(frame.source_time_ns-self.pending[0][0].source_time_ns)
+                        > self.LAG_BOUND_NS)):
                 _, old, _, _ = self.pending.popleft()
                 old.close()
                 self.dropped += 1
-            self.pending.append((frame,image,pts,self.roi.generation))
+                if self.catching_up:
+                    self.catchup_overflow = True
+            if self.catching_up:
+                self.catchup_high_water=max(self.catchup_high_water,len(self.pending))
             self.submitted += 1
             self.condition.notify()
 
@@ -83,6 +99,7 @@ class RoiWorker:
                 pending=list(self.pending)
                 self.pending.clear()
                 self.results.clear()
+                self.catching_up = self.catchup_overflow = False
             # Images are released by their owner, never the RPC thread.
             for _,image,_,_ in pending:image.close()
             self.roi.rebind_source(source,tracker_session,processing_mode)
@@ -101,6 +118,23 @@ class RoiWorker:
     # controller (controller.sim.max_capture_age_ms), so a longer backlog is
     # still sampled down.
     LAG_BOUND_NS = 150_000_000
+    CATCHUP_CAPACITY = 16  # hard allocation bound, also bounded by source time
+
+    def _finish_catchup(self):
+        """End an over-budget acquisition on its native owner; never reseed."""
+        with self.condition:
+            overflow=self.catchup_overflow
+        if overflow:
+            self.catchup_overflows+=1
+            self.roi._cancel('ROI acquisition catch-up exceeded bounded buffer')
+        with self.condition:
+            if overflow or not self.roi.owns_selection or not self.pending:
+                self.catching_up = self.catchup_overflow = False
+                while len(self.pending)>self.capacity:
+                    _,image,_,_=self.pending.popleft()
+                    image.close()
+                    self.dropped+=1
+
 
     def _next_frame_locked(self):
         """Bound tracking lag without skipping the exact selecting/seed image.
@@ -177,6 +211,7 @@ class RoiWorker:
                         roi.skipped_before=len(retired)
                         result = (roi.process(frame,None,decoded_pts_ns=pts,owned_image=image)
                                   if roi.processing_mode == 'roi' else None)
+                        self._finish_catchup()
                         if roi.processing_mode == 'roi':
                             snapshot = roi.snapshot(frame,result)
                             completed = time.monotonic_ns()
@@ -193,6 +228,7 @@ class RoiWorker:
                     finally:
                         if not any(cached is image for _,cached in roi.cache._frames):
                             image.close()
+                if item is None:self._finish_catchup()
                 with self.condition: self.busy = False
         except Exception as exc:
             self.error = str(exc)
@@ -292,8 +328,9 @@ class ResidentRoiPipeline(RoiPipeline):
     def queue_policy(self, processing_mode):
         """Every live raw handoff keeps only the latest admitted frame.
 
-        ROI validates strictly increasing identity and its150ms gap separately;
-        an overload may end a lock, but may never turn into a stale FIFO.
+        Exact ROI clones have a separate bounded acquisition/catch-up window
+        on their native owner. Steady admission is newest; overload ends the
+        lock rather than extending its source-time budget.
         """
         self.owner.set_property('max-size-buffers',1)
         self.owner.set_property('leaky',2)
@@ -536,6 +573,10 @@ class ResidentRoiPipeline(RoiPipeline):
         if hasattr(self,'worker'):
             value.update(resident=True,newest_frame=getattr(self,'newest_frame',False),
                 roi_worker_capacity=self.worker.capacity,roi_worker_pending=len(self.worker.pending),
+                roi_worker_catchup_capacity=self.worker.CATCHUP_CAPACITY,
+                roi_worker_catching_up=self.worker.catching_up,
+                roi_worker_catchup_high_water=self.worker.catchup_high_water,
+                roi_worker_catchup_overflows=self.worker.catchup_overflows,
                 roi_worker_processed=self.worker.processed,roi_worker_dropped=self.worker.dropped,
                 roi_worker_coalesced=self.worker.coalesced,
                 roi_worker_error=self.worker.error)

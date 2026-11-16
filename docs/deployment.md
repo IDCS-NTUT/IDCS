@@ -4,32 +4,36 @@ This document replaces source-path claims in historical handovers. A release
 being present, a Git tag being fetched, and a process actually using it are
 different states. Repository synchronization is separate from deployment.
 
-## Current checkpoint (2026-11-16, r150 restored after rejected r156)
+## Current checkpoint (2026-11-16, r157 software baseline accepted)
 
-PC, Jetson and Pi run immutable `resident-20261026-150-recovery1`, commit
-`a2e60d1bfb58d9a7cadac67e9d206e0d49deea20`. Two sealed r156 trials returned to
-this direct rollback. All 14 actual owners and source commits were audited at
-23:11:09 CST, NRestarts=0. Standby/YOLO is inhibited, AUTO/recording off, panel
-released, serial inactive and real permission absent. Managed manifests retain
-`restored-unverified` with the rollback ancestry. This does not renew hardware
-or full video qualification.
+PC, Jetson and Pi currently run immutable `resident-20261026-157`, commit
+`2336da9a7cedd006ed34eefe600f280cf4f7b9dc`, through the sealed three-host
+`resident-20261026-157-retry-sealed` plan. All affected phase-2 checks passed; r157 is the accepted software baseline.
+Direct rollback is `resident-20261026-150-recovery1` (`a2e60d1b`), with r139 an
+additional retained fallback.
 
-r156 (`f152c723659094df1a71df7c49e17f6e08c74b64`) is rejected: retained packets
-confirm black return pixels, and an exact-PTS surface diagnostic localizes
-textured input becoming zero-valued output in the shared GPU source normalizer.
-Its encoder freshness checks passed, but a separate Pi presentation freeze and
-unexercised ROI/Pi/encoded-wire checks remain. r155's earlier acceptance evidence
-stands only for the checks actually passed; neither r155 nor r156 is a baseline.
+r156 (`f152c723659094df1a71df7c49e17f6e08c74b64`) is rejected. Retained packets
+confirm black return pixels, and 112 exact-PTS surface pairs localize textured
+input becoming zero-valued output in its shared GPU source normalizer. Its
+encoder freshness checks passed, while Pi presentation separately froze.
+Two sealed rollbacks restored r150; the last audit at 23:11:09 CST verified
+all 14 actual owners, NRestarts=0 and physical authority inactive.
 
-Candidate r157 (`2336da9a7cedd006ed34eefe600f280cf4f7b9dc`) gives each warm input
-its own GPU forced-copy normalizer and uses built-in CPU color conversion on Pi.
-It is staged for affected checks and a black-video regression before the remaining
-phase-2 stall and short age/ROI gates. r150 remains the accepted baseline and
-r139 an additional retained fallback. No candidate promotion is implied.
+r157 gives each warm source its own GPU forced-copy normalizer and uses
+built-in CPU color conversion on Pi, retaining hardware H.264 decoding.
+Its focused six-cycle pixel regression passed with 458 decoder samples and
+457 samples on each side of the SIM normalizer, all containing image data.
+These read-only surface probes perturb timing and do not qualify age.
+All probes closed cleanly. The 22-window stall matrix, 66-stream packet/CPU/pixel review, and short
+age/ROI smoke passed. Final audit at 23:42:43 CST verified all 14 actual owners,
+NRestarts=0 and safe Standby. Earlier r155 passes retain their exercised scope.
+A baseline ring-file collision was a harness failure before any holds; the
+same installed source is being retried with unique run IDs.
 
 Reports and receipts: external `deployments/handoff/codex-week-1-report.md`,
-`codex-week-2-report.md`, `week-2-20261116/blackdiag-r156/`, and
-`week-2-20261116/r157/`. Query actual owners and host manifests for later state.
+`codex-week-2-report.md`, `week-2-20261116/blackdiag-r156/`,
+`r157-black-retry/`, and `stalls-r157-retry/`. Query actual owners and host
+manifests for later state. Serial/real-bus/HIL authority remains absent.
 
 ## Historical installed state (2026-10-24, resident-20261024-38)
 

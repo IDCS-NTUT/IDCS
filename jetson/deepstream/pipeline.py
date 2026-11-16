@@ -373,13 +373,24 @@ def _require_bindings() -> tuple[Any, Any, Any]:
     return Gst, GLib, pyds
 
 
+def _attach_sim_playout(pipeline, gst, delay_ms):
+    """Keep the optional historical pacer out of the zero-delay live profile."""
+    if not delay_ms:
+        return None
+    from jetson.deepstream.sim_playout import SimPlayoutPacer
+    pacer = SimPlayoutPacer(delay_ns=delay_ms * 1_000_000)
+    pipeline.get_by_name('sim_queue').get_static_pad('src').add_probe(
+        gst.PadProbeType.BUFFER, pacer.probe(gst))
+    return pacer
+
+
 def _return_rate_description(fps: int, *, file_replay: bool, resident: bool = False) -> str:
     if file_replay or resident:
         # Resident: buffers carry mux-arrival running time, so media-time
         # videorate saw post-switch catch-up bursts as dense media time and
         # dropped frames on both sides (study20: return input 80 ms -> encoded
-        # 110-123 ms). The SIM input is paced (sim_playout.py); the arrival
-        # gate below (resync after a gap) selects for even display delivery.
+        # 110-123 ms). The arrival gate (resync after a gap) selects for
+        # even display delivery; newest-frame mode has no SIM playout wait.
         # A drop-only videorate cannot negotiate 60/1 from 60000/1001.
         # The existing arrival-time gate still bounds the return rate. Set
         # nominal encoder caps without duplicating pictures or rewriting PTS.
@@ -1712,11 +1723,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         native.entry_fenced=True
         for element,stage in (('sim_parse','sim_parsed'),('decoder','sim_decoded')):
             native.observe_input_stage(stage,pipeline.get_by_name(element).get_static_pad('src'))
-        from jetson.deepstream.sim_playout import SimPlayoutPacer
-        stats.sim_playout=SimPlayoutPacer(delay_ns=args.resident_sim_playout_delay_ms*1_000_000)
-        if args.resident_sim_playout_delay_ms:
-            pipeline.get_by_name('sim_queue').get_static_pad('src').add_probe(
-                Gst.PadProbeType.BUFFER,stats.sim_playout.probe(Gst))
+        stats.sim_playout = _attach_sim_playout(pipeline, Gst, args.resident_sim_playout_delay_ms)
         return_routes=None
         if args.resident_return_register:
             from common.runtime_return import ReturnRouteOwner

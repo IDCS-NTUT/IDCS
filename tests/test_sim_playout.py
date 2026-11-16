@@ -72,3 +72,30 @@ def test_switch_restart_stops_holding_until_recalibrated():
     pacer.restart()
     assert [pacer.wait_ns((20 + i) * 17_500_000, (20 + i) * 17_500_000) for i in range(12)] == [0] * 12
     assert pacer.wait_ns(32 * 17_500_000, 32 * 17_500_000) == 30_000_000
+
+
+def test_zero_delay_live_profile_has_no_pacer_or_stream_callback(monkeypatch):
+    import builtins
+    from jetson.deepstream.pipeline import _attach_sim_playout
+    real_import = builtins.__import__
+    def guarded_import(name, *args, **kwargs):
+        assert name != 'jetson.deepstream.sim_playout', 'unused live pacer imported'
+        return real_import(name, *args, **kwargs)
+    monkeypatch.setattr(builtins, '__import__', guarded_import)
+    # No pipeline/Gst access is permitted in the disabled profile.
+    assert _attach_sim_playout(None, None, 0) is None
+
+
+def test_opt_in_legacy_pacer_attaches_to_the_decoded_boundary():
+    from jetson.deepstream.pipeline import _attach_sim_playout
+    calls = []
+    pad = SimpleNamespace(add_probe=lambda kind, callback: calls.append((kind, callback)))
+    element = SimpleNamespace(get_static_pad=lambda name: pad if name == 'src' else None)
+    pipeline = SimpleNamespace(get_by_name=lambda name: element if name == 'sim_queue' else None)
+    gst = SimpleNamespace(PadProbeType=SimpleNamespace(BUFFER=17), CLOCK_TIME_NONE=-1,
+                          PadProbeReturn=SimpleNamespace(OK='ok'))
+    pacer = _attach_sim_playout(pipeline, gst, 30)
+    assert pacer.delay_ns == 30_000_000 and len(calls) == 1 and calls[0][0] == 17
+    buffer = SimpleNamespace(pts=12345)
+    assert calls[0][1](None, SimpleNamespace(get_buffer=lambda: buffer)) == 'ok'
+    assert buffer.pts == 12345 and pacer.frames == 1

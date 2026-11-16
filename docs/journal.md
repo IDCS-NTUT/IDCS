@@ -6452,3 +6452,37 @@ only actual native fixture directories were collected. A mistyped pytest class
 selector ran no tests and was corrected. Evidence: external week-3-20261116/
 02-splitmux/cpu-final-async-rerun.log, cpu-empty-async-corrected.log and
 cpu-final-native-independent-fragments.json. No recorder deployment yet.
+
+
+## 2026-11-17 ? Week phase 3 experiment 3: unused SIM pacer
+
+The qualified newest-frame profile has decoded depth 1, playout delay 0 ms and
+no pacer buffer probe. r162 activation readouts show zero paced/held/reset frames.
+Avoid constructing the unused pacer in that profile; its diagnostics are now
+unavailable (None), and transition handling already accepts absence. Keep the
+opt-in historical nonzero pacer and native return arrival gate. Adding clocksync
+to the zero-delay newest path would add a wait with no active pacer to replace.
+No source PTS or identity change. Evidence and adoption gates:
+`deployments/handoff/week-3-20261116/03-unused-pacer`.
+Validation is pending; this source entry is not an installation claim.
+
+
+## 2026-11-17 ? Week phase 3 experiment 2 accepted: r163
+
+Installed 3ac0aa69 passed actual Pi splitmux start, two minute-boundary splits,
+stop/start and bounded receiver recovery. Five fragments independently decoded
+4,457 frames, each first PTS zero and first actual picture NAL5, no corrupt
+frames or decode errors. Original user recording quota had <2 GB headroom, so
+the harness stopped before recording; resumed only that check in an isolated
+same-disk qualification directory, then restored the original owner directory.
+No user recording was removed/pruned. Fingerprint/SDK passes stood.
+One initial cold ROI canary had a real 150.251898 ms gap after a 147.317056 ms
+worker step and correctly lost its lock. Jetson/PC/common match accepted r162;
+Single/Fast repeated unchanged passed. This is not called a harness error; retain
+the initial failure for the queued endurance investigation. No reseed or relaxed
+gap limit. Nine affected stalls, complete-AU packet/pixel review, age and repeated
+Single/Fast ROI smoke passed; final safe Standby, same 14 owners and no systemd restarts.
+The controlled receiver-recovery generation change was expected and verified.
+Evidence: deployments/handoff/week-3-20261116/02a-splitmux-live/acceptance.json.
+Direct rollback r162 and protected r150 recovery remain retained. Physical/HIL
+permission absent. The next source change (unused pacer) remains pending gates.

@@ -1,3 +1,12 @@
+# Current week baseline update ? 2026-11-17
+
+Installed and accepted software baseline: **resident-20261026-163-sealed**,
+source **3ac0aa697002a7f952e71849229c3103e6355c41**. Native timing plus Pi splitmux
+recorder gates passed; see week-3 experiment 02a acceptance. Direct sealed
+rollback r162; protected r150 recovery and accepted r157 return baseline retained.
+SIM/software qualification only; HIL/physical permission remains absent.
+The historical entries below retain their original release scope.
+
 # Managed deployment
 
 This document replaces source-path claims in historical handovers. A release

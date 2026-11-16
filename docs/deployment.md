@@ -4,29 +4,32 @@ This document replaces source-path claims in historical handovers. A release
 being present, a Git tag being fetched, and a process actually using it are
 different states. Repository synchronization is separate from deployment.
 
-## Current checkpoint (2026-11-16, r150 restored after rejected r155)
+## Current checkpoint (2026-11-16, r150 restored after rejected r156)
 
 PC, Jetson and Pi run immutable `resident-20261026-150-recovery1`, commit
-`a2e60d1bfb58d9a7cadac67e9d206e0d49deea20`, following r155's sealed rollback.
-All 14 actual owners and Git commits were independently audited at 22:03:29 CST;
-NRestarts=0. Standby is inhibited with selection disabled, AUTO/recording off,
-panel released, serial inactive and real permission absent. Managed manifests
-retain the rollback's `restored-unverified` status and fresh owner identities;
-this checkpoint does not renew full video or hardware/HIL acceptance.
+`a2e60d1bfb58d9a7cadac67e9d206e0d49deea20`. Two sealed r156 trials returned to
+this direct rollback. All 14 actual owners and source commits were audited at
+23:11:09 CST, NRestarts=0. Standby/YOLO is inhibited, AUTO/recording off, panel
+released, serial inactive and real permission absent. Managed manifests retain
+`restored-unverified` with the rollback ancestry. This does not renew hardware
+or full video qualification.
 
-Candidate `resident-20261026-155` (`6a2ba2287088039b79c17cbd4d4392cb2029dbf1`)
-contains the bounded ordered ROI acquisition/catch-up fix over r154. Its affected
-ROI/short-age checks, following, 30 cycles/45 starts and 30-minute soak completed,
-but induced stalls exposed a distinct next encoder frame 971.7272 ms behind
-available raw input, and Pi display consumption stopped while decode continued.
-It was rejected under qualification policy #3, not promoted. r150 remains the
-accepted baseline; r139 remains an additional preserved fallback.
+r156 (`f152c723659094df1a71df7c49e17f6e08c74b64`) is rejected: retained packets
+confirm black return pixels, and an exact-PTS surface diagnostic localizes
+textured input becoming zero-valued output in the shared GPU source normalizer.
+Its encoder freshness checks passed, but a separate Pi presentation freeze and
+unexercised ROI/Pi/encoded-wire checks remain. r155's earlier acceptance evidence
+stands only for the checks actually passed; neither r155 nor r156 is a baseline.
 
-Report: `/home/idcs/Desktop/project/deployments/handoff/codex-roi-hotfix-r154-report.md`.
-Evidence: `deployments/handoff/roi-hotfix-r154-20261116/`, especially
-`stalls-real-fault.json`, `r155-rollback.json` and `restored-audit.json`.
-The historical checkpoints below are superseded; query host manifests and actual
-owners for subsequent maintenance. No physical activation authority was granted.
+Candidate r157 (`2336da9a7cedd006ed34eefe600f280cf4f7b9dc`) gives each warm input
+its own GPU forced-copy normalizer and uses built-in CPU color conversion on Pi.
+It is staged for affected checks and a black-video regression before the remaining
+phase-2 stall and short age/ROI gates. r150 remains the accepted baseline and
+r139 an additional retained fallback. No candidate promotion is implied.
+
+Reports and receipts: external `deployments/handoff/codex-week-1-report.md`,
+`codex-week-2-report.md`, `week-2-20261116/blackdiag-r156/`, and
+`week-2-20261116/r157/`. Query actual owners and host manifests for later state.
 
 ## Historical installed state (2026-10-24, resident-20261024-38)
 

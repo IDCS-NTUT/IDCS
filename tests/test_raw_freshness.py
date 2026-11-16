@@ -91,17 +91,19 @@ def test_pi_decode_availability_continues_while_overlay_consumer_is_held(monkeyp
         def __init__(self,*args,**kwargs):pass
         def close(self):pass
     monkeypatch.setattr(video,'ReceiverRecovery',Recovery)
-    available=[];entered=threading.Event();release=threading.Event();output=[]
+    available=[];entered=threading.Event();release=threading.Event();armed=threading.Event();output=[]
     v=video.ReturnVideo(port=5002,jitter_ms=0,sink='fakesink sync=false async=false',width=64,height=64,on_frame=lambda:available.append(time.monotonic_ns()),identity_enabled=False)
     def hold(_pad,info):
-        if not entered.is_set():entered.set();release.wait(3)
+        if armed.is_set() and not entered.is_set():entered.set();release.wait(3)
         return Gst.PadProbeReturn.PASS
     def seen(_pad,info):output.append(int(info.get_buffer().pts));return Gst.PadProbeReturn.OK
     overlay=v.pipeline.get_by_name('overlay')
     overlay.get_static_pad('sink').add_probe(Gst.PadProbeType.BLOCK|Gst.PadProbeType.BUFFER,hold)
     overlay.get_static_pad('src').add_probe(Gst.PadProbeType.BUFFER,seen)
     try:
-        v.start();v.show_live(True);assert entered.wait(2)
+        v.start();v.show_live(True)
+        until(lambda:len(available)>=3 and len(output)>=3)
+        armed.set();assert entered.wait(2)
         initial=len(available);time.sleep(hold_ms/1000)
         assert len(available)-initial>=max(1,hold_ms//50)
         release.set();until(lambda:len(output)>=5)

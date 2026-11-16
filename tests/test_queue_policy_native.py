@@ -82,6 +82,9 @@ def test_rtp_consumer_stall_never_blocks_jitter_drain_and_emits_whole_aus():
             assert not valve.mailbox.partial
             assert valve.mailbox.counts['overruns']>0
         until(lambda:bool(requests))  # immediate even while consumer is held
+        # Keep the source live after observing feedback: an idle final AU is
+        # correctly retired at75ms on a slow runner and cannot be required later.
+        send(31);until(lambda:len(jitter)==96)
         release.set();until(lambda:len(seen)>=2)
         assert seen==[sent[0],sent[-1]]
         assert p.get_by_name('j').get_property('stats').get_value('num-lost')==0
@@ -479,10 +482,14 @@ def test_full_rtp_decode_stall_keeps_packets_draining_and_recovers_fresh_within_
         p.set_state(Gst.State.PLAYING);start=time.monotonic_ns()
         for index,group in enumerate(groups):
             timestamp=int.from_bytes(group[-1][0][4:8],'big')
-            source_by_timestamp[timestamp]=(index,time.monotonic_ns())
+            buffers=Gst.BufferList.new()
             for raw,pts in group:
-                b=Gst.Buffer.new_wrapped(raw);b.pts=pts
-                assert p.get_by_name('src').emit('push-buffer',b)==Gst.FlowReturn.OK
+                b=Gst.Buffer.new_wrapped(raw);b.pts=pts;buffers.insert(-1,b)
+            # Timestamp actual native fixture admission. Packet wrapper creation
+            # is harness preparation; source bytes/PTS are unchanged. Production
+            # has no Python per-packet admission loop either.
+            source_by_timestamp[timestamp]=(index,time.monotonic_ns())
+            assert p.get_by_name('src').emit('push-buffer-list',buffers)==Gst.FlowReturn.OK
             until(lambda:len(decoded)>=index+1)
             if index==0:assert entered.wait(2)
             if index<len(groups)-1:time.sleep(1/60)

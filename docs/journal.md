@@ -6263,3 +6263,60 @@ The r154 live Single ROI failure was a 150.322625 ms source gap after 149.148384
 GStreamer first: native Gst transport and decoder/raw boundaries remain leaky depth one. A Gst queue cannot own this application's exact-frame clone/cache lifetime or distinguish acquisition from catch-up; the existing single native ROI owner therefore retains the narrowly scoped ordered clones. The clone allocation pool remains 34. YOLO, NvDCF, control and authority are unchanged.
 
 Deterministic regression blocks seed work while nine 60 Hz frames arrive: r154 retains one and fails; hotfix retains all nine in exact order and resumes newest admission. Tests cover duplicate/reordered source frames, real 151 ms gaps, time/count overflow and pixel release. Initial live owner audit passed on the accepted exact r150 recovery source; candidate staging/qualification is pending. Evidence: deployments/handoff/roi-hotfix-r154-20261116/.
+
+
+## 2026-11-16: r155 ROI catch-up hotfix tested; real stall faults; r150 restored
+
+User handoff `codex-roi-hotfix-r154-20261116.md` authorized one minimal hotfix
+and remaining queue-policy gates. Candidate r155/`6a2ba2287088039b79c17cbd4d4392cb2029dbf1`
+keeps ROI acquisition/catch-up ordered within 16 entries AND 150 ms source span,
+then returns to newest-one; overflow cancels the lease. GStreamer leaky decoder
+boundaries, clone pool 34, YOLO/NvDCF/control and native library remain unchanged.
+The blocked-seed regression fails on r154 and passes here; 299 staged CPU checks
+passed on each host. Single/Fast SIM and Camera poster ROI, short affected age,
+three-minute planner/operator following, 30 cycles/45 starts, and 30-minute soak
+completed on one unchanged installation. Cold Single native seed/catch-up work
+was 91.710 + 45.270 = 136.980 ms; high-water eight, no overflow. Affected age had
+no ~1 s spikes. Mixed/soak detector extras were counted and classified under
+policy #4, not concealed (120 mixed; 138 soak, including 12 >=0.25 confidence).
+
+Native 100/250/1000 ms stalls ran in existing owners after CPU fixtures. Valid
+ROI 100 ms retained lock; real 250/1000 ms steady source gaps terminated lock
+without reseeding. However, return encoder run 19 emitted a DISTINCT next frame
+971.7272 ms behind the raw frame available at release of a 1000.061 ms hold.
+Pi display run 22 consumed zero overlay frames for 2.610 s after its 1000.067 ms
+hold while decode continued; the next window also had zero display consumption.
+Root cause and comparison to r150 remain unproven; encoder evidence alone fails
+the newest-frame recovery gate. Under policy #3, rejected r155 and immediately
+used its exact sealed rollback to r150 recovery; no promotion or second install.
+
+Rollback returned zero, fresh camera/video verified with no teardown exception.
+Independent 22:03:29 CST audit confirmed all 14 owners at recovery commit
+`a2e60d1bfb58d9a7cadac67e9d206e0d49deea20`, NRestarts=0, Standby inhibited,
+disabled selection, AUTO/recording off, panel released, no manual/emergency/fire,
+serial inactive, real permission absent. Manifests remain restored-unverified;
+independent checks did not hand-edit or promote them. r139 is retained.
+
+Harness corrections and original artifacts are preserved: wrong-CWD fixtures;
+short-age window count; soak blocked before timing by a finishing CPU fixture;
+root-owned native client reply socket and broken-pipe cleanup; unique panel
+receipts/rescue release; AUTO-off/steady-acquisition ROI preconditions; Standby
+before panel actions; restoration audit expecting the wrong manifest status.
+Weak-DCF and texture seed rejections before ARM remain explicit unexercised
+attempts, followed only by the incomplete stall checks. Acquisition overflow
+under an early 250 ms hold is retained separately from steady real-gap loss.
+Already completed passing gates were not rerun. Hooks/collectors closed and
+candidate processes exited on rollback; restored monitor inventory passed.
+
+All 23 incoming uplink captures decoded cleanly, but ETH_P_IP capture omitted
+outgoing return/RTCP, so return codec/resync/IDR remains unqualified. PC display
+stall attachment lacked administrator authentication; Pi kernel capture was also
+unavailable. Marker disarmed. Native ring loss was zero, but sampled queue depth
+and GstBuffer refs do not prove total hardware-pool occupancy. Generic stage
+recovery misclassifies a held AU tail and ROI self-comparison; final decision
+explicitly supersedes any implied all-pass reading. No Internet, HIL or real
+serial/motor activation; no push.
+
+Full report: `deployments/handoff/codex-roi-hotfix-r154-report.md` under project
+root. Evidence: `deployments/handoff/roi-hotfix-r154-20261116/`, including native
+acquisitions, final stall decision/faults, sealed rollback and restored audit.

@@ -4,7 +4,31 @@ This document replaces source-path claims in historical handovers. A release
 being present, a Git tag being fetched, and a process actually using it are
 different states. Repository synchronization is separate from deployment.
 
-## Current installed state (2026-10-24, resident-20261024-38)
+## Current checkpoint (2026-11-16, r150 restored after rejected r155)
+
+PC, Jetson and Pi run immutable `resident-20261026-150-recovery1`, commit
+`a2e60d1bfb58d9a7cadac67e9d206e0d49deea20`, following r155's sealed rollback.
+All 14 actual owners and Git commits were independently audited at 22:03:29 CST;
+NRestarts=0. Standby is inhibited with selection disabled, AUTO/recording off,
+panel released, serial inactive and real permission absent. Managed manifests
+retain the rollback's `restored-unverified` status and fresh owner identities;
+this checkpoint does not renew full video or hardware/HIL acceptance.
+
+Candidate `resident-20261026-155` (`6a2ba2287088039b79c17cbd4d4392cb2029dbf1`)
+contains the bounded ordered ROI acquisition/catch-up fix over r154. Its affected
+ROI/short-age checks, following, 30 cycles/45 starts and 30-minute soak completed,
+but induced stalls exposed a distinct next encoder frame 971.7272 ms behind
+available raw input, and Pi display consumption stopped while decode continued.
+It was rejected under qualification policy #3, not promoted. r150 remains the
+accepted baseline; r139 remains an additional preserved fallback.
+
+Report: `/home/idcs/Desktop/project/deployments/handoff/codex-roi-hotfix-r154-report.md`.
+Evidence: `deployments/handoff/roi-hotfix-r154-20261116/`, especially
+`stalls-real-fault.json`, `r155-rollback.json` and `restored-audit.json`.
+The historical checkpoints below are superseded; query host manifests and actual
+owners for subsequent maintenance. No physical activation authority was granted.
+
+## Historical installed state (2026-10-24, resident-20261024-38)
 
 Commit `8ade8ed` / tag `resident-20261024-38` is installed on PC, Jetson and Pi
 through the sealed resident cutover (`deployments/managed/resident-20261024-38/`):

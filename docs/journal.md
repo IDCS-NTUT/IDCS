@@ -6415,3 +6415,40 @@ Related display suite: 37 passed, 5 skipped, one unchanged baseline failure;
 matched untouched source reproduced it. The stale fixture tested display
 delivery for decoder availability; corrected callback fixture passed alone.
 No product cadence change. Live target qualification remains pending.
+
+
+## 2026-11-17: phase 3 native timing accepted on r162
+
+r162 (11e4ac40) completes the public NvDsMeta initialization correction.
+Installed SDK settings remain enabled/silent after the three codec environment
+flags are removed; no per-frame encoder spam. Sealed three-host qualification:
+2,450 exact current fingerprints, 2,464 exact input-time joins, zero missing,
+one nonblocking readout drop, zero ROI input drops. Nine affected stall windows,
+packet/pixel and short age/ROI checks passed; 1000 ms encoder/Pi resumes
+37.77/65.81 ms. Age p50/p95: Planner 103.13/126.79, Operator 104.42/128.51,
+Fast 103.41/131.95 ms. Safe Standby, unchanged 14 owners, zero restarts; no
+physical/HIL permission. Evidence: deployments/handoff/week-3-20261116/
+01e-sdk-public-type/acceptance.json. r157 and protected r150 retained.
+
+
+## 2026-11-17: offline splitmux disk-fault retry correction
+
+The extended real-Gst ENOSPC test found a replacement branch stuck pending
+PAUSED: Matroska's header push waited for the filesink preroll to enter PLAYING.
+Duration-query logging appeared after forced NULL and was not the wait itself.
+Built-in GstBin async-handling now owns dynamic ASYNC_DONE, including when a
+previous storage fault leaves the parent state result failed but display live.
+A new requested attempt clears its previous fault; zero admitted AUs permit
+removing that attempt's header-only placeholder only after confirmed NULL.
+No index removal, timestamp rewrite or Python streaming callback is added.
+Affected CPU result: 20 passed, 1 import skip; empty-placeholder check initially
+failed after real PLAYING was restored, then passed after its cleanup fix.
+The new late-attach/first-GOP stop and post-ENOSPC retry contracts pass.
+Twelve real native fixture fragments independently decoded (231 frames): each
+first AU includes NAL5, starts PTS zero/non-delta, reaches EOS, exact encoded/
+decoded counts, no warnings/errors/corruption. Initial playback collection also
+included pure quota-test dummy files; that collector failure is retained, then
+only actual native fixture directories were collected. A mistyped pytest class
+selector ran no tests and was corrected. Evidence: external week-3-20261116/
+02-splitmux/cpu-final-async-rerun.log, cpu-empty-async-corrected.log and
+cpu-final-native-independent-fragments.json. No recorder deployment yet.

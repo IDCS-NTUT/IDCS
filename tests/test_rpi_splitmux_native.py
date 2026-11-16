@@ -67,6 +67,27 @@ def test_sparse_idr_fragment_ack_and_repeated_start(tmp_path):
         pipeline.set_state(Gst.State.NULL)
 
 
+def test_late_attach_first_gop_stop_finalizes_without_parent_transition(tmp_path):
+    pipeline, recorder = fixture(tmp_path)
+    try:
+        pipeline.set_state(Gst.State.PLAYING)
+        pump(pipeline, recorder, .5)
+        recorder.set_recording(True)
+        assert pump(pipeline, recorder, 5,
+                    until=lambda: recorder.active['pending'].mailbox.counts.get('admitted', 0) >= 15)
+        b = recorder.active
+        assert b['pending'].mailbox.counts['keyframes'] == 1
+        before = displayed(pipeline)
+        recorder.begin_close()
+        assert pump(pipeline, recorder, 3, until=lambda: recorder.finish_close(time.monotonic()))
+        assert recorder.last_files and recorder.last_error is None
+        pump(pipeline, recorder, .3)
+        assert displayed(pipeline) >= before + 8
+    finally:
+        recorder.close()
+        pipeline.set_state(Gst.State.NULL)
+
+
 def test_empty_stop_has_no_finalized_or_orphan_file(tmp_path):
     pipeline, recorder = fixture(tmp_path, empty=True)
     try:
@@ -126,6 +147,14 @@ def test_storage_error_stops_only_recording_branch(tmp_path):
         assert recorder.last_files == []
         recorder.set_recording(True)
         assert not recorder.recording  # fault latched until request is cleared
+        recorder.set_recording(False)
+        recorder.set_recording(True)
+        assert recorder.recording and recorder.last_error is None
+        assert pump(pipeline, recorder, 5,
+                    until=lambda: recorder.active['pending'].mailbox.counts.get('admitted', 0) >= 30)
+        recorder.begin_close()
+        assert pump(pipeline, recorder, 5, until=lambda: recorder.finish_close(time.monotonic()))
+        assert recorder.last_files and recorder.last_error is None
     finally:
         recorder.close()
         pipeline.set_state(Gst.State.NULL)

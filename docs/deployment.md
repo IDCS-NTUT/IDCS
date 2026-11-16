@@ -4,7 +4,21 @@ This document replaces source-path claims in historical handovers. A release
 being present, a Git tag being fetched, and a process actually using it are
 different states. Repository synchronization is separate from deployment.
 
-## Current checkpoint (2026-11-16, r157 software baseline accepted)
+## Current checkpoint (2026-11-17, r162 native timing accepted)
+
+PC, Jetson and Pi run immutable `resident-20261026-162`, commit
+`11e4ac40ff3faf51adb7c27e618ba8d848d1da7f`, through the sealed
+`resident-20261026-162-sealed` plan. Native timing and the SDK startup/codec
+flag correction passed fingerprints, nine affected stalls, packet/pixel and
+short age/ROI gates at 00:59:59 +0800. Safe Standby, same 14 actual owners,
+NRestarts=0, no physical/HIL authority. Evidence: external
+`deployments/handoff/week-3-20261116/01e-sdk-public-type/acceptance.json`.
+The previous accepted r157 return-video baseline and protected r150 rollback
+remain retained. r160 is the direct sealed trial rollback, not an accepted
+SDK timing baseline. The Pi recorder experiment is offline until its own
+sealed install and gates; source presence is not deployment.
+
+## Previous checkpoint (2026-11-16, r157 software baseline accepted)
 
 PC, Jetson and Pi currently run immutable `resident-20261026-157`, commit
 `2336da9a7cedd006ed34eefe600f280cf4f7b9dc`, through the sealed three-host
@@ -28,7 +42,7 @@ All probes closed cleanly. The 22-window stall matrix, 66-stream packet/CPU/pixe
 age/ROI smoke passed. Final audit at 23:42:43 CST verified all 14 actual owners,
 NRestarts=0 and safe Standby. Earlier r155 passes retain their exercised scope.
 A baseline ring-file collision was a harness failure before any holds; the
-same installed source is being retried with unique run IDs.
+same installed source passed the retry with unique run IDs.
 
 Reports and receipts: external `deployments/handoff/codex-week-1-report.md`,
 `codex-week-2-report.md`, `week-2-20261116/blackdiag-r156/`,

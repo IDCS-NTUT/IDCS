@@ -201,3 +201,15 @@ def test_identity_lease_removes_idle_packet_callback_and_clears_old_join(recover
     v._wire_receiver()
     assert v._packet_probe is None  # Reconstruction preserves disabled lease.
     v.pipeline.set_state.assert_not_called()
+
+
+def test_recorder_storage_error_is_dispatched_before_receiver_recovery(recovery):
+    v=recovery.video
+    storage=NS(handle_message=Mock(return_value=True),service=Mock())
+    v.recorder=storage
+    message=NS(type='error',src=NS(has_as_ancestor=lambda parent:parent is v.receiver))
+    assert v.handle_message(message)
+    storage.handle_message.assert_called_once_with(message)
+    assert v._attempts==0 and not v._receiver_failed
+    v.service(100.)
+    storage.service.assert_called_once_with(100.)

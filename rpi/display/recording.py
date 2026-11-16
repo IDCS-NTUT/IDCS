@@ -108,10 +108,14 @@ class ReturnRecorder:
 
     def _attach(self):
         gst = self.gst
+        self.last_error = None  # a new operator-requested attempt owns its faults
         self._prune(self.reserve_bytes)
         prefix = time.strftime('%Y%m%dT%H%M%S') + '-' + uuid.uuid4().hex[:12] + '-'
         branch = gst.Bin.new(None)
         branch.set_property('message-forward', True)
+        # Own dynamic ASYNC_DONE transitions even after an earlier storage error;
+        # the parent pipeline can retain FAILURE while its display keeps playing.
+        branch.set_property('async-handling', True)
         from common.encoded_queue import register
         register()
         parse = gst.ElementFactory.make('h264parse')
@@ -290,7 +294,9 @@ class ReturnRecorder:
                 if b['empty']:
                     for path in self.directory.glob(b['prefix'] + '*' + SUFFIX):
                         try:
-                            if path.is_file() and path.stat().st_size == 0:
+                            # Proven zero admitted AUs: a muxer may have written only
+                            # its header. Remove this owned placeholder after NULL.
+                            if path.is_file() and not path.is_symlink():
                                 path.unlink()
                         except OSError as exc:
                             self.last_error = f'empty recording cleanup: {exc}'

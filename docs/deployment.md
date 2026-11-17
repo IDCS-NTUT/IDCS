@@ -532,3 +532,96 @@ reconciled evidence. Pi staging records the gate as not applicable unless
 A removed config file is accepted only when the policy lists it as
 `{"removed": true, "before": <semantic sha256, or byte sha256 for .yml>}`.
 `scripts/deploy.sh` passes `IDCS_CONFIG_POLICY` to every host's stage/plan.
+
+
+## Interchangeable desktop/laptop PC role (2026-11-17)
+
+The PC role can be installed on the desktop or the laptop. The four physical
+participants are `desktop`, `laptop`, `jetson`, and `pi`; both PC participants
+use the existing logical `pc` service topology. Exactly one is enabled by a
+sealed selection in `deploy/active-pc-host.json`, included in the immutable
+release content seal. This is never automatic failover.
+
+`common.pc_host` projects PC addresses after the authored/live configuration
+layers, so `pc_bind_ip`, return-video destination, clock endpoints, panel menu
+peers and any PC-host TCP/UDP endpoints follow that selection. Endpoints owned
+by the Jetson/Pi and loopback-only scene/seed/RPC channels retain their owners.
+Every PC resident service checks its physical host against the selection before
+startup. The inactive PC has no enabled resident target and no running PC
+services. Operator configuration cannot change the sealed selection.
+
+The per-host sealed `deploy/host-context.json` supplies the home, interpreter and
+physical identity used to render PC units. Desktop uses its project venv;
+laptop uses `~/Desktop/project/bin/python3`. Laptop releases live only under
+`~/Desktop/project/IDCS-releases`; its `repo`, `datasets`, and `train` directories
+are outside deployment scope. PC recorder storage uses the invoking user's home.
+
+The four-host procedure is stage, native/property tests, capture, seal, check,
+activate, verify, and qualify. The retained stage/capture driver and all exact
+node plans are under `deployments/handoff/two-pc-hosts-20261117/` and
+`deployments/managed/two-pc-20261117-candidate6-sealed/`. The wrapper is:
+
+```bash
+python -m tools.pc_host_cutover --plan /absolute/path/to/four-host-plan.json --action check
+python -m tools.pc_host_cutover --plan /absolute/path/to/four-host-plan.json --action activate
+python -m tools.pc_host_cutover --plan /absolute/path/to/four-host-plan.json --action rollback
+```
+
+Run from the exact sealed desktop release, with its project venv; changing
+source checkouts is not activation. Every phase is a four-host barrier. Jetson
+Standby initializes before dependent PC/Pi readiness. The coordinator and node
+maintenance locks span all barriers; a Pi maintenance lease fences operator
+input during the transaction. An interrupted forward operation cannot replay;
+recovery is explicit rollback. Exact file transactions restore fragments,
+overlays, boot links, previous software owners and fresh manifest state.
+Serial/HIL activation remains unsupported. Inactive-host verification proves
+owner absence, rather than creating a second parked renderer or sender.
+
+This operation does not authorize Git commits. These candidate releases use a
+content seal tied to the baseline commit plus retained patch, with external
+native/model assets explicitly hashed. Integrity checks rehash after any inode,
+size, mtime or ctime change, and directory changes recheck source inventory.
+A two-second timestamp settling interval also prevents a same-quantum edit on
+coarse filesystems from reusing a recent file/directory identity. Only unchanged
+verified bytes reuse hashes; health/protocol/OS observations
+remain fresh. This keeps source verification outside the realtime health budget.
+
+GStreamer 1.24.2 `vah264enc` uses `key-int-max`, not `keyframe-period`, and has an
+upstream force-keyframe defect fixed in 1.24.4. The laptop selects an isolated,
+unmodified upstream 1.24.4 VA plugin while retaining its 1.24.2 core; its plugin
+and dependent libraries are sealed assets. The encoder chain remains NVENC,
+VA, then x264. Native qualification requires CBR 8 Mbit, no B-frames, GOP ≤30,
+SPS/PPS on IDR, and actual native/UDP PLI recovery; property existence alone is
+not acceptance. See the task report for exact evidence and final qualification.
+
+The laptop candidate6 context selects gl_render_node=/dev/dri/renderD128
+and va_encoder_factory=vah264enc. EGL device enumeration matches the sealed
+render node dynamically and fails if the node is absent or ambiguous; it never
+guesses a device index. Mesa default and DRI_PRIME were measured to select
+Phoenix, which missed the installed age gate. Explicit RX7700S rendering with
+VA encoding passes that gate. VA factory selection is sealed, with the existing
+NVENC/VA/x264 preference retained.
+
+The active renderer opens and acknowledges its encoder before RPC readiness.
+In Standby it renders/encodes private frame-zero warmups at 2 Hz to avoid the
+roughly 12-second runtime-suspend boundary. Warmups allocate no public source
+IDs or headers and are dropped before capture, queues, RTP and RTCP. The first
+live frame receives a serialized force-key-unit request. The inactive PC runs
+no renderer. GPU power/control remains auto; no udev or DPM change is required.
+
+Retain both hosts' releases, source seals, external plugin/build dependencies,
+all four node plans, transaction descriptors, manifest archives, recordings and
+failed-attempt evidence. No automatic retention deletion is introduced. Before
+any later cleanup, audit installed units/process cwd, current and rollback plans,
+manifest archives, config/native/model references, and every participant.
+
+
+## 2026-11-17 offline integration: intended demo PC is the laptop
+
+The user's demo decision supersedes the desktop-as-demo assumption: use
+**tankman@192.168.0.4** as the intended PC role. `docs/laptop_demo.md` records
+pending cold-start prerequisites and the offline review-bundle command.
+The tonight branch combines r167 (8b6332c5, PVA ROI) with all retained candidate6
+host-selection/renderer/warm-encoder/isolated-VA/four-host code. It has not been
+installed or activated. The active manifests still name desktop r167.
+Never reuse the r166 candidate6 sealed plan for the new commit.

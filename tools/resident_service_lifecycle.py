@@ -89,7 +89,7 @@ class ServiceLifecycle:
         # that still need it; PC/Pi continue to address only their user manager.
         self.ctl=((['systemctl'] if getattr(os,'geteuid',lambda:None)()==0 else
                    ['sudo','-n','systemctl']) if self.host=='jetson' else ['systemctl','--user'])
-        destination=Path('/etc/systemd/system') if self.host=='jetson' else Path('/home/idcs/.config/systemd/user')
+        destination=Path('/etc/systemd/system') if self.host=='jetson' else Path.home()/'.config/systemd/user'
         self.unit_tree=unit_tree or (lambda:capture_tree(destination))
         if video_scan is None:
             from tools.run_visual_lock_trial_guard import video_owners

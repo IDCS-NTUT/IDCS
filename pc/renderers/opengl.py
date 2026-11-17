@@ -758,10 +758,17 @@ class OpenGLRenderer:
         return True
 
     def _init_context(self):
+        from pc.egl_device import sealed_render_node, device_index_for_render_node
+        node = sealed_render_node()
         attempts = []
         if hasattr(moderngl, "create_standalone_context"):
-            attempts.append(("moderngl-egl", lambda: moderngl.create_standalone_context(backend="egl")))
-            attempts.append(("moderngl-auto", lambda: moderngl.create_standalone_context()))
+            if node is not None:
+                index = device_index_for_render_node(node)
+                attempts.append(("moderngl-egl-" + node, lambda:
+                    moderngl.create_standalone_context(backend="egl", device_index=index)))
+            else:
+                attempts.append(("moderngl-egl", lambda: moderngl.create_standalone_context(backend="egl")))
+                attempts.append(("moderngl-auto", lambda: moderngl.create_standalone_context()))
 
         for name, factory in attempts:
             try:

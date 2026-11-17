@@ -71,7 +71,7 @@ class RuntimeSettings:
     resident_sim_playout_delay_ms: int = 30
     resident_python_switch_interval_ms: float = 5.0
     resident_newest_frame: bool = False
-    uplink_feedback_host: str = "192.168.0.1"
+    uplink_feedback_host: str | None = None
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -312,7 +312,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         playout_delay_ms if mode == 'resident' else 30,
         python_switch_ms if mode == 'resident' else 5.0,
         newest_frame if mode == 'resident' else False,
-        str(net.get('pc_bind_ip') or urlsplit(str(net.get('zmq_source_clock_sync','tcp://192.168.0.1:5575'))).hostname),
+        str(net.get('pc_bind_ip') or urlsplit(str(net.get('zmq_source_clock_sync','tcp://'+__import__('common.pc_host',fromlist=['pc_address']).pc_address()+':5575'))).hostname),
     )
 
 

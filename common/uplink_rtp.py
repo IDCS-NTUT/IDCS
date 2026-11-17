@@ -8,10 +8,11 @@ UPLINK_RECEIVE_QUEUE = 'identity name=rtp_receive silent=true ! '
 UPLINK_PACKET_QUEUE = 'idcsresyncqueue name=rtp_packets mode=rtp ! '
 
 
-def uplink_receiver_head(port, *, native_counters=False, socket_buffer_bytes=0, feedback_host="192.168.0.1"):
+def uplink_receiver_head(port, *, native_counters=False, socket_buffer_bytes=0, feedback_host=None):
     from common.return_rtp import _host
     encoded_queue("rtp_packets",rtp=True)
-    feedback_host=_host(feedback_host)
+    from common.pc_host import pc_address
+    feedback_host=_host(feedback_host or pc_address())
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError('invalid RTP port')
     if type(native_counters) is not bool:

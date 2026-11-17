@@ -6546,3 +6546,158 @@ approved a local commit with the Codex trailer and deferred installation and
 all device gates until further instruction because the system is needed today.
 This commit records only the E1 candidate, its documentation and test.
 No push, physical authority, serial/HIL, motor command or service override.
+
+## 2026-11-17 — interchangeable PC host candidate; laptop rejected, desktop restored
+
+Prepared host-agnostic PC unit/interpreter/home rendering, sealed endpoint
+projection and inactive-PC guard, and a four-physical-host cutover/rollback
+wrapper using existing resident safety/file transactions. No commit/push or
+physical/serial/HIL activation. Laptop training directories were untouched.
+
+Corrected VA key-int-max and explicit no-B/CBR contract; isolated upstream VA
+1.24.4 PLI tests passed (13.06/12.15 ms IDR, SPS/PPS, 7 I/173 P/0 B). Native
+Mesa/identity canary and platform contracts passed. Candidate 2 achieved sealed
+laptop Standby activation but failed its first live SIM start: 50 rendered
+frames, two encoded markers, 2153 ms first-input-to-RTP, zero Jetson SIM packets
+within readiness. Rolled back to desktop r166. Private reproduction after 12 s
+idle takes 2.12–2.13 s with both upstream VA 1.24.4 and 1.24.13; exact driver or
+allocation cause remains unproven. No later acceptance gates were claimed.
+
+Runner ordering/full-tree-hash budget issues were corrected and recorded; a
+test SSH-forward bind collision required a scoped desktop renderer restart.
+Fresh desktop renderer RPC, Single SIM and return-video progression then passed
+and Standby was restored. Added a prepared rollback RPC liveness gate to reject
+hung-but-live renderer PIDs; 8 local tests pass, 7 selection/cache tests had
+passed on all four hosts. Final monitor audits all clear; desktop/laptop/
+Jetson/Pi active software counts 6/0/6/2, sources r166 on restored hosts,
+NRestarts 0, fake-only physical-named owners, serial/real permission absent.
+
+Full report and preserved evidence:
+`deployments/handoff/codex-two-pc-hosts-report.md` and
+`deployments/handoff/two-pc-hosts-20261117/`. Laptop is unqualified; remaining
+nine-window/ROI/follow/cycle/soak/black-frame gates await a startup fix.
+
+### 2026-11-17  two-PC laptop resume, Standby encoder warmth (qualification pending)
+
+User requested options in order after correlating 12-second idle with dGPU runtime
+suspend. Added 2 Hz private render/encode while resident renderer is parked and a
+startup encoder acknowledgement before RPC readiness. Encoded frame-zero warmups
+are dropped before capture/resync/RTP; live source IDs/tags remain untouched.
+A serialized downstream force-key-unit event requests IDR on the first live raw
+frame after warming. No driver power settings or system packages changed.
+
+Isolated laptop test: three 15-second Standby intervals, first live headers
+13.29/12.45/13.51 ms; all 360 encoded live frames retained, no missing identity,
+no Standby RTP, first AUs SPS/PPS/IDR, dGPU active. Initial test found absent
+GstVideo GI; replaced that dependency with the equivalent typed GstForceKeyUnit
+event and repeated successfully. 87 affected desktop tests passed. Evidence:
+deployments/handoff/two-pc-hosts-20261117/resume/. Candidate3 staging/installed
+qualification follows; this entry does not claim acceptance.
+
+Candidate3 staging was retained without activation. Its checks found the existing
+renderer canary first-sample fixture issue (same four 1/15 phase warmups reported
+previously) and a real SnapshotSource stat-cache collision on Jetson. The canary
+now permits only frame_index=0 unpublished warmup. Integrity reuse now excludes
+files/directories modified within two seconds, covering coarse ctime ticks;
+the regression deterministically holds stat identities fixed while editing.
+Candidate4 contains these contained corrections plus the warmup fix.
+
+Candidate4 activated successfully; all nine SIM age windows completed with
+healthy owners/identity, but aggregate controller age failed: median147.275 ms,
+p95 200.959 ms, >175 ms16.362% (limits140 ms/15%). Mapped subscriber median125.232
+ms. Source decode3439 fps vs desktop5556. This is a real age failure, so the
+exact four-host rollback restored desktop r166; no ROI/endurance acceptance
+was claimed. The next brief option, iGPU VA factory varenderD129h264enc, is being
+tested privately. Mesa EGL still names Phoenix even with DRI_PRIME=1; do not
+claim a dGPU renderer from that environment setting alone.
+
+iGPU private native contract passed: 180 frames,7I/173P/0B, keyframes at
+0/30/47/77/103/133/163, UDP PLI responses10.79/9.62 ms. After12 seconds idle,
+first RTP14.09/16.35 ms (capture on/off). The deterministic180-frame quality
+fixture produced identical aggregate PSNR and byte counts to dGPU
+(11.279059 dB,3214641 bytes; this random-noise fixture is a device-comparison
+contract, not a claim of real visual quality). Candidate5 seals the named
+varenderD129h264enc choice in host-context.json; NVENC -> VA -> x264 order remains.
+
+Candidate5 iGPU installed nine-window age failed: controller median145.245 ms,
+p95 201.598 ms, >175 share17.266%. Exact rollback restored desktop r166.
+Claude consulted through a tools-disabled advice-only CLI call as requested;
+advised power/control=on cannot help an already runtime-active GPU. No sudo
+power/DPM/udev change made. Recommended explicit EGL RX7700S placement.
+
+Installed glcontext confirms device_index and EGL enumeration. Actual order:
+renderD129,renderD128,software. Added a sealed render-node selector using
+eglQueryDevicesEXT and EGL_DRM_RENDER_NODE_FILE_EXT; finds index at startup,
+rejects missing/ambiguous nodes, and never falls back to another EGL device
+when selected. Native private RX7700S render+VA encode: Swarm59.94fps,
+render p50 3.34ms; Fast59.90fps, render p50 5.32ms. Prior DRI_PRIME alone
+was ineffective. Two deterministic reordered/missing-node unit tests passed.
+Candidate6 will place both renderer and encoder on RX7700S, with2Hz Standby
+warmup; qualified age/endurance remains pending.
+
+
+## 2026-11-17 external panel interference during candidate6 qualification
+
+At 17:17:11, 17:17:14, 17:17:15 and 17:17:15.6 local time, a person
+toggled physical GPIO12 FIRE CTRL. The user explicitly classifies its effects
+as bench interference, not a release fault; no rollback for this event. The
+detached soak runner remains alive and progressing, with unchanged service
+owners and no recorded failure. Retain the whole interval and inspect completed
+controller/video evidence before deciding whether an affected check needs a
+targeted rerun. Earlier age, ROI and 30-cycle results remain valid.
+
+The 16:40 brief amendment forbids starting any AI CLI to consult Claude. The
+earlier advice-only invocation completed at 16:36:49, before that amendment.
+No further AI invocation is permitted; any future question goes in handoff
+files. No GPU power, udev, DPM or package change was made.
+
+
+## 2026-11-17 induced-loss harness correction
+The default nft iptables backend had no INPUT chain, so rule insertion failed before any packet drop. Owners stayed unchanged and Standby restored. Preserve loss-attempt1-nft; rerun only loss recovery using the installed iptables-legacy backend. No product change or rollback.
+
+Loss harness retry2 completed three packet drops but the 14s passive capture filled its fixed64MiB limit at11.29s, with zero kernel drops. Capture-bound failure, no product fault; shorten to10s and rerun only this gate. Retain loss-attempt2-capture-cap and its remote capture.
+
+
+
+## 2026-11-17 ? Offline T1?T4, intended laptop demo host
+
+Authorized handoff: deployments/handoff/codex-tonight-20261117.md. Isolated
+branch codex/tonight-20261117 at r167 8b6332c5 imports the entire uncommitted
+r166/candidate6 two-PC-host patch and five new files. Only journal append
+conflicted; preserved both histories. Original worktrees/releases unchanged.
+The intended demo PC is tankman@192.168.0.4. Added a persistent sealed profile
+review renderer, PCI fail-closed guard and docs/laptop_demo.md cold-start
+checklist. No host application or new four-host acceptance is claimed.
+
+Offline tests: initial affected contracts 371 passed/12 native-only skipped;
+CPU SIM/writer/queue/tool affected set 63 passed; added PCI/warm-fence/tool set
+13 passed; fully mocked Pi collector fixture passed after correcting its
+expected command count 18 -> 17 (harness only; only that fixture rerun).
+Sets overlap. No GPU owner, device contact, mode/service/install/reboot action,
+AI CLI or push. Final PC read-only audit: same six r167 manifest PIDs, NRestarts=0.
+
+Local installed-loss return capture: both mirrors decode 245/245 complete
+frames with zero black/zero/corrupt frames and packet/AU errors. Saved three
+uplink-loss trials PLI->IDR 6.750/15.874/14.886 ms, existing gate passed offline.
+However all 91 mixed/soak/repeat return capture files are absent on PC and in
+the hash-verified laptop archive; missing inventory retained. Full retained-
+return gate remains open; no Jetson copy attempted under offline restriction.
+
+CPU counterfactual scoring uses exact joins for 1080 r165 and 120 r167 samples,
+and complete saved Swarm/Fast CUDA/PVA histories. N=3 plus young/low-confidence
+coast cap=3 removes 11/1/2/1 extra boxes on r165/r167/Swarm CUDA/PVA, zero true
+coverage loss and zero saved selection loss. Higher probation is only an
+output-delay proxy and loses many true boxes; retain probationAge=2. No tracker
+settings or publication policy were enabled. Selection and sparse-history
+limits, all options and per-input hashes are in the report and t3-scores.
+
+Standalone tools/pi_boot_diagnosis.py collects and summarizes previous/current
+boot journals and system/user/kernel/network/IDCS evidence only after explicit
+future collect invocation. Default read-only unprivileged, bounded commands,
+raw evidence and missing-permission/retention warnings. Fixture-tested only;
+Pi was not contacted. Copy staged in the handoff directory.
+
+Full report: deployments/handoff/codex-tonight-20261117-report.md. Evidence:
+deployments/handoff/tonight-20261117/. Pending Claude coordination: laptop sudo
+for later cold-start prerequisites, missing retained capture export, fresh
+four-host capture/qualification, recorder smoke and existing cold-start faults.

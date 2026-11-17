@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import queue
+import re
 import threading
 import time
 from typing import Optional,Tuple
@@ -21,7 +22,7 @@ PIPELINE_TEMPLATE = (
     "videoconvert ! "
     "{pre_encode_caps} ! "
     "{encoder_chain} ! "
-    "h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! {capture_tee}"
+    "h264parse name=uplink_parser config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! {capture_tee}"
     "{encoded_send}"
     "rtph264pay name=rtp_pay pt=96 config-interval=1 aggregate-mode=none ! uplink_session.send_rtp_sink_0 "
     "rtpbin name=uplink_session rtp-profile=avpf "
@@ -52,7 +53,7 @@ ENCODER_CANDIDATES = (
     {
         "name": "vah264enc",
         "pre_encode_caps": "video/x-raw,format=NV12,colorimetry=bt709,interlace-mode=progressive,chromasite=mpeg2",
-        "encoder_chain": "vah264enc name=uplink_encoder rate-control=cbr bitrate={br} keyframe-period=30",
+        "encoder_chain": "vah264enc name=uplink_encoder rate-control=cbr bitrate={br} b-frames=0 key-int-max=30",
     },
     {
         "name": "x264enc",
@@ -94,6 +95,16 @@ def build_uplink_pipeline(
     )
 
 
+def va_encoder_factory(context_path=None) -> str:
+    """Select a VA device only from the content-sealed host context."""
+    path = Path(context_path) if context_path is not None else Path(__file__).resolve().parents[1] / "deploy/host-context.json"
+    context = json.loads(path.read_text()) if path.exists() else {}
+    factory = context.get("va_encoder_factory", "vah264enc")
+    if not isinstance(factory, str) or re.fullmatch(r"va(?:renderD[0-9]+)?h264enc", factory) is None:
+        raise ValueError("invalid sealed VA encoder factory")
+    return factory
+
+
 def create_video_writer_with_auto_encoder(
     *,
     w: int,
@@ -110,6 +121,10 @@ def create_video_writer_with_auto_encoder(
     last_error: Optional[Exception] = None
     for candidate in ENCODER_CANDIDATES:
         enc_name = str(candidate["name"])
+        encoder_chain = str(candidate["encoder_chain"])
+        if enc_name == "vah264enc":
+            enc_name = va_encoder_factory()
+            encoder_chain = encoder_chain.replace("vah264enc", enc_name, 1)
         if Gst.ElementFactory.find(enc_name) is None:
             continue
         pipeline = build_uplink_pipeline(
@@ -121,7 +136,7 @@ def create_video_writer_with_auto_encoder(
             port=port,
             bind_ip=bind_ip,
             pre_encode_caps=str(candidate["pre_encode_caps"]),
-            encoder_chain=str(candidate["encoder_chain"]),
+            encoder_chain=encoder_chain,
             capture=capture,
         )
         try:
@@ -166,6 +181,19 @@ class GstVideoWriter:
         self._first_input_ns = self._first_packet_ns = self._first_marker_ns = None
         self._frame_id_caps = Gst.Caps.from_string("timestamp/x-idcs-frame-counter")
         self._source_time_caps = Gst.Caps.from_string("timestamp/x-system-monotonic")
+        self._standby_frames = 0
+        self._standby_error = None
+        self._resume_keyframe = False
+        parser = self._pipeline.get_by_name("uplink_parser")
+        if verified_rtp_headers and parser is not None:
+            # Frame zero is private warmup, never a source frame. Drop it
+            # before capture, resync queue, payloader, RTCP and UDP. Filtering
+            # encoded metadata also fences a late warm completion at SIM start.
+            parser.get_static_pad("src").add_probe(
+                Gst.PadProbeType.BUFFER, self._standby_probe)
+            self._appsrc.get_static_pad("src").add_probe(
+                Gst.PadProbeType.BUFFER, self._resume_probe)
+
         if verified_rtp_headers:
             payloader = self._pipeline.get_by_name("rtp_pay")
             if payloader is None:
@@ -190,6 +218,42 @@ class GstVideoWriter:
         if self._capture_sink is not None:
             self._capture_thread = threading.Thread(target=self._drain_capture, name="au-capture", daemon=True)
             self._capture_thread.start()
+
+    def _standby_probe(self, _pad, info):
+        buffer = info.get_buffer()
+        meta = buffer.get_reference_timestamp_meta(self._frame_id_caps)
+        if meta is None:
+            self._standby_error = "encoded frame lost identity before standby fence"
+            return Gst.PadProbeReturn.DROP
+        if int(meta.timestamp) == 0:
+            self._standby_frames += 1
+            return Gst.PadProbeReturn.DROP
+        return Gst.PadProbeReturn.OK
+
+    def _resume_probe(self, pad, info):
+        buffer = info.get_buffer()
+        meta = buffer.get_reference_timestamp_meta(self._frame_id_caps)
+        if meta is not None:
+            if int(meta.timestamp) == 0:
+                self._resume_keyframe = True
+            elif self._resume_keyframe:
+                # Serialized with the raw frame, so an outstanding warm frame
+                # cannot consume the first live picture's IDR request.
+                structure, _ = Gst.Structure.from_string(
+                    "GstForceKeyUnit, timestamp=(guint64)%d, "
+                    "stream-time=(guint64)%d, running-time=(guint64)%d, "
+                    "all-headers=(boolean)true, count=(uint)0"
+                    % (buffer.pts, Gst.CLOCK_TIME_NONE, buffer.pts))
+                event = Gst.Event.new_custom(Gst.EventType.CUSTOM_DOWNSTREAM, structure)
+                if not pad.push_event(event):
+                    self._standby_error = "encoder rejected standby resume keyframe"
+                self._resume_keyframe = False
+        return Gst.PadProbeReturn.OK
+
+    def write_standby(self, image):
+        if not self._verified_rtp_headers or self._pipeline.get_by_name("uplink_parser") is None:
+            raise RuntimeError("standby encoding requires the verified output fence")
+        return self.write(image, frame_id=0, source_time_ns=time.monotonic_ns())
 
     def _rtp_probe(self, _pad, info):
         if info.type & Gst.PadProbeType.BUFFER_LIST:
@@ -248,6 +312,8 @@ class GstVideoWriter:
     def identity_report(self) -> dict[str, object]:
         udp = self._pipeline.get_by_name('video_udp')
         return {
+            "standby_frames": self._standby_frames,
+            "standby_error": self._standby_error,
             "rtp_packets": self._rtp_packets,
             "rtp_markers": self._rtp_markers,
             "rtp_missing_meta": self._rtp_missing_meta,

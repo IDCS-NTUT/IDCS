@@ -1,0 +1,103 @@
+"""Sealed PC role endpoints, inactive host fence and per-host rendering."""
+import json
+from pathlib import Path
+import pytest
+from common.pc_host import checked_selection, project, require_active, seal
+from tools.deployment import render_unit
+
+def selected(tmp_path,monkeypatch,host):
+    value=dict(version=1,active_pc_host=host,operation='fixture')
+    value['sha256']=seal(value)
+    p=tmp_path/'active.json';p.write_text(json.dumps(value))
+    monkeypatch.setenv('IDCS_PC_HOST_SELECTION',str(p))
+    return p,value
+
+@pytest.mark.parametrize('host,address,other',[('desktop','192.168.0.1','laptop'),('laptop','192.168.0.4','desktop')])
+def test_every_pc_endpoint_follows_sealed_host(tmp_path,monkeypatch,host,address,other):
+    selected(tmp_path,monkeypatch,host)
+    authored=dict(net=dict(pc_bind_ip='192.168.0.1',return_ip='192.168.0.1',
+        zmq_source_clock_sync='tcp://192.168.0.1:5575',jetson_ip='192.168.0.5',
+        pose='tcp://192.168.0.1:5574',scene='tcp://192.168.0.4:5594'),
+        rpi=dict(operator_display=dict(menu_key_peers=['192.168.0.1'])))
+    actual=project(authored)
+    assert actual['net']['pc_bind_ip']==actual['net']['return_ip']==address
+    assert actual['net']['pose']==f'tcp://{address}:5574'
+    assert actual['net']['scene']==f'tcp://{address}:5594'
+    assert actual['net']['zmq_source_clock_sync']==f'tcp://{address}:5575'
+    assert actual['net']['jetson_ip']=='192.168.0.5'
+    assert actual['rpi']['operator_display']['menu_key_peers']==[address]
+    assert authored['net']['return_ip']=='192.168.0.1'
+    require_active(host)
+    with pytest.raises(RuntimeError,match='inactive'):require_active(other)
+
+def test_changed_or_missing_selection_fails_closed(tmp_path,monkeypatch):
+    p,value=selected(tmp_path,monkeypatch,'desktop')
+    value['active_pc_host']='laptop';p.write_text(json.dumps(value))
+    with pytest.raises(ValueError,match='sealed'):project({})
+    p.unlink()
+    with pytest.raises(ValueError,match='missing'):require_active('desktop')
+
+def test_laptop_template_uses_its_venv_home_and_guard(tmp_path):
+    source=tmp_path/'Desktop/project/IDCS-releases/candidate';(source/'deploy').mkdir(parents=True)
+    (source/'deploy/host-context.json').write_text(json.dumps(dict(home=str(tmp_path),python=str(tmp_path/'Desktop/project/bin/python3'),host='laptop')))
+    root=Path(__file__).resolve().parents[1]
+    text=(root/'deploy/resident-systemd/pc/idcs-sim-runtime.service').read_text()
+    actual=render_unit(text,source)
+    assert str(tmp_path/'Desktop/project/bin/python3') in actual
+    assert '--require-active laptop' in actual and '/home/idcs' not in actual.replace(str(tmp_path),'') and '@' not in actual
+
+def test_inactive_host_phase_never_calls_start_new():
+    from tools.pc_host_cutover import InactiveHost
+    from types import SimpleNamespace
+    calls=[]
+    host=object.__new__(InactiveHost)
+    host._request=lambda request:None
+    host.lifecycle=SimpleNamespace(safety=lambda **kw:calls.append('safety'),verify_quiesced=lambda:calls.append('absent'))
+    host._files=lambda:SimpleNamespace(verify=lambda **kw:calls.append('files'))
+    host.save=lambda event:None
+    reply=host.call(dict(phase='start_new',kind='fixture'))
+    assert calls==['safety','absent','files'] and reply['proof']['inactive_pc']
+
+def test_health_uses_explicit_remote_coordinator_source():
+    from types import SimpleNamespace
+    from tools.resident_health import HostHealth
+    life=SimpleNamespace(source=Path('/home/alternate/Desktop/project/IDCS-releases/fixture'))
+    health=HostHealth(life,SimpleNamespace(root=life.source),'tcp://192.168.0.5:5590',call=lambda *a:None,
+        coordinator_source='/home/server/Desktop/project/IDCS-releases/fixture')
+    assert health.coordinator_source==Path('/home/server/Desktop/project/IDCS-releases/fixture')
+
+
+def test_source_cache_detects_same_size_edit_and_added_code(tmp_path,monkeypatch):
+    from tools.pc_host_cutover import SnapshotSource
+    from tools.resident_file_transaction import digest
+    source=tmp_path/'IDCS-releases/candidate';(source/'deploy').mkdir(parents=True)
+    selection=dict(version=1,active_pc_host='laptop',operation='fixture');selection['sha256']=seal(selection)
+    (source/'deploy/active-pc-host.json').write_text(json.dumps(selection))
+    code=source/'owner.py';code.write_text('first')
+    files={p.relative_to(source).as_posix():__import__('hashlib').sha256(p.read_bytes()).hexdigest() for p in source.rglob('*') if p.is_file()}
+    manifest=dict(files=files);(source/'deploy/source-seal.json').write_text(json.dumps(manifest))
+    node=dict(package=dict(release_path=str(source)),source_seal_sha256=digest(manifest),assets={})
+    check=SnapshotSource(node,selection);assert check();assert check()
+    # Deterministic coarse-filesystem collision: content and directory changes
+    # remain inside one timestamp quantum, even on fast CI filesystems.
+    original_stat=check._stat
+    identities={str(p):original_stat(p) for p in [source,*source.rglob('*')]}
+    monkeypatch.setattr(check,'_stat',lambda path:identities.get(str(path),original_stat(path)))
+    old=code.stat();code.write_text('other');__import__('os').utime(code,ns=(old.st_atime_ns,old.st_mtime_ns))
+    with pytest.raises(RuntimeError,match='changed'):check()
+    code.write_text('first');assert check()
+    (source/'extra.py').write_text('unreviewed')
+    with pytest.raises(RuntimeError,match='unsealed'):check()
+
+
+def test_previous_pc_requires_rpc_from_current_owner(monkeypatch):
+    import tools.pc_host_cutover as m
+    from types import SimpleNamespace
+    monkeypatch.setattr(m,'previous_stability',lambda *a:dict(stable=True,previous_sources_match=True))
+    life=SimpleNamespace(host='pc');owners={'idcs-sim-runtime.service':{'pid':123}}
+    def status(role,command):
+        return dict(ok=True,request_id=command.request_id,owner='renderer',pid=123)
+    assert m.previous_health(life,owners,status=status)['renderer_rpc_confirmed']
+    def wrong_owner(role,command):
+        return dict(ok=True,request_id=command.request_id,owner='renderer',pid=456)
+    with pytest.raises(RuntimeError,match='restoration unconfirmed'):m.previous_health(life,owners,status=wrong_owner)

@@ -74,7 +74,10 @@ def run_native(*,frames_per_phase=15):
                 accepted=renderer.pose(pose,now_ns=time.monotonic_ns())
                 frame=renderer.frame(now_ns=time.monotonic_ns())
                 if source=='sim':
-                    if frame is None:errors.append('qualified SIM frame absent')
+                    if frame is None:
+                        # First sample cannot bracket pose_delay_ns. It is an
+                        # unpublished fixture warmup, not a missing source frame.
+                        if frame_index!=0:errors.append('qualified SIM frame absent')
                     else:
                         frame_id,source_ns,image=frame
                         if not writer.write(image,frame_id=frame_id,source_time_ns=source_ns):

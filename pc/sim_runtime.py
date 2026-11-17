@@ -162,6 +162,19 @@ def main(argv=None):
         writer,_=create_video_writer_with_auto_encoder(w=width,h=height,fps=fps,
             br=int(video['bitrate_kbps']),host=args.host,port=args.port,verified_rtp_headers=True,
             continuous_clock=True,capture=True)
+        # Warm the same encoder/context before serving readiness, then keep
+        # both devices busy at 2 Hz while parked. Private frames are fenced
+        # before any capture/RTP/header output and do not allocate source IDs.
+        ok,image=camera.next_frame()
+        if not ok or not writer.write_standby(image):
+            raise RuntimeError('resident encoder warmup input failed')
+        warm_deadline=time.monotonic()+6
+        while writer.identity_report()['standby_frames']<1:
+            report=writer.identity_report()
+            if report['standby_error'] or time.monotonic()>warm_deadline:
+                raise RuntimeError('resident encoder warmup failed: '+str(report))
+            time.sleep(.005)
+        next_standby=time.monotonic_ns()
         header_sender=RuntimeHeaderSender(writer,frame_tags,args.headers);header_sender.start()
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_frame=time.monotonic_ns()
@@ -187,6 +200,7 @@ def main(argv=None):
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
             owner.header_sender_status=header_sender.status()
             owner.encoder_status=writer.identity_report()
+            if owner.encoder_status['standby_error']:raise RuntimeError(owner.encoder_status['standby_error'])
             if owner.header_sender_status['error']:raise RuntimeError(owner.header_sender_status['error'])
             settings.tick(engaged=owner.selection is not None and owner.selection.source=='sim')
             serve(1)
@@ -234,6 +248,12 @@ def main(argv=None):
                         if message is not None:
                             try:scene.send_string(message.model_dump_json(),flags=zmq.NOBLOCK)
                             except zmq.Again:pass
+                if (frame is None and (owner.render_inhibited or owner.selection is None
+                        or owner.selection.source!='sim') and now>=next_standby):
+                    ok,image=camera.next_frame()
+                    if not ok or not writer.write_standby(image):
+                        raise RuntimeError('resident standby warmup failed')
+                    next_standby=time.monotonic_ns()+500_000_000
                 next_frame=advance_deadline(next_frame,time.monotonic_ns(),int(1e9/fps))
     finally:
         errors=[]

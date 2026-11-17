@@ -91,7 +91,8 @@ def runtime_bundle(paths: Sequence[Path | str], *, required_sections=(), overlay
     validate_fields(live, overlay=True)
     merged = merge_config_layers(authored, live)
     validate_config(merged, bridge_limits=authored.get("gimbal"))
-    effective = with_constants(merged)
+    from common.pc_host import project
+    effective = project(with_constants(merged))
     return replace(base, data=_freeze_mapping(effective), digest=digest(effective),
                    sources=base.sources + live_sources)
 

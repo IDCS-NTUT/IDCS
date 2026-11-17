@@ -5,6 +5,7 @@ clock age. Jetson's separate whole-cohort phase qualifies its local OS/private
 owners. Standby readiness does not qualify video, GPU performance or motion.
 """
 from copy import deepcopy
+from pathlib import Path
 import time
 import uuid
 
@@ -37,19 +38,20 @@ def parked_coordinator(state,source):
 class HostHealth:
     def __init__(self,lifecycle,config,operator,*,renderer='tcp://127.0.0.1:25562',
                  recorder='tcp://127.0.0.1:25570',request=operator_request,call=None,
-                 clock=time.monotonic_ns,wait=time.sleep):
+                 clock=time.monotonic_ns,wait=time.sleep,coordinator_source=None):
         self.life=lifecycle;self.config=config;self.operator=tcp_endpoint(operator)
         self.request=request;self.clock=clock;self.wait=wait
         if config.root!=lifecycle.source:raise ValueError('readiness config/source differs')
         self.local=LocalOwnerRpc(dict(renderer=renderer,recorder=recorder)) if call is None else call
         self.initialized=False
+        self.coordinator_source=lifecycle.source if coordinator_source is None else Path(coordinator_source)
 
     def initialize_standby(self,owners):
         """Explicit maintenance-only software park, once; never auto-rearm."""
         if self.life.host!='jetson':raise ValueError('only local Jetson initializes Standby')
         state=self.request(self.operator)['state']
         coordinator_identity(state,owners['idcs-operator-agent.service'])
-        try:parked_coordinator(state,self.life.source)
+        try:parked_coordinator(state,self.coordinator_source)
         except RuntimeError:self.request(self.operator,'standby')
         self.initialized=True
 
@@ -57,7 +59,7 @@ class HostHealth:
         owners=self.life.verify_new()
         if owners!=expected:raise RuntimeError('host owner changed since qualification started')
         config=self.config.collect(owners,check_current_os=lambda rows:self.life.verify_new()==rows)
-        state=self.request(self.operator)['state'];applied=parked_coordinator(state,self.life.source)
+        state=self.request(self.operator)['state'];applied=parked_coordinator(state,self.coordinator_source)
         role=self.life.host
         if role=='jetson':
             names=dict(operator='idcs-operator-agent.service',controller='idcs-controller.service',

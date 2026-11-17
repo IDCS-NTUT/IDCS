@@ -1,5 +1,5 @@
 recorder:
-  root: /home/idcs/.local/share/idcs/resident-flight
+  root: ~/.local/share/idcs/resident-flight
   segment_s: 300
   max_total_gb: 10
   streams:

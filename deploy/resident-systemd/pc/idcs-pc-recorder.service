@@ -11,8 +11,9 @@ StartLimitBurst=5
 Type=simple
 WorkingDirectory=@RELEASE@
 Environment=PYTHONPATH=@RELEASE@ PYTHONUNBUFFERED=1 IDCS_RUNTIME_TOPOLOGY=resident
-ExecStartPre=/home/idcs/Desktop/project/venv/bin/python3 tools/runtime_process_guard.py --module tools.resident_recorder
-ExecStart=/home/idcs/Desktop/project/venv/bin/python3 -m tools.resident_recorder --config configs/resident/recorder_pc.yaml --commands tcp://127.0.0.1:25570
+ExecStartPre=@PYTHON@ -m common.pc_host --require-active @PC_HOST_ID@
+ExecStartPre=@PYTHON@ tools/runtime_process_guard.py --module tools.resident_recorder
+ExecStart=@PYTHON@ -m tools.resident_recorder --config configs/resident/recorder_pc.yaml --commands tcp://127.0.0.1:25570
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=15

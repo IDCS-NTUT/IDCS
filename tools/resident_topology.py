@@ -117,7 +117,9 @@ def migration_plan(root,host,inventory=None):
         # roles (no legacy origin) it predates; anything else must be exactly
         # the legacy inventory.
         added={name+'.service' for name,(_module,origins) in ROLES[host].items() if not origins}
-        if set(new)-added<=set(installed)<=set(new):
+        if host=='pc' and installed=={} and inventory.get('bootstrap') is True:
+            old={};previous='bootstrap'
+        elif set(new)-added<=set(installed)<=set(new):
             old={name:item['main_text'] for name,item in installed.items()};previous='resident'
         elif set(installed)!=set(legacy):raise ValueError('installed inventory differs; reconcile unknown/missing units first')
         for name,item in installed.items():

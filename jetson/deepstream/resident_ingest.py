@@ -17,7 +17,7 @@ from common.runtime_return import ReturnRouteUpdate
 from common.uplink_rtp import uplink_receiver_head
 
 
-def resident_source_description(camera_source,*,width,height,port,camera_enabled=True,sim_repeat_headers=False,sim_decoded_queue_buffers=4,newest_frame=False,uplink_feedback_host="192.168.0.1"):
+def resident_source_description(camera_source,*,width,height,port,camera_enabled=True,sim_repeat_headers=False,sim_decoded_queue_buffers=4,newest_frame=False,uplink_feedback_host=None):
     if (width,height)!=(1280,720):
         raise ValueError('resident source contract requires 1280x720')
     if not 1<=port<=65535:raise ValueError('invalid RTP port')

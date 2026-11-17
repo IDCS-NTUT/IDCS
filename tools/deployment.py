@@ -91,7 +91,20 @@ def render_unit(text, source):
     text = text.replace('\r\n', '\n')
     if 'IDCS-trials/' in text or 'IDCS-runtime' in text or 'IDCS-releases/' in text:
         raise ValueError('template contains a fixed/obsolete source path')
-    rendered = text.replace('@RELEASE@', str(source))
+    source = Path(source)
+    context_path = source / 'deploy/host-context.json'
+    context = json.loads(context_path.read_text()) if context_path.exists() else {}
+    project = source.parent.parent
+    home = Path(context.get('home', project.parent.parent))
+    python = context.get('python', str(project / 'venv/bin/python3'))
+    rendered = text.replace('@RELEASE@', str(source)).replace('@HOME@', str(home)).replace('@PROJECT@', str(project)).replace('@PYTHON@', python).replace('@PC_HOST_ID@', context.get('host', 'desktop'))
+    if context.get('gst_plugin_path'):
+        plugin = context['gst_plugin_path']
+        if any(c.isspace() for c in plugin) or not Path(plugin).is_absolute():
+            raise ValueError('explicit plugin directory required')
+        rendered = rendered.replace('[Service]\n', '[Service]\nEnvironment=GST_PLUGIN_PATH='+plugin+' GST_REGISTRY='+context['gst_registry']+'\n')
+    if re.search(r'@[A-Z_]+@', rendered):
+        raise ValueError('unresolved deployment context token')
     if '@RELEASE@' in rendered:
         raise ValueError('unresolved source token')
     if '[Service]' in text and f'WorkingDirectory={source}\n' not in rendered:

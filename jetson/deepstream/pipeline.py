@@ -437,7 +437,7 @@ def _pipeline_description(
     resident_newest_frame: bool = False,
     resident_return_register: bool = False,
     native_split_trace: bool = False,
-    uplink_feedback_host: str = "192.168.0.1",
+    uplink_feedback_host: str | None = None,
 ) -> str:
     if input_file is not None and "'" in str(input_file):
         raise ValueError("input path cannot contain a single quote")
@@ -1399,7 +1399,7 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
         help='measurement-only resident SIM/RTP graph without the Argus branch')
     parser.add_argument('--resident-sim-repeat-headers', action='store_true',
         help='repeat cached SPS/PPS on SIM IDRs before native decoding')
-    parser.add_argument('--uplink-feedback-host',default='192.168.0.1',help='PC RTP sender RTCP destination (port5001; SR port5005)')
+    parser.add_argument('--uplink-feedback-host',default=None,help='PC RTP sender RTCP destination (port5001; SR port5005)')
     parser.add_argument('--resident-sim-decoded-queue-buffers',type=int,choices=range(1,5),default=4,
         help='legacy compatibility input; live decoded boundary is always depth1')
     parser.add_argument('--resident-sim-playout-delay-ms',type=int,choices=range(0,31),default=30,

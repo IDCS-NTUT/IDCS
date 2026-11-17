@@ -187,7 +187,7 @@ class EndstopCalibration:
         return {a.role:self._request(a.address,0x31) for a in self.axes}
 
     def _stall(self):
-        # Poll all members before deciding; either pitch motor trips both.
+        # Poll members until the first trip; either pitch motor stops both.
         return any(self._request(a.address,0x3E) for a in self.axes)
 
     def _check_distance(self,positions,start,commanded):

@@ -6735,3 +6735,11 @@ No hardware, real serial, HIL/mode/service action, deployment, network device
 contact, reboot, AI CLI or push. See docs/mks_stall_calibration.md and external
 deployments/handoff/tonight2-20261117 evidence. Hardware stop/load/flag behaviour
 and wire timing remain unqualified; Pi/laptop unavailable; source-only candidate.
+
+Final T5 integration scope: 224 additional offline selection/accepted-OSD,
+resident/seamless ROI and pipeline-split tests passed (10.35 s), in addition to
+64 earlier publication/metadata/ingest tests. One existing GLib deprecation
+warning; no GPU pipeline or service launched. Source bundle/report prepared
+under deployments/handoff/tonight2-20261117. Sealed resident_cutover requires
+all explicit hosts and connects all hosts; partial staging is not supported,
+so no stage/validate/activate action was invoked with Pi/laptop absent.

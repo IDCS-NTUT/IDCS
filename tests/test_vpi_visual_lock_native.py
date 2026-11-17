@@ -203,3 +203,9 @@ def test_replay_gpu_lifetime_commit_and_discard(kind,standalone_egl_owner):
             assert np.median(p.after[valid]-p.before[valid],axis=0) == pytest.approx((0,0),abs=.15)
             backend.discard()
         backend.close()
+
+
+def test_native_invalid_dcf_backend_is_an_explicit_creation_error(monkeypatch):
+    monkeypatch.setenv("IDCS_VPI_DCF_BACKEND", "invalid")
+    with pytest.raises(RuntimeError, match="must be cuda or pva.*no automatic fallback"):
+        VPIBackend(LIBRARY, 320, 240)

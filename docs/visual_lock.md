@@ -1315,3 +1315,25 @@ The PC panel uses the physical names/layout and a separate PC ONLY area. Switch
 lamps and GREEN/YELLOW/RED show the Pi owner's commanded outputs (unknown when
 missing), not electrical readback or requested PC state. See
 [operator display](operator_display.md) for exact lamp meanings and layout.
+
+## Experimental PVA DCF selection (2026-11-17)
+
+Set process configuration `IDCS_VPI_DCF_BACKEND=cuda|pva` before constructing a
+tracker. Unset selects CUDA. This is a DCF-only choice: CropScaler, Harris,
+grayscale conversion and the LK kernels retain their CUDA implementations.
+Each tracker logs the requested backend and successful initialization. The
+PVA path retains both ColorNames and HOG, deterministic mode and the 24-cell
+feature patch. CUDA CropScaler writes planar RGB directly for PVA; the CUDA
+DCF path continues using RGBA. The result ABI, PSR/peak calculation, source
+identity, acquisition, quality gates, loss latch and explicit-seed requirement
+are unchanged.
+
+There is no automatic backend fallback. An invalid setting or unavailable PVA
+fails initialization. A submission error reaches the existing backend-fault
+loss path, suppresses selection and closes the tracker. To fall back, explicitly
+configure CUDA, recreate the owner through the managed software workflow and
+select a fresh ROI. Do not retry or change backend inside a live lock.
+
+Offline measurements and the deployment decision are recorded outside the
+source tree in `deployments/handoff/codex-pva-experiments-report.md`. Offline
+replay is not live-age, camera or endurance qualification.

@@ -12,6 +12,8 @@ Type=simple
 User=idcs
 WorkingDirectory=@RELEASE@
 Environment=PYTHONPATH=@RELEASE@ PYTHONUNBUFFERED=1 IDCS_RUNTIME_TOPOLOGY=resident
+# Experimental candidate: explicit PVA DCF opt-in; native default remains CUDA.
+Environment=IDCS_VPI_DCF_BACKEND=pva
 RuntimeDirectory=idcs
 ExecStartPre=/home/idcs/Desktop/project/bin/python3 tools/runtime_process_guard.py --module jetson.deepstream.runtime --module jetson.visual_lock.live_trial
 ExecStart=/home/idcs/Desktop/project/bin/python3 -m jetson.deepstream.runtime --config configs/base --config-extra configs/resident/perception.yaml --ready-file /run/idcs/resident-perception.ready --health-file /run/idcs/resident-perception-health.json

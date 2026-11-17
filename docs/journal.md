@@ -6516,3 +6516,33 @@ permission absent. The next source change (unused pacer) remains pending gates.
   and only that check rerun: passed. Live/three-host checks pending.
 - Evidence: deployments/handoff/week-3-20261116/06-combined-gates and
   07-runtime-pause. Phase 4 remains unstarted. No physical/HIL activation.
+
+## 2026-11-17 — PVA experiments, offline evidence; candidate pending
+
+From installed r166 (bcdbea4d), added opt-in IDCS_VPI_DCF_BACKEND=cuda|pva
+(native default CUDA), direct CropScaler planar RGB for PVA DCF, explicit
+backend logging and fail-closed error propagation. Harris/LK and ABI/quality/
+identity semantics stay unchanged. Candidate unit explicitly selects PVA;
+installed units are untouched.
+
+Fast/Single offline process+commit p95: CUDA 21.40/21.25 ms versus PVA
+16.98/17.69 ms, no premature losses, similar box error. Both GPU-input
+six-fixture matrices passed. CPU contracts: 127 passed. Invalid setting and
+injected creation/localization failure suppress selection and latch loss with
+no automatic fallback. Two recorded camera seed assertions fail identically
+on installed r166, rebuilt CUDA and PVA; retained as baseline limitations.
+CUDA/EGL lifetime checks passed after correcting the harness environment key.
+
+Installed DeepStream 9.1 accepts VisualTracker.vpiBackend4DcfTracker=2 and
+actual PVA submissions were observed. Exact-frame Swarm replay gives native
+YOLO/NvDCF mean 41.645/9.513 ms on CUDA versus 25.342/24.860 ms on PVA; total
+p95 54.939/55.117 ms and GPU load do not improve. Persistent ID switches 0/0,
+fragmentations 4/4, coasting ghosts 19/19. E2 will remain CUDA.
+
+Report/evidence: deployments/handoff/codex-pva-experiments-report.md and
+pva-20261117. E1 is promising for the handoff's one candidate trial; no
+candidate installed or live/endurance gates claimed. The user explicitly
+approved a local commit with the Codex trailer and deferred installation and
+all device gates until further instruction because the system is needed today.
+This commit records only the E1 candidate, its documentation and test.
+No push, physical authority, serial/HIL, motor command or service override.

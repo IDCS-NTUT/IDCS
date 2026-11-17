@@ -1,4 +1,4 @@
-// Bounded, single-target NVIDIA VPI CUDA backend. No detector or truth input.
+// Bounded, single-target NVIDIA VPI backend (CUDA by default; opt-in PVA DCF). No detector or truth input.
 #include "lk.h"
 #include <vpi/Array.h>
 #include <vpi/CUDAInterop.h>
@@ -151,6 +151,7 @@ struct Tracker {
     bool seeded = false, pending = false;
     uint64_t ids[MAX_POINTS]{}, next_id = 1;
     VLResult proposal{};
+    uint64_t dcf_backend = VPI_BACKEND_CUDA;
     VPIStream stream{};
     VPIPayload crop{}, dcf{}, harris{};
     VPIImage input{}, gray{}, patches{}, feature_gray{}, feature_host{}, response{};
@@ -231,12 +232,26 @@ struct Tracker {
             if (end == value || *end || !(clahe_clip >= 0 && clahe_clip <= 40))
                 throw std::runtime_error("IDCS_VPI_FEATURE_CLAHE must be a clip limit 0..40");
         }
-        check(vpiStreamCreate(VPI_BACKEND_CUDA, &stream));
+        // This choice applies only to DCF. Crop/Harris/flow retain their CUDA path.
+        // No implicit fallback: initialization/submission failures reach vl_error,
+        // and the session's existing error/loss path requires a fresh explicit seed.
+        if (const char *value = std::getenv("IDCS_VPI_DCF_BACKEND")) {
+            if (std::strcmp(value, "pva") == 0) dcf_backend = VPI_BACKEND_PVA;
+            else if (std::strcmp(value, "cuda") != 0)
+                throw std::runtime_error("IDCS_VPI_DCF_BACKEND must be cuda or pva (no automatic fallback)");
+        }
+        std::fprintf(stderr, "[visual-lock] requested DCF backend=%s; automatic fallback disabled\n",
+                     dcf_backend == VPI_BACKEND_PVA ? "pva" : "cuda");
+        check(vpiStreamCreate(VPI_BACKEND_CUDA | dcf_backend, &stream));
         VPIDCFTrackerCreationParams dp{};
         check(vpiInitDCFTrackerCreationParams(&dp));
         dp.flags |= VPI_DCFTRACKER_DETERMINISTIC;
+        if (dcf_backend == VPI_BACKEND_PVA &&
+            (dp.flags & (VPI_DCFTRACKER_USE_COLORNAMES | VPI_DCFTRACKER_USE_HOG)) !=
+                (VPI_DCFTRACKER_USE_COLORNAMES | VPI_DCFTRACKER_USE_HOG))
+            throw std::runtime_error("PVA DCF requires ColorNames and HOG");
         dp.featurePatchSize = PATCH;
-        check(vpiCreateDCFTracker(VPI_BACKEND_CUDA, 1, 1, &dp, &dcf));
+        check(vpiCreateDCFTracker(dcf_backend, 1, 1, &dp, &dcf));
         check(vpiCreateCropScaler(VPI_BACKEND_CUDA, 1, 1, &crop));
         check(vpiInitHarrisCornerDetectorParams(&hp));
         // Bench 2026-10-19 (IMX219, lab light): at 2, a hand against the wall
@@ -247,7 +262,8 @@ struct Tracker {
         check(vpiImageCreate(width, height, VPI_IMAGE_FORMAT_U8,
                              VPI_BACKEND_CUDA | VPI_BACKEND_CPU, &gray));
         check(vpiImageCreate(PATCH * dp.hogCellSize, PATCH * dp.hogCellSize,
-                             VPI_IMAGE_FORMAT_RGBA8, 0, &patches));
+                             dcf_backend == VPI_BACKEND_PVA ? VPI_IMAGE_FORMAT_RGB8p : VPI_IMAGE_FORMAT_RGBA8,
+                             0, &patches));
         check(vpiImageCreate(PATCH, PATCH, VPI_IMAGE_FORMAT_F32, 0, &response));
         kernels.create();
         for (auto p : {&previous, &current, &reference}) *p = kernels.pyramid(width, height);
@@ -260,6 +276,8 @@ struct Tracker {
         check(vpiArrayCreate(20000, VPI_ARRAY_TYPE_U32, 0, &scores));
         for (auto a : {&points, &reference_points})
             check(vpiArrayCreate(MAX_POINTS, VPI_ARRAY_TYPE_KEYPOINT_F32, 0, a));
+        std::fprintf(stderr, "[visual-lock] initialized DCF backend=%s\n",
+                     dcf_backend == VPI_BACKEND_PVA ? "pva" : "cuda");
     }
     void validate_box(const float *b) const {
         for (int i = 0; i < 4; ++i)
@@ -329,7 +347,7 @@ struct Tracker {
     }
     void learn() {
         crop_targets();
-        check(vpiSubmitDCFTrackerUpdateBatch(stream, VPI_BACKEND_CUDA, dcf,
+        check(vpiSubmitDCFTrackerUpdateBatch(stream, dcf_backend, dcf,
                                              nullptr, 0, nullptr, nullptr, patches, targets, nullptr));
     }
     int features(const float *b, bool append = false) {
@@ -495,7 +513,7 @@ struct Tracker {
         adjacent_job.flow = adjacent_device; adjacent_job.n = n;
         if (n) submit(adjacent_job);
         crop_targets();
-        check(vpiSubmitDCFTrackerLocalizeBatch(stream, VPI_BACKEND_CUDA, dcf, nullptr, 0,
+        check(vpiSubmitDCFTrackerLocalizeBatch(stream, dcf_backend, dcf, nullptr, 0,
                                                nullptr, patches, targets, localized, response, nullptr, nullptr));
         sync();
         mark(ADJACENT);

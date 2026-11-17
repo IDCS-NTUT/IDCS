@@ -15,7 +15,7 @@ from tools import rs485_first_contact as diagnostic
 
 def reply(address, function, value=0):
     size = diagnostic.READS[function][1]
-    raw = bytes((0xFB, address, function)) + value.to_bytes(size, "big", signed=function != 0xF1)
+    raw = bytes((0xFB, address, function)) + value.to_bytes(size, "big", signed=function not in (0xF1, 0x3E))
     return raw + bytes((sum(raw) & 255,))
 
 
@@ -35,11 +35,11 @@ class FakeChannel:
         self.now += 100
         self.number += 1
         address, function = frame[1:3]
-        value = 1 if function == 0xF1 else -10
+        value = 1 if function == 0xF1 else 0 if function == 0x3E else -10
         self.pending = reply(address, function, value)
         if address != 2:
             return
-        if self.fault == "silent" or self.fault == "intermittent" and self.number > 9:
+        if self.fault == "silent" or self.fault == "intermittent" and self.number > 12:
             self.pending = b""
         elif self.fault == "corrupt":
             self.pending = self.pending[:-1] + bytes((self.pending[-1] ^ 1,))
@@ -75,13 +75,13 @@ def run_fake(fault=None, **kwargs):
 def test_all_three_roles_repeated_independent_raw_timed_signed_replies():
     channel, report = run_fake()
     assert report["passed"]
-    assert len(channel.writes) == len(report["attempts"]) == 27
-    assert all(result["valid_replies"] == dict(status=3, encoder=3, steps=3) for result in report["results"].values())
+    assert len(channel.writes) == len(report["attempts"]) == 36
+    assert all(result["valid_replies"] == dict(status=3, encoder=3, steps=3, stall=3) for result in report["results"].values())
     for attempt, wire in zip(report["attempts"], channel.writes):
         assert wire == diagnostic.read_frame(attempt["address"], attempt["function"])
         assert bytes.fromhex(attempt["request_hex"]) == wire
         assert attempt["tx_started_ns"] < attempt["tx_completed_ns"] < attempt["chunks"][0]["received_ns"] <= attempt["finished_ns"]
-        assert attempt["value"] == (1 if attempt["function"] == 0xF1 else -10)
+        assert attempt["value"] == (1 if attempt["function"] == 0xF1 else 0 if attempt["function"] == 0x3E else -10)
         assert attempt["rx_hex"] == "".join(v["hex"] for v in attempt["chunks"])
     assert "pitch_a address 2: PASS" in diagnostic.summary(report)
     assert json.loads(json.dumps(report))["passed"]
@@ -99,7 +99,7 @@ def test_any_bad_reply_fails_required_address_without_dropping_it(fault):
     bad = [v for v in report["attempts"] if v["address"] == 2 and not v["valid"]]
     assert bad and all(v["error"] for v in bad)
     if fault == "intermittent":
-        assert report["results"]["pitch_a"]["valid_replies"] == dict(status=1, encoder=1, steps=1)
+        assert report["results"]["pitch_a"]["valid_replies"] == dict(status=1, encoder=1, steps=1, stall=1)
 
 
 def test_every_non_read_function_rejected_at_dispatch_before_channel_access():
@@ -186,7 +186,7 @@ def test_pty_actual_bytes_exclusive_lock_and_clean_close(pty_port):
                     frame, pending = pending[:4], pending[4:]
                     wires.append(frame)
                     assert frame == diagnostic.read_frame(frame[1], frame[2])
-                    os.write(master, reply(frame[1], frame[2], 1 if frame[2] == 0xF1 else -17))
+                    os.write(master, reply(frame[1], frame[2], 1 if frame[2] == 0xF1 else 0 if frame[2] == 0x3E else -17))
         except BaseException as exc:
             errors.append(exc)
     with diagnostic.exclusive_port(name, probe=probe) as channel:
@@ -203,7 +203,7 @@ def test_pty_actual_bytes_exclusive_lock_and_clean_close(pty_port):
             responder.join(1)
             assert not responder.is_alive()
     assert not errors
-    assert len(wires) == 18
+    assert len(wires) == 24
     # Restoration drops TIOCEXCL even while the master PTY remains open.
     reopened = os.open(name, os.O_RDWR | os.O_NOCTTY)
     os.close(reopened)

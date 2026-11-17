@@ -113,7 +113,7 @@ def _runtime_wire_admission(fence,cmd,now_ns):
     ticket=cmd.runtime_ticket
     if ticket is None:
         if fence.cleanup_allowed(cmd.addr,function,cmd.payload):return False
-        if cmd.addr in fence.addresses and function in (0xF1,0x31,0x33) and not cmd.payload:return False
+        if cmd.addr in fence.addresses and function in (0xF1,0x31,0x33,0x3E) and not cmd.payload:return False
         raise ValueError('unfenced motion/enable/maintenance is unavailable')
     if (cmd.addr!=ticket.write.address or function!=ticket.write.function
             or tuple(cmd.payload)!=ticket.write.payload):raise ValueError('serial ticket differs from queued wire command')
@@ -799,6 +799,8 @@ def _parse_reply(func: str, data: bytes) -> Dict[str, Any]:
         if status not in _STATUS_LABELS:
             _LOG.warning("Unexpected F1 status byte: 0x%02X", status)
         return {"status": int(status), "status_label": _STATUS_LABELS.get(status)}
+    if func_hex == 0x3E and data in (b"\x00", b"\x01"):
+        return {"stall": int(data[0])}
     if func_hex == 0x31 and len(data) == 6:
         counts = int.from_bytes(data, byteorder="big", signed=True)
         return {"counts": counts}
@@ -827,6 +829,8 @@ def _validate_reply(cmd: SerialCommand, reply: bytes) -> bool:
     func_hex = _func_to_byte(cmd.func)
     if func_hex == 0xF1 and len(reply) < 1:
         _LOG.warning("Missing status byte for F1 reply (addr=%d)", cmd.addr)
+        return False
+    if func_hex == 0x3E and reply not in (b"\x00", b"\x01"):
         return False
     if func_hex == 0x31 and len(reply) != 6:
         _LOG.warning("Malformed encoder reply length=%d addr=%d", len(reply), cmd.addr)

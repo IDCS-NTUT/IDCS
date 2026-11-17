@@ -20,7 +20,9 @@ addresses in the conservative 1..247 range. There is no pitch-only, broadcast,
 group, payload, or arbitrary-command option.
 
 The only dispatchable requests are individually addressed F1 status, 31
-48-bit signed encoder addition, and 33 32-bit signed step count. Dispatch
+48-bit signed encoder addition, 33 32-bit signed step count, and 3E unsigned
+stall flag (00 clear / 01 stalled). A 01 is retained and fails readiness; unknown
+flags fail. There is no 3D stall-clear write. Dispatch
 rejects all other function bytes, payloads, non-integer/reserved addresses and
 addresses absent from the inventory before any channel access. Opening,
 closing and fault handling send no protocol commands. In particular there is

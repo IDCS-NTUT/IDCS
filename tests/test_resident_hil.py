@@ -67,6 +67,7 @@ class FakeBus:
             return b'\x01'
         if function==0xF7:self.moving.discard(address);return b''
         if function==0xF1:return b'\x04' if address in self.moving else b'\x01'
+        if function==0x3E:return b'\x00'
         if function==0x31:return self.counts[address].to_bytes(6,'big',signed=True)
         if function==0x33:return self.step_counts[address].to_bytes(4,'big',signed=True)
         raise AssertionError('forbidden fake bus function '+hex(function))
@@ -547,8 +548,8 @@ def test_serial_authorize_drains_only_its_finite_read_budget(monkeypatch):
             result=original(*args,**kwargs);f.now[0]+=4_000_000;return result
         f.bus.send_command=slow_read
         f.peer.authorize('bench-grant')
-        assert len(f.bus.calls)==9
-        assert {v[1] for v in f.bus.calls}=={0xF1,0x31,0x33}
+        assert len(f.bus.calls)==12
+        assert {v[1] for v in f.bus.calls}=={0xF1,0x31,0x33,0x3E}
         assert not f.bus.moving
     finally:f.transaction.close()
 

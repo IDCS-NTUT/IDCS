@@ -102,3 +102,17 @@ activation recipe or evidence of physical qualification.
 For each gate retain date, user grant, exact release/dirty state, resolved
 configuration, addresses/firmware/load/envelope, clock domains, raw command/
 reply/encoder records, observations, stop result, pass/fail and artifact path.
+
+
+## Stall / end-stop supplement (offline implementation, gates still pending)
+
+Follow [MKS stall and calibration SOP](mks_stall_calibration.md). Include 3E in
+Gate 1, require clear flags and retain 01/unknown/missing replies as failures.
+3D is maintenance and never a read-only readiness action. Review 88/9D torque
+release per axis: pitch prefers detect-and-controlled-stop; independent support
+is mandatory for any F3-disable calibration stop. Firmware homing 91 is forbidden.
+Bound every approach/backoff and approve each exact paired pitch step; prove
+F3 stop and stall assertion before any approach. Store both ends only after
+successful backoff and review; seal a software envelope a margin inside. Gate 4
+must prove stall -> all-axis stop + latched FAULT, missing/stale flag fail-closed,
+failed stop -> STOP UNCONFIRMED, and no automatic rearm or physical fallback.

@@ -71,7 +71,8 @@ class HilMotionOwner(SoftwareMotionOwner):
             now_ns=self.clock()
             self.bridge.stop(now_ns)
             self.bridge.real_permit_until_ns=None
-            self.hil_state='disabled'
+            self.hil_state='fault' if 'stall' in reason.lower() else 'disabled'
+            if self.hil_state=='fault':self.bridge.fault=reason
         except (ValueError,RuntimeError,TimeoutError,OSError):
             self.hil_state='fault';self.bridge.fault='STOP UNCONFIRMED: '+reason
         return self.hil_state=='disabled'

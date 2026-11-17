@@ -6711,3 +6711,27 @@ docs/coasting_candidate_20261117.md and deployments/handoff/tonight2-20261117.
 Initial test command used a nonexistent scorer test path (no tests ran); fixed
 the invocation. An inclusive-cap change exposed a legacy boundary assertion;
 scoped it to candidate callers and passed affected tests. No deployment or hardware.
+
+## 2026-11-17 T6 MKS stall code, offline only
+
+Added strict unsigned 3E read to first-contact diagnostics; no 3D or write in
+that allowlist. Resident HIL polls all stall flags, revokes/controls stop on
+stall or absent/stale evidence, and latches FAULT without self-rearm. Envelope
+remains primary; runtime never clears stalls or enables limp-release protection.
+Added injected-channel, per-step-approved bounded F4 end-stop calibration:
+volatile reduced current, F3-disable stop, paired pitch, two endpoints/backoff,
+inner-envelope proposal, hard limits, failure latch and no firmware homing.
+SOP documents supported load and 88/9D per-axis decision; no bench authority.
+
+Affected scope: 222 unique offline checks passed across retained runs (overlap
+not added). Main run had 213 passes and one old finite-read fixture failure;
+updated its fourth-read expectation and reran only that failed check plus eight
+new partial-pitch/codec cases (9 passes). Final calibration-source tightening
+retested its affected 33 tests (all pass); runtime stall tests: 18 pass. Earlier
+calibration iteration found a real full-window receive deadline bug, fixed to
+bounded exact response plus trailing-byte check. Three fault-fixture assertions
+were corrected to the first actual safety failure, with affected reruns.
+No hardware, real serial, HIL/mode/service action, deployment, network device
+contact, reboot, AI CLI or push. See docs/mks_stall_calibration.md and external
+deployments/handoff/tonight2-20261117 evidence. Hardware stop/load/flag behaviour
+and wire timing remain unqualified; Pi/laptop unavailable; source-only candidate.

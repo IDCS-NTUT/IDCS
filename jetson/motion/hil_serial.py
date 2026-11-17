@@ -22,6 +22,7 @@ class HilSerialOwner:
         self.runtime=None;self.grant=None;self.revoked=set();self.anchor=StepAnchor()
         self.feedback={};self.steps={};self.outcomes=deque(maxlen=64);self.fault=None
         self.stop_requested_ns=None
+        self.stall_samples={}
         self.last_feedback_round=-1
         self.paused=False;self.pause_started_ns=None
 
@@ -72,6 +73,15 @@ class HilSerialOwner:
 
     def _feedback_result(self,cmd,reply,*,reply_valid,query_started_ns,reply_completed_ns,wire_completed_ns):
         func=_func_to_byte(cmd.func)
+        if func==0x3E:
+            if (not reply_valid or reply not in (b'\x00',b'\x01')
+                    or not all(type(v) is int for v in (query_started_ns,wire_completed_ns,reply_completed_ns))
+                    or not query_started_ns<=wire_completed_ns<=reply_completed_ns<=self.clock()):
+                self.stall_samples.pop(cmd.addr,None)
+                self.revoke('stall status missing/invalid');return
+            self.stall_samples[cmd.addr]=(query_started_ns,int(reply[0]))
+            if reply==b'\x01':self.revoke(f'motor stall address {cmd.addr}')
+            return
         if func not in (0x31,0x33):return
         if not reply_valid or not query_started_ns<=reply_completed_ns:
             self.feedback.pop(cmd.addr,None);self.steps.pop(cmd.addr,None);return
@@ -104,16 +114,25 @@ class HilSerialOwner:
 
     def query_feedback(self):
         for address in self.grant.envelope.addresses:
-            for function,length in (('0x33',4),('0x31',6)):
+            for function,length in (('0x3E',1),('0x33',4),('0x31',6)):
                 cmd=SerialCommand(cmd_id=f'hil-pose:{address}:{function}:{self.clock()}',
                     func=function,addr=address,payload=(),expect_reply=True,expected_len=length,
                     priority='normal',target='gimbal',timeout_ms=10,retry=0)
                 self.runtime.execution.admit(cmd);self.runtime.queue.append(cmd)
 
+    def _check_stall_fresh(self):
+        now=self.clock()
+        if (set(self.stall_samples)!=set(self.grant.envelope.addresses) or any(
+                value!=0 or not 0<=now-stamp<=self.grant.envelope.feedback_max_age_ns
+                for stamp,value in self.stall_samples.values())):
+            self.revoke('stall status missing/stale')
+            raise ValueError(self.fault)
+
     def activate(self,lease):
         self._grant(lease.token)
         if self.runtime is None or self.fault:raise ValueError('serial owner is unavailable/faulted')
         if lease.bridge_session!=self.grant.bridge_session:raise ValueError('bridge identity differs')
+        self._check_stall_fresh()
         self.runtime.activate(lease);self.stop_requested_ns=None
 
     def renew(self,lease):
@@ -123,6 +142,7 @@ class HilSerialOwner:
     def motion(self,batch):
         self._grant(batch.token)
         if self.fault or self.paused:raise ValueError('serial fault/panel pause inhibits motion')
+        self._check_stall_fresh()
         self.runtime.motion(batch,expect_reply=True)
 
     def pause(self):
@@ -148,7 +168,7 @@ class HilSerialOwner:
 
     def revoke(self,reason='operator revoked HIL'):
         if self.grant is not None:self.revoked.add(self.grant.grant_id)
-        self.fault=reason
+        if self.fault is None:self.fault=reason
         return self.stop()
 
     def tick(self):
@@ -159,6 +179,9 @@ class HilSerialOwner:
             if fence.lease is not None and self.clock()>=fence.lease.expires_ns and self.stop_requested_ns is None:
                 raise ValueError('serial permit expired')
         except (OSError,ValueError) as exc:self.revoke(str(exc))
+        if self.runtime.fence.lease is not None and not self.runtime.fence.inhibited and not self.fault:
+            try:self._check_stall_fresh()
+            except ValueError:pass
         try:self.runtime.tick()
         except Exception as exc:
             self.revoke('serial dispatch fault: '+str(exc));return
@@ -184,6 +207,7 @@ class HilSerialOwner:
             paused=self.paused,
             fault=self.fault,stopped=stopped,stop_requested_ns=self.stop_requested_ns,
             uncertain=runtime is not None and runtime.fence.uncertain_wire,
+            stall_samples={str(k):list(v) for k,v in self.stall_samples.items()},
             feedback={str(k):list(v) for k,v in self.feedback.items()},
             outcomes=[v.model_dump(mode='json') for v in self.outcomes],
             grant_id=None if self.grant is None else self.grant.grant_id)

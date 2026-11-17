@@ -19,7 +19,7 @@ import stat
 import time
 from types import MappingProxyType
 
-READS = MappingProxyType({0xF1: ("status", 1), 0x31: ("encoder", 6), 0x33: ("steps", 4)})
+READS = MappingProxyType({0xF1: ("status", 1), 0x31: ("encoder", 6), 0x33: ("steps", 4), 0x3E: ("stall", 1)})
 DEFAULT_ADDRESSES = MappingProxyType({"yaw": 1, "pitch_a": 2, "pitch_b": 3})
 MAX_BYTES = 4096
 
@@ -40,7 +40,7 @@ def read_frame(address, function, data=b""):
     if type(address) is not int or not 1 <= address <= 247:
         raise ValueError("individual address required")
     if type(function) is not int or function not in READS or type(data) is not bytes or data:
-        raise ValueError("only payload-free F1/31/33 reads are allowed")
+        raise ValueError("only payload-free F1/31/33/3E reads are allowed")
     frame = bytes((0xFA, address, function))
     return frame + bytes((sum(frame) & 255,))
 
@@ -208,10 +208,14 @@ class ReadOnlyDiagnostic:
                 raise ValueError("corrupt reply checksum")
             if stale:
                 raise ValueError("unsolicited/stale bytes before request")
-            value = int.from_bytes(raw[3:-1], "big", signed=function != 0xF1)
+            value = int.from_bytes(raw[3:-1], "big", signed=function not in (0xF1, 0x3E))
             record["value"] = value
             if function == 0xF1 and value != 1:
                 raise ValueError("status is not stopped (1); bench inspection required")
+            if function == 0x3E and value not in (0, 1):
+                raise ValueError("stall flag is not 00/01")
+            if function == 0x3E and value == 1:
+                raise ValueError("motor stalled; bench recovery required")
             record["valid"] = True
         except (OSError, ValueError, TimeoutError) as exc:
             record["error"] = f"{type(exc).__name__}: {exc}"
@@ -231,7 +235,7 @@ class ReadOnlyDiagnostic:
                       provenance=dict(host=platform.node(), python=platform.python_version(),
                           source_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                           inventory_sha256=hashlib.sha256(json.dumps(self.addresses, sort_keys=True).encode()).hexdigest(),
-                          model=None, plant=None, input="individually addressed F1/31/33; no learned inputs",
+                          model=None, plant=None, input="individually addressed F1/31/33/3E; no learned inputs",
                           tx_clock="host write start/completion, not measured wire completion",
                           rx_clock="host receipt of each byte chunk"))
         for round_index in range(rounds):

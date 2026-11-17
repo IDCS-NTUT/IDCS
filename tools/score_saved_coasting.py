@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 from tools.swarm_track_probe import match
+from jetson.deepstream.coasting_filter import allow_coast
 
 OPTIONS = {
     "baseline": {},
@@ -70,6 +71,9 @@ def keep(track, option):
     if option.get("probation") and known and e["age"] <= option["probation"]:
         return False
     if track["missed"] > 0:
+        if option == OPTIONS["d_N3_cap3"] and known:
+            return allow_coast(confirmed=e["confirmed"], age=e["age"],
+                last_confidence=e["last_conf"], missed=track["missed"])
         if option.get("confirmed") and known and e["confirmed"] < option["confirmed"]:
             return False
         young = known and e["age"] < 15

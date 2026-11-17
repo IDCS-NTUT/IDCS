@@ -6,6 +6,8 @@ import math
 from dataclasses import dataclass, replace
 from typing import Any, Iterable
 
+from jetson.deepstream.coasting_filter import CoastingPublicationFilter
+
 from common.perception import (
     NormalizedBoxV2,
     PerceptionDetectionV2,
@@ -346,6 +348,7 @@ def perception_snapshot_from_metadata(
     coast_min_confidence: float = 0.0,
     coast_max_frames: int | None = None,
     stitcher: TrackIdStitcher | None = None,
+    publication_filter: CoastingPublicationFilter | None = None,
 ) -> PerceptionSnapshotV2:
     """Build a strict V2 snapshot from DeepStream detector/tracker metadata.
 
@@ -360,7 +363,8 @@ def perception_snapshot_from_metadata(
 
     Every coasting box (tracker-only object or shadow estimate) is published
     only while its tracker confidence is at least ``coast_min_confidence``
-    and, with ``coast_max_frames``, it has coasted fewer frames than that.
+    and, with ``coast_max_frames``, it has coasted at most that many frames. The optional detector-evidence
+    filter applies d_N3_cap3 before selection and OSD.
     Gated boxes still count toward ``missed_frames``.
     """
 
@@ -379,6 +383,8 @@ def perception_snapshot_from_metadata(
         observations = stitcher.apply(observations, img_w=timing.img_w, img_h=timing.img_h)
     observations = unique_track_observations(observations)
     missed = missed_frames.update(observations) if missed_frames is not None else {}
+    if publication_filter is not None:
+        publication_filter.update(observations, timing.frame_id)
     if raw_detections is not None:
         for observation in raw_detections:
             detections.append(PerceptionDetectionV2(
@@ -401,7 +407,11 @@ def perception_snapshot_from_metadata(
             if not observation.detector_matched and (
                     observation.confidence < coast_min_confidence
                     or (coast_max_frames is not None
-                        and missed.get(observation.track_id, 0) >= coast_max_frames)):
+                        and (missed.get(observation.track_id, 0) > coast_max_frames
+                             if publication_filter is not None else
+                             missed.get(observation.track_id, 0) >= coast_max_frames))
+                    or (publication_filter is not None and not publication_filter.keep(
+                        observation.track_id, missed.get(observation.track_id, 0)))):
                 continue
             tracks.append(
                 PerceptionTrackV2(
@@ -409,7 +419,8 @@ def perception_snapshot_from_metadata(
                     box=observation.box,
                     class_id=observation.class_id,
                     confidence=observation.confidence,
-                    age_frames=None,
+                    age_frames=(publication_filter.age(observation.track_id)
+                                if publication_filter is not None else None),
                     missed_frames=missed.get(observation.track_id, 0),
                 )
             )

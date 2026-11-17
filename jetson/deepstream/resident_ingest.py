@@ -129,6 +129,7 @@ class ResidentIngestOwner:
                         source=selection.source if selection.source!='none' else 'camera'
                         self.selector.reset_source(source,processing_mode=selection.processing)
                     self.stats.missed_frames=MissedFrameCounter()
+                    self.stats.publication_filter.reset()
                     if self.stats.stitcher is not None:
                         self.stats.stitcher.reset_source_history()
                     self.stats.raw_detections.clear()

@@ -36,6 +36,7 @@ from common import ui_style as ui_theme
 from common.ui_style import HudLayout
 from jetson.deepstream.argus_sensor_meta import ArgusSensorMetaReader, SensorFrameIndex
 from jetson.deepstream.async_target_selection import AsyncDeepStreamTargetSelector
+from jetson.deepstream.coasting_filter import CoastingPublicationFilter
 from jetson.deepstream.metadata_adapter import (
     FrameTiming, MissedFrameCounter, ObjectObservationV2, object_meta_to_observation_v2,
     unique_track_observations,
@@ -179,6 +180,7 @@ class VerificationStats:
     # Objects the tracker carried without a detector match (NvDCF visual tracking).
     tracker_only_objects: int = 0
     missed_frames: MissedFrameCounter = field(default_factory=MissedFrameCounter)
+    publication_filter: CoastingPublicationFilter = field(default_factory=CoastingPublicationFilter)
     # When set, NvDCF's shadow estimates that pass it are published (tracker-only).
     shadow_policy: "ShadowTrackPolicy | None" = None
     shadow_tracks_published: int = 0
@@ -892,6 +894,7 @@ def _metadata_probe_impl(pad,info,user_data,*,control_before_display=False):
                 coast_max_frames=(stats.shadow_policy.max_age_frames
                                   if stats.shadow_policy is not None else None),
                 stitcher=None if roi_skipped else stats.stitcher,
+                publication_filter=None if roi_skipped else stats.publication_filter,
             )
             snapshot = snapshot.model_copy(update={"frame": snapshot.frame.model_copy(
                 update={"tracker_session": stats.tracker_session}), "roi_state": stats.roi_idle_state})

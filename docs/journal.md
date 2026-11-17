@@ -6701,3 +6701,13 @@ Full report: deployments/handoff/codex-tonight-20261117-report.md. Evidence:
 deployments/handoff/tonight-20261117/. Pending Claude coordination: laptop sudo
 for later cold-start prerequisites, missing retained capture export, fresh
 four-host capture/qualification, recorder smoke and existing cold-start faults.
+
+## 2026-11-17 T5 offline coasting candidate
+
+On r167 + b44913ee, added bounded d_N3_cap3 publication gate; probation 2,
+ROI bypass, source reset, no truth input. 64 affected tests passed; scorer
+reproduced saved predictions and full CUDA/PVA replay state parity. See
+docs/coasting_candidate_20261117.md and deployments/handoff/tonight2-20261117.
+Initial test command used a nonexistent scorer test path (no tests ran); fixed
+the invocation. An inclusive-cap change exposed a legacy boundary assertion;
+scoped it to candidate callers and passed affected tests. No deployment or hardware.

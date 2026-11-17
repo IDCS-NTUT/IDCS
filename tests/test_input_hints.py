@@ -42,8 +42,8 @@ def test_pc_switch_keys_are_named_only_while_the_pc_panel_is_in_control():
             assert not re.search(r"\bF[12]\b|W A S D", text), (hint, text)
     roi = HintContext(panel=True, manual=True, pc_control=True, roi="move")
     assert lines(roi, "keys") == ["W A S D moves the box   Enter: size",
-                                  "F1 (FIRE CTRL) ON: lock   Esc: cancel   F2 off: close"]
-    assert lines(roi, "panel") == ["Joystick moves the box", "FIRE CTRL switch ON: lock   MANUAL off: close"]
+                                  "F1 (FIRE CTRL) ON: lock   Esc: cancel   F2 off: menu"]
+    assert lines(roi, "panel") == ["Joystick moves the box", "FIRE CTRL switch ON: lock   MANUAL off: menu"]
 
 
 def test_estop_says_how_to_release_it_and_that_the_joystick_menu_is_off():
@@ -121,7 +121,8 @@ def test_display_hint_follows_the_roi_workflow():
     from rpi.operator_display import OperatorDisplay
     display = OperatorDisplay.__new__(OperatorDisplay)
     display.visual_roi_trial = True  # roi_tracking
-    display.status = NS(agent_state={})
+    display.status = NS(agent_state={}, panel_state=dict(manual_active=True,
+        inputs=dict(fire_control=False), inputs_valid=dict(fire_control=True)))
     display.roi_editor = NS(active=True, resizing=False)
     display.roi_workflow = NS(state="selecting")
     assert display._roi_hint() == "move"
@@ -147,3 +148,14 @@ def test_hints_are_drawn_above_the_notice_row_and_the_pc_menu_uses_key_words():
     view = MenuView("Menu", (MenuRow("Modes", ">", "page"),), 0, (), 1)
     assert menu_overlay(1280, 720, menu=view, vocabulary="keys")[0].data != menu_overlay(
         1280, 720, menu=view)[0].data  # different footer words
+
+
+@pytest.mark.parametrize('state,text', [
+    ('waiting_manual', 'Manual ON to move'),
+    ('waiting_off', 'FIRE CTRL OFF to move'),
+    ('waiting_contact', 'FIRE CTRL unreadable (lamp off)')])
+def test_waiting_roi_hints_roundtrip_for_both_screens(state, text):
+    hint = HintContext(panel=True, roi=state)
+    assert parse_context(hint.as_message()) == hint
+    for vocabulary in ('panel', 'keys'):
+        assert lines(hint, vocabulary)[0] == text

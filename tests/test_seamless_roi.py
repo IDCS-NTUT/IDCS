@@ -1950,11 +1950,11 @@ def test_display_sends_select_lease_only_for_normal_mode_editor(display_module, 
     display.roi_source = NS(session="session")
     display._roi_select, display._roi_select_sent_s = None, 0.
     display._roi_open_cache = True
-    display.roi_workflow = NS(active=False, state="camera")
+    display.roi_workflow = NS(active=False, state="camera", request_id=None)
     display.roi_editor = NS(active=False)
     display.video = NS(frame_identity=NS(latest=lambda: None), set_identity_enabled=Mock())
     display.status = NS(agent_state=dict(mode=mode), video=NS(live=lambda _: True),
-                        panel=NS(live=lambda _: True), panel_state=dict(emergency=False))
+                        panel=NS(live=lambda _: True), panel_state=dict(emergency=False, manual_active=True))
     display._sim_roi_source_available = lambda _: True
     display._publish_roi_select(1.)
     display.roi_seed.send_json.assert_not_called()
@@ -1998,12 +1998,12 @@ def test_display_restarts_a_selection_the_jetson_ended(display_module):
     display.roi_source = NS(session="session")
     display._roi_select, display._roi_select_sent_s = None, 0.
     display._roi_open_cache = True
-    display.roi_workflow = NS(active=True, state="selecting")
+    display.roi_workflow = NS(active=True, state="selecting", request_id=None)
     display.roi_editor = NS(active=True)
     display.video = NS(frame_identity=NS(latest=lambda: None), set_identity_enabled=Mock())
     notices = []
     display.status = NS(agent_state=dict(mode="sim"), video=NS(live=lambda _: True),
-                        panel=NS(live=lambda _: True), panel_state=dict(emergency=False),
+                        panel=NS(live=lambda _: True), panel_state=dict(emergency=False, manual_active=True),
                         show_notice=lambda text, _now: notices.append(text))
     display._sim_roi_source_available = lambda _: True
     display._publish_roi_select(1.)
@@ -2358,7 +2358,8 @@ def test_menu_opens_over_a_tracking_roi_without_releasing_it(display_module):
     from rpi.display.menu import NavEvent
     display = display_module.OperatorDisplay.__new__(display_module.OperatorDisplay)
     display.visual_roi_trial = False
-    display.status = NS(agent_state=dict(mode="sim", roi_capable=True))  # roi_tracking
+    display.status = NS(agent_state=dict(mode="sim", roi_capable=True),
+                        panel_state=dict(manual_active=True))  # roi_tracking
     display.roi_editor = NS(active=True, handle=lambda event: "cancel" if event in (NavEvent.MENU, NavEvent.BACK) else None)
     display.roi_workflow = NS(state="tracking", close=Mock())
     display._release_roi = Mock()

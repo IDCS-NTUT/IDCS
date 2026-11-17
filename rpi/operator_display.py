@@ -594,6 +594,8 @@ class OperatorDisplay:
             and self.roi_workflow.active and self.roi_editor.active
             and (self.roi_workflow.state in ('selecting', 'pending', 'tracking')
                  or self.roi_workflow.state == 'camera' and self._roi_open_cache)
+            and (self.status.panel_state.get('manual_active') is True
+                 or self.roi_workflow.request_id is not None)
             and session is not None and self._sim_roi_source_available(now)
             and self.status.video.live(now) and self.status.panel.live(now)
             and self.status.panel_state.get('emergency') is False)
@@ -826,7 +828,8 @@ class OperatorDisplay:
                     self.status.show_notice("Faults acknowledged", now)
                 if (panel.get("manual_active") or panel.get("emergency")) and not self.roi_tracking:
                     self.roi_editor.active = False
-                if self.menu.picker_active and (panel.get("manual_active") or panel.get("emergency")):
+                if ((self.menu.picker_active or self.roi_tracking and self.roi_editor.active)
+                        and (panel.get("manual_active") or panel.get("emergency"))):
                     self.menu._close()
                 for event in self.panel_nav.update(panel, now, roi_editing=self.roi_editor.active):
                     self._input_source = "panel"
@@ -850,7 +853,7 @@ class OperatorDisplay:
                       'return video stale' if not self.status.video.live(now) else
                       'panel state stale' if not self.status.panel.live(now) else
                       'E-stop active' if self.status.panel_state.get('emergency') else
-                      'Select ROI needs Manual')
+                      'panel authority unavailable')
             self.status.show_notice('ROI unavailable: '+reason, now)
             return
         normal_roi = not self.visual_roi_trial and self.status.agent_state.get('mode') in ('camera', 'sim')
@@ -868,14 +871,13 @@ class OperatorDisplay:
             self.roi_workflow.open()
             self._roi_open_cache = True
             self._publish_roi_select(now)
-            self._roi_manual_seen = True  # entry already requires Manual
             if self.roi_lamp_pub is not None:
                 try:
                     self.roi_lamp_pub.send_json(dict(type='roi_lamp_v1', available=False,
                                                      roi_active=True), flags=zmq.NOBLOCK)
                 except zmq.Again:
                     pass
-            self.status.show_notice('ROI open: move the box, then fire-control ON locks', now)
+            self.status.show_notice('ROI open: Manual ON to move; FIRE CTRL OFF then ON locks', now)
 
     def _release_roi(self, request_id: str | None = None) -> None:
         self._roi_open_cache = False
@@ -893,21 +895,6 @@ class OperatorDisplay:
 
     def _update_roi_panel(self, now: float) -> None:
         panel = self.status.panel_state
-        if panel.get('manual_active') is True:
-            self._roi_manual_seen = True
-        elif (panel.get('manual_active') is False and getattr(self,'_roi_manual_seen',False)
-                and not (getattr(self,'_processing_status',{}).get('processing_mode') == 'roi'
-                         and self.roi_workflow.state in ('pending', 'tracking')
-                         and self.roi_workflow.request_id is not None)):
-            # Only an explicit resident lock may survive leaving Manual.
-            # An unsubmitted editor must return the stick to menu navigation.
-            request_id = self.roi_workflow.request_id
-            self.roi_workflow.close()
-            self._release_roi(request_id)
-            self.roi_editor.active = False
-            self.menu._close()
-            self.status.show_notice('ROI closed: Manual off', now)
-            return
         available = (self._sim_roi_source_available(now)
                      and self.status.video.live(now) and self.status.panel.live(now))
         request_id = self.roi_workflow.request_id
@@ -920,6 +907,7 @@ class OperatorDisplay:
             self._request_roi(now)
         if (available and panel.get('manual_active') is True
                 and (panel.get('inputs') or {}).get('fire_control') is False
+                and (panel.get('inputs_valid') or {}).get('fire_control') is True
                 and self.roi_workflow.state == 'selecting'):
             x, y = panel.get('joystick') or (0.0, 0.0)
             self.roi_editor.move_joystick(float(x), float(y), now)
@@ -954,9 +942,8 @@ class OperatorDisplay:
 
     def _roi_preview_allowed(self, now: float) -> bool:
         panel = self.status.panel_state
-        # An editor opened without Manual cannot edit or lock, but captures
-        # menu navigation. Refuse entry before closing the usable menu.
-        permitted_panel = (panel.get('manual_active') is True if self.roi_tracking else
+        # Waiting ROI editors leave Manual-OFF navigation with the menu.
+        permitted_panel = (type(panel.get('manual_active')) is bool if self.roi_tracking else
                            panel.get('manual_active') is False)
         return (self._sim_roi_source_available(now)
                 and self.status.video.live(now)
@@ -1074,6 +1061,11 @@ class OperatorDisplay:
             return
         if self.roi_editor.active:
             if self.roi_tracking:
+                if self.status.panel_state.get('manual_active') is False:
+                    # The physical panel has no Menu/Back buttons. Every stick
+                    # direction must retain its ordinary menu meaning here.
+                    self.menu.handle(event)
+                    return
                 # Menu over a submitted/tracking ROI: the lock keeps running
                 # underneath; Back/Menu at the top closes the menu again.
                 if self.menu.is_open or (event is NavEvent.MENU
@@ -1152,13 +1144,12 @@ class OperatorDisplay:
             row = rows[key[1]]
             if row.box is not None and not row.selected:
                 boxes.append(TargetBox(row.box, row.display_name(len(rows)>1), "cursor"))
-        if self.roi_editor.active and (not self.roi_tracking or
-                (self.roi_workflow.state == 'selecting' and
-                 self.status.panel_state.get('manual_active') is True and
-                 (self.status.panel_state.get('inputs') or {}).get('fire_control') is False)):
+        if self.roi_editor.active:
+            editable = not self.roi_tracking or self._roi_hint() in ('move', 'size')
             boxes.append(TargetBox(self.roi_editor.box(),
                                    ('ROI SIZE' if self.roi_editor.resizing else 'ROI SELECT')
-                                   if self.roi_tracking else 'ROI PREVIEW', 'cursor'))
+                                   if self.roi_tracking else 'ROI PREVIEW',
+                                   'cursor' if editable else 'dim'))
         return tuple(boxes)
 
     def _roi_hint(self) -> str | None:
@@ -1167,6 +1158,15 @@ class OperatorDisplay:
         if editor is None or not editor.active or not self.roi_tracking:
             return None
         state = self.roi_workflow.state
+        panel = self.status.panel_state
+        if state not in ('pending', 'tracking'):
+            if panel.get('manual_active') is not True:
+                return 'waiting_manual'
+            if ((panel.get('inputs_valid') or {}).get('fire_control') is not True
+                    or type((panel.get('inputs') or {}).get('fire_control')) is not bool):
+                return 'waiting_contact'
+            if (panel.get('inputs') or {}).get('fire_control') is True:
+                return 'waiting_off'
         if state == "selecting":
             return "size" if editor.resizing else "move"
         return "tracking" if state == "tracking" else "pending"  # camera: waits for fire-control OFF

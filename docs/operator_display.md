@@ -12,17 +12,25 @@ editor, release or loss does not change mode. Only choosing YOLO returns to
 detection/planning. Source/encoder/services do not restart. Missing readiness
 has a specific refusal, not a hidden source fallback or a generic panel warning.
 
-Selection requires Manual, readable OFF then ON and the exact displayed source
-frame. With Manual OFF, Select ROI leaves the menu usable and shows
-`ROI unavailable: Select ROI needs Manual`, with FIRE CTRL either OFF or ON.
-Turn Manual ON, choose Select ROI with the PC/Pi keyboard or a configured menu
-button, then use readable FIRE CTRL OFF to edit and OFF-to-ON to lock. Turning
-Manual OFF before submitting a lock closes the editor and restores ordinary
-menu navigation. Resident mode retains an explicit lock after Manual OFF and
-follows only through the ordinary auto gate; Auto cannot seed/edit. Manual retains steering
-when not editing; editing captures the stick without mount motion. E-stop,
-unreadable-input, freshness and lease guards remain. This release is not
-physical switch/motor acceptance. See newest journal entries.
+Choose **Targets -> Select ROI** with Manual OFF using the physical joystick
+(right opens/enters, up/down selects, left backs out). The dim box opens with
+**Manual ON to move**; the joystick still navigates the menu. Entry also works
+with Manual ON using PC/Pi keys. The physical panel has no menu buttons.
+
+Turn Manual ON and FIRE CTRL OFF to move the box. If FIRE CTRL is already ON,
+the dim box says **FIRE CTRL OFF to move**. An unreadable contact says
+**FIRE CTRL unreadable (lamp off)**; it never counts as OFF. Choose **Box size**
+from the menu before selection for panel-only sizing; PC Enter toggles free
+move/size. A fresh readable OFF-to-ON edge locks the exact displayed source frame.
+Manual OFF before locking keeps the dim editor waiting and restores menu
+navigation; returning to Manual needs a new readable OFF before locking.
+FIRE CTRL OFF releases, then select again or move the box in Manual.
+Resident mode retains an explicit lock after Manual OFF and follows only through
+the ordinary auto gate; Auto cannot seed/edit. The draft box remains visible
+while its editor is open, dim whenever movement is blocked. Editing captures the
+stick without mount motion. E-stop, unreadable-input, freshness, identity and
+lease guards remain. Panel injection qualifies software routing, not wiring or
+motor operation.
 
 Shared UI styling, rendering ownership and controlled preview/benchmark checks:
 [ui_style.md](ui_style.md). Styling does not change GPIO authority or lamp policy.
@@ -938,9 +946,10 @@ the ordinary camera/SIM return does not supply the required frame identity.
 The candidate isolated receiver can use verified SIM or native Argus camera
 frames. The trial action requires its fresh control-disabled source status and
 exact displayed identity under **Operations -> Visual ROI tracking (isolated)**.
-It does not switch the operator agent's mode. Enter from Manual ON using a configured menu button or
-keyboard. With Manual OFF, entry is refused with `Select ROI needs Manual`;
-the menu remains usable with FIRE CTRL either OFF or ON.
+It does not switch the operator agent's mode. Enter with Manual OFF using
+the joystick, or with Manual ON using keys. Manual OFF shows a dim waiting box
+and retains joystick menu navigation; FIRE CTRL ON/unreadable shows the same
+movement hints as the resident workflow above.
 
 In the trial, readable GPIO12 ON leaves the joystick in the manual-control
 path (if a separately authorized software mount owner is active). Readable
@@ -955,10 +964,10 @@ joystick; ordinary auto control requires a fresh readable GPIO12 OFF after
 the trial ends. GPIO16/fire-button behavior is unchanged. This is not live
 panel or motor qualification.
 
-For the current bounded ROI session, select Manual, then open
-Operations -> Visual ROI tracking (isolated) using a keyboard or menu button.
+For the bounded ROI session, open Operations -> Visual ROI tracking (isolated)
+with the joystick while Manual is OFF, then turn Manual ON.
 GPIO12 OFF moves the selection box; OFF-to-ON locks the current exact image, and OFF releases it. After Manual has been selected,
-Manual OFF closes the editor and restores joystick menu navigation. Tracking
+Manual OFF returns the editor to waiting and restores joystick menu navigation. Tracking
 geometry/reticle/status are burned into the Jetson return; Pi draws only its
 panel, menu, E-stop and fire information over that ROI view. The session is
 VPI-only, has no automatic camera follow and restores normal services when its

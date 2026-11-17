@@ -11171,3 +11171,24 @@ selection. Native engine requires target build/preflight/hashes before later
 activation; no Python streaming fallback. No push, stage/install, service action,
 live window, remote Jetson/Pi contact, motor/serial/HIL or external network use.
 Claude authorization remains required for all live validation in the report.
+
+## 2026-11-17 - Physical-panel ROI waiting/menu flow (r165 hotfix candidate)
+
+Handoff: deployments/handoff/codex-roi-panel-flow-20261117.md. Branch
+codex/roi-panel-flow starts at r165 source 02f51918. Manual OFF may open ROI;
+its dim waiting box leaves every stick direction with the ordinary menu.
+Manual ON uses readable FIRE CTRL OFF for editing, and the unchanged fresh
+OFF-to-ON edge for exact displayed-frame locking. Manual OFF clears the
+unsubmitted edge/cache lease; explicit resident locks retain their prior rules.
+FIRE CTRL ON/unreadable have persistent actionable hints. The editor box is
+always visible, dim when it cannot move. Physical sizing uses the existing
+Box size menu presets; Enter remains the keyboard free-size shortcut.
+
+Deterministic affected suite: 361 passed, 1 warning (18.06s).
+New panel-only Camera/SIM sequences use no menu buttons/keys, exercise toggles,
+unreadable contact and E-stop, verify exact frame/box seed geometry, and traverse
+every software operator menu entry and confirmation using only four stick
+directions. Older closure/refusal fixtures were updated for the requested
+waiting state. Workflow lock/release, movement, E-stop and identity rules are
+unchanged. No motor/HIL/serial activation or push. Sealed install/live evidence
+will be recorded in deployments/handoff/codex-roi-panel-flow-report.md.

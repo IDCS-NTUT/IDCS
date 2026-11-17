@@ -16,6 +16,7 @@ from tests.test_managed_visual_lock import display_module
 @pytest.fixture
 def console(display_module, monkeypatch):
     monkeypatch.setattr(display_module.time, 'monotonic', lambda: 100.)
+    monkeypatch.setattr(display_module, 'TargetBox', lambda box, label, style: NS(box=box, label=label, style=style))
     display = display_module.OperatorDisplay.__new__(display_module.OperatorDisplay)
     display.visual_roi_trial = False
     display.status = SystemStatus()
@@ -60,112 +61,207 @@ def navigate(display, driver, name):
             display._handle_navigation(event)
 
 
-@pytest.mark.parametrize('source', ['camera', 'sim'])
-@pytest.mark.parametrize('driver', ['pc', 'pi'])
-@pytest.mark.parametrize('fire', [False, True])
-@pytest.mark.parametrize('manual', [False, True])
-@pytest.mark.parametrize('emergency', [False, True])
-def test_select_roi_entry_and_menu_recovery(console, source, driver, fire, manual, emergency):
-    display = console
-    display.status.agent_state['mode'] = source
-    # Physical stick navigation happens with Manual off; configured buttons/PC
-    # keys can choose the action with Manual on or E-stop active.
-    display.status.on_panel(panel(), 100.)
-    for name in ('right', 'right', 'down'):
-        navigate(display, driver, name)  # Targets -> Select ROI
-    assert display.menu.highlighted().label == 'Select ROI'
-    display.status.on_panel(panel(manual, fire, emergency), 100.)
-    if driver == 'pi' and (manual or emergency):
-        for event in display.panel_nav.update(dict(display.status.panel_state,
-                inputs=dict(fire_control=fire, menu_select=True)), 100.2):
-            display._handle_navigation(event)
-    else:
-        navigate(display, driver, 'right')
-    assert display.roi_editor.active is (manual and not emergency)
-    if manual and not emergency:
-        assert display.roi_workflow.active and not display.menu.is_open
-        assert display.roi_workflow.request_id is None
-        return
-    assert display.menu.is_open
-    assert not display.roi_workflow.active
-    display.roi_seed.send_json.assert_not_called()
-    if not emergency:
-        assert 'Select ROI needs Manual' in display.status.notice
-    display.status.on_panel(panel(), 100.)
-    navigate(display, driver, 'down')
-    assert display.menu.highlighted().label == 'Release ROI'
-    navigate(display, driver, 'left')
-    navigate(display, driver, 'left')
-    assert not display.menu.is_open
-    navigate(display, driver, 'right')
-    assert display.menu.view().title == 'Menu'
+
+def sample(display, state, now=100.):
+    display.status.on_panel(state, now)
+    display._update_roi_panel(now)
 
 
-@pytest.mark.parametrize('source', ['camera', 'sim'])
-@pytest.mark.parametrize('driver', ['pc', 'pi'])
-@pytest.mark.parametrize('fire', [False, True])
-@pytest.mark.parametrize('panel_tick_before_off', [False, True])
-def test_manual_off_abandons_unsubmitted_editor(console, source, driver, fire, panel_tick_before_off):
-    display = console
-    display.status.agent_state['mode'] = source
-    display.status.on_panel(panel(manual=True, fire=fire), 100.)
-    display._start_roi_preview()
-    if panel_tick_before_off:
-        display._update_roi_panel(100.)
-    display.status.on_panel(panel(fire=fire), 100.)
-    display._update_roi_panel(100.)
-    assert not display.roi_editor.active and not display.roi_workflow.active
-    assert display._roi_select is None and not display._roi_open_cache
-    navigate(display, driver, 'right')
-    assert display.menu.is_open
-    navigate(display, driver, 'down')
-    assert display.menu.highlighted().title == 'Operations'
-
-
-@pytest.mark.parametrize('valid', [False, True])
-def test_manual_entry_keeps_readable_off_to_on_lock_trigger(console, valid):
-    display = console
-    display.status.on_panel(panel(manual=True, fire=True), 100.)
-    display._start_roi_preview()
-    display._request_roi = Mock()
-    display._update_roi_panel(100.)  # initial ON is never a lock
-    display._request_roi.assert_not_called()
-    display.status.on_panel(panel(manual=True, valid=valid), 100.)
-    display._update_roi_panel(100.)
-    display.status.on_panel(panel(manual=True, fire=True), 100.)
-    display._update_roi_panel(100.)
-    assert display._request_roi.call_count == int(valid)
-
-
-@pytest.mark.parametrize('source', ['camera', 'sim'])
-@pytest.mark.parametrize('driver', ['pc', 'pi'])
-@pytest.mark.parametrize('state', ['pending', 'tracking'])
-def test_manual_off_keeps_explicit_lock_and_refuses_reselection(console, source, driver, state):
-    display = console
-    display.status.agent_state['mode'] = source
-    display.status.on_panel(panel(manual=True), 100.)
-    display._start_roi_preview()
-    display._update_roi_panel(100.)
-    display.status.on_panel(panel(manual=True, fire=True), 100.)
-    display._request_roi = lambda now: display.roi_workflow.submitted('explicit-lock')
-    display._update_roi_panel(100.)
-    if state == 'tracking':
-        assert display.roi_workflow.result('explicit-lock', True)
-    display.status.on_panel(panel(fire=True), 100.)
-    display.roi_seed.send_json.reset_mock()
-    display._update_roi_panel(100.)
-    assert display.roi_editor.active and display.roi_workflow.state == state
-    assert display.roi_workflow.request_id == 'explicit-lock'
-    if driver == 'pc':
-        navigate(display, driver, 'm')
-    else:
-        for event in display.panel_nav.update(dict(display.status.panel_state,
-                inputs=dict(fire_control=True, menu=True)), 100.1):
-            display._handle_navigation(event)
-    for name in ('right', 'down', 'right'):
+def open_roi(display, driver):
+    for name in ('right', 'right', 'down', 'right'):
         navigate(display, driver, name)
-    assert display.menu.is_open and display.menu.highlighted().label == 'Select ROI'
-    assert 'Select ROI needs Manual' in display.status.notice
-    assert display.roi_workflow.state == state
-    assert display.roi_workflow.request_id == 'explicit-lock'
-    display.roi_seed.send_json.assert_not_called()
+    assert display.roi_editor.active and not display.menu.is_open
+
+
+@pytest.mark.parametrize('source', ['camera', 'sim'])
+@pytest.mark.parametrize('driver', ['pc', 'pi'])
+@pytest.mark.parametrize('fire', [False, True])
+def test_panel_only_open_move_lock_release_reselect(console, source, driver, fire):
+    """No keyboard/menu buttons in the Pi branch, including lock/reselection."""
+    d = console
+    d.status.agent_state['mode'] = source
+    d.status.on_panel(panel(fire=fire), 100.)
+    open_roi(d, driver)
+    assert d._roi_hint() == 'waiting_manual'
+    assert d._boxes()[0].style == 'dim'
+    assert not d.roi_workflow.saw_readable_off
+    assert not d._roi_select  # waiting does not open the seed cache
+    sample(d, panel(manual=True, fire=True))
+    assert d._roi_hint() == 'waiting_off'
+    d._request_roi = Mock(side_effect=lambda now: d.roi_workflow.submitted('panel-lock'))
+    sample(d, panel(manual=True))
+    assert d._roi_hint() == 'move'
+    assert d._boxes()[0].style == 'cursor'
+    x = d.roi_editor.x
+    moving = dict(panel(manual=True), joystick=[1., 0.])
+    sample(d, moving, 100.1)
+    assert d.roi_editor.x > x
+    sample(d, panel(manual=True, fire=True))
+    d._request_roi.assert_called_once()
+    assert d.roi_workflow.result('panel-lock', True)
+    # Existing explicit resident locks survive Manual OFF.
+    sample(d, panel(fire=True))
+    assert d.roi_workflow.state == 'tracking'
+    assert d._boxes()
+    # Readable OFF releases; Manual OFF restores the physical menu.
+    sample(d, panel())
+    assert d.roi_workflow.request_id is None
+    open_roi(d, driver)
+    assert d._roi_hint() == 'waiting_manual'
+
+
+@pytest.mark.parametrize('source', ['camera', 'sim'])
+@pytest.mark.parametrize('driver', ['pc', 'pi'])
+@pytest.mark.parametrize('valid', [False, True])
+def test_manual_toggle_and_contact_require_a_new_readable_edge(console, source, driver, valid):
+    d = console
+    d.status.agent_state['mode'] = source
+    d.status.on_panel(panel(), 100.)
+    open_roi(d, driver)
+    sample(d, panel(manual=True))
+    sample(d, panel())
+    assert d.roi_editor.active and d.roi_workflow.state == 'camera'
+    assert d.roi_workflow.request_id is None and not d.roi_workflow.saw_readable_off
+    navigate(d, driver, 'right')
+    assert d.menu.is_open
+    navigate(d, driver, 'left')
+    assert not d.menu.is_open
+    d._request_roi = Mock()
+    sample(d, panel(manual=True, fire=True))
+    d._request_roi.assert_not_called()  # OFF before leaving Manual is stale
+    sample(d, panel(manual=True, valid=valid))
+    assert d._roi_hint() == ('move' if valid else 'waiting_contact')
+    assert d._boxes()[0].style == ('cursor' if valid else 'dim')
+    sample(d, panel(manual=True, fire=True))
+    assert d._request_roi.call_count == int(valid)
+
+
+@pytest.mark.parametrize('source', ['camera', 'sim'])
+@pytest.mark.parametrize('driver', ['pc', 'pi'])
+def test_estop_blocks_seed_and_recovers_using_only_panel_controls(console, source, driver):
+    d = console
+    d.status.agent_state['mode'] = source
+    d.status.on_panel(panel(), 100.)
+    open_roi(d, driver)
+    sample(d, panel(manual=True))
+    d._request_roi = Mock()
+    sample(d, panel(manual=True, emergency=True))
+    sample(d, panel(manual=True, fire=True, emergency=True))
+    d._request_roi.assert_not_called()
+    assert d._boxes()
+    sample(d, panel())
+    navigate(d, driver, 'right')
+    assert d.menu.is_open
+    navigate(d, driver, 'left')
+    sample(d, panel(manual=True, fire=True))
+    d._request_roi.assert_not_called()
+    sample(d, panel(manual=True))
+    sample(d, panel(manual=True, fire=True))
+    d._request_roi.assert_called_once()
+
+
+@pytest.mark.parametrize('manual', [False, True])
+def test_entry_allowed_with_both_manual_positions_but_estop_refuses(console, manual):
+    console.status.on_panel(panel(manual=manual), 100.)
+    console._start_roi_preview()
+    assert console.roi_editor.active
+    console.roi_editor.active = False
+    console.status.on_panel(panel(manual=manual, emergency=True), 100.)
+    console._start_roi_preview()
+    assert not console.roi_editor.active
+    assert 'E-stop' in console.status.notice
+
+
+def test_waiting_never_captures_any_stick_navigation(console):
+    console.status.on_panel(panel(), 100.)
+    open_roi(console, 'pi')
+    navigate(console, 'pi', 'right')
+    assert console.menu.view().title == 'Menu'
+    navigate(console, 'pi', 'down')
+    assert console.menu.highlighted().title == 'Operations'
+    navigate(console, 'pi', 'left')
+    assert not console.menu.is_open
+
+
+def test_panel_only_box_size_and_exact_displayed_frame_seed(console):
+    d = console
+    d.status.on_panel(panel(), 100.)
+    # Presets are the physical panel's size control; Enter remains a PC shortcut.
+    for name in ('right', 'right', 'down', 'down', 'down', 'right'):
+        navigate(d, 'pi', name)
+    assert d.settings['roi_box_size'] == 'Large'
+    for name in ('up', 'up', 'right'):
+        navigate(d, 'pi', name)
+    assert d.roi_editor.w == 160
+    sample(d, panel(manual=True))
+    frame = NS(tracker_session='displayed-session', frame_id=42,
+               source_time_ns=123456789, source_clock_domain='pc_monotonic')
+    d.video.frame_identity.latest = lambda: frame
+    d.roi_source.live = lambda now, value: value is frame
+    sample(d, dict(panel(manual=True), joystick=[1., 0.]), 100.1)
+    geometry = (d.roi_editor.x, d.roi_editor.y, d.roi_editor.w, d.roi_editor.h)
+    d.roi_seed.send_json.reset_mock()
+    sample(d, panel(manual=True, fire=True))
+    seed = d.roi_seed.send_json.call_args.args[0]
+    assert seed['frame_id'] == 42 and seed['tracker_session'] == frame.tracker_session
+    assert seed['source_time_ns'] == frame.source_time_ns
+    assert tuple(seed[k] for k in ('x', 'y', 'w', 'h')) == geometry
+    assert d.roi_workflow.state == 'pending'
+
+
+@pytest.mark.parametrize('source', ['camera', 'sim'])
+@pytest.mark.parametrize('processing', ['yolo', 'roi'])
+def test_every_operator_menu_workflow_is_completable_with_physical_stick_only(
+        console, display_module, source, processing):
+    """Enumerate the real software operator menu, including every confirmation.
+
+    Motor/HIL actions are absent without their separate capability grant.
+    Endpoint callbacks are spies; the complete ROI transition is tested above.
+    This fails if any reachable page needs a key or an unwired menu button.
+    """
+    from rpi.display.menu import Action, Choice, Page
+    d = console
+    d.status.agent_state.update(mode=source, processing_mode=processing,
+        sim_scene='swarm', roi_capable=True, recording=None,
+        modes=[dict(name=n, label=n) for n in ('standby', 'camera', 'sim')],
+        sim_scenes=[dict(name=n, label=n) for n in ('single', 'fast', 'swarm')],
+        class_names=['drone', 'bird'], target_classes=['drone'])
+    callbacks = [Mock() for _ in range(5)]
+    def build():
+        return display_module.build_menu(d.status, d.settings, NS(), callbacks[0],
+            roi_preview=callbacks[1], roi_release=callbacks[2],
+            video_recovery=lambda: dict(state='failed'), video_retry=callbacks[3],
+            processing_mode=callbacks[4])
+    paths = []
+    def collect(page, prefix=()):
+        for i, item in enumerate(page.current_items()):
+            path = prefix + (i,)
+            paths.append((path, item))
+            if isinstance(item, Page):
+                collect(item, path)
+    collect(build().root)
+    assert len(paths) > 20
+    for path, item in paths:
+        d.menu = build()
+        d.roi_editor.active = False
+        d.status.on_panel(panel(), 100.)
+        before = sum(c.call_count for c in callbacks)
+        setting = d.settings[item.key] if isinstance(item, Choice) else None
+        navigate(d, 'pi', 'right')
+        for index in path:
+            for _ in range(index):
+                navigate(d, 'pi', 'down')
+            navigate(d, 'pi', 'right')
+        if isinstance(item, Action) and item.confirm:
+            assert d.menu.view().rows[0].label == 'Cancel'
+            navigate(d, 'pi', 'down')
+            navigate(d, 'pi', 'right')
+        if isinstance(item, Action):
+            assert sum(c.call_count for c in callbacks) == before + 1
+        if isinstance(item, Choice):
+            assert d.settings[item.key] != setting
+        for _ in range(len(path) + 2):
+            if not d.menu.is_open:
+                break
+            navigate(d, 'pi', 'left')
+        assert not d.menu.is_open

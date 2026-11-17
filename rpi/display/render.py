@@ -30,6 +30,7 @@ HIGHLIGHT = theme.HIGHLIGHT_RGBA
 MODE_COLOURS = {name:theme.unit_rgb(rgb) for name,rgb in theme.MODE_RGB.items()}
 ALERT_BG = theme.ALERT_RGBA
 BOX_COLOURS = {
+    "dim": theme.unit_rgb(theme.DIM),
     "cursor": theme.unit_rgb(theme.AMBER),  # preview, not an accepted target
     "lock": theme.unit_rgb(theme.RED),
 }

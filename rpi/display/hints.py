@@ -17,7 +17,7 @@ from typing import Any, Mapping
 from rpi.display.menu import MenuView
 
 VOCABULARIES = ("panel", "keys")
-ROI_STATES = ("move", "size", "pending", "tracking")
+ROI_STATES = ("move", "size", "pending", "tracking", "waiting_manual", "waiting_off", "waiting_contact")
 
 
 @dataclass(frozen=True)
@@ -90,14 +90,21 @@ def lines(hint: HintContext | None, vocabulary: str) -> list[str]:
     auto = "F1 (FIRE CTRL)" if pc else "FIRE CTRL switch"
     manual = "F2" if pc else "MANUAL"
     stick = "W A S D" if pc else "Joystick"
+    if hint.roi in ("waiting_manual", "waiting_off", "waiting_contact"):
+        first = {"waiting_manual": "Manual ON to move",
+                 "waiting_off": "FIRE CTRL OFF to move",
+                 "waiting_contact": "FIRE CTRL unreadable (lamp off)"}[hint.roi]
+        return [first, ("M or Right: menu   Esc or Left: back" if keys
+                        else "Joystick right: menu   left: back") if not hint.manual
+                else f"{manual} off: menu"]
     if hint.roi in ("move", "size"):
         what = "moves" if hint.roi == "move" else "sizes"
         first = f"{stick} {what} the box"
         if keys:
             first += f"   Enter: {'size' if hint.roi == 'move' else 'move'}"
-        return [first, f"{auto} ON: lock   {'Esc: cancel   ' if keys else ''}{manual} off: close"]
+        return [first, f"{auto} ON: lock   {'Esc: cancel   ' if keys else ''}{manual} off: menu"]
     if hint.roi in ("pending", "tracking"):
-        return [f"{auto} OFF: select again   {manual} off: close"]
+        return [f"{auto} OFF: select again   {manual} off: menu"]
     if hint.manual:
         if hint.fire_control is not True:
             return ["MANUAL: FIRE CTRL off / unreadable; movement blocked",

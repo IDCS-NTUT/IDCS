@@ -86,7 +86,7 @@ class OperatorMenuTests(unittest.TestCase):
         self.assertIsNotNone(drawing.call_args.kwargs['safety_state'])
         self.assertEqual(display.last_hud_source,'ISOLATED ROI')
 
-    def test_manual_off_exits_roi_and_restores_the_joystick_menu(self):
+    def test_isolated_manual_off_releases_lock_and_waits_for_manual(self):
         from types import SimpleNamespace as NS
         from unittest.mock import Mock
         from rpi.display.roi_panel import RoiPanelWorkflow
@@ -94,15 +94,19 @@ class OperatorMenuTests(unittest.TestCase):
         display = OperatorDisplay.__new__(OperatorDisplay)
         display._roi_manual_seen = True
         display.roi_workflow = RoiPanelWorkflow(active=True,state='tracking',request_id='request')
-        display.status = NS(panel_state=dict(manual_active=False),show_notice=Mock())
+        display.status = NS(panel_state=dict(manual_active=False),show_notice=Mock(),
+            video=NS(live=lambda now: True), panel=NS(live=lambda now: True))
+        display._sim_roi_source_available = lambda now: True
         display.roi_editor = NS(active=True)
         display.menu = NS(_close=Mock())
         display._release_roi = Mock()
         display._update_roi_panel(1.)
-        self.assertFalse(display.roi_editor.active)
-        self.assertFalse(display.roi_workflow.active)
+        self.assertTrue(display.roi_editor.active)
+        self.assertTrue(display.roi_workflow.active)
+        self.assertEqual(display.roi_workflow.state, 'camera')
+        self.assertIsNone(display.roi_workflow.request_id)
         display._release_roi.assert_called_once_with('request')
-        display.menu._close.assert_called_once()
+        display.menu._close.assert_not_called()
 
     def test_roi_lock_survives_late_image_metadata_but_releases_stale_receiver(self):
         from types import SimpleNamespace as NS

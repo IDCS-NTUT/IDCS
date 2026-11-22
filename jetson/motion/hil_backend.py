@@ -22,6 +22,7 @@ class RealMotionBackend:
         self.activated=False
         self.status_cache=None
         self.f5_null=None  # F5 coordinate check per activation: None, dict(ref,since), or 'verified'
+        self.f5_ref=None;self.f5_ref_ns=None  # per-motor F5 reference position (rad), see _apply_f5
         self.refresh()
 
     def refresh(self):
@@ -93,12 +94,18 @@ class RealMotionBackend:
 
     F5_NULL_CHECK_NS=150_000_000
     F5_NULL_TOLERANCE_COUNTS=10
+    F5_TRACK_RAD=0.035  # ~2 deg: loaded standing error was <= ~0.7 deg on the bench
 
     def _apply_f5(self,command,rates,pose,now_ns):
         """Streamed F5 lead targets; see common.gimbal.f5_position.
 
-        Each axis motor gets target = its own measured position + rate x lead, clamped inside
-        the approved travel minus the stop/feedback-age margin. Zero rate holds position.
+        Each motor keeps a REFERENCE position, initialised to its measured position at activation and
+        advanced by the commanded rate x elapsed time; target = reference + rate x lead, both clamped
+        inside the approved travel minus the stop/feedback-age margin. Zero rate latches the reference.
+        Targets are never re-anchored to the encoder each tick: under load the driver's setpoint and
+        its encoder differ by a standing offset, and re-anchoring integrates that offset into a creep
+        (bench 2026-11-22: loaded pitch crept ~0.2 rad/s on 'hold = measured'; latched hold held still).
+        A reference more than F5_TRACK_RAD from its encoder (stall, collision, slip) faults.
         The first commands after activation are a null move (target = the current 0x31
         reading, 1 RPM) for F5_NULL_CHECK_NS: if any motor moves, F5's coordinate frame does
         not match the feedback frame and the backend faults before any real motion.
@@ -115,7 +122,9 @@ class RealMotionBackend:
             if not low<=positions[a.address]<=high:raise ValueError('axis outside approved travel margin')
         lead_ns=envelope.runtime_ms*1_000_000
         if self.f5_null!='verified':
-            if self.f5_null is None:self.f5_null=dict(ref=dict(positions),since=now_ns)
+            if self.f5_null is None:
+                self.f5_null=dict(ref=dict(positions),since=now_ns)
+                self.f5_ref=dict(positions);self.f5_ref_ns=now_ns
             tolerance={a.address:self.F5_NULL_TOLERANCE_COUNTS*abs(f5._scale(a)) for a in envelope.axes}
             if any(abs(positions[k]-v)>tolerance[k] for k,v in self.f5_null['ref'].items()):
                 raise ValueError('F5 null move: a motor moved, F5 and feedback coordinates differ')
@@ -125,11 +134,15 @@ class RealMotionBackend:
                 self.f5_null='verified'
         if self.f5_null=='verified':
             axis_rates={a.address:rates[a.axis=='pitch'] for a in envelope.axes}
+        dt=max(0.,(now_ns-self.f5_ref_ns)/1e9);self.f5_ref_ns=now_ns
         writes=[]
         for a in envelope.axes:
             rate=axis_rates[a.address];low,high=limits[a.axis]
-            target=f5.lead_target(positions[a.address],rate,lead_ns/1e9,low,high)
-            speed=f5.rate_to_rpm(a,rate) or 1  # zero rate: hold at the measured position
+            ref=min(high,max(low,self.f5_ref[a.address]+rate*dt));self.f5_ref[a.address]=ref
+            if abs(ref-positions[a.address])>self.F5_TRACK_RAD:
+                raise ValueError('F5 reference/encoder divergence (stall, collision or slip)')
+            target=min(high,max(low,ref+rate*lead_ns/1e9))
+            speed=f5.rate_to_rpm(a,rate) or 1  # zero rate: hold at the latched reference
             writes.append(TimedSerialWrite(address=a.address,function=245,lead_ns=lead_ns,
                 payload=f5.encode_payload(speed,envelope.accel_byte,f5.rad_to_counts(a,target))))
         self.sequence+=1
@@ -179,14 +192,14 @@ class RealMotionBackend:
 
     def stop(self,now_ns):
         self.stop_requested=True;self.activated=False;self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None
-        self.f5_null=None
+        self.f5_null=None;self.f5_ref=None
         status=self.serial.stop()
         confirmed=(status.get('stopped') is True and status.get('serial_session')==self.grant.serial_session)
         return StopEvidence(confirmed,'serial stopped' if confirmed else 'STOP UNCONFIRMED')
 
     def pause(self):
         self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None
-        self.f5_null=None
+        self.f5_null=None;self.f5_ref=None
         if not self.serial.pause().get('stopped'):raise ValueError('panel pause STOP UNCONFIRMED')
 
     def resume(self):self.serial.resume()

@@ -71,6 +71,8 @@ class F5Bus(hil.FakeBus):
         super().__init__(now)
         self.f5 = []
         self.drift = None  # (address, counts) applied on the first F5 to emulate a frame mismatch
+        self.follow = True  # motors follow streamed targets (an idle fake would trip the tracking fault)
+        self.offset = {}    # address -> standing load offset in counts (encoder short of target)
 
     def send_command(self, address, function, payload, **kwargs):
         if function != 0xF5:
@@ -87,6 +89,10 @@ class F5Bus(hil.FakeBus):
             self.drift = None
         if target != self.counts[address]:
             self.moving.add(address)
+        if self.follow:
+            # The motor reaches each streamed target, short by a standing load offset.
+            self.counts[address] = target - self.offset.get(address, 0)
+            self.step_counts[address] = round(self.counts[address] * 3200 / 16384)
         return b'\x01'
 
 
@@ -121,15 +127,16 @@ def test_null_move_then_lead_targets_and_hold(monkeypatch):
     while f.now[0] - hil.NOW < 400_000_000:
         receipt = command_at(f, .3, .3)
         assert receipt.accepted, receipt
-    yaw = [x for x in f.bus.f5 if x[0] == 1][-1]
-    lead_counts = f5.rad_to_counts(f.grant[0].envelope.axes[0], .3 * .1)
-    assert yaw[3] - f.bus.counts[1] == pytest.approx(lead_counts, abs=2)  # 0.3 rad/s x 100 ms ahead
-    assert yaw[1] == f5.rate_to_rpm(f.grant[0].envelope.axes[0], .3)
+    yaw = [x for x in f.bus.f5 if x[0] == 1]
+    step = f5.rad_to_counts(f.grant[0].envelope.axes[0], .3 * .02)  # reference advance per 20 ms tick
+    assert yaw[-1][3] - yaw[-2][3] == pytest.approx(step, abs=2)  # integrated reference, not the encoder
+    assert yaw[-1][1] == f5.rate_to_rpm(f.grant[0].envelope.axes[0], .3)
 
 
 def test_null_move_detects_a_coordinate_mismatch(monkeypatch):
     f = f5_fixture(monkeypatch)
     hil.enter(f)
+    f.bus.follow = False  # hold phase: the encoder must stay put unless the frames differ
     f.bus.drift = (1, 40)  # yaw runs toward a different frame's target during the hold
     for _ in range(4):
         command_at(f, .3, .3)
@@ -151,3 +158,30 @@ def test_panel_withdrawal_and_resume_under_f5(monkeypatch):
     assert receipt.accepted, receipt
     first = f.bus.f5[-3:]
     assert all(target == f.bus.counts[a] and speed == 1 for a, speed, _, target in first)  # null move again
+
+
+def test_latched_hold_does_not_creep_with_a_standing_load_offset(monkeypatch):
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    while f.now[0] - hil.NOW < 300_000_000:  # past the null move
+        assert command_at(f, 0., 0.).accepted
+    f.bus.offset = {2: 20, 3: -20}  # loaded pitch: encoder now sits 20 counts (~0.44 deg) off its target
+    assert command_at(f, 0., 0.).accepted
+    held = {a: t for a, _, _, t in f.bus.f5[-3:]}
+    for _ in range(25):  # 0.5 s of zero-rate commands
+        assert command_at(f, 0., 0.).accepted
+    assert {a: t for a, _, _, t in f.bus.f5[-3:]} == held  # targets latched: no creep
+    assert abs(f.bus.counts[2] - (held[2] - 20)) <= 1
+
+
+def test_reference_far_from_encoder_faults(monkeypatch):
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    while f.now[0] - hil.NOW < 300_000_000:
+        assert command_at(f, .3, .3).accepted
+    f.bus.follow = False  # motors stop following: stall/collision
+    for _ in range(20):
+        receipt = command_at(f, .3, .3)
+        if not receipt.accepted:
+            break
+    assert not receipt.accepted and 'divergence' in receipt.reason

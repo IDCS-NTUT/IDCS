@@ -772,3 +772,49 @@ def test_quiet_mutes_the_red_pattern_and_the_yellow_relay_but_not_estop():
     fake.inputs[6] = fake.HIGH  # E-stop
     switch.update()
     assert fake.outputs[24] == fake.LOW  # E-stop still lights red while quiet
+
+
+def test_optional_pc_absence_has_no_fault_banner_or_lamp_in_standalone(tmp_path):
+    monitor = monitor_at(tmp_path, Calls())
+    offline = dict(pc_online=False, pc_connected=False, clock_peer_online=False,
+                   auxiliary=dict(hosts=dict(pc=dict(recording=None, error="PC offline"))))
+    for now, source in ((20, "none"), (30, "none"), (40, "camera"), (50, "camera")):
+        state = agent_state(source=source, backend="disabled", **offline)
+        monitor.evaluate(live_status(now, state), now, now)
+        assert monitor.board.ids() == ()
+        assert monitor.banner() is None
+        assert monitor.lamp_message()["lamp"] == "clear"
+
+    state = agent_state(source="sim", **offline)
+    monitor.evaluate(live_status(60, state), 60, 60)
+    assert {"pc_link", "clock_link"} <= set(monitor.board.ids())
+    assert monitor.lamp_message()["lamp"] == "ack"
+
+
+def applied_standby(**extra):
+    state = agent_state(source="none", backend="disabled", **extra)
+    state["runtime"].update(revision=2, inhibited=True, last_requested={"source": "none"})
+    return state
+
+
+def test_planned_release_parks_prior_camera_without_a_lost_mode_fault(tmp_path):
+    monitor = monitor_at(tmp_path, Calls())
+    monitor.evaluate(live_status(20, agent_state(source="camera", backend="disabled")), 20, 0)
+    monitor.set_maintenance({"release": "resident-51-sealed"}, 21)
+    monitor.set_maintenance(None, 22)
+    state = applied_standby(pid=11, root="/r/resident-51")
+    monitor.evaluate(live_status(23, state), 23, 23)
+    assert monitor.board.ids() == () and monitor.board.lamp() == "clear"
+    assert json.loads(monitor.state_path.read_text())["applied"] is None
+
+
+def test_explicit_standby_retires_last_mode_but_unplanned_update_does_not(tmp_path):
+    monitor = monitor_at(tmp_path, Calls())
+    monitor.evaluate(live_status(20, agent_state(source="camera", backend="disabled")), 20, 0)
+    monitor.evaluate(live_status(21, applied_standby()), 21, 0)
+    monitor.evaluate(live_status(22, agent_state(source="none", pid=11)), 22, 0)
+    assert monitor.board.get("mode_lost") is None
+
+    monitor.evaluate(live_status(23, agent_state(source="camera", backend="disabled", pid=11)), 23, 0)
+    monitor.evaluate(live_status(24, applied_standby(pid=12, root="/r/resident-52")), 24, 0)
+    assert monitor.board.get("mode_lost").active

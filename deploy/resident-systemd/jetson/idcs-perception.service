@@ -1,8 +1,9 @@
 # Candidate only. Installing is not activation or physical permission.
 [Unit]
 Description=IDCS resident Camera/SIM perception and shared return encoder
-Wants=network-online.target
-After=network-online.target
+# Argus must remain available until perception has released capture on shutdown.
+Wants=network-online.target nvargus-daemon.service
+After=network-online.target nvargus-daemon.service
 PartOf=idcs-runtime.target
 StartLimitIntervalSec=60
 StartLimitBurst=5

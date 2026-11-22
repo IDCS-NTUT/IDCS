@@ -75,11 +75,23 @@ class NativeSourceBranches:
     def status(self):
         with self.lock:return dict(started=self.started,closed=self.closed,faults=dict(self.faults))
 
+    def prepare_shutdown(self):
+        """Let the parent stop every input in GStreamer's graph order.
+
+        Startup locks isolate optional inputs, but leaving an Argus bin PLAYING
+        while the shared graph goes NULL lets capture outlive its consumers.
+        Only whole-owner teardown may release these locks.
+        """
+        with self.lock:
+            self.closed = True
+        for branch in self.bins.values():
+            branch.set_locked_state(False)
+
     def close(self):
         if self.pipeline.current_state!=self.gst.State.NULL:
             raise RuntimeError('stop shared selector before closing locked input bins')
         with self.lock:self.closed=True
-        # Locked bins do not follow parent NULL automatically.
+        # Also supports cleanup after a failed start, before prepare_shutdown ran.
         for branch in self.bins.values():branch.set_state(self.gst.State.NULL)
         for pad,probe in self.probes:pad.remove_probe(probe)
         self.probes.clear()

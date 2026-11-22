@@ -138,7 +138,7 @@ def main(argv=None):
         raise RuntimeError('configured OpenGL renderer is unavailable; CPU fallback is not qualified')
     owner=ResidentSimRenderer(camera,dict(single=sim.get('scene') or {},fast=fast['sim']['scene'],
         swarm=swarm['sim']['scene']),pose_delay_ns=int(round(args.pose_delay_ms*1e6)),real_capable=hil_capable)
-    owner.startup_warmup=warm_renderer(camera)
+    owner.startup_warmup=dict(warm_renderer(camera),gl_renderer=camera._renderer._gl.info.get('GL_RENDERER'))
     print('[resident-sim] unpublished render warmup '+json.dumps(owner.startup_warmup),flush=True)
     frame_tags=CapturedFrameTags()
     stop=install_signal_handlers();context=keepalive_context();sockets=[];writer=None;clock=None;header_sender=None;pose=None
@@ -159,7 +159,7 @@ def main(argv=None):
         seed_truth=None if args.seed_truth_bind is None else socket(zmq.XPUB,args.seed_truth_bind,True)
         seed_subscribers=0
         clock=ClockSyncResponder(args.clock);clock.start()
-        writer,_=create_video_writer_with_auto_encoder(w=width,h=height,fps=fps,
+        writer,encoder_factory=create_video_writer_with_auto_encoder(w=width,h=height,fps=fps,
             br=int(video['bitrate_kbps']),host=args.host,port=args.port,verified_rtp_headers=True,
             continuous_clock=True,capture=True)
         # Warm the same encoder/context before serving readiness, then keep
@@ -174,6 +174,7 @@ def main(argv=None):
             if report['standby_error'] or time.monotonic()>warm_deadline:
                 raise RuntimeError('resident encoder warmup failed: '+str(report))
             time.sleep(.005)
+        owner.startup_warmup['encoder_factory']=encoder_factory
         next_standby=time.monotonic_ns()
         header_sender=RuntimeHeaderSender(writer,frame_tags,args.headers);header_sender.start()
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s

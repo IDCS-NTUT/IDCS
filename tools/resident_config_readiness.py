@@ -14,12 +14,15 @@ from tools.resident_migration import file_record
 
 
 class ConfigProbe:
-    def __init__(self,root,host,config_dir,*,clock=time.monotonic_ns,owner_check=valid_owner):
+    def __init__(self,root,host,config_dir,*,clock=time.monotonic_ns,owner_check=valid_owner,
+                 deferred_pc=False):
         if host not in ('pc','jetson','pi'):raise ValueError('explicit host required')
         self.root=Path(root);self.host=host;self.config_dir=Path(config_dir)
         role='rpi' if host=='pi' else host
         self.stacks={name:spec for name,spec in unit_stacks(root,role,topology='resident').items()
             if not name.endswith('/idcs-serial.service')}
+        if deferred_pc and host!='jetson':raise ValueError('deferred PC proof is local to Jetson')
+        self.deferred_pc=deferred_pc
         self.clock=clock;self.owner_check=owner_check
 
     def _read(self,path):
@@ -62,19 +65,43 @@ class ConfigProbe:
             marker=self._read(self.config_dir/'config-shared.json')
             coordinator='idcs-pc-mode-agent.service' if self.host=='pc' else 'idcs-operator-agent.service'
             module='pc.mode_agent' if self.host=='pc' else 'jetson.resident_operator'
-            self._owner(marker,expected[coordinator],module,self.clock())
+            if self.deferred_pc:
+                # Shared state is durable transaction evidence. Its timestamp does not
+                # refresh without a peer. The live coordinator receipt above still
+                # requires freshness, the owning-loop tick and exact OS identity.
+                owner = marker.get('process_owner')
+                stamp = marker.get('updated_monotonic_ns')
+                if (type(stamp) is not int or not 0 <= stamp <= self.clock()
+                        or not isinstance(owner, dict)
+                        or not self.owner_check(owner,module=module,root=self.root)
+                        or any(owner.get(key)!=expected[coordinator].get(key)
+                               for key in ('pid','start_ticks','boot_id'))):
+                    raise RuntimeError('durable shared config owner is not current: '+module)
+            else:
+                self._owner(marker,expected[coordinator],module,self.clock())
             keys=shared_keys(self.root,topology='resident')
             projection={key:value for key,value in flatten(overlay).items() if key in keys}
-            if (marker.get('topology')!='resident' or marker.get('ready') is not True
-                    or marker.get('keys')!=sorted(keys) or marker.get('shared')!=projection
-                    or any(marker.get(key) for key in ('prepared','decision','conflicts','recovery_error'))
-                    or any(marker.get('hosts',{}).get(host,{}).get('state') not in ('ready','committed')
-                        for host in ('pc','jetson'))):
-                raise RuntimeError('shared config is not freshly reconciled')
+            if (marker.get('topology')!='resident' or marker.get('keys')!=sorted(keys)
+                    or marker.get('shared')!=projection
+                    or any(marker.get(key) for key in ('prepared','decision','conflicts','recovery_error'))):
+                raise RuntimeError('shared config projection or transaction state differs')
+            hosts = marker.get('hosts',{})
+            # A sealed cutover clears the previous shared marker. With no PC,
+            # the new Jetson writes an empty bootstrap marker and the shared
+            # defaults remain locally verified. A returning PC must reconcile
+            # before its renderer lane advertises readiness.
+            bootstrap = (self.deferred_pc and marker.get('ready') is False
+                         and hosts == {} and projection == {})
+            reconciled = (marker.get('ready') is True
+                          and all(hosts.get(host,{}).get('state') in ('ready','committed')
+                                  for host in ('pc','jetson')))
+            if not (bootstrap or reconciled):
+                raise RuntimeError('shared config is not reconciled')
         if file_record(path)!=before or check_current_os(expected) is not True:
             raise RuntimeError('config/owners changed during config collection')
         completed=self.clock()
         if not 0<=completed-started<=2_000_000_000:raise RuntimeError('config collection span unqualified')
-        return dict(scope='applied-config-only',config_ready=True,overlay_digest=requested,
+        return dict(scope='local-applied-config-pc-deferred' if self.deferred_pc else 'applied-config-only',
+            config_ready=True,overlay_digest=requested,
             config_digests=digests,shared_projection_digest=None if projection is None else digest(projection),
             receipts=receipts,verified_monotonic_ns=completed)

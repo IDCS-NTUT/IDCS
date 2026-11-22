@@ -246,12 +246,15 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
                        value='on' if planner else 'off'),
                 Page('Eligible classes', items=class_items)]
 
+    def pc_sim_unavailable() -> str | None:
+        return status.agent_state.get('sim_unavailable')
+
     def sim_scene_items() -> list[Action]:
         state = status.agent_state
         items = [Action(scene['label'],
                        lambda name=scene['name']: send(OperatorCommand('set_mode',mode='sim',scene=name)),
                        confirm=f"Switch to Simulator / {scene['label']}?",
-                       key=('sim_scene',scene['name']),
+                       key=('sim_scene',scene['name']), unavailable=pc_sim_unavailable,
                        value='current' if state.get('mode')=='sim' and state.get('sim_scene')==scene['name'] else None)
                 for scene in state.get('sim_scenes') or ()
                 if isinstance(scene,dict) and scene.get('name') in ('single','fast','swarm') and 'label' in scene]
@@ -260,10 +263,12 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
     def mode_items() -> list[Page | Action]:
         state = status.agent_state
         current = state.get("mode")
-        return [Page(m['label'],items=sim_scene_items) if m['name']=='sim' and (state.get('sim_scenes') or state.get('sim_visual_lock')) else
+        return [Page(m['label'],items=sim_scene_items)
+                if m['name']=='sim' and not pc_sim_unavailable() and (state.get('sim_scenes') or state.get('sim_visual_lock')) else
                 Action(m["label"], lambda name=m["name"]: send(OperatorCommand("set_mode", mode=name)),
                        confirm=f"Switch to {m['label']}?", key=("mode", m["name"]),
-                       value="current" if m["name"] == current else None)
+                       value="current" if m["name"] == current else None,
+                       unavailable=pc_sim_unavailable if m["name"] in ("sim", "sim_swarm") else None)
                 for m in state.get("modes") or () if isinstance(m, dict) and "name" in m
                 # ROI is a Targets operation, never a source-mode transaction.
                 # Keep managed fallback modes available to maintenance tools,
@@ -303,7 +308,8 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
         hil=(status.agent_state.get('runtime') or {}).get('hil') or {}
         if hil.get('capable') is True:
             items.append(Action('Enable SIM HIL',lambda:send(OperatorCommand('hil_enable',mode='sim')),
-                confirm='Enable authorized SIM with real motors? OFF/centred panel required.'))
+                confirm='Enable authorized SIM with real motors? OFF/centred panel required.',
+                unavailable=pc_sim_unavailable))
             items.append(Action('Enable Camera real',lambda:send(OperatorCommand('hil_enable',mode='camera')),
                 confirm='Enable authorized Camera with real motors? OFF/centred panel required.'))
             items.append(Action('Revoke HIL',lambda:send(OperatorCommand('hil_revoke'))))
@@ -326,7 +332,7 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
             return ["Operator agent not answering."]
         lines = [
             *([f"Transition  {state['busy']}"] if state.get('busy') else []),
-            f"PC agent    {'online' if state.get('pc_online') else 'offline'}",
+            pc_sim_unavailable() or f"PC agent    {'online' if state.get('pc_online') else 'offline'}",
         ]
         if state.get("pc_action_pending"):
             lines.append("PC acknowledgement pending")
@@ -1126,7 +1132,8 @@ class OperatorDisplay:
         self.status.on_agent(reply.state, now)
         message = (reply.state or {}).get("message")
         if not reply.ok and reply.command != "status":
-            self.status.show_notice(f"Refused: {reply.message}", now)
+            reason = (reply.state or {}).get('sim_unavailable')
+            self.status.show_notice(reason if reason and reply.message == reason else f"Refused: {reply.message}", now)
         elif message and message != self._agent_message:
             if self._agent_message is not None or reply.command != "status":
                 self.status.show_notice(str(message), now)

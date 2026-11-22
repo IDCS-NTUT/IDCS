@@ -47,6 +47,7 @@ class Action:
     confirm: str | None = None
     key: object = None
     value: str | None = None
+    unavailable: Callable[[], str | None] | None = None
 
 
 Item = "Page | Choice | Action"
@@ -197,9 +198,12 @@ class Menu:
             self._stack.append(_Level(item))
         elif isinstance(item, Choice):
             self.settings.step(item.key)
+        elif item.unavailable is not None and item.unavailable() is not None:
+            return False
         elif item.confirm is not None and not level.confirm:
             # Cancel first, so a stray second push does not confirm.
-            page = Page(item.confirm, items=(Action("Cancel", _noop), Action("Confirm", item.run)))
+            page = Page(item.confirm, items=(Action("Cancel", _noop),
+                        Action("Confirm", item.run, unavailable=item.unavailable)))
             self._stack.append(_Level(page, confirm=True))
         else:
             item.run()
@@ -244,7 +248,8 @@ class Menu:
             return MenuRow(item.title, ">", "page")
         if isinstance(item, Choice):
             return MenuRow(item.label, self.settings[item.key], "choice")
-        return MenuRow(item.label, item.value, "action")
+        reason = item.unavailable() if item.unavailable is not None else None
+        return MenuRow(item.label, reason, "disabled") if reason else MenuRow(item.label, item.value, "action")
 
     def _open(self) -> bool:
         self.picker_active = False

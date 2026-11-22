@@ -6743,3 +6743,102 @@ warning; no GPU pipeline or service launched. Source bundle/report prepared
 under deployments/handoff/tonight2-20261117. Sealed resident_cutover requires
 all explicit hosts and connects all hosts; partial staging is not supported,
 so no stage/validate/activate action was invoked with Pi/laptop absent.
+
+
+## 2026-11-18 ? Pi new-card recovery preparation (incomplete; root handoff)
+
+Restored Pi user config/SSH identity and Python 3.13.5 root-project venv; staged
+the exact clean r167 Git worktree. Added explicit Pi participant-rebuild planning
+for an empty installed inventory, retaining whole-cohort barriers. 42 focused
+planner/migration/cutover tests pass; Pi has 250 passing tests after dependency
+repair and failed-check-only reruns. GStreamer 1.26.2 hardware H264 decode, raw
+RTP, timestamped splitmux/readback (30 frames), and a bounded Wayland sink canary
+passed. Original missing-fixture/no-PTS attempts are retained as harness failures.
+The sealed r167 rebuild plan passes unprivileged preflight on all three nodes.
+Activation is not run: its Jetson root endpoint is prohibited for Codex by the
+current handoff. Exact Claude request/command and all remaining ordered work are
+in ../deployments/handoff/codex-pi-laptop-20261118-report.md (project-level path).
+No installed Pi display/panel/return qualification, candidate installation, gates,
+reboot or promotion. No physical authority, sudo, AI CLI, commit or push. Four
+host monitor audits pass; inhibited Standby remains unchanged.
+
+
+### 2026-11-18 ? authorized sealed Pi restore and laptop candidate (in progress)
+User/Claude clarified Jetson sudo -n authorization. Exact r167 restored via r167-pi-rebuild-20261118-v2-sealed; Pi250 tests, installed changing nonblack video, fresh fail-closed panel pass. First source-reuse plan refused before mutation; separate exact clean worktrees preserve lifecycle guard.
+Candidate4 whole-host acceptance passes; laptop active, desktop inactive. Trusted Start/Stop/Status Desktop/menu apps pass installed status, full Stop, Start with dGPU/isolated VA/clock/video/Standby checks. Laptop no linger/boot links. Tooling fix uses monotonic elapsed settling when Jetson RTC precedes file timestamps; app Stop explicitly stops all six PC units. Candidate2 health budget caused automatic whole-cohort restore; candidate3 contained Stop issue hotfixed. Source/evidence retained; no commit/push.
+91 old laptop captures pass packet+CPU decode+all-frame black gate; six saved coasting sets zero truth loss. Live age/ROI/endurance/soak in progress; harness-only launch failures corrected and preserved. Jetson reboot +15 return loss trials do not reproduce old stall; no claimed stall fix or promotion. Full report deployments/handoff/codex-pi-laptop-20261118-report.md. SIM only.
+
+### Clock-policy interference found at 15:00; request for Claude
+The first age transition did not produce SIM frames. A bounded read-only pose/RPC diagnostic proves 1,583 current-token poses reach both Jetson and laptop, but the laptop rejects them as 'pose clock mapping unavailable'. The bridge clock watchdog has latched clock_drift_policy_violated (over 21,000 repeated outcomes); the actual 1500 ppm policy is unchanged and must remain fail-closed. Chrony was installed/restarted externally on the laptop at 14:51:26/14:52:03 and Jetson at 14:52:46/14:52:51, after candidate4 owners started at 14:49?14:50. Both configs omit maxslewrate. Chrony 4.5 defaults to 83333.333 ppm, incompatible with the documented slew-limited 1500 ppm relative bound (https://chrony-project.org/doc/4.5/chrony.conf.html). This is a strong causal hypothesis, not a measured slew trace. Raw four-timestamp exchanges still work, so the app previously reported ready despite the production poller's fault; I am correcting that readiness omission, without resetting or relaxing the watchdog.
+Claude: please configure a justified chrony slew limit on both laptop and Jetson (suggest maxslewrate 500, retaining margin within the existing 1500 ppm total policy), check startup time sync before resident owners, and record root changes. Laptop requires your password. Do not silently raise the runtime drift budget. Pi timezone remains your small nonblocking item. Evidence: pose-diagnostic-{jetson,laptop}.json, pose-diagnostic-result.json, chrony-config-{idcs,tankman}.log. No live gate has passed on candidate4; return video/owners remain healthy and cleanup confirmed inhibited Standby. I will use a fresh sealed contained candidate to start new pollers after synchronization settles and rerun the failed gate.
+
+### Candidate5 readiness retry and candidate6
+Candidate5 was accepted at all sealed barriers (5ad3304131196a56521abc2716dc8bd452953f4b29f32a8cdc9c82dd30d1f5f2). Production bridge clock readiness now verifies under the existing policy. Its Status and Stop passed; Start encountered a contained app bug: it retained an initial display report before the first frame (empty samples), then indexed that empty baseline on every retry. The actual laptop decoded at 30 fps throughout and Jetson return counts advanced; this was NOT a sender stall. Captured candidate5-return-fault.json and candidate5-ui-fault.log establish that distinction. Candidate6 only waits for a nonempty decoded cadence before taking its readiness baseline; added a regression test. No rollback for this healthy-owner readiness bug; no gates started on candidate5.
+
+
+### User demo deadline acknowledged 15:11
+All device activity ends by 16:10; no device activity 16:10-17:30. Current candidate6 age runner continues; downstream harness is limited to Single/Fast SIM ROI and one 30-second Fast follow, then intentionally exits 75 to block endurance work. This planned harness stop is not a product fault. Soak, 30 cycles/45 starts, installed loss/recorder, Camera ROI, startup-order source changes and reboot/cold verification are deferred until after the demo. Candidate may be left installed for demo only if age+ROI pass; otherwise sealed r167 desktop rollback and live video verification. Full promotion remains withheld. Claude has completed maxslewrate 500, boot-only stepping, bounded chrony-wait and Pi Asia/Taipei timezone; candidate6 starts after these changes.
+
+
+### Demo final audit: Claude laptop-root metadata question (15:20)
+Actual trusted Desktop IDCS Start succeeded. The read-only verifier stopped on four existing laptop package crash reports, timestamped 14:07 before candidate6 activation: /var/crash/linux-headers-generic.0.crash, amdgpu-dkms.0.crash, linux-headers-6.8.0-149-generic.0.crash and linux-generic.0.crash. These match the kernel/DKMS installation failure noted by Claude in the brief; all four have preserved exact stat identities in demo-final/before.json. No current-boot systemd-coredump entries on any host. The tankman user cannot read these root-owned report bodies. Claude: please confirm their ProblemType/Package/ErrorMessage metadata using laptop root; no new root change requested and do not reboot the laptop. For today only these exact preexisting file identities will be treated as a named package-failure baseline, never as absence of crash files. New or changed crash reports still fail the audit. First finalizer attempt and its error remain preserved; resume the failed audit plus remaining video/owner checks without repeating Desktop Start.
+
+Final panel harness correction: the current Pi reports remote_panel.connected/in_control=true after the normal PC Panel Take action used by the age gate. Its logical inputs are therefore the software panel values, not lamp-shared physical GPIO samples. The old cold verifier incorrectly applied the local lamp-off-invalid assertion to this remote-input mode. Check corrected to require a connected remote source in remote mode, retaining the original lamp-shared fail-closed assertion for physical mode. No product change; reuse preserved before/after evidence and rerun only the failed panel check plus remaining screenshots/owner checks. Physical GPIO/I2C validity was separately established during the Pi restore, before software takeover. Both finalizer attempts remain preserved.
+
+
+### Revised standalone cold test 15:27
+The 15:23 inbox revision superseded the laptop-active scenario after its first reboot was issued at 15:23:57. Both new boots returned; the first verifier was deliberately stopped before software smoke. Its short 8-second early display check reported no report progression, but the desktop Status action subsequently passed live video; the report cadence is 10 seconds, so no sender-stall claim is made. Actual first-boot startup timestamps show IDCS owners started before time-sync.target; chrony clients selected Internet fallback sources (Jetson 157.20.68.84, Pi 103.186.118.222), not the preferred laptop. This confirms the startup-order gap remains unresolved and is not a cold-pass claim.
+Revised setup: first concurrent IDCS Stop met a still-running Status action lock and safely refused; no services changed. Status completed OK; only that failed Stop was rerun, then succeeded with all six laptop PC-role services inactive. Exact error dialog from that attempt was closed. Laptop chrony was verified inactive; no laptop root command was used. Revised standalone runner launched 15:27:49, with Jetson/Pi second reboot before 15:45, normal owners only, no new fix.
+Claude root question: clients have Internet fallback NTP sources, so stopping the laptop server alone may not exercise the requested 90-second no-time-source timeout. Please state whether forced isolation of those fallback sources is intended; that would require your Pi root action. Current test will preserve selected-source and chrony-wait duration/result evidence and will never label an unexercised timeout as passed. The bounded wait must not leave the standalone runtime unhealthy. A fresh inbox check and chrony-active verification gate the later laptop join.
+
+
+### Standalone reboot observations 15:31
+Revised reboots issued at 15:27:53; new Jetson boot 5928a1a2-5e32-48d5-b5e7-b10b7f419a1d and Pi a78740cd-801f-4d7a-92f5-e4e45013ead2. Laptop services/server off. Ordinary Jetson/Pi owners returned with zero restarts, camera and native return/Pi decoded counts advance, Pi auto-login/panel fresh. Jetson chrony-wait timed out after 90.005 s (90 s configured), without blocking runtime; Pi wait succeeded after 11.200 s via Internet NTP, so the Pi no-source timeout was not exercised. Both selected Internet fallback sources while laptop source was unreachable.
+System audit stopped on an additional nvpmodel.service failure. Current boot log says Golden image context is already created; reboot required for changing power mode 0; service noninteractive input fails, exit234. Read-only nvpmodel -q confirms current MAXN_SUPER mode0. No runtime restart, serial or power-setting change was made. Claude: please review/fix this boot ordering/power service after the demo; it remains a named failed system service, not a full clean cold-pass claim. Preserve evidence cold-standalone/jetson-system-audit.json. Continue only the failed audit with this exact observed exception and the remaining standalone display/laptop-join checks; no product fix today.
+Claude separately reported perception SIGSEGV on shutdown at 15:23:59. Header confirms candidate6 jetson.deepstream.runtime Signal11, 61,944,158 bytes. Full original remains on Jetson and an exact copy is preserved at pi-laptop-20261118/jetson-perception-shutdown-20261118-152359.crash with SHA in jetson-shutdown-preserved.json. Per explicit inbox instruction, defer crash analysis until after demo; never claim it fixed.
+
+Standalone display/regular-owner checks completed at 15:32:25, with named system-audit exceptions retained above. No post-reboot video stall occurred; this observation does not establish a source fix for the earlier stall. Fresh inbox reviewed and laptop join released only after actual chrony-active verification. Claude asked in progress to restart laptop chrony at 15:32. The nvpmodel log establishes an existing golden-image-context/power-mode failure; no claim is made that IDCS caused it.
+
+Laptop chrony restarted by Claude at 15:33; active verified before desktop Start. Start actually completed successfully at 15:33:30 (fresh receipt 1794987210411660928). The launcher harness used capture_output pipes, which a launched app can inherit, and its 10-second communicate wait timed out while readiness continued normally. This is a harness timeout, not a failed app or video stall. Preserve original exception; use the actual successful receipt and resume only remaining SIM/Camera/final Standby checks, without relaunch/restart.
+
+
+## 2026-11-18 Pi/laptop candidate6 demo final
+
+All-four-host sealed activation accepted; plan SHA256 847c97882730b4b90acedb8fa5a015fb0db606ce0170046b56e11f5fd900887b. Laptop 6 / desktop 0 / Jetson 6 / Pi 2 active services, zero restarts. Nine age windows pass (controller p50 128.395 ms, p95 152.566 ms, >175 ms share 1.0296%). Single/Fast ROI and 30-second Fast follow pass, with no ROI loss, nonmonotonic timestamps or >150 ms gaps; truth initial seed only, then scoring. All 91 retained captures pass decode and every-frame black gate. Saved-output coasting comparison reduces extra boxes without lost truth coverage.
+
+Revised laptop-off reboots issued15:27:53; standalone camera, Pi display/autologin/panel and native return pass. Jetson wait timed out90.005 s; Pi synchronized through Internet after11.200 s, so its no-source path remains untested. Claude restarted laptop chrony; actual Desktop Start returned OK15:33:30. SIM/Camera/Standby and final read-only video/clock/pixels/owner/monitor checks passed. Final15:46:39 proof shows unchanged owners, zero restarts and crash delta, safe inhibited Standby, production clock mapping verified, another9001/9009 laptop/Pi displayed frames, laptop NTP selected on both clients. Jetson residual wall correction126.911 ms and falling under bounded slew; Pi50.530 us. No Codex runners/timers or IDCS error dialogs. No more device work before demo; no activity16:10-17:30.
+
+Named unresolved exceptions: perception teardown SIGSEGV15:23:59 (full61,944,158-byte crash preserved, SHA256 ca61a15a195478904dc2e5a2d5a1bb7ffa853b0a7491628945c715c0b8ec015c), explicitly deferred by user until after demo; Jetson nvpmodel exit234 needs Claude root review; expected chrony-wait failure retained; four preexisting laptop package crash reports exact-stat baselined, root metadata request for Claude. Startup owners-before-time-sync remains unfixed. Old r167 stall unreproduced and no source fix claimed.
+
+Full promotion withheld. Deadline defers endurance, soak, installed loss/recorder, Camera ROI, new live every-frame review. XWD harness corrected via installed FFmpeg; only failed pixels plus remaining read-only checks rerun. GIO pipe timeout was harness-only; actual successful Start receipt reused without relaunch. One descriptive helper label said r167 despite exact candidate6 assertions; label corrected without any service/product change. Source uncommitted; no physical/serial/HIL or real permission. All root requests for Claude in canonical deployments/handoff/codex-pi-laptop-20261118-report.md. Evidence pi-laptop-20261118/cold-standalone/ and qualification-candidate6/.
+
+### 2026-11-18 — standalone Camera and Standby with the PC offline
+
+Combined the sealed candidate6 source with the held GStreamer teardown change.
+PC-dependent services publish optional availability outside SIM. The console
+greys out SIM while the renderer is offline or joining. The fault monitor
+continues to surface applied SIM loss and genuine local faults. Camera and
+Standby retain the local recorder, return stream and panel without a PC peer.
+The software-only sealed cutover preserves the candidate6 laptop selection
+and defers the absent laptop. The handoff report records test and install
+evidence in deployments/handoff/codex-pc-absent-20261118-report.md.
+
+Candidate7 reached Jetson readiness but its shared config receipt aged out
+while the PC was absent. The sealed runner restored candidate6. Candidate8
+requires fresh local config consumers and verifies the durable shared marker
+against the current Jetson owner and applied projection. Its standalone
+receipt explicitly defers live PC reconciliation. Full-cohort checks retain
+the fresh shared-marker requirement.
+
+Candidate8 verified the new marker owner, then refused the intentionally empty
+shared bootstrap marker created by the sealed cutover. The runner again
+restored candidate6. Candidate9 accepts that exact empty bootstrap shape,
+with verified default shared projection and no unresolved transaction,
+only for the explicitly deferred laptop plan.
+
+Candidate9 installed on the three available hosts and stopped raising PC faults.
+The Pi still raised a cached Camera loss after the planned, parked release
+change. Candidate10 treats that exact managed restart as history once fresh
+Standby is proved. It also records explicit healthy Standby so a previously
+closed Camera or SIM session cannot appear lost. Unexpected restarts of
+active modes still raise and retain their fault.

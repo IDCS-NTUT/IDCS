@@ -6,6 +6,9 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+PC_OFFLINE = "PC host offline -- SIM unavailable"
+PC_NOT_READY = "PC host connecting -- SIM unavailable"
+
 PC_IPS = {"desktop": "192.168.0.1", "laptop": "192.168.0.4"}
 
 def seal(value):

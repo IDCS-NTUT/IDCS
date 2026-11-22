@@ -101,3 +101,52 @@ def test_previous_pc_requires_rpc_from_current_owner(monkeypatch):
     def wrong_owner(role,command):
         return dict(ok=True,request_id=command.request_id,owner='renderer',pid=456)
     with pytest.raises(RuntimeError,match='restoration unconfirmed'):m.previous_health(life,owners,status=wrong_owner)
+
+def test_source_settling_uses_elapsed_time_with_future_file_timestamp(tmp_path, monkeypatch):
+    import tools.pc_host_cutover as m
+    check=m.SnapshotSource({'package':{'release_path':str(tmp_path)}}, {})
+    clock=[100]
+    monkeypatch.setattr(m.time,'monotonic_ns',lambda:clock[0])
+    future=tmp_path/'future.py';future.write_text('sealed')
+    import os
+    os.utime(future,ns=(9_000_000_000_000_000_000,9_000_000_000_000_000_000))
+    identity=check._stat(future)
+    assert not check._settled(identity)
+    clock[0]+=2_000_000_001
+    assert check._settled(check._stat(future))
+    future.write_text('changed')
+    assert not check._settled(check._stat(future))
+
+
+def test_only_the_explicit_unchanged_laptop_selection_allows_deferred_cutover(tmp_path):
+    from copy import deepcopy
+    from tools.pc_host_cutover import ABSENT_APPROVAL, checked_plan, participants
+
+    selection = dict(version=1, active_pc_host='laptop', operation='pi-laptop-20261118-candidate6-sealed')
+    selection['sha256'] = seal(selection)
+    release = tmp_path / 'IDCS-releases' / 'standalone'
+    package = dict(release_path=str(release))
+    package['package_sha256'] = seal(package)
+    plan = dict(version=1, operation='standalone', deferred_pc='laptop',
+                approval_ref=ABSENT_APPROVAL, selection=selection, nodes={})
+    for name, target in (('jetson', 'idcs@192.168.0.5'), ('desktop', 'local'), ('pi', 'idcs@192.168.0.3')):
+        plan['nodes'][name] = dict(target=target, physical_host=name, enabled=name != 'desktop',
+            config_dir='/home/idcs/.config/idcs',
+            unit_dir='/etc/systemd/system' if name=='jetson' else '/home/idcs/.config/systemd/user',
+            artifact=str(tmp_path / 'deployments/managed/standalone' / name), package=package)
+
+    def check(value):
+        return checked_plan(dict(value, sha256=seal(value)))
+
+    assert participants(check(plan)) == ('jetson', 'desktop', 'pi')
+    for updates in (dict(approval_ref='user:codex-pi-laptop-20261118'), dict(deferred_pc='desktop')):
+        with pytest.raises(ValueError, match='deferred laptop'):
+            check(dict(plan, **updates))
+    changed = deepcopy(plan)
+    changed['nodes']['desktop']['enabled'] = True
+    with pytest.raises(ValueError, match='membership'):
+        check(changed)
+    full = dict(plan, approval_ref='user:codex-pi-laptop-20261118')
+    del full['deferred_pc']
+    with pytest.raises(ValueError, match='participants'):
+        check(full)

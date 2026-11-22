@@ -1,7 +1,8 @@
 """Four physical host wrapper around the established resident barriers.
 
-PC-role ownership is sealed into each release. Both PCs participate in every
-barrier; the inactive PC is verified stopped and has no boot enablement. The
+PC-role ownership is sealed into each release. Full plans include both PCs.
+The explicit laptop-absent plan runs each barrier on the three available hosts
+with the prior PC selection sealed verbatim; the inactive desktop stays stopped. The
 existing lifecycle proves fake-only Jetson ownership and never starts serial.
 Snapshots are content sealed with a retained baseline commit and patch.
 The original candidate6 operation did not authorize Git commits; a later source
@@ -33,15 +34,29 @@ from tools.resident_health import HostHealth
 from tools.resident_host_server import review_config, previous_stability
 
 HOSTS = ('jetson', 'desktop', 'laptop', 'pi')
+ABSENT_APPROVAL = 'user:codex-pc-absent-20261118'
+PRESENT_HOSTS = ('jetson', 'desktop', 'pi')
+
+
+def participants(plan):
+    return PRESENT_HOSTS if plan.get('deferred_pc') == 'laptop' else HOSTS
+
 
 def checked_plan(value):
     if digest({k:v for k,v in value.items() if k != 'sha256'}) != value.get('sha256'):
         raise ValueError('changed four-host plan')
-    if value.get('version') != 1 or set(value.get('nodes', {})) != set(HOSTS):
-        raise ValueError('four explicit physical hosts required')
     checked_selection(value['selection'])
-    if value['approval_ref'] != 'user:codex-two-pc-hosts-20261117':
+    approval = value['approval_ref']
+    deferred = 'deferred_pc' in value
+    if deferred:
+        if (value['deferred_pc'] != 'laptop' or approval != ABSENT_APPROVAL
+                or value['selection']['active_pc_host'] != 'laptop'
+                or value['selection']['operation'] != 'pi-laptop-20261118-candidate6-sealed'):
+            raise ValueError('deferred laptop requires the approved, unchanged candidate6 selection')
+    elif approval not in ('user:codex-two-pc-hosts-20261117', 'user:codex-pi-laptop-20261118'):
         raise ValueError('software-only handoff scope required')
+    if value.get('version') != 1 or set(value.get('nodes', {})) != set(participants(value)):
+        raise ValueError('exact explicit physical participants required')
     registry={'desktop':('local','/home/idcs'), 'laptop':('tankman@192.168.0.4','/home/tankman'),
               'jetson':('idcs@192.168.0.5','/home/idcs'), 'pi':('idcs@192.168.0.3','/home/idcs')}
     for name, node in value['nodes'].items():
@@ -68,16 +83,19 @@ class SnapshotSource:
         self.source = Path(node['package']['release_path'])
         self._files = {}
         self._directories = None
-    @staticmethod
-    def _stat(path):
+        self._seen = {}
+    def _stat(self, path):
         st=path.stat()
-        return (st.st_dev,st.st_ino,st.st_mode,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
-    @staticmethod
-    def _settled(identity):
-        # Some host filesystems quantize ctime. Two writes within one tick can
-        # share every stat field, so never reuse a just-modified file/directory.
-        # Settled sealed releases retain the cheap unchanged-byte fast path.
-        return time.time_ns()-max(identity[-2:])>2_000_000_000
+        identity=(st.st_dev,st.st_ino,st.st_mode,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+        self._seen.setdefault(identity, time.monotonic_ns())
+        return identity
+    def _settled(self, identity):
+        # Establish an unchanged interval on this process's monotonic clock.
+        # A rebooted host may have an RTC behind the release's wall timestamps.
+        # Never cache a newly observed identity, including quantized ctime.
+        now = time.monotonic_ns()
+        first = self._seen.setdefault(identity, now)
+        return now-first > 2_000_000_000
     def _unchanged_hash(self,path,expected):
         # ctime and inode invalidate even an edit that preserves size/mtime.
         # A changed file is rehashed; a new process always starts with no cache.
@@ -190,7 +208,8 @@ def compose(plan, name, maintenance):
     archive.parent.mkdir(parents=True,exist_ok=True)
     publisher=ManifestPublisher(archive) if archive.exists() else ManifestPublisher.prepare(archive,
         source.parent.parent/'deployments/managed',logical,grant,owner=tuple(n['manifest_owner']))
-    config=ConfigProbe(source,logical,Path(n['config_dir']))
+    config=ConfigProbe(source,logical,Path(n['config_dir']),
+        deferred_pc=name=='jetson' and plan.get('deferred_pc')=='laptop')
     health=HostHealth(life,config,'tcp://127.0.0.1:5590' if logical=='jetson' else 'tcp://192.168.0.5:5590',
         coordinator_source=plan['nodes']['jetson']['package']['release_path'])
     klass=Host if n['enabled'] else InactiveHost
@@ -237,16 +256,40 @@ def node_main(plan,name,action):
             print(json.dumps(reply),flush=True)
 
 
+def verify_deferred_pc(plan, path):
+    from tools.resident_readiness import operator_request
+
+    previous_path = path.parent.parent / plan['selection']['operation'] / 'four-host-plan.json'
+    previous = checked_plan(json.loads(previous_path.read_text()))
+    if previous['selection'] != plan['selection']:
+        raise RuntimeError('sealed PC selection differs from installed candidate6')
+    state = operator_request('tcp://192.168.0.5:5590')['state']
+    runtime = state.get('runtime') or {}
+    selection = runtime.get('selection') or {}
+    if (state.get('pc_connected', state.get('pc_online')) is not False
+            or state.get('clock_peer_online') is not False
+            or (state.get('auxiliary') or {}).get('pc_online') is not False
+            or selection.get('source') != 'none' or selection.get('backend') != 'disabled'
+            or runtime.get('inhibited') is not True or runtime.get('busy') is not None
+            or runtime.get('error') or state.get('motors_live') is not False):
+        raise RuntimeError('deferred laptop requires inhibited Standby and all PC lanes offline')
+    return state
+
+
 def coordinate(plan,path,action):
     artifact=path.parent; journal=artifact/'four-host-state.json'
+    hosts = participants(plan)
+    deferred = hosts != HOSTS
+    if deferred and action in ('check', 'activate'):
+        durable_json(artifact / ('deferred-pc-' + action + '.json'), verify_deferred_pc(plan, path))
     if action=='check':
         results={}
-        for name in HOSTS:
+        for name in hosts:
             q=subprocess.run(node_command(plan,name,'check'),text=True,capture_output=True,timeout=120)
             results[name]=dict(code=q.returncode,stdout=q.stdout,stderr=q.stderr)
         durable_json(artifact/('preflight-'+uuid.uuid4().hex+'.json'),results)
-        if any(r['code'] for r in results.values()):raise RuntimeError('four-host preflight failed')
-        print('four-host read-only preflight passed');return 0
+        if any(r['code'] for r in results.values()):raise RuntimeError('sealed participant preflight failed')
+        print('sealed read-only preflight passed for: '+', '.join(hosts));return 0
     if action=='activate' and journal.exists():raise RuntimeError('journal exists; only explicit rollback may recover')
     if action=='rollback' and not journal.exists():raise RuntimeError('no operation to roll back')
     state=dict(plan_sha256=plan['sha256'],phase='prepared',mutations_started=False,receipts=[])
@@ -259,7 +302,7 @@ def coordinate(plan,path,action):
         state.update(phase=phase,inflight=None)
         if phase!='baseline':state['mutations_started']=True
         save()
-        for name in HOSTS:
+        for name in hosts:
             n=plan['nodes'][name];role='pi' if n['package']['host']=='rpi' else n['package']['host']
             scope=f"{plan['operation']}:{phase}:{role}:{n['package']['package_sha256']}"
             request=dict(host=role,cohort_id=plan['operation'],package_sha256=n['package']['package_sha256'],
@@ -275,14 +318,17 @@ def coordinate(plan,path,action):
     try:
         set_lease({'grant':{'cohort_id':plan['operation']}},action);lease_set=True
         # All node locks remain held across every barrier, including rollback.
-        for name in HOSTS:
+        for name in hosts:
             log=(artifact/(name+'-'+uuid.uuid4().hex+'.log')).open('xb');logs.append(log)
             channel=JsonProcess(node_command(plan,name,'serve'),cwd=plan['nodes']['desktop']['package']['release_path'],stderr=log,timeout_s=60)
             if channel.hello!=dict(ready=True,physical_host=name,plan_sha256=plan['sha256']):
                 channel.close();raise RuntimeError('foreign node handshake')
             remotes[name]=channel
         try:
-            for p,expected in (FORWARD if action=='activate' else RESTORE):phase(p,expected)
+            for p,expected in (FORWARD if action=='activate' else RESTORE):
+                if deferred and action=='activate' and p in ('quiesce_old', 'publish'):
+                    durable_json(artifact / ('deferred-pc-before-' + p + '.json'), verify_deferred_pc(plan, path))
+                phase(p,expected)
             state['status']='accepted' if action=='activate' else 'restored';save();return 0
         except BaseException as error:
             state.update(status='failed',error=repr(error));save()

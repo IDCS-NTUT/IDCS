@@ -92,3 +92,43 @@ def test_durable_marker_ready_alone_is_not_current_reconciliation(tmp_path,fault
     else:marker['hosts']['pc']['state']='reconcile_pending'
     (tmp_path/'config-shared.json').write_text(json.dumps(marker))
     with pytest.raises(RuntimeError):probe.collect(expected,check_current_os=lambda _:True)
+
+
+def test_deferred_pc_uses_durable_shared_marker_and_fresh_local_owners(tmp_path):
+    strict, expected, rows, marker = fixture(tmp_path, 'jetson')
+    probe = ConfigProbe(ROOT, 'jetson', tmp_path, clock=lambda:NOW,
+                        owner_check=strict.owner_check, deferred_pc=True)
+    check = lambda _:True
+    marker['updated_monotonic_ns'] = NOW-4_000_000_000
+    path = tmp_path/'config-shared.json'
+    path.write_text(json.dumps(marker))
+    with pytest.raises(RuntimeError, match='owner is not current'):
+        strict.collect(expected, check_current_os=check)
+    assert probe.collect(expected, check_current_os=check)['scope'] == 'local-applied-config-pc-deferred'
+
+    bootstrap = dict(marker, ready=False, hosts={})
+    path.write_text(json.dumps(bootstrap))
+    assert probe.collect(expected, check_current_os=check)['config_ready'] is True
+    with pytest.raises(RuntimeError):
+        strict.collect(expected, check_current_os=check)
+    path.write_text(json.dumps(dict(bootstrap, hosts=dict(pc=dict(state='rejected')))))
+    with pytest.raises(RuntimeError, match='not reconciled'):
+        probe.collect(expected, check_current_os=check)
+
+    invalid = deepcopy(marker)
+    invalid['process_owner']['start_ticks'] += 1
+    path.write_text(json.dumps(invalid))
+    with pytest.raises(RuntimeError, match='durable shared config owner'):
+        probe.collect(expected, check_current_os=check)
+
+    invalid = dict(marker, decision=dict(transaction='uncertain'))
+    path.write_text(json.dumps(invalid))
+    with pytest.raises(RuntimeError, match='transaction state differs'):
+        probe.collect(expected, check_current_os=check)
+
+    path.write_text(json.dumps(marker))
+    local_path, local = rows['jetson/idcs-operator-agent.service']
+    local['updated_monotonic_ns'] = marker['updated_monotonic_ns']
+    local_path.write_text(json.dumps(local))
+    with pytest.raises(RuntimeError, match='owner is not current'):
+        probe.collect(expected, check_current_os=check)

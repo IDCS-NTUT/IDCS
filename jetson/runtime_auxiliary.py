@@ -13,6 +13,7 @@ import threading
 import time
 import uuid
 
+from common.pc_host import PC_OFFLINE
 from common.recording import RecordingCommand
 from common.sim_score import ScoreResetRequest
 
@@ -20,8 +21,10 @@ from common.sim_score import ScoreResetRequest
 class RuntimeAuxiliary:
     CHECK_S=5.0;UNCONFIRMED_CHECK_S=1.0
 
-    def __init__(self,runtime,local,remote,*,remote_ready=lambda:True,clock=time.monotonic):
+    def __init__(self,runtime,local,remote,*,remote_ready=lambda:True,
+                 pc_connected=lambda:True,clock=time.monotonic):
         self.runtime,self.local,self.remote=runtime,local,remote
+        self.pc_connected=pc_connected
         self.remote_ready=remote_ready;self.clock=clock;self.next_check=-float('inf')
         self.lock=threading.Lock();self.stop=threading.Event();self.commands=queue.Queue(maxsize=1)
         self.session=uuid.uuid4().hex;self.sequence=0
@@ -56,9 +59,15 @@ class RuntimeAuxiliary:
             raise RuntimeError('owner refused/unconfirmed: '+str(reply)[:300])
         return reply
 
+    def _pc_optional_offline(self):
+        return not self.pc_connected() and self.runtime.status()['selection']['source']!='sim'
+
     def recording(self,on):
         hosts={};errors=[]
         for host,call in (('jetson',self.local),('pc',self.remote)):
+            if host=='pc' and self._pc_optional_offline():
+                hosts[host]=dict(available=False,recording=None,reason=PC_OFFLINE)
+                continue
             try:
                 before=self.checked(call(RecordingCommand(request_id=uuid.uuid4().hex)))
                 revision=before.get('revision')
@@ -80,6 +89,9 @@ class RuntimeAuxiliary:
         """Read each recorder's current state (status request only) and publish it."""
         hosts={}
         for host,call in (('jetson',self.local),('pc',self.remote)):
+            if host=='pc' and self._pc_optional_offline():
+                hosts[host]=dict(available=False,recording=None,reason=PC_OFFLINE)
+                continue
             try:
                 if host=='pc' and not self.remote_ready():raise RuntimeError('PC offline')
                 reply=self.checked(call(RecordingCommand(request_id=uuid.uuid4().hex)))
@@ -88,14 +100,15 @@ class RuntimeAuxiliary:
                     healthy=reply.get('healthy'),error=reply.get('error'))
             except Exception as exc:
                 hosts[host]=dict(recording=None,error=str(exc)[:300])
-        states={value['recording'] for value in hosts.values()}
+        states={value['recording'] for value in hosts.values() if value.get('available') is not False}
         recording=states.pop() if len(states)==1 and None not in states else None
         with self.lock:
             if self._state['busy'] is not None:return  # a command was queued meanwhile; it reports itself
             if recording!=self._state['recording']:
                 self._state['message']=('recording confirmed '+('on' if recording else 'off') if recording is not None
                     else 'recorders disagree/unconfirmed: '+', '.join(f"{host} "+('on' if value['recording'] else
-                        'off' if value['recording'] is False else 'unconfirmed') for host,value in hosts.items()))
+                        'off' if value['recording'] is False else 'unconfirmed') for host,value in hosts.items()
+                        if value.get('available') is not False))
             self._state['hosts']=hosts;self._state['recording']=recording
 
     def run(self):

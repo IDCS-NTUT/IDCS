@@ -16,9 +16,11 @@ from jetson.control.resident import ResidentControlProfile
 
 
 class RuntimeMenuActions:
-    def __init__(self,transaction,*,camera_profile=None,sim_profile=None,hardware_sim_profile=None):
+    def __init__(self,transaction,*,camera_profile=None,sim_profile=None,hardware_sim_profile=None,
+                 sim_unavailable=lambda: None):
         self.transaction=transaction
         self.hardware_sim_profile=hardware_sim_profile
+        self.sim_unavailable=sim_unavailable
         self.camera_profile=camera_profile or ResidentControlProfile()
         if self.camera_profile.source_clock!='jetson_monotonic':raise ValueError('camera profile needs local timing')
         # SIM gains come from controller.sim (resident_operator); this default
@@ -59,6 +61,8 @@ class RuntimeMenuActions:
         if state['busy'] is not None:return False,'runtime transition in progress'
         mode=source or selection['source']
         if mode not in ('camera','sim'):return False,'choose Camera real or SIM HIL explicitly'
+        if mode=='sim' and (reason:=self.sim_unavailable()) is not None:
+            return False,reason
         self.transaction.enable_request()
         return self.request(mode,selection['scene'] if mode=='sim' else None,backend='real')
 
@@ -71,6 +75,8 @@ class RuntimeMenuActions:
         with self.lock:
             if self.stop.is_set():return False,'runtime actor stopped'
             if self._status['busy'] is not None:return False,'runtime transition in progress'
+            if mode=='sim' and (reason:=self.sim_unavailable()) is not None:
+                return False,reason
             old=RuntimeSelection.model_validate(self._status['selection'])
             processing=old.processing if processing is None else processing
             if processing not in ('yolo','roi'):return False,'unknown processing mode'
@@ -137,6 +143,7 @@ class RuntimeMenuActions:
                 try:item=self.commands.get(timeout=.01)
                 except queue.Empty:item=None
                 mode_error=None
+                unavailable=None
                 try:
                     if item is None:
                         watch.phase='maintain'
@@ -153,7 +160,10 @@ class RuntimeMenuActions:
                                     or reply.get('tracker_session')!=mode.tracker_session
                                     or reply.get('processing_revision')!=mode.expected_revision):
                                 mode_error='stale processing session/revision'
-                        if mode_error is None:
+                        if (selection.source=='sim' and transaction.coordinator.selection.source!='sim'
+                                and selection.backend!='real'):
+                            unavailable=self.sim_unavailable()
+                        if mode_error is None and unavailable is None:
                             transaction.transition(request_id,transaction.coordinator.revision,
                                 selection,profile,expected_session=transaction.coordinator.session)
                 except Exception as exc:
@@ -170,7 +180,8 @@ class RuntimeMenuActions:
                     pending=not self.commands.empty()
                     requested=self._status['requested'] if pending else None
                     self._status=dict(**transaction.status(),busy='switching runtime' if pending else None,
-                        requested=requested,last_requested=self._status.get('last_requested'))
+                        requested=requested,last_requested=self._status.get('last_requested')
+                        if unavailable is None else None)
         finally:
             watch.close()
             transaction.coordinator.inhibited=True

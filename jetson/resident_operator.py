@@ -3,13 +3,25 @@
 No service-mode inference. Used only when explicitly constructed by resident
 startup; the legacy deployment remains unaffected until the managed cutover.
 """
+import logging
+
 from common.operator_commands import OperatorSelection
+from common.pc_host import PC_NOT_READY, PC_OFFLINE
 from common.control_activity import ActivityCache,ActivityEnvelope
 from common.runtime_state import MotionPose,RuntimeToken,RuntimePerception
 import json
 from common.target_authority import CatalogCache
 from jetson.operator_agent import OperatorAgent
 from contextlib import contextmanager
+
+
+log = logging.getLogger(__name__)
+
+
+def sim_unavailable(peer):
+    if peer.online():
+        return None
+    return PC_NOT_READY if peer.connected() else PC_OFFLINE
 
 
 class PeerView:
@@ -29,6 +41,8 @@ class ResidentOperatorAgent(OperatorAgent):
         self.clock_peer=clock_peer
         self.return_routes=return_routes
         self._runtime_token=None
+        self._pc_offline_logged_s = None
+        self._idle_pc_offline = False
         super().__init__(config,pc=PeerView(peer),run=self._no_service_action,**kwargs)
 
     @staticmethod
@@ -134,8 +148,9 @@ class ResidentOperatorAgent(OperatorAgent):
             ok,message=self.runtime.request(command.mode,command.scene)
             # Every mode request is attributable afterwards (an unexplained
             # SIM -> Camera switch on 2026-11-01 left no trace).
-            print(f'[resident-operator] set_mode mode={command.mode} scene={command.scene} '
-                  f'ok={ok} {message}',flush=True)
+            if message not in (PC_OFFLINE, PC_NOT_READY):
+                print(f'[resident-operator] set_mode mode={command.mode} scene={command.scene} '
+                      f'ok={ok} {message}',flush=True)
             return ok,message
         if command.command in ('recording','clear_swarm_score'):
             if self.auxiliary is None:return self._refuse('resident recording/score adapters not configured')
@@ -147,7 +162,16 @@ class ResidentOperatorAgent(OperatorAgent):
     def state(self):
         self.refresh_units()
         state=super().state();runtime=self.runtime.status()
-        state.update(runtime=runtime,
+        pc_connected=self.pc.channel.connected()
+        idle_offline=not pc_connected and runtime['selection']['source']!='sim'
+        now = self.clock()
+        if idle_offline and not self._idle_pc_offline and (
+                self._pc_offline_logged_s is None or now - self._pc_offline_logged_s >= 60):
+            log.info("%s", PC_OFFLINE)
+            self._pc_offline_logged_s = now
+        self._idle_pc_offline=idle_offline
+        state.update(runtime=runtime,pc_connected=pc_connected,
+            sim_unavailable=sim_unavailable(self.pc.channel),
             sim_scene=runtime['selection']['scene'] if runtime['selection']['source']=='sim' else None,
             recording=False,pc_action_pending=self.pc.pending(),
             runtime_process_owner=None if self._process_owner is None else dict(self._process_owner),
@@ -195,6 +219,7 @@ def main(argv=None):
     parser.add_argument('--check',action='store_true')
     parser.add_argument('--return-register',action='store_true',help='renew registered PC return route independently of motion')
     args=parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s %(name)s: %(message)s")
     if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
     bundle=runtime_bundle(resolve_config_paths(args.config,args.config_extra))
     config=AgentConfig.from_config(bundle.data)
@@ -221,7 +246,8 @@ def main(argv=None):
         hardware_sim_profile=ResidentControlProfile.from_config(bundle.data,source_clock='pc_monotonic')
     runtime=RuntimeMenuActions(transaction,hardware_sim_profile=hardware_sim_profile,camera_profile=ResidentControlProfile.from_config(
         bundle.data,source_clock='jetson_monotonic'),sim_profile=ResidentControlProfile.from_config(
-        dict(controller=bundle.data['controller']['sim']),source_clock='pc_monotonic'))
+        dict(controller=bundle.data['controller']['sim']),source_clock='pc_monotonic'),
+        sim_unavailable=lambda:sim_unavailable(peer))
     server=RuntimePcServer(peer,config.pc_bind)
     clock_peer=RuntimePcChannel(allowed_roles={'clock'})
     def expected_peer():return runtime.transaction.owner_sessions.get('renderer') or peer.peer_session
@@ -237,7 +263,7 @@ def main(argv=None):
         role='recording' if command.type=='RecordingCommand' else 'score'
         return auxiliary_peer.call(role,auxiliary=command,timeout_s=.5)
     auxiliary=RuntimeAuxiliary(runtime,lambda command:recording_rpc('recording',command),remote_aux,
-        remote_ready=auxiliary_peer.online)
+        remote_ready=auxiliary_peer.online,pc_connected=peer.connected)
     routes=None
     if args.return_register:
         from jetson.runtime_return import RuntimeReturnRoutes

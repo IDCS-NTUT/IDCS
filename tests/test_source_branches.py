@@ -74,3 +74,15 @@ def test_native_canary_cannot_require_camera_to_prove_camera_absence():
     assert canary_phases(True,True)==tuple(('sim',mode) for mode in ('yolo','roi','yolo','roi','yolo'))
     assert {source for source,mode in canary_phases(True)}=={'sim','camera'}
     with pytest.raises(ValueError,match='PC RTP'):canary_phases(False,True)
+
+
+def test_whole_graph_shutdown_releases_startup_locks_before_parent_null():
+    owner,camera,sim,fault=setup()
+    owner.prepare_shutdown()
+    camera.set_locked_state.assert_called_with(False)
+    sim.set_locked_state.assert_called_with(False)
+    assert owner.status()['closed']
+    # No individual NULL transition against the still-live selector.
+    assert not camera.set_state.called and not sim.set_state.called
+    with pytest.raises(RuntimeError,match='already started/closed'):
+        owner.start()

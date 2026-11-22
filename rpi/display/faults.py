@@ -118,6 +118,7 @@ class FaultMonitor:
     _requests: dict = field(default_factory=dict)  # restart request id -> fault id
     _recent: dict = field(default_factory=dict)  # fix -> monotonic time it last ran
     _units: dict = field(default_factory=dict)  # (host, unit) -> last reported row
+    _maintenance_release: str | None = None
     maintenance: dict | None = None  # rpi.display.maintenance lease while a release installs
 
     def __post_init__(self) -> None:
@@ -133,6 +134,7 @@ class FaultMonitor:
             # Services were stopped and started on purpose: links get the
             # startup grace, half-debounced conditions start over, and unit
             # PIDs are a new baseline (install restarts are not news).
+            self._maintenance_release = self.maintenance.get("release")
             self.started_s = now_s
             self.board._pending.clear()
             self._units.clear()
@@ -377,19 +379,30 @@ class FaultMonitor:
         self.repairs.notice(f"Restoring {label} after the restart")
         return f"restoring {mode_label(restore)}"
 
+    @staticmethod
+    def _pc_required(state: Mapping) -> bool:
+        runtime = state.get("runtime") or {}
+        selection = runtime.get("selection") or {}
+        requested = runtime.get("requested") or {}
+        if runtime:
+            return selection.get("source") == "sim" or requested.get("source") == "sim"
+        return str(state.get("mode", "")).startswith("sim")
+
     # --- service reports ------------------------------------------------------------
 
     def _services(self, status, agent_fresh: bool, grace: bool, now_s: float, wall_s: float) -> None:
+        state = status.agent_state
+        pc_offline = state.get("pc_connected", state.get("pc_online")) is False
         for host in HELPER_HOSTS:
-            # A host that is down is already reported by its link fault.
-            host_up = agent_fresh and (host == "jetson" or status.agent_state.get("pc_online") is not False)
+            # An absent PC needs no repair helper.
+            host_up = agent_fresh and (host == "jetson" or not pc_offline)
             self.board.condition(
                 f"helper_{host}", host_up and not grace and self.hub.report(host) is None,
                 f"{host.upper() if host == 'pc' else host.title()} RESTART HELPER NOT CONNECTED",
                 now_s=now_s, wall_s=wall_s, severity="warning", host=host,
                 hint=f"idcs-repair on the {host}; automatic restarts there are unavailable")
         for host, report in list(self.hub.reports.items()):
-            if self.hub.report(host) is None:
+            if self.hub.report(host) is None or (host == "pc" and pc_offline and not self._pc_required(state)):
                 continue
             for unit, row in report.units.items():
                 if not isinstance(row, Mapping):
@@ -445,12 +458,13 @@ class FaultMonitor:
         self.board.condition("config_error", bool(config_error), _short(f"CONFIG: {config_error}"),
                              now_s=now_s, wall_s=wall_s, severity="warning", host="jetson",
                              hint="restarting reloads the same config; fix the key in Settings")
+        pc_required = self._pc_required(state)
         if "pc_online" in state:
-            self.board.condition("pc_link", state.get("pc_online") is False and not settling, "PC NOT ANSWERING",
+            self.board.condition("pc_link", pc_required and state.get("pc_online") is False and not settling, "PC NOT ANSWERING",
                                  now_s=now_s, wall_s=wall_s, severity="critical", host="pc",
                                  hint="PC power and network; idcs-runtime.target on the PC")
         if "clock_peer_online" in state:
-            self.board.condition("clock_link", state.get("clock_peer_online") is False and not settling,
+            self.board.condition("clock_link", pc_required and state.get("clock_peer_online") is False and not settling,
                                  "PC CLOCK LINK DOWN", now_s=now_s, wall_s=wall_s, host="pc",
                                  hint="clock responder in idcs-sim-runtime on the PC")
         route = state.get("return_route") if isinstance(state.get("return_route"), Mapping) else None
@@ -466,6 +480,9 @@ class FaultMonitor:
             if not isinstance(value, Mapping):
                 continue
             problem = value.get("error") or (value.get("healthy") is False and "unhealthy")
+            # Older agents represent an absent optional recorder as this error.
+            if host == "pc" and not pc_required and state.get("pc_online") is False and problem == "PC offline":
+                problem = None
             self.board.condition(f"recorder_{host}", bool(problem) and not settling,
                                  _short(f"{str(host).upper()} RECORDER: {problem}"),
                                  now_s=now_s, wall_s=wall_s, host=str(host))
@@ -494,6 +511,7 @@ class FaultMonitor:
             return
         current = {key: owner.get(key) for key in ("boot_id", "pid", "start_ticks", "source_root")}
         previous = self._owner
+        maintenance_release, self._maintenance_release = self._maintenance_release, None
         if previous == current:
             return
         self._owner = current
@@ -501,6 +519,7 @@ class FaultMonitor:
         if previous is not None:
             runtime = state.get("runtime") if isinstance(state.get("runtime"), Mapping) else {}
             selection = runtime.get("selection") if isinstance(runtime.get("selection"), Mapping) else {}
+            planned_park = False
             if previous.get("boot_id") != current["boot_id"]:
                 # Nobody reboots the Jetson as a fix: power loss or a crash.
                 self.board.event("jetson_restart", "JETSON REBOOTED", now_s=now_s, wall_s=wall_s,
@@ -508,13 +527,25 @@ class FaultMonitor:
                                  hint="unexpected reboot: power supply or reset; see the fault log")
             elif previous.get("source_root") != current["source_root"]:
                 release = Path(str(current["source_root"])).name
+                planned_park = (maintenance_release in (release, release + "-sealed")
+                                and self._parked(runtime, selection))
                 self.board.info("coordinator_restart", f"Jetson updated to {release}", wall_s=wall_s,
                                 host="jetson")
             else:
                 self.board.info("coordinator_restart", "Jetson coordinator restarted", wall_s=wall_s,
                                 host="jetson")
-            self._plan_restore(selection)
+            if planned_park:
+                self._applied = self._lost = self._restore = None
+            else:
+                self._plan_restore(selection)
         self._save()
+
+    @staticmethod
+    def _parked(runtime: Mapping, selection: Mapping) -> bool:
+        revision = runtime.get("revision")
+        return (selection.get("source") == "none" and selection.get("backend") == "disabled"
+                and runtime.get("inhibited") is True and type(revision) is int and revision > 0
+                and not runtime.get("transition") and not runtime.get("error"))
 
     def _plan_restore(self, selection: Mapping) -> None:
         applied = self._applied
@@ -524,8 +555,14 @@ class FaultMonitor:
 
     def _remember_applied(self, runtime: Mapping, state: Mapping) -> None:
         selection = runtime.get("selection") if isinstance(runtime.get("selection"), Mapping) else {}
-        if (state.get("busy") is not None or runtime.get("busy") is not None
-                or selection.get("source") not in ("camera", "sim")):
+        if state.get("busy") is not None or runtime.get("busy") is not None:
+            return
+        if selection.get("source") not in ("camera", "sim"):
+            requested = runtime.get("last_requested") or {}
+            if (self._applied is not None and self._lost is None and requested.get("source") == "none"
+                    and self._parked(runtime, selection)):
+                self._applied = None
+                self._save()
             return
         if self._restore is None:
             self._lost = None  # a mode runs again

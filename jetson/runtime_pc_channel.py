@@ -40,9 +40,11 @@ class RuntimePcChannel:
         self.return_receiver=None
         self.retired_peers=set()
 
+    def connected(self):
+        return self.last_seen is not None and 0 <= self.clock() - self.last_seen <= 1.
+
     def online(self):
-        return (self.ready and self.last_seen is not None
-            and 0<=self.clock()-self.last_seen<=1.)
+        return self.ready and self.connected()
 
     def _result(self,task_id,reply):
         self.results[task_id]=reply

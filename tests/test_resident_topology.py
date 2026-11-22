@@ -136,3 +136,23 @@ def test_resident_shared_peers_reconcile_and_mixed_topologies_stay_pending(tmp_p
     assert legacy.reconcile()['state']=='pending'
     assert 'topology differs' in legacy.reconcile()['error']
     assert not (tmp_path/'other/pc/live.yaml').exists()
+
+
+def test_pi_rebuild_requires_explicit_evidence_and_keeps_activation_gates():
+    inventory=dict(role='pi',units={},participant_rebuild=dict(
+        cohort_id='resident-20261026-167-sealed',commit='8b6332c591afa6942c6bdfdd0f924700752f105c',
+        approval_ref='user:codex-pi-laptop-20261118'))
+    result=migration_plan(ROOT,'pi',inventory)
+    assert result['previous_topology']=='participant-rebuild'
+    assert set(result['add'])==set(unit_files(ROOT,'rpi',resident=True))
+    assert result['rollback_inventory']==inventory
+    assert not result['activation_ready'] and not result['service_actions_executed']
+    assert not result['physical_activation']
+    for value in [None,{},dict(inventory['participant_rebuild'],commit='short'),
+                  dict(inventory['participant_rebuild'],approval_ref='old-handoff')]:
+        with pytest.raises(ValueError):
+            migration_plan(ROOT,'pi',dict(inventory,participant_rebuild=value))
+    with pytest.raises(ValueError):
+        migration_plan(ROOT,'jetson',dict(inventory,role='jetson'))
+    with pytest.raises(ValueError):
+        migration_plan(ROOT,'pi',dict(role='pi',units={},bootstrap=True))

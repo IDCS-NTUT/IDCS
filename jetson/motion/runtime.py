@@ -117,6 +117,8 @@ class SoftwareMotionOwner:
             stopped=self.bridge.gate.stopped)
         if command.phase=='status' and self.source_clock is not None:
             result['source_clock']=self.source_clock.stats()
+            bounds,reason=self.source_clock.bounds(now_ns=now_ns)
+            result['source_clock_state']=dict(reason=reason,ready=bounds is not None)
         if command.phase!='status':
             self.receipts[key]=(command,result)
             while len(self.receipts)>128:self.receipts.popitem(last=False)

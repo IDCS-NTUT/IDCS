@@ -117,7 +117,18 @@ def migration_plan(root,host,inventory=None):
         # roles (no legacy origin) it predates; anything else must be exactly
         # the legacy inventory.
         added={name+'.service' for name,(_module,origins) in ROLES[host].items() if not origins}
-        if host=='pc' and installed=={} and inventory.get('bootstrap') is True:
+        if host=='rpi' and installed=={} and inventory.get('participant_rebuild') is not None:
+            # A replacement Pi SD card loses its units as well as its release.
+            # This prepares an exact empty-baseline package only. The existing
+            # whole-cohort barriers and scoped activation grant remain required.
+            rebuild=inventory['participant_rebuild']
+            if (not isinstance(rebuild,dict) or set(rebuild)!={'cohort_id','commit','approval_ref'}
+                    or not re.fullmatch(r'[A-Za-z0-9._-]{1,80}',rebuild.get('cohort_id',''))
+                    or not re.fullmatch(r'[0-9a-f]{40}',rebuild.get('commit',''))
+                    or rebuild.get('approval_ref')!='user:codex-pi-laptop-20261118'):
+                raise ValueError('exact Pi participant rebuild evidence required')
+            old={};previous='participant-rebuild'
+        elif host=='pc' and installed=={} and inventory.get('bootstrap') is True:
             old={};previous='bootstrap'
         elif set(new)-added<=set(installed)<=set(new):
             old={name:item['main_text'] for name,item in installed.items()};previous='resident'

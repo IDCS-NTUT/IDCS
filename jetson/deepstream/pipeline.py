@@ -1902,8 +1902,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                     outcome['error']=outcome.get('error') or f'resident/ROI teardown fault: {exc}'
                     if stats.roi is not None:stats.roi.fault(f'resident/ROI teardown fault: {exc}')
         finally:
-            pipeline.set_state(Gst.State.NULL)
-            if stats.resident_ingest is not None:stats.resident_ingest.branches.close()
+            from jetson.deepstream.teardown import stop_pipeline
+            branches = None if stats.resident_ingest is None else stats.resident_ingest.branches
+            stop_pipeline(pipeline, Gst, branches)
         bus.remove_signal_watch()
         if snapshot_transport is not None:
             snapshot_transport.close()

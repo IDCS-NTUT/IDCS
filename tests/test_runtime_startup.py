@@ -69,7 +69,7 @@ def test_entry_checks_do_not_start_runtime_or_legacy_service_actions(monkeypatch
 
 def test_resident_activity_accepts_only_applied_current_token_bridge_samples(config):
     runtime,transaction,owners,calls=runtime_fixture()
-    peer=NS(online=lambda:True,pending=None)
+    peer=NS(online=lambda:True,connected=lambda:True,pending=None)
     agent=ResidentOperatorAgent(config,runtime,peer,clock=lambda:10.)
     try:
         runtime.start();assert runtime.request('sim')[0]
@@ -91,7 +91,7 @@ def test_resident_console_rejects_old_tracking_envelope_even_if_source_session_i
     from common.runtime_state import RuntimePerception
     from tests.test_resident_motion import snapshot
     runtime,transaction,owners,calls=runtime_fixture()
-    peer=NS(online=lambda:True,pending=None)
+    peer=NS(online=lambda:True,connected=lambda:True,pending=None)
     agent=ResidentOperatorAgent(config,runtime,peer,clock=lambda:10.)
     try:
         runtime.start();assert runtime.request('camera')[0]
@@ -113,7 +113,7 @@ def test_resident_status_reports_cached_process_identity_without_mutable_alias(c
     identity=dict(pid=123,start_ticks=1,boot_id='fixture',module='jetson.resident_operator',source_root='/fixture')
     monkeypatch.setattr(presence,'receipt_owner',lambda module,root:dict(identity))
     runtime,transaction,owners,calls=runtime_fixture()
-    peer=NS(online=lambda:True,pending=None)
+    peer=NS(online=lambda:True,connected=lambda:True,pending=None)
     agent=ResidentOperatorAgent(config,runtime,peer,clock=lambda:10.)
     try:
         state=agent.state();assert state['runtime_process_owner']==identity

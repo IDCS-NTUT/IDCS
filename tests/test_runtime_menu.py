@@ -87,7 +87,7 @@ def test_pending_console_request_is_visible_and_rejects_concurrent_mutation():
 
 def test_existing_console_adapter_sends_runtime_requests_not_service_actions(config):
     runtime,transaction,owners,calls=runtime_fixture()
-    peer=NS(online=lambda:True,pending=None)
+    peer=NS(online=lambda:True,connected=lambda:True,pending=None)
     agent=ResidentOperatorAgent(config,runtime,peer)
     try:
         runtime.start()
@@ -109,7 +109,7 @@ def test_existing_console_adapter_sends_runtime_requests_not_service_actions(con
 
 def test_applied_scene_label_is_not_inferred_from_the_legacy_service_mode(config):
     runtime,transaction,owners,calls=runtime_fixture()
-    agent=ResidentOperatorAgent(config,runtime,NS(online=lambda:True,pending=None))
+    agent=ResidentOperatorAgent(config,runtime,NS(online=lambda:True,connected=lambda:True,pending=None))
     try:
         runtime.start()
         for revision,scene in enumerate(('single','fast','swarm'),start=1):
@@ -123,3 +123,52 @@ def test_applied_scene_label_is_not_inferred_from_the_legacy_service_mode(config
             wait_for(lambda:runtime.status()['revision']==revision and runtime.status()['busy'] is None)
             assert agent.state()['sim_scene'] is None
     finally:runtime.close()
+
+
+def test_standalone_later_pc_join_and_active_sim_peer_loss(config, caplog):
+    from common.pc_host import PC_OFFLINE
+    from common.runtime_pc import PcRuntimePoll
+    from jetson.resident_operator import sim_unavailable
+    from jetson.runtime_pc_channel import RuntimePcChannel
+    import uuid
+
+    runtime, transaction, owners, calls = runtime_fixture()
+    peer_time = [0.]
+    peer = RuntimePcChannel(clock=lambda: peer_time[0], allowed_roles={'renderer'})
+    runtime.sim_unavailable = lambda: sim_unavailable(peer)
+    original = transaction.call
+
+    def call(role, command):
+        if role == 'renderer' and not peer.online():
+            raise RuntimeError('resident PC is offline/unready')
+        return original(role, command)
+
+    transaction.call = call
+    agent = ResidentOperatorAgent(config, runtime, peer)
+    with caplog.at_level('INFO', logger='jetson.resident_operator'):
+        try:
+            runtime.start()
+            assert runtime.request('standby')[0]
+            wait_for(lambda:runtime.status()['revision']==1)
+            for _ in range(3):
+                state = agent.state()
+                assert state['sim_unavailable'] == PC_OFFLINE
+                assert state['runtime']['error'] is None
+                assert agent.handle(OperatorCommand('set_mode', mode='sim')) == (False, PC_OFFLINE)
+            assert [record.message for record in caplog.records].count(PC_OFFLINE) == 1
+            assert runtime.request('camera')[0]
+            wait_for(lambda:runtime.status()['revision']==2)
+            assert agent.state()['runtime']['error'] is None
+            assert all(role != 'renderer' for role, _ in calls)
+
+            peer.poll(PcRuntimePoll(peer_session=uuid.uuid4().hex, sequence=0,
+                                    renderer_capable=True, config_ready=True))
+            assert agent.state()['sim_unavailable'] is None
+            assert runtime.request('sim')[0]
+            wait_for(lambda:runtime.status()['revision']==3)
+            assert not runtime.status()['inhibited']
+            peer_time[0] = 2.
+            wait_for(lambda:bool(runtime.status()['error']))
+            assert runtime.status()['inhibited'] and owners['bridge'].inhibited
+        finally:
+            runtime.close()

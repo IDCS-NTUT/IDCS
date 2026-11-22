@@ -205,3 +205,28 @@ def test_console_unknown_recording_offers_explicit_choices_not_a_false_off_toggl
     toggle=operations.current_items()[1]
     assert toggle.value=='on'
     toggle.run();assert sent[-1].on is False
+
+
+def test_standalone_uses_local_recorder_until_pc_joins(tmp_path):
+    from common.pc_host import PC_OFFLINE
+
+    runtime, transaction, owners, calls = runtime_fixture()
+    left, right = recorder(tmp_path/'jetson'), recorder(tmp_path/'pc')
+    connected = [False]
+    aux = RuntimeAuxiliary(runtime,left.command,right.command,
+        remote_ready=lambda:connected[0],pc_connected=lambda:connected[0])
+    try:
+        aux.query()
+        status = aux.status()
+        assert status['recording'] is False
+        assert status['hosts']['pc'] == dict(available=False, recording=None, reason=PC_OFFLINE)
+        assert aux.recording(True) == 'recording on'
+        assert left.status()['recording'] and not right.status()['recording']
+        connected[0] = True
+        aux.query()
+        assert aux.status()['recording'] is None
+        assert aux.status()['hosts']['pc']['recording'] is False
+    finally:
+        aux.close()
+        left.close()
+        right.close()

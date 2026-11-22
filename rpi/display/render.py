@@ -441,16 +441,17 @@ def _action_menu(view: MenuView, frame_w: int, frame_h: int, scale: float, foote
             cr.fill()
         cr.select_font_face(SANS, cairo.FONT_SLANT_NORMAL,
                             cairo.FONT_WEIGHT_BOLD if index == view.cursor else cairo.FONT_WEIGHT_NORMAL)
-        cr.set_source_rgb(*WHITE)
+        cr.set_source_rgb(*(DIM if row.kind == "disabled" else WHITE))
         cr.move_to(pad, y + row_h * 0.72)
-        value_width = _text_width(cr, row.value) + pad if row.value else 0
+        value_width = min(_text_width(cr, row.value) + pad, width * 0.75) if row.value else 0
         cr.show_text(_fit(cr, row.label, width - 2 * pad - value_width))
         if row.value is not None:
             colour = (theme.CYAN if row.kind in ("page", "choice") else
                       theme.GREEN if row.value in ("current", "on") else theme.DIM)
             cr.set_source_rgb(*theme.unit_rgb(colour))
-            cr.move_to(width - pad - _text_width(cr, row.value), y + row_h * 0.72)
-            cr.show_text(_fit(cr, row.value, width - 2 * pad))
+            value = _fit(cr, row.value, value_width - pad)
+            cr.move_to(width - pad - _text_width(cr, value), y + row_h * 0.72)
+            cr.show_text(value)
         y += row_h
     remaining = visible - min(len(view.rows), visible)
     if view.lines and remaining > 0:

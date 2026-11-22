@@ -202,6 +202,27 @@ class OperatorMenuTests(unittest.TestCase):
         self.menu.handle(NavEvent.RIGHT)
         self.assertEqual(self.sent,[OperatorCommand('set_mode',mode='sim',scene='fast')])
 
+    def test_simulator_disabled_offline_and_reopens_when_pc_joins(self):
+        from common.pc_host import PC_OFFLINE
+
+        self.status.agent_state.update(sim_unavailable=PC_OFFLINE, sim_scenes=[
+            {'name':'single','label':'Single'}])
+        self.menu.handle(NavEvent.RIGHT)
+        self.menu.handle(NavEvent.DOWN)
+        row = self.menu.view().rows[1]
+        self.assertEqual((row.label, row.kind, row.value), ('Simulator', 'disabled', PC_OFFLINE))
+        self.assertFalse(self.menu.handle(NavEvent.RIGHT))
+        self.assertEqual(self.sent, [])
+
+        self.status.agent_state['sim_unavailable'] = None
+        self.menu.handle(NavEvent.RIGHT)
+        self.menu.handle(NavEvent.RIGHT)  # Open confirmation.
+        self.menu.handle(NavEvent.DOWN)
+        self.status.agent_state['sim_unavailable'] = PC_OFFLINE
+        self.assertEqual(self.menu.view().rows[1].kind, 'disabled')
+        self.assertFalse(self.menu.handle(NavEvent.RIGHT))
+        self.assertEqual(self.sent, [])
+
     def test_scene_cancel_and_current_state_do_not_send_commands(self):
         self.status.agent_state.update(mode='sim',sim_scene='swarm',sim_scenes=[
             {'name':'single','label':'Single'},{'name':'swarm','label':'Swarm'}],

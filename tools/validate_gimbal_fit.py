@@ -19,10 +19,15 @@ from typing import Any, Mapping, Sequence
 _ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT))
 
+import numpy as np
+
 from tools.fit_gimbal_response import (
     _axis_samples,
     _discrete_metrics,
     _metrics,
+    _sequences,
+    _simulate_discrete_sequence,
+    _simulate_sequence,
     load_sweep_samples,
 )
 
@@ -35,6 +40,65 @@ DEFAULT_MIN_COMMAND_ABS_RAD_S = 0.45
 DEFAULT_MAX_OMEGA_RMSE_RAD_S = 0.05
 DEFAULT_MAX_THETA_RMSE_RAD = 0.01
 DEFAULT_MAX_DIRECTION_BIAS_RAD_S = 0.02
+# Omega is scored against a smoothed derivative of the measured angle (user decision 2026-11-22):
+# the raw backward difference at 20 ms carries one encoder count = 0.019 rad/s of quantization, and
+# its noise alone (yaw 0.061, pitch 0.041 rad/s) exceeded the 0.05 rad/s gate for any model.
+DEFAULT_OMEGA_REFERENCE = "smoothed"
+SMOOTH_HALF_WINDOW = 4  # 9 samples (~180 ms at 50 Hz), local quadratic
+
+
+def _smoothed_derivative(t: np.ndarray, theta: np.ndarray, half: int = SMOOTH_HALF_WINDOW) -> np.ndarray:
+    """Local quadratic least-squares slope at each sample (Savitzky-Golay on actual timestamps)."""
+    out = np.zeros_like(theta)
+    n = theta.size
+    for i in range(n):
+        lo, hi = max(0, i - half), min(n, i + half + 1)
+        if hi - lo < 3:
+            out[i] = 0.0 if n < 2 else (theta[min(n - 1, i + 1)] - theta[max(0, i - 1)]) / max(
+                1e-9, t[min(n - 1, i + 1)] - t[max(0, i - 1)])
+            continue
+        x = t[lo:hi] - t[i]
+        coeffs = np.polyfit(x, theta[lo:hi], 2)
+        out[i] = coeffs[1]  # derivative at x = 0
+    return out
+
+
+def _smoothed_metrics(entry: Mapping[str, Any], axis_samples: Sequence[Any]) -> dict[str, Any]:
+    """Like the fitter's metrics, but omega is compared as the SAME smoothed derivative of the
+    predicted and of the measured angle, so the filter cannot itself create a residual."""
+    candidate = _selected_discrete_candidate(entry)
+    parameters = entry["parameters"]
+    delay_s = float(parameters.get("delay_s", 0.0))
+    theta_res, omega_res, dirs, us = [], [], [], []
+    for seq in _sequences(axis_samples):
+        if len(seq) < 2:
+            continue
+        if candidate is not None:
+            sim = _simulate_discrete_sequence(seq, coeffs=candidate["coefficients"],
+                                              delay_s=float(candidate.get("delay_s", delay_s)),
+                                              model_name=str(entry["selected_model"]))
+        else:
+            params = tuple(float(parameters[name]) for name in ("a_u", "a_f", "bias"))
+            sim = _simulate_sequence(seq, params=params, delay_s=delay_s)
+        valid = np.isfinite(sim["theta_pred"])
+        if not np.any(valid):
+            continue
+        t = sim["t"]
+        w_pred = _smoothed_derivative(t, np.where(valid, sim["theta_pred"], 0.0))
+        w_meas = _smoothed_derivative(t, sim["theta_meas"])
+        theta_res.append((sim["theta_pred"] - sim["theta_meas"])[valid])
+        omega_res.append((w_pred - w_meas)[valid])
+        dirs.append(np.asarray([x.direction for x in seq], dtype=float)[valid])
+        us.append(np.asarray(sim["u"], dtype=float)[valid])
+    if not theta_res:
+        return {"sample_count": 0, "omega_rmse": None, "theta_rmse": None, "omega_mae": None,
+                "theta_mae": None, "command_max_abs": None, "direction_omega_bias": {}}
+    th, om, d, u = (np.concatenate(x) for x in (theta_res, omega_res, dirs, us))
+    bias = {str(int(k)): float(np.mean(om[d == k])) for k in (-1.0, 1.0) if np.any(d == k)}
+    rms = lambda a: float(np.sqrt(np.mean(np.square(a))))
+    return {"sample_count": int(th.size), "omega_rmse": rms(om), "theta_rmse": rms(th),
+            "omega_mae": float(np.mean(np.abs(om))), "theta_mae": float(np.mean(np.abs(th))),
+            "command_max_abs": float(np.max(np.abs(u))), "direction_omega_bias": bias}
 
 
 def _selected_discrete_candidate(entry: Mapping[str, Any]) -> Mapping[str, Any] | None:
@@ -127,8 +191,11 @@ def build_validation_report(
     max_omega_rmse_rad_s: float = DEFAULT_MAX_OMEGA_RMSE_RAD_S,
     max_theta_rmse_rad: float = DEFAULT_MAX_THETA_RMSE_RAD,
     max_direction_bias_rad_s: float = DEFAULT_MAX_DIRECTION_BIAS_RAD_S,
+    omega_reference: str = DEFAULT_OMEGA_REFERENCE,
 ) -> dict[str, Any]:
     samples, quality_filter = load_sweep_samples(validation_csv)
+    if omega_reference not in ("smoothed", "measured"):
+        raise ValueError("omega_reference must be 'smoothed' or 'measured'")
     limit_blocks = int(quality_filter.get("rejected_limit_blocked", 0))
     axes_raw = fit_report.get("axes")
     if not isinstance(axes_raw, Mapping):
@@ -149,7 +216,8 @@ def build_validation_report(
         fit_metrics = entry.get("train_metrics")
         if not isinstance(fit_metrics, Mapping):
             fit_metrics = {}
-        metrics = _validation_metrics(entry, axis_samples)
+        metrics = (_smoothed_metrics(entry, axis_samples) if omega_reference == "smoothed"
+                   else _validation_metrics(entry, axis_samples))
         axis_failures = _axis_failures(
             axis=axis,
             fit_metrics=fit_metrics,
@@ -192,6 +260,9 @@ def build_validation_report(
             "max_theta_rmse_rad": max_theta_rmse_rad,
             "max_abs_direction_bias_rad_s": max_direction_bias_rad_s,
             "independent_validation_required": True,
+            "omega_reference": omega_reference,
+            "omega_smoothing": None if omega_reference != "smoothed" else {
+                "method": "local quadratic slope", "window_samples": 2 * SMOOTH_HALF_WINDOW + 1},
         },
         "qualification": {
             "qualified": qualified,
@@ -213,6 +284,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--max-omega-rmse-rad-s", type=float, default=DEFAULT_MAX_OMEGA_RMSE_RAD_S)
     parser.add_argument("--max-theta-rmse-rad", type=float, default=DEFAULT_MAX_THETA_RMSE_RAD)
     parser.add_argument("--max-direction-bias-rad-s", type=float, default=DEFAULT_MAX_DIRECTION_BIAS_RAD_S)
+    parser.add_argument("--omega-reference", choices=("smoothed", "measured"), default=DEFAULT_OMEGA_REFERENCE,
+                        help="score omega against a smoothed angle derivative (default) or the raw difference")
     args = parser.parse_args(argv)
     fit_report = json.loads(args.fit_report.read_text(encoding="utf-8"))
     if not isinstance(fit_report, Mapping):
@@ -226,6 +299,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         max_omega_rmse_rad_s=args.max_omega_rmse_rad_s,
         max_theta_rmse_rad=args.max_theta_rmse_rad,
         max_direction_bias_rad_s=args.max_direction_bias_rad_s,
+        omega_reference=args.omega_reference,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")

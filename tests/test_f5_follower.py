@@ -140,3 +140,19 @@ def test_axis_simulator_clamps_reference_at_travel_limits():
     assert sim.theta <= 0.3
     sim.step(-0.5, 0.02)
     assert sim.omega < 0   # reversal starts at once: no wound-up reference beyond the limit
+
+
+def test_smoothed_omega_removes_count_quantization_but_keeps_motion():
+    t = np.arange(0, 2, 0.02); true = 0.4 * np.clip(t - 0.5, 0, None)
+    counts = np.round(true / (2 * math.pi / 16384)) * (2 * math.pi / 16384)
+    raw = np.r_[0, np.diff(counts) / 0.02]
+    smooth = validate._smoothed_derivative(t, counts)
+    late = t > 0.8
+    assert np.sqrt(np.mean((raw[late] - 0.4) ** 2)) > 0.005
+    assert np.sqrt(np.mean((smooth[late] - 0.4) ** 2)) < 0.003
+    assert smooth[t < 0.3].max() < 0.01
+
+
+def test_validation_records_the_omega_reference(qualified):
+    _r, validation, _rp, _vp = qualified
+    assert validation["acceptance"]["omega_reference"] == "smoothed"

@@ -185,3 +185,14 @@ def test_reference_far_from_encoder_faults(monkeypatch):
         if not receipt.accepted:
             break
     assert not receipt.accepted and 'divergence' in receipt.reason
+
+
+def test_tracking_lag_allowance_scales_with_rate(monkeypatch):
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    while f.now[0] - hil.NOW < 300_000_000:
+        assert command_at(f, 0., 0.).accepted
+    f.bus.offset = {1: 1200}  # yaw lags ~0.46 rad: beyond 0.035 + 0.3 x 0.15 -> fault
+    receipt = command_at(f, .3, 0.)
+    receipt = command_at(f, .3, 0.)
+    assert not receipt.accepted and 'divergence' in receipt.reason

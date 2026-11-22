@@ -94,7 +94,8 @@ class RealMotionBackend:
 
     F5_NULL_CHECK_NS=150_000_000
     F5_NULL_TOLERANCE_COUNTS=10
-    F5_TRACK_RAD=0.035  # ~2 deg: loaded standing error was <= ~0.7 deg on the bench
+    F5_TRACK_RAD=0.035  # ~2 deg static allowance: loaded standing error was <= ~0.7 deg on the bench
+    F5_TRACK_LAG_S=0.15  # plus |rate| x this: pitch starts ~35-60 ms late (bench 2026-11-22)
 
     def _apply_f5(self,command,rates,pose,now_ns):
         """Streamed F5 lead targets; see common.gimbal.f5_position.
@@ -139,7 +140,7 @@ class RealMotionBackend:
         for a in envelope.axes:
             rate=axis_rates[a.address];low,high=limits[a.axis]
             ref=min(high,max(low,self.f5_ref[a.address]+rate*dt));self.f5_ref[a.address]=ref
-            if abs(ref-positions[a.address])>self.F5_TRACK_RAD:
+            if abs(ref-positions[a.address])>self.F5_TRACK_RAD+abs(rate)*self.F5_TRACK_LAG_S:
                 raise ValueError('F5 reference/encoder divergence (stall, collision or slip)')
             target=min(high,max(low,ref+rate*lead_ns/1e9))
             speed=f5.rate_to_rpm(a,rate) or 1  # zero rate: hold at the latched reference

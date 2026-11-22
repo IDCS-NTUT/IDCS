@@ -1,0 +1,216 @@
+"""Open-loop response sweep with streamed F5 lead targets (sysid for the f5_lead actuation).
+
+Bench tool: needs the user's motion authorization, the resident stack NOT owning the bus, and an
+envelope. Each tick (``--hz``) it reads the encoder(s), then commands the requested axis rate as the
+resident f5_lead backend does: target = position + rate x lead, speed field = integer RPM of the rate,
+zero rate = hold at the measured position. Pitch drives both motors in one synchronized 0xFC frame
+(A +, B mirrored). Output: a CSV with the columns ``tools/fit_gimbal_response.py`` reads, so the
+fit/validate stages run unchanged, plus a JSON manifest.
+
+Safety: --max-rate cap; pitch A-count window and divergence guard; yaw travel cap from the start;
+any guard, missing reply or exception sends F7 to every driven motor and exits non-zero.
+Sign: angle_rad = sign x (counts - start) x 2*pi/16384 with the user's measured signs (yaw +counts =
+counter-clockwise = +angle; pitch +A counts = DOWN, so pitch angle = -A counts).
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import random
+import sys
+import time
+from pathlib import Path
+
+import serial
+
+CPR = 16384
+RAD_PER_COUNT = 2 * math.pi / CPR
+FIELDS = ["sample_idx", "setting_id", "axis", "trial", "direction", "phase", "profile", "rate_setting_rad_s",
+          "accel_byte", "cmd_rate_rad_s", "cmd_rate_applied_rad_s", "cmd_rate_encoded_rad_s", "limit_blocked",
+          "command_addrs", "command_payloads_hex", "command_tx_monotonic_ns", "elapsed_s", "phase_elapsed_s",
+          "encoder_addr", "counts", "angle_rad", "omega_rad_s", "encoder_dt_s", "valid_encoder", "send_ok",
+          "missing_reply", "send_dropped", "omega_valid", "reply_latency_ms", "pending_query_count",
+          "encoder_sample_monotonic_ns", "counts_b", "mirror_error_counts"]
+
+
+class Bus:
+    def __init__(self, port, baud):
+        self.s = serial.Serial(port, baud, timeout=0.02)
+
+    def _tx(self, frame, need, timeout=0.05):
+        self.s.reset_input_buffer(); self.s.write(frame); self.s.flush()
+        raw = b''; end = time.monotonic() + timeout
+        while len(raw) < need and time.monotonic() < end:
+            raw += self.s.read(need - len(raw))
+        return raw
+
+    @staticmethod
+    def frame(addr, func, data=b''):
+        body = bytes([0xFA, addr, func]) + bytes(data)
+        return body + bytes([sum(body) & 0xFF])
+
+    def read(self, addr, func, n):
+        for _ in range(2):  # reads only: one retry
+            raw = self._tx(self.frame(addr, func), 4 + n)
+            if (len(raw) == 4 + n and raw[0] == 0xFB and raw[1] == addr and raw[2] == func
+                    and sum(raw[:-1]) & 0xFF == raw[-1]):
+                return raw[3:-1]
+        raise IOError(f'missing/bad reply addr {addr} func {func:#x}')
+
+    def counts(self, addr):
+        return int.from_bytes(self.read(addr, 0x31, 6), 'big', signed=True)
+
+    def f5(self, addr, rpm, acc, target):
+        data = bytes([rpm >> 8, rpm & 0xFF, acc]) + target.to_bytes(4, 'big', signed=True)
+        raw = self._tx(self.frame(addr, 0xF5, data), 5)
+        if len(raw) < 5 or raw[2] != 0xF5:
+            raise IOError(f'missing F5 reply addr {addr}')
+        return data
+
+    def multi_f5(self, cmds):
+        body = bytearray([0xFC])
+        for addr, rpm, acc, target in cmds:
+            c = bytes([addr, 0xF5, rpm >> 8, rpm & 0xFF, acc]) + target.to_bytes(4, 'big', signed=True)
+            body += c + bytes(10 - len(c))
+        body += bytes(10 * (5 - len(cmds))); body.append(sum(body) & 0xFF)
+        self.s.reset_input_buffer(); self.s.write(bytes(body)); self.s.flush()
+        return bytes(body)
+
+    def stop(self, addr):
+        self._tx(self.frame(addr, 0xF7), 5, timeout=0.1)
+
+
+def rpm_of(rate):
+    rpm = abs(rate) * 60 / (2 * math.pi)
+    return 0 if rate == 0 else max(1, round(rpm))
+
+
+def profile(rates, step_s, settle_s, rng, random_steps):
+    """(phase, rate, duration) list: +/- step pairs per rate, then random steps; net travel ~0."""
+    out = []
+    for r in rates:
+        for d in (1, -1):
+            out += [('step', d * r, step_s), ('settle', 0.0, settle_s), ('step', -d * r, step_s), ('settle', 0.0, settle_s)]
+    for _ in range(random_steps):
+        r = rng.choice(rates) * rng.choice((1, -1)); t = rng.uniform(.3, 1.) * step_s
+        out += [('random_step', r, t), ('settle', 0.0, settle_s * .5), ('random_step', -r, t), ('settle', 0.0, settle_s * .5)]
+    return out
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--axis', choices=('yaw', 'pitch'), required=True)
+    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=115200)
+    p.add_argument('--rates', default='0.2,0.5,0.8,1.0'); p.add_argument('--max-rate', type=float, default=1.05)
+    p.add_argument('--step-s', type=float, default=0.4); p.add_argument('--settle-s', type=float, default=0.6)
+    p.add_argument('--random-steps', type=int, default=6); p.add_argument('--seed', type=int, default=1)
+    p.add_argument('--acc', type=int, default=250); p.add_argument('--lead-s', type=float, default=0.1)
+    p.add_argument('--hz', type=float, default=50.0)
+    p.add_argument('--yaw-travel-deg', type=float, default=90.0)
+    p.add_argument('--pitch-min-a', type=int); p.add_argument('--pitch-max-a', type=int)
+    p.add_argument('--diverge-deg', type=float, default=0.6)
+    p.add_argument('--max-accel', type=float, default=0.0,
+                   help='rad/s^2 slew limit on the commanded rate (0 = steps); the controller limits acceleration too')
+    p.add_argument('--out', required=True, help='output CSV path (manifest written next to it)')
+    a = p.parse_args(argv)
+    rates = [float(x) for x in a.rates.split(',')]
+    assert all(0 < r <= a.max_rate <= 1.2 for r in rates) and 0 <= a.acc <= 255
+    pitch = a.axis == 'pitch'
+    if pitch:
+        assert a.pitch_min_a is not None and a.pitch_max_a is not None and a.pitch_min_a < a.pitch_max_a
+        assert a.acc != 0, 'acc 0 made the coupled pitch motors diverge (2026-11-22)'
+    addrs = (2, 3) if pitch else (1,)
+    sign = -1 if pitch else 1
+    bus = Bus(a.port, a.baud)
+    rng = random.Random(a.seed)
+    plan = profile(rates, a.step_s, a.settle_s, rng, a.random_steps)
+    out = Path(a.out); out.parent.mkdir(parents=True, exist_ok=True)
+    events = []
+
+    def stop_all(reason):
+        for ad in addrs:
+            try: bus.stop(ad)
+            except Exception: pass
+        events.append(dict(event='ABORT_F7', reason=reason)); print('ABORT_F7', reason, flush=True)
+
+    start = [bus.counts(ad) for ad in addrs]
+    if pitch and not a.pitch_min_a <= start[0] <= a.pitch_max_a:
+        raise SystemExit('pitch A outside window at start')
+    div = round(a.diverge_deg / 360 * CPR); yaw_cap = round(a.yaw_travel_deg / 360 * CPR)
+    period = 1.0 / a.hz; idx = 0; ok = True
+    prev = None; t_start = time.monotonic_ns()
+    # Integrated reference in A-counts (pitch B mirrors A): never re-anchored to the encoder (see hil_backend).
+    ref = float(start[0]); ref_t = time.monotonic(); track = round(2.0 / 360 * CPR)
+    u = 0.0  # slewed rate actually commanded
+    with out.open('x', newline='') as fh:
+        w = csv.DictWriter(fh, fieldnames=FIELDS); w.writeheader()
+        try:
+            for setting_id, (phase, rate, dur) in enumerate(plan):
+                t_phase = time.monotonic(); nxt = t_phase
+                while time.monotonic() - t_phase < dur:
+                    t_enc = time.monotonic_ns()
+                    c = [bus.counts(ad) for ad in addrs]
+                    lat = (time.monotonic_ns() - t_enc) / 1e6
+                    # Guards on measured position.
+                    if pitch:
+                        if abs((c[0] - start[0]) + (c[1] - start[1])) > div:
+                            raise RuntimeError(f'pitch divergence {c}')
+                        if not a.pitch_min_a <= c[0] <= a.pitch_max_a:
+                            raise RuntimeError(f'pitch window {c[0]}')
+                    elif abs(c[0] - start[0]) > yaw_cap:
+                        raise RuntimeError(f'yaw travel cap {c[0] - start[0]}')
+                    # Command (rate in axis frame; counts frame = sign x axis for A).
+                    now = time.monotonic(); dt_cmd = now - ref_t
+                    if a.max_accel > 0:
+                        u += max(-a.max_accel * dt_cmd, min(a.max_accel * dt_cmd, rate - u))
+                    else:
+                        u = rate
+                    rpm = rpm_of(u); applied = math.copysign(rpm * 2 * math.pi / 60, u) if rpm else 0.0
+                    ref += sign * u * dt_cmd / RAD_PER_COUNT; ref_t = now
+                    if pitch: ref = min(a.pitch_max_a, max(a.pitch_min_a, ref))
+                    if abs(ref - c[0]) > track + abs(u) * 0.15 / RAD_PER_COUNT:  # same rule as hil_backend
+                        raise RuntimeError(f'reference/encoder divergence {ref - c[0]:.0f} counts')
+                    lead = round(sign * u * a.lead_s / RAD_PER_COUNT)
+                    ta = round(ref) + lead
+                    if pitch:
+                        ta = min(a.pitch_max_a, max(a.pitch_min_a, ta))
+                        tb = start[1] - (ta - start[0])
+                        payload = bus.multi_f5([(2, max(rpm, 1), a.acc, ta), (3, max(rpm, 1), a.acc, tb)])
+                        time.sleep(0.003)
+                    else:
+                        payload = bus.f5(1, max(rpm, 1), a.acc, ta)
+                    t_tx = time.monotonic_ns()
+                    angle = sign * (c[0] - start[0]) * RAD_PER_COUNT
+                    omega, dt, ov = 0.0, 0.0, 0
+                    if prev is not None:
+                        dt = (t_enc - prev[0]) / 1e9
+                        if dt > 0: omega, ov = (angle - prev[1]) / dt, 1
+                    prev = (t_enc, angle)
+                    w.writerow(dict(sample_idx=idx, setting_id=setting_id, axis=a.axis, trial=0,
+                        direction=(rate > 0) - (rate < 0), phase=phase, profile=phase, rate_setting_rad_s=abs(rate),
+                        accel_byte=a.acc, cmd_rate_rad_s=u, cmd_rate_applied_rad_s=applied,
+                        cmd_rate_encoded_rad_s=applied, limit_blocked=0, command_addrs=' '.join(map(str, addrs)),
+                        command_payloads_hex=payload.hex(), command_tx_monotonic_ns=t_tx,
+                        elapsed_s=(t_enc - t_start) / 1e9, phase_elapsed_s=time.monotonic() - t_phase,
+                        encoder_addr=addrs[0], counts=c[0], angle_rad=angle, omega_rad_s=omega, encoder_dt_s=dt,
+                        valid_encoder=1, send_ok=1, missing_reply=0, send_dropped=0, omega_valid=ov,
+                        reply_latency_ms=lat, pending_query_count=0, encoder_sample_monotonic_ns=t_enc,
+                        counts_b=c[1] if pitch else '', mirror_error_counts=(c[0] - start[0]) + (c[1] - start[1]) if pitch else ''))
+                    idx += 1
+                    nxt += period; time.sleep(max(0.0, nxt - time.monotonic()))
+            # Final hold at the reference (latched).
+            if pitch: bus.multi_f5([(2, 1, a.acc, round(ref)), (3, 1, a.acc, start[1] - (round(ref) - start[0]))])
+            else: bus.f5(1, 1, a.acc, round(ref))
+        except Exception as e:
+            ok = False; stop_all(repr(e))
+    manifest = dict(tool='jetson.tools.f5_response_sweep', actuation='f5_lead', ok=ok, args=vars(a), samples=idx,
+                    start_counts=start, rad_per_count=RAD_PER_COUNT, sign=sign, plan=plan, events=events)
+    out.with_suffix('.json').write_text(json.dumps(manifest, indent=1))
+    print(json.dumps(dict(ok=ok, samples=idx, csv=str(out))), flush=True)
+    return 0 if ok else 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

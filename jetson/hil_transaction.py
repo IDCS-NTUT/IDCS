@@ -114,5 +114,6 @@ class HilRuntimeTransaction(RuntimeTransaction):
         if current is not None and current.get('inhibited') and state=='HIL READY':state='HIL PREPARING'
         result['hil']=dict(capable=True,revoked=self.revoked.is_set(),grant_id=self.grant_id,
             error=self.hil_error,actual_backend=actual,bridge_observed_ns=observed,
+            slip_warnings=[] if current is None else list(current.get('slip_warnings') or []),
             state='FAULT / STOP UNCONFIRMED' if self.hil_error and 'STOP UNCONFIRMED' in self.hil_error else state)
         return result

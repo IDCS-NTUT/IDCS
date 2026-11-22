@@ -239,3 +239,47 @@ def test_legacy_single_limit_digest_unchanged():
     legacy = hashlib.sha256(env.model_dump_json(
         exclude={'actuation', 'pitch_divergence_hard_rad', 'pitch_divergence_transient_ns'}).encode()).hexdigest()
     assert env.digest == legacy
+
+
+class _StillImu:
+    error = None
+
+    def __init__(self, fail=False):
+        self.fail = fail
+
+    def latest(self, now_ns):
+        if self.fail:
+            raise OSError('i2c gone')
+        from jetson.motion.imu_sampler import ImuSample
+        return ImuSample(now_ns, (0.0, 0.0, 1.0), (0.0, 0.0, 0.0))
+
+
+def slip_fixture(monkeypatch, imu):
+    original = hil.envelope
+    monkeypatch.setattr(hil, 'envelope', lambda: original().model_copy(update={
+        'pitch_divergence_rad': math.radians(1.5), 'pitch_divergence_hard_rad': math.radians(2.0)}))
+    monkeypatch.setattr(hil, 'FakeBus', F5Bus)
+    f = hil.fixture(monkeypatch)
+    f.bridge.imu = imu
+    hil.enter(f)
+    while f.now[0] - hil.NOW < 300_000_000:
+        assert command_at(f, 0., 0.).accepted
+    return f
+
+
+def test_slip_warning_reported_without_stopping_motion(monkeypatch):
+    f = slip_fixture(monkeypatch, _StillImu())
+    f.bus.offset = {3: 30}  # ~0.66 deg A/B: above the 0.5 deg slip warning, below the 1.5 deg fault
+    receipts = [command_at(f, 0., 0.) for _ in range(20)]
+    assert all(r.accepted for r in receipts)
+    status = f.bridge.handle(hil.OwnerCommand(request_id='s', phase='status'), now_ns=f.now[0]) \
+        if hasattr(hil, 'OwnerCommand') else f.bridge._status({})
+    warnings = status['slip_warnings']
+    assert len(warnings) == 1 and warnings[0].startswith('pitch_ab_disagree')
+    assert 'suspect pitch_' in warnings[0]   # IMU still -> attributed to A or B
+
+
+def test_imu_failure_never_affects_motion(monkeypatch):
+    f = slip_fixture(monkeypatch, _StillImu(fail=True))
+    assert all(command_at(f, .2, .1).accepted for _ in range(10))
+    assert 'i2c gone' in f.bridge.bridge.backend.slip_error

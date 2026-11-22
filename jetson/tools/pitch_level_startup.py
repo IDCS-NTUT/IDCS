@@ -24,27 +24,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from common.gimbal import pitch_level as pl  # noqa: E402
 from common.gimbal.slip_monitor import ImuMount, imu_pitch_up_rad  # noqa: E402
+from jetson.motion.imu_sampler import Mpu9255 as _Mpu9255  # noqa: E402
 
 PA, PB = 2, 3
 
 
-class Mpu9255:
-    """Read-only accelerometer + gyro access (no register writes: camstate_devices owns the setup)."""
-
-    def __init__(self, bus_no=7, addr=0x68):
-        from smbus2 import SMBus
-        self.bus, self.addr = SMBus(bus_no), addr
-        if self.bus.read_byte_data(addr, 0x6B) & 0x40:
-            raise RuntimeError('MPU in sleep mode (PWR_MGMT_1 bit 6); start camstate_devices or wake it')
-        self.acc_lsb = 16384.0 / (1 << ((self.bus.read_byte_data(addr, 0x1C) >> 3) & 3))
-        self.gyro_lsb = 131.0 / (1 << ((self.bus.read_byte_data(addr, 0x1B) >> 3) & 3))
-
-    def read(self):
-        raw = self.bus.read_i2c_block_data(self.addr, 0x3B, 14)
-        v = [int.from_bytes(bytes(raw[i:i + 2]), 'big', signed=True) for i in range(0, 14, 2)]
-        acc = [x / self.acc_lsb for x in v[0:3]]
-        gyro = [math.radians(x / self.gyro_lsb) for x in v[4:7]]
-        return acc, gyro
+class Mpu9255(_Mpu9255):
+    """Shared reader (jetson/motion/imu_sampler.py); wakes the MPU only if it is asleep."""
 
     def average(self, seconds=1.0, hz=100):
         n = max(1, int(seconds * hz)); acc = [0.0] * 3; gmax = 0.0

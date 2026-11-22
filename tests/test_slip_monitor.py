@@ -54,7 +54,7 @@ def test_pitch_ab_transient_ignored_and_latched_once():
 
 
 def test_pitch_both_encoders_slip_seen_by_imu_static_only():
-    mon = PitchSlipMonitor()
+    mon = PitchSlipMonitor(imu_baseline_rad=0.0)   # baseline from the levelling record
     moving = [(i * 0.01, D(3), D(3), 0.0, 0.5) for i in range(100)]
     assert run_pitch(mon, moving) == []          # accelerometer not trusted while moving
     still = [(1 + i * 0.01, D(3), D(3), 0.0, 0.0) for i in range(100)]
@@ -80,7 +80,7 @@ def test_yaw_matching_rates_no_warning_with_bias_learned():
 
 
 def test_yaw_slip_warns_once():
-    mon = YawSlipMonitor()
+    mon = YawSlipMonitor(gyro_sign=1.0)
     w = yaw_run(mon, 0.5, 0.3, seconds=5)   # encoder turns faster than the load
     assert len(w) == 1 and w[0].kind == 'yaw_gyro_disagree'
 
@@ -99,3 +99,36 @@ def test_level_plan_signs_and_limits():
     with pytest.raises(ValueError): pl.plan_level_move(float('nan'))
     assert pl.null_move_ok(11) and not pl.null_move_ok(72)
     assert pl.mirror_ok(-188, 182) and not pl.mirror_ok(-188, 120)
+
+
+def test_pitch_baseline_learned_then_drift_detected():
+    mon = PitchSlipMonitor()
+    still = [(i * 0.01, D(1), D(1), D(1.4), 0.0) for i in range(50)]   # IMU 0.4 deg off: mount, not slip
+    assert run_pitch(mon, still) == [] and mon.imu_baseline_rad == pytest.approx(D(0.4))
+    slipped = [(1 + i * 0.01, D(4), D(4), D(1.4), 0.0) for i in range(60)]   # both encoders moved, load did not
+    assert [w.kind for w in run_pitch(mon, slipped)] == ['pitch_imu_disagree']
+
+
+def test_yaw_sign_learned_then_judged():
+    mon = YawSlipMonitor()
+    assert yaw_run(mon, 0.5, -0.5, seconds=3) == [] and mon.gyro_sign == -1.0
+    enc = 3 * 0.5; w = []
+    for i in range(300):
+        w += mon.update(3 + i * 0.01, enc, -0.25); enc += 0.5 * 0.01
+    assert [x.kind for x in w] == ['yaw_gyro_disagree']
+
+
+def test_yaw_sign_not_learned_from_inconsistent_window():
+    mon = YawSlipMonitor()
+    assert yaw_run(mon, 0.5, 0.1, seconds=3) == [] and mon.gyro_sign is None
+
+
+def test_status_bar_shows_latest_slip():
+    from rpi.display.status import SystemStatus
+    s = SystemStatus()
+    hil = dict(capable=True, actual_backend='real', state='HIL ACTIVE',
+               slip_warnings=['pitch_ab_disagree: 0.66 deg > 0.50 deg (suspect pitch_a); check the coupling'])
+    s.on_agent(dict(runtime=dict(hil=hil), mode='camera'), 1.)
+    assert 'SLIP: pitch_ab_disagree' in s.agent_text(1., include_source=False)
+    s.on_agent(dict(runtime=dict(hil=dict(hil, slip_warnings=[])), mode='camera'), 2.)
+    assert 'SLIP' not in s.agent_text(2., include_source=False)

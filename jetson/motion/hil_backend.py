@@ -5,15 +5,20 @@ may be a deterministic fake or the separately authorized serial service.
 """
 import math
 import json
+import logging
 
 from common.serial_io.runtime_fence import SerialRuntimeBatch,SerialRuntimeLease,TimedSerialWrite,SerialRuntimeOutcome
 from jetson.motion.backends import PoseSample,StopEvidence
 from jetson.motion.serial_application import SerialMotionApplication
+from common.gimbal.slip_monitor import ImuMount,PitchSlipMonitor,YawSlipMonitor,imu_pitch_up_rad,imu_yaw_rate
+
+_LOG=logging.getLogger(__name__)
+PITCH_A_ADDRESS=2  # physical rule (bench 2026-11-22): +A counts = pitch DOWN
 
 
 class RealMotionBackend:
     kind='real'
-    def __init__(self,serial,grant,*,bridge_session,clock):
+    def __init__(self,serial,grant,*,bridge_session,clock,imu=None):
         self.serial,self.grant,self.clock=serial,grant,clock
         self.bridge_session=bridge_session
         self.token=None;self.revision=0;self.sequence=0;self.pending=None
@@ -24,6 +29,11 @@ class RealMotionBackend:
         self.f5_null=None  # F5 coordinate check per activation: None, dict(ref,since), or 'verified'
         self.f5_ref=None;self.f5_ref_ns=None  # per-motor F5 reference position (rad), see _apply_f5
         self.twist_since=None  # start of the current above-steady dual-pitch twist, see _pitch_twist_fault
+        # Coupling-slip warnings (never faults): encoders vs each other and vs the pitch-stage IMU.
+        # imu: optional provider with latest(now_ns) -> ImuSample|None (jetson.motion.imu_sampler).
+        self.imu=imu;self.imu_mount=ImuMount()
+        self.pitch_slip=PitchSlipMonitor();self.yaw_slip=YawSlipMonitor()
+        self.slip_warnings=[];self.slip_error=None
         self.refresh()
 
     def refresh(self):
@@ -189,8 +199,32 @@ class RealMotionBackend:
         yaw=next(a for a in envelope.axes if a.axis=='yaw');pitch=[a for a in envelope.axes if a.axis=='pitch']
         if len(pitch)==2 and self._pitch_twist_fault(abs(values[pitch[0].address]-values[pitch[1].address]),now_ns):
             raise ValueError('dual-pitch divergence')
+        self._slip_check(now_ns,values,yaw,pitch)
         return PoseSample(now_ns,values[yaw.address],values[pitch[0].address],rates[yaw.address],rates[pitch[0].address],True,
             stamps[yaw.address],min(stamps[a.address] for a in pitch))
+
+    def _slip_check(self,now_ns,values,yaw,pitch):
+        # Warning-only: any failure here is recorded and must never affect motion.
+        try:
+            a=next((x for x in pitch if x.address==PITCH_A_ADDRESS),pitch[0])
+            up=-a.feedback_sign  # axis value -> pitch-up radians, independent of the grant's chosen sign
+            ups=[up*values[x.address] for x in pitch]
+            imu=None if self.imu is None else self.imu.latest(now_ns)
+            t=now_ns/1e9;warnings=[]
+            if imu is not None:
+                ax,ay,az=imu.acc;gx,gy,gz=imu.gyro
+                warnings+=self.pitch_slip.update(t,ups[0],ups[-1],imu_pitch_up_rad(ax,ay,az,self.imu_mount),
+                    math.sqrt(gx*gx+gy*gy+gz*gz))
+                pitch_up=sum(ups)/len(ups)
+                warnings+=self.yaw_slip.update(t,values[yaw.address],imu_yaw_rate(gx,gz,pitch_up,self.imu_mount))
+            elif len(pitch)==2:
+                warnings+=self.pitch_slip.update(t,ups[0],ups[1])
+            for w in warnings:
+                self.slip_warnings.append(w.message());_LOG.warning('SLIP %s',w.message())
+            del self.slip_warnings[:-8]
+        except Exception as exc:  # noqa: BLE001
+            if self.slip_error is None:_LOG.warning('slip monitor disabled: %r',exc)
+            self.slip_error=repr(exc)
 
     def _pitch_twist_fault(self,twist,now_ns):
         envelope=self.grant.envelope

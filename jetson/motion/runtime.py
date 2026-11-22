@@ -166,8 +166,11 @@ def main(argv=None):
         from common.resident_hil import GrantReader
         from common.resident_hil_rpc import HilSerialClient
         from jetson.motion.hil_owner import HilMotionOwner
+        from jetson.motion.imu_sampler import ImuSampler
+        imu=ImuSampler().start()  # pitch-stage IMU for slip warnings; failures only reported in status
         owner=HilMotionOwner(serial=HilSerialClient(),grant_reader=GrantReader(),
-            boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns,simulated=mount.build)
+            boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns,simulated=mount.build,
+            imu=imu)
     else:owner=SoftwareMotionOwner(simulated=mount.build)
     clock=None
     watch=StallWatch('motion')  # permits are renewed through this loop

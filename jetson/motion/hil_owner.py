@@ -8,7 +8,7 @@ from jetson.motion.bridge import ApplyReceipt
 
 
 class HilMotionOwner(SoftwareMotionOwner):
-    def __init__(self,*,serial,grant_reader,boot_id,clock,simulated,session=None):
+    def __init__(self,*,serial,grant_reader,boot_id,clock,simulated,session=None,imu=None):
         super().__init__(simulated)
         self.real_capable=True
         self.serial=serial;self.grant_reader=grant_reader;self.boot_id=boot_id;self.clock=clock
@@ -19,6 +19,8 @@ class HilMotionOwner(SoftwareMotionOwner):
         self.bootstrap_checked=False
         self.bootstrap_probe_done=False
         self.paused=False
+        self.imu=imu  # optional ImuSampler for coupling-slip warnings
+        self.last_slip_warnings=[]
 
     def _grant(self,token=None,source=None):
         grant=self.grant_reader()
@@ -179,7 +181,7 @@ class HilMotionOwner(SoftwareMotionOwner):
                     raise ValueError('unknown real stop requires bench recovery')
                 self.bootstrap_checked=True;self.bridge.fault=None;self.hil_state='disabled'
                 self.grant=grant
-                self.prepared_backend=RealMotionBackend(self.serial,grant,bridge_session=self.session,clock=self.clock)
+                self.prepared_backend=RealMotionBackend(self.serial,grant,bridge_session=self.session,clock=self.clock,imu=self.imu)
             elif self.bridge.backend.kind=='real' or not self.bootstrap_checked:
                 # Explicit software resume must prove stop again, never clear
                 # uncertainty just because a new source was requested.
@@ -230,6 +232,11 @@ class HilMotionOwner(SoftwareMotionOwner):
         return self._status(reply)
 
     def _status(self,reply):
+        backend=self.bridge.backend
+        if getattr(backend,'kind',None)=='real':  # keep the session's warnings visible after it ends
+            self.last_slip_warnings=list(getattr(backend,'slip_warnings',[]))
         return dict(reply,real_capable=True,bridge_session=self.session,boot_id=self.boot_id,
+            slip_warnings=self.last_slip_warnings,
+            imu_error=None if self.imu is None else self.imu.error,
             hil_state=self.hil_state,hil_reason=self.hil_reason,deliberate=self.deliberate,
             actual_backend=self.bridge.backend.kind,stopped=self.bridge.gate.stopped and self.hil_state!='fault')

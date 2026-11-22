@@ -82,7 +82,9 @@ class PitchSlipMonitor:
     static_gyro_rad_s: float = 0.03            # |gyro| below this ...
     static_hold_s: float = 0.3                 # ... for this long -> accelerometer tilt is usable
     persist_s: float = 0.2
-    imu_baseline_rad: float = 0.0              # IMU-minus-encoder at levelling (should be ~0 after 92H)
+    # IMU-minus-encoder pitch; None = learn at the first static moment (per HIL session), so the IMU
+    # check catches slips during the session. ~0 after the startup levelling (encoder zero = level).
+    imu_baseline_rad: float | None = None
     _ab: _Latch = field(default_factory=lambda: _Latch(0.2))
     _imu: _Latch = field(default_factory=lambda: _Latch(0.0))
     _static_since: float | None = None
@@ -106,10 +108,12 @@ class PitchSlipMonitor:
             # Attribution needs only a momentarily still stage (a 2:1 disagreement is far above the
             # accelerometer error); the IMU-vs-encoder check below needs the full static hold.
             if imu_up_rad is not None and gyro_norm_rad_s is not None and gyro_norm_rad_s < self.static_gyro_rad_s:
-                ref = imu_up_rad - self.imu_baseline_rad
+                ref = imu_up_rad - (self.imu_baseline_rad or 0.0)
                 suspect = 'pitch_a' if abs(a_up_rad - ref) > abs(b_up_rad - ref) else 'pitch_b'
             out.append(SlipWarning('pitch_ab_disagree', suspect, ab, self.ab_limit_rad, t_s))
-        if static:
+        if static and self.imu_baseline_rad is None and ab <= self.ab_limit_rad:
+            self.imu_baseline_rad = imu_up_rad - 0.5 * (a_up_rad + b_up_rad)
+        elif static and self.imu_baseline_rad is not None:
             err = abs((imu_up_rad - self.imu_baseline_rad) - 0.5 * (a_up_rad + b_up_rad))
             if self._imu.update(t_s, err, self.imu_limit_rad):
                 out.append(SlipWarning('pitch_imu_disagree', 'pitch', err, self.imu_limit_rad, t_s))
@@ -131,6 +135,9 @@ class YawSlipMonitor:
     still_rate_rad_s: float = 0.005
     bias_tau_s: float = 5.0
     bias_rad_s: float = 0.0
+    # Gyro-to-encoder sign; None = learn from the first judged window whose ratio is within 30 % of +-1
+    # (not yet measured on the rig). Windows are not judged until the sign is known.
+    gyro_sign: float | None = None
     _prev: tuple[float, float] | None = None
     _win_t0: float | None = None
     _enc0: float = 0.0
@@ -152,8 +159,12 @@ class YawSlipMonitor:
         self._prev = (t_s, yaw_enc_rad)
         if t_s - self._win_t0 >= self.window_s:
             enc_move = yaw_enc_rad - self._enc0
-            if abs(enc_move) >= self.min_move_rad:
-                err = abs(enc_move - self._gyro_int)
+            if abs(enc_move) >= self.min_move_rad and self.gyro_sign is None:
+                ratio = self._gyro_int / enc_move
+                if abs(abs(ratio) - 1.0) <= 0.3:
+                    self.gyro_sign = 1.0 if ratio > 0 else -1.0
+            elif abs(enc_move) >= self.min_move_rad:
+                err = abs(enc_move - self.gyro_sign * self._gyro_int)
                 limit = max(self.abs_limit_rad, self.rel_limit * abs(enc_move))
                 if err > limit:
                     if not self._active:

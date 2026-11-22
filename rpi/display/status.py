@@ -263,6 +263,9 @@ class SystemStatus:
         if hil.get('capable') is True:
             backend=str(hil.get('actual_backend') or 'UNKNOWN').upper()
             parts.append(backend+': '+str(hil.get('state') or 'HIL UNKNOWN'))
+            slips=hil.get('slip_warnings') or []
+            if slips:  # coupling slip: maintenance needed (see common/gimbal/slip_monitor.py)
+                parts.append('SLIP: '+str(slips[-1]).split(':',1)[0])
         return " ".join(parts + ([self.recording_indicator(now_s)[0]] if include_recording else []))
 
     def recording_indicator(self, now_s: float) -> tuple[str, str]:

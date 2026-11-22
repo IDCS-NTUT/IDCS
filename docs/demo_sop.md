@@ -107,7 +107,7 @@ evidence path.
 | Camera YOLO | Source -> Camera | Real detections on screen, return video live | *TBD* |
 | Camera ROI tracking | Tracking mode -> ROI; Select ROI; move target; Release ROI | Lock held on a moving real target; release returns cleanly; reselect works | *TBD* |
 | HIL tracking | Per §3 decision; SIM imagery driving the real mount | Mount tracks the SIM target within the tuned error; lamps correct | *TBD* |
-| HIL manual | After hardware authorization: fresh readable FIRE CTRL ON, GPIO5 manual, joystick slew | Rate-limited slew within travel envelope; FIRE CTRL OFF/unreadable blocks it | *TBD* |
+| HIL manual | After hardware authorization: fresh readable FIRE CTRL ON, GPIO5 manual, joystick slew (FIRE CTRL ON required; its lamp lights in manual even with no target, so the contact is readable -- 2026-11-22) | Rate-limited slew within travel envelope; FIRE CTRL OFF/unreadable blocks it | *TBD* |
 | Safety | E-stop; FIRE CTRL OFF/unreadable in both manual and automatic mode (SIM/fake bus until hardware authorized) | Every movement command stops; E-STOP / SAFE shown; existing deliberate rearm/fault recovery applies; SAFETY affects FIRE only | *TBD* |
 | Soak | 30 min mixed use on the demo release | No crash report, no unexpected restart | *TBD* |
 

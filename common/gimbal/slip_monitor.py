@@ -1,0 +1,165 @@
+"""Coupling-slip detection for the gimbal from encoders + the pitch-stage IMU (pure logic, no I/O).
+
+Background (bench 2026-11-22): pitch A's shaft coupling slipped repeatedly; the motor encoder kept
+counting while the load stayed put, so the encoders alone looked plausible. Two independent checks:
+
+* Pitch: the two pitch encoders (A, B) must agree on a rigid shaft, and the encoder pitch must agree
+  with the IMU's gravity tilt (static only: accelerometer tilt is wrong while the stage accelerates).
+  When A and B disagree, the one farther from the IMU is the slipping one.
+* Yaw (one motor, one encoder): the yaw rate the gyro sees must match the encoder rate. The IMU sits
+  on the pitch stage, so the yaw rate projects onto the IMU z and x axes by the pitch angle.
+
+All angles in radians, pitch positive UP, yaw positive counter-clockwise. The caller converts raw
+counts with the measured signs (pitch: up = -A counts = +B counts). Monitors return warnings, never
+stop motion: slips are maintenance faults, the backend's twist limit remains the hard stop.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class ImuMount:
+    """How the IMU sits on the pitch stage (measured 2026-11-22: IMU tilt is opposite to pitch-up,
+    a 1.87 deg encoder move read as 1.75 deg on the IMU)."""
+    pitch_sign: float = -1.0        # pitch_up = pitch_sign * imu_tilt / pitch_scale
+    pitch_scale: float = 0.94
+    pitch_offset_rad: float = 0.0   # IMU tilt (after sign/scale) when the stage is level
+    yaw_gyro_sign: float = 1.0      # yaw_rate = yaw_gyro_sign * (gz*cos(p) + yaw_x_sign*gx*sin(p))
+    yaw_x_sign: float = 1.0
+
+
+def imu_tilt_rad(ax: float, ay: float, az: float) -> float:
+    """Accelerometer tilt about the IMU y axis (same formula as camstate_devices / the bench check)."""
+    return math.atan2(ax, math.sqrt(ay * ay + az * az))
+
+
+def imu_pitch_up_rad(ax: float, ay: float, az: float, mount: ImuMount) -> float:
+    return mount.pitch_sign * imu_tilt_rad(ax, ay, az) / mount.pitch_scale - mount.pitch_offset_rad
+
+
+def imu_yaw_rate(gx: float, gz: float, pitch_up_rad: float, mount: ImuMount) -> float:
+    return mount.yaw_gyro_sign * (gz * math.cos(pitch_up_rad) + mount.yaw_x_sign * gx * math.sin(pitch_up_rad))
+
+
+@dataclass(frozen=True)
+class SlipWarning:
+    kind: str          # 'pitch_ab_disagree' | 'pitch_imu_disagree' | 'yaw_gyro_disagree'
+    suspect: str       # 'pitch_a' | 'pitch_b' | 'pitch' | 'yaw' | 'unknown'
+    value_rad: float
+    limit_rad: float
+    t_s: float
+
+    def message(self) -> str:
+        return (f'{self.kind}: {math.degrees(self.value_rad):.2f} deg > {math.degrees(self.limit_rad):.2f} deg'
+                f' (suspect {self.suspect}); check the coupling, re-level (92H) after fixing')
+
+
+@dataclass
+class _Latch:
+    """Persistence + hysteresis: raise after `persist_s` above the limit, re-arm below limit/2."""
+    persist_s: float
+    since: float | None = None
+    active: bool = False
+
+    def update(self, t: float, value: float, limit: float) -> bool:
+        if value <= limit * 0.5:
+            self.since = None; self.active = False; return False
+        if value <= limit:
+            self.since = None; return False
+        if self.since is None:
+            self.since = t
+        if not self.active and t - self.since >= self.persist_s:
+            self.active = True; return True
+        return False
+
+
+@dataclass
+class PitchSlipMonitor:
+    ab_limit_rad: float = math.radians(0.5)    # A/B held within 0.15 deg after the repair
+    imu_limit_rad: float = math.radians(1.5)   # static IMU vs encoder, after the levelling baseline
+    static_gyro_rad_s: float = 0.03            # |gyro| below this ...
+    static_hold_s: float = 0.3                 # ... for this long -> accelerometer tilt is usable
+    persist_s: float = 0.2
+    imu_baseline_rad: float = 0.0              # IMU-minus-encoder at levelling (should be ~0 after 92H)
+    _ab: _Latch = field(default_factory=lambda: _Latch(0.2))
+    _imu: _Latch = field(default_factory=lambda: _Latch(0.0))
+    _static_since: float | None = None
+
+    def __post_init__(self):
+        self._ab = _Latch(self.persist_s); self._imu = _Latch(0.0)
+
+    def update(self, t_s: float, a_up_rad: float, b_up_rad: float, imu_up_rad: float | None = None,
+               gyro_norm_rad_s: float | None = None) -> list[SlipWarning]:
+        out: list[SlipWarning] = []
+        static = False
+        if imu_up_rad is not None and gyro_norm_rad_s is not None and gyro_norm_rad_s < self.static_gyro_rad_s:
+            if self._static_since is None:
+                self._static_since = t_s
+            static = t_s - self._static_since >= self.static_hold_s
+        else:
+            self._static_since = None
+        ab = abs(a_up_rad - b_up_rad)
+        if self._ab.update(t_s, ab, self.ab_limit_rad):
+            suspect = 'unknown'
+            # Attribution needs only a momentarily still stage (a 2:1 disagreement is far above the
+            # accelerometer error); the IMU-vs-encoder check below needs the full static hold.
+            if imu_up_rad is not None and gyro_norm_rad_s is not None and gyro_norm_rad_s < self.static_gyro_rad_s:
+                ref = imu_up_rad - self.imu_baseline_rad
+                suspect = 'pitch_a' if abs(a_up_rad - ref) > abs(b_up_rad - ref) else 'pitch_b'
+            out.append(SlipWarning('pitch_ab_disagree', suspect, ab, self.ab_limit_rad, t_s))
+        if static:
+            err = abs((imu_up_rad - self.imu_baseline_rad) - 0.5 * (a_up_rad + b_up_rad))
+            if self._imu.update(t_s, err, self.imu_limit_rad):
+                out.append(SlipWarning('pitch_imu_disagree', 'pitch', err, self.imu_limit_rad, t_s))
+        return out
+
+
+@dataclass
+class YawSlipMonitor:
+    """Compares the encoder yaw change with the integrated gyro yaw rate over windows of motion.
+
+    The gyro bias is learned while the yaw encoder is stationary. A window closes after `window_s`;
+    it is judged only if the encoder moved at least `min_move_rad` (a slip shows as the encoder
+    turning more than the load). Limit = max(abs_limit, rel_limit * |encoder change|).
+    """
+    window_s: float = 1.0
+    min_move_rad: float = math.radians(3.0)
+    abs_limit_rad: float = math.radians(1.0)
+    rel_limit: float = 0.15
+    still_rate_rad_s: float = 0.005
+    bias_tau_s: float = 5.0
+    bias_rad_s: float = 0.0
+    _prev: tuple[float, float] | None = None
+    _win_t0: float | None = None
+    _enc0: float = 0.0
+    _gyro_int: float = 0.0
+    _active: bool = False
+
+    def update(self, t_s: float, yaw_enc_rad: float, gyro_yaw_rad_s: float) -> list[SlipWarning]:
+        out: list[SlipWarning] = []
+        if self._prev is None:
+            self._prev = (t_s, yaw_enc_rad); self._win_t0 = t_s; self._enc0 = yaw_enc_rad; return out
+        pt, pe = self._prev; dt = t_s - pt
+        if dt <= 0:
+            return out
+        enc_rate = (yaw_enc_rad - pe) / dt
+        if abs(enc_rate) < self.still_rate_rad_s:
+            k = min(1.0, dt / self.bias_tau_s)
+            self.bias_rad_s += k * (gyro_yaw_rad_s - self.bias_rad_s)
+        self._gyro_int += (gyro_yaw_rad_s - self.bias_rad_s) * dt
+        self._prev = (t_s, yaw_enc_rad)
+        if t_s - self._win_t0 >= self.window_s:
+            enc_move = yaw_enc_rad - self._enc0
+            if abs(enc_move) >= self.min_move_rad:
+                err = abs(enc_move - self._gyro_int)
+                limit = max(self.abs_limit_rad, self.rel_limit * abs(enc_move))
+                if err > limit:
+                    if not self._active:
+                        out.append(SlipWarning('yaw_gyro_disagree', 'yaw', err, limit, t_s))
+                    self._active = True
+                else:
+                    self._active = False
+            self._win_t0 = t_s; self._enc0 = yaw_enc_rad; self._gyro_int = 0.0
+        return out

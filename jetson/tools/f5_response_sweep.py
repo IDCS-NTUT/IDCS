@@ -111,7 +111,7 @@ def main(argv=None):
     p.add_argument('--yaw-travel-deg', type=float, default=90.0)
     p.add_argument('--pitch-min-a', type=int); p.add_argument('--pitch-max-a', type=int)
     p.add_argument('--diverge-deg', type=float, default=0.5, help='steady pitch twist limit')
-    p.add_argument('--diverge-transient-deg', type=float, default=1.5, help='hard twist limit (any duration)')
+    p.add_argument('--diverge-transient-deg', type=float, default=1.0, help='hard twist limit (any duration); 1.5-2.0 was a slip workaround')
     p.add_argument('--diverge-transient-s', type=float, default=0.1, help='max time above the steady limit')
     p.add_argument('--max-accel', type=float, default=0.0,
                    help='rad/s^2 slew limit on the commanded rate (0 = steps); the controller limits acceleration too')

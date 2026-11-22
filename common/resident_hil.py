@@ -62,7 +62,9 @@ class HilEnvelope(RuntimeModel):
     pitch_divergence_rad:float=Field(gt=0,le=.2)
     # Two-level dual-pitch twist (user 2026-11-22): above pitch_divergence_rad (steady) for longer than
     # pitch_divergence_transient_ns, or ever above pitch_divergence_hard_rad, faults. None keeps the
-    # single immediate limit. Bench: stops from >= 0.5 rad/s twist the shaft ~1 deg for ~40 ms.
+    # single immediate limit. The ~1 deg 'stop transients' seen on the bench were pitch A's slipping
+    # coupling; after the repair A/B stayed within 0.15 deg, so bench grants should use tight values
+    # (e.g. steady 0.5 deg, hard 1.0 deg) and treat a breach as a slip (see the slip monitor).
     pitch_divergence_hard_rad:float|None=Field(default=None,gt=0,le=.2)
     pitch_divergence_transient_ns:int=Field(default=100_000_000,gt=0,le=500_000_000)
     stop_margin_rad:float=Field(gt=0)

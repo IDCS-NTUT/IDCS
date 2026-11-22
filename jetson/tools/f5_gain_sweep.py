@@ -179,7 +179,9 @@ def main(argv=None):
     p.add_argument('--accel-limit', type=float, default=4.0); p.add_argument('--acc', type=int, default=250)
     p.add_argument('--lead-s', type=float, default=0.1); p.add_argument('--guard-rad', type=float, default=0.3)
     p.add_argument('--pitch-min-a', type=int); p.add_argument('--pitch-max-a', type=int)
-    p.add_argument('--twist-deg', type=float, default=1.5); p.add_argument('--twist-hard-deg', type=float, default=2.0)
+    # Tight again (2026-11-22): the wide 1.5/2.0 deg limits were a workaround for pitch A's slipping coupling;
+    # after the repair A and B held within +-7 counts (0.15 deg).
+    p.add_argument('--twist-deg', type=float, default=0.5); p.add_argument('--twist-hard-deg', type=float, default=1.0)
     p.add_argument('--twist-transient-s', type=float, default=0.1)
     p.add_argument('--session-guard-rad', type=float, default=0.5,
                    help='max excursion from the SESSION start (cumulative over runs)')

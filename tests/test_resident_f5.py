@@ -61,7 +61,8 @@ def test_f5_is_the_default_and_f6_digests_are_unchanged():
     env = hil.envelope()
     assert env.actuation == 'f5_lead'
     f6 = env.model_copy(update={'actuation': 'f6_timed'})
-    legacy = hashlib.sha256(f6.model_dump_json(exclude={'actuation'}).encode()).hexdigest()
+    legacy = hashlib.sha256(f6.model_dump_json(
+        exclude={'actuation', 'pitch_divergence_hard_rad', 'pitch_divergence_transient_ns'}).encode()).hexdigest()
     assert f6.digest == legacy and env.digest != legacy
 
 
@@ -196,3 +197,45 @@ def test_tracking_lag_allowance_scales_with_rate(monkeypatch):
     receipt = command_at(f, .3, 0.)
     receipt = command_at(f, .3, 0.)
     assert not receipt.accepted and 'divergence' in receipt.reason
+
+
+def twist_fixture(monkeypatch):
+    original = hil.envelope
+    monkeypatch.setattr(hil, 'envelope', lambda: original().model_copy(update={
+        'pitch_divergence_rad': math.radians(1.5), 'pitch_divergence_hard_rad': math.radians(2.0)}))
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    while f.now[0] - hil.NOW < 300_000_000:  # past the null move
+        assert command_at(f, 0., 0.).accepted
+    return f
+
+
+def test_brief_pitch_twist_above_steady_passes(monkeypatch):
+    f = twist_fixture(monkeypatch)
+    f.bus.offset = {3: 77}  # ~1.7 deg between A and B: above steady, below hard
+    for _ in range(3):  # 60 ms
+        assert command_at(f, 0., 0.).accepted
+    f.bus.offset = {}
+    for _ in range(5):
+        assert command_at(f, 0., 0.).accepted
+
+
+def test_sustained_pitch_twist_faults(monkeypatch):
+    f = twist_fixture(monkeypatch)
+    f.bus.offset = {3: 77}
+    receipts = [command_at(f, 0., 0.) for _ in range(10)]  # 200 ms above steady
+    assert not receipts[-1].accepted and 'divergence' in str(f.serial.fault or receipts[-1].reason)
+
+
+def test_hard_pitch_twist_faults_immediately(monkeypatch):
+    f = twist_fixture(monkeypatch)
+    f.bus.offset = {3: 100}  # ~2.2 deg > hard limit
+    receipts = [command_at(f, 0., 0.) for _ in range(3)]
+    assert not all(r.accepted for r in receipts)
+
+
+def test_legacy_single_limit_digest_unchanged():
+    env = hil.envelope().model_copy(update={'actuation': 'f6_timed'})
+    legacy = hashlib.sha256(env.model_dump_json(
+        exclude={'actuation', 'pitch_divergence_hard_rad', 'pitch_divergence_transient_ns'}).encode()).hexdigest()
+    assert env.digest == legacy

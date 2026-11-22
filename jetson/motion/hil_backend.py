@@ -23,6 +23,7 @@ class RealMotionBackend:
         self.status_cache=None
         self.f5_null=None  # F5 coordinate check per activation: None, dict(ref,since), or 'verified'
         self.f5_ref=None;self.f5_ref_ns=None  # per-motor F5 reference position (rad), see _apply_f5
+        self.twist_since=None  # start of the current above-steady dual-pitch twist, see _pitch_twist_fault
         self.refresh()
 
     def refresh(self):
@@ -186,10 +187,19 @@ class RealMotionBackend:
             values[axis.address]=item[1];stamps[axis.address]=item[0]
             rates[axis.address]=item[2]
         yaw=next(a for a in envelope.axes if a.axis=='yaw');pitch=[a for a in envelope.axes if a.axis=='pitch']
-        if len(pitch)==2 and abs(values[pitch[0].address]-values[pitch[1].address])>envelope.pitch_divergence_rad:
+        if len(pitch)==2 and self._pitch_twist_fault(abs(values[pitch[0].address]-values[pitch[1].address]),now_ns):
             raise ValueError('dual-pitch divergence')
         return PoseSample(now_ns,values[yaw.address],values[pitch[0].address],rates[yaw.address],rates[pitch[0].address],True,
             stamps[yaw.address],min(stamps[a.address] for a in pitch))
+
+    def _pitch_twist_fault(self,twist,now_ns):
+        envelope=self.grant.envelope
+        if envelope.pitch_divergence_hard_rad is None:return twist>envelope.pitch_divergence_rad
+        if twist>envelope.pitch_divergence_hard_rad:return True
+        if twist<=envelope.pitch_divergence_rad:
+            self.twist_since=None;return False
+        if self.twist_since is None:self.twist_since=now_ns
+        return now_ns-self.twist_since>envelope.pitch_divergence_transient_ns
 
     def stop(self,now_ns):
         self.stop_requested=True;self.activated=False;self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None

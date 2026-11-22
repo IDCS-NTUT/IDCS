@@ -60,6 +60,11 @@ class HilEnvelope(RuntimeModel):
     feedback_max_age_ns:int=Field(gt=0,le=100_000_000)
     agreement_rad:float=Field(gt=0,le=.2)
     pitch_divergence_rad:float=Field(gt=0,le=.2)
+    # Two-level dual-pitch twist (user 2026-11-22): above pitch_divergence_rad (steady) for longer than
+    # pitch_divergence_transient_ns, or ever above pitch_divergence_hard_rad, faults. None keeps the
+    # single immediate limit. Bench: stops from >= 0.5 rad/s twist the shaft ~1 deg for ~40 ms.
+    pitch_divergence_hard_rad:float|None=Field(default=None,gt=0,le=.2)
+    pitch_divergence_transient_ns:int=Field(default=100_000_000,gt=0,le=500_000_000)
     stop_margin_rad:float=Field(gt=0)
     # f5_lead (in use, user decision 2026-11-22): streamed F5 absolute targets, position +
     # rate x runtime_ms clamped inside travel; motion after the last command is bounded by
@@ -71,6 +76,8 @@ class HilEnvelope(RuntimeModel):
         addresses=[a.address for a in self.axes]
         if len(set(addresses))!=len(addresses) or sum(a.axis=='yaw' for a in self.axes)!=1:
             raise ValueError('one yaw and one or two individually addressed pitch axes required')
+        if self.pitch_divergence_hard_rad is not None and self.pitch_divergence_hard_rad<self.pitch_divergence_rad:
+            raise ValueError('hard pitch divergence limit must be at least the steady limit')
         if self.yaw_min>=self.yaw_max or self.pitch_min>=self.pitch_max or self.runtime_ms%10:
             raise ValueError('finite ordered travel limits and exact 10ms timer units required')
         numbers=(self.yaw_min,self.yaw_max,self.pitch_min,self.pitch_max,self.rate_limit,
@@ -85,8 +92,10 @@ class HilEnvelope(RuntimeModel):
     @property
     def digest(self):
         # The default actuation is omitted so existing F6 qualification digests stay valid.
-        exclude={'actuation'} if self.actuation=='f6_timed' else None
-        return hashlib.sha256(self.model_dump_json(exclude=exclude).encode()).hexdigest()
+        exclude={'actuation'} if self.actuation=='f6_timed' else set()
+        if self.pitch_divergence_hard_rad is None:  # unchanged legacy single-limit digests
+            exclude|={'pitch_divergence_hard_rad','pitch_divergence_transient_ns'}
+        return hashlib.sha256(self.model_dump_json(exclude=exclude or None).encode()).hexdigest()
 
 
 class HilGrant(RuntimeModel):

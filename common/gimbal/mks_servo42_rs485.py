@@ -42,7 +42,7 @@ def _wrapped_delta(angle_now: float, angle_prev: float) -> float:
 MASTER_START = 0xFA
 SLAVE_START = 0xFB
 MULTI_COMMAND_START = 0xFC
-DEFAULT_BAUDRATE = 38400
+DEFAULT_BAUDRATE = 115200  # drivers set to 115200 (8AH 06) on 2026-11-22
 
 
 # The measured F6 speed model lives in common.gimbal.f6_speed (no serial

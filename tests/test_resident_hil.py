@@ -29,8 +29,12 @@ from jetson.motion.backends import SimulatedBackend
 NOW=10_000_000_000
 
 
+ACTUATION={'value':None}  # None: the model default (f5_lead); tests pinned to F6 set 'f6_timed'
+
+
 def envelope():
-    return HilEnvelope(axes=tuple(HilAxis(address=address,axis='yaw' if address==1 else 'pitch',
+    extra={} if ACTUATION['value'] is None else dict(actuation=ACTUATION['value'])
+    return HilEnvelope(**extra,axes=tuple(HilAxis(address=address,axis='yaw' if address==1 else 'pitch',
         motor_sign=-1 if address==3 else 1,feedback_sign=-1 if address==3 else 1,
         gear_ratio=1.,counts_per_rev=16384,steps_per_rev=3200,zero_rad=0.) for address in (1,2,3)),
         yaw_min=-1.,yaw_max=1.,pitch_min=-.2,pitch_max=1.,rate_limit=.8,
@@ -58,11 +62,17 @@ class FakeBus:
         self.last_tx_monotonic_ns=self.now[0]
         self.last_tx_complete_monotonic_ns=None
         self.calls.append((address,function,tuple(payload)))
-        if self.fail==address and function==0xF6:raise OSError('injected broken wire')
+        if self.fail==address and function in (0xF5,0xF6):raise OSError('injected broken wire')
         self.now[0]+=100_000;self.last_tx_complete_monotonic_ns=self.now[0]
         if address in self.missing:return b''
         if function==0xF6:
             if ((payload[0]&15)<<8|payload[1]):self.moving.add(address)
+            else:self.moving.discard(address)
+            return b'\x01'
+        if function==0xF5:
+            # Streamed F5 target: moving unless the target is the current encoder count.
+            target=int.from_bytes(bytes(payload[3:7]),'big',signed=True)
+            if target!=self.counts[address]:self.moving.add(address)
             else:self.moving.discard(address)
             return b'\x01'
         if function==0xF7:self.moving.discard(address);return b''
@@ -92,8 +102,9 @@ class Peer:
         raise AssertionError('fake queue did not drain within80 ticks')
 
 
-def fixture(monkeypatch):
+def fixture(monkeypatch,actuation=None):
     from tools import serial_io_service as service
+    monkeypatch.setitem(ACTUATION,'value',actuation)
     now=[NOW];monkeypatch.setattr(service.time,'monotonic_ns',lambda:now[0])
     profile=ResidentControlProfile(acceleration_limit=20.)
     receipt=[grant(profile)];bus=FakeBus(now)
@@ -170,7 +181,7 @@ def test_default_off_strict_flag_and_ipc_never_admit_real():
 
 
 def test_full_authorize_real_intents_actual_fake_wire_and_explicit_software_resume(monkeypatch):
-    f=fixture(monkeypatch)
+    f=fixture(monkeypatch,actuation='f6_timed')  # F6 wire codec; F5 flow: tests/test_resident_f5.py
     try:
         enter(f);move(f)
         writes=[c for c in f.bus.calls if c[1]==0xF6]
@@ -273,8 +284,8 @@ def test_fire_ctrl_master_gates_both_authorities_on_fake_bus(monkeypatch,manual,
         receipt=f.bridge.apply(value,now_ns=f.now[0])
         assert receipt.accepted == (on and readable)
         f.peer.pump();f.bridge.poll(f.now[0])
-        assert bool(f.bus.moving) == (on and readable)
-        if not on or not readable:assert not any(c[1]==0xF6 for c in f.bus.calls)
+        # Motion writes of either actuation (F5 starts with its null-move hold, so 'moving' lags).
+        assert any(c[1] in (0xF5,0xF6) for c in f.bus.calls) == (on and readable)
         # HilPanelSample has no GPIO16 field: it cannot authorize movement.
     finally:f.bridge.revoke('test cleanup',f.now[0]);f.transaction.close()
 
@@ -293,7 +304,7 @@ def test_real_pose_preserves_each_axis_acquisition_time(monkeypatch):
 @pytest.mark.parametrize('manual',[False,True])
 @pytest.mark.parametrize('off,readable',[(True,True),(False,False)])
 def test_gpio12_withdrawal_cancels_queued_work_for_both_authorities(monkeypatch,manual,off,readable):
-    f=fixture(monkeypatch)
+    f=fixture(monkeypatch,actuation='f6_timed')  # authority logic; F5 hold/resume in test_resident_f5
     try:
         enter(f);physical(f,auto=True,manual=manual)
         pending=command(f.bridge.bridge.token,now=f.now[0],yaw_rate_rad_s=.3,pitch_rate_rad_s=.3,

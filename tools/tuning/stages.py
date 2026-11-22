@@ -236,7 +236,7 @@ def enable_axes(plan: dict) -> None:
     """
     from common.gimbal.mks_servo42_rs485 import RS485Bus
 
-    with RS485Bus(plan["port"], baudrate=38400, timeout=0.12, max_retries=1) as bus:
+    with RS485Bus(plan["port"], baudrate=115200, timeout=0.12, max_retries=1) as bus:
         for axis, spec in plan["axes"].items():
             if bus.send_command(int(spec["addr"]), 0xF3, [1], expected_response_len=1) != b"\x01":
                 raise StageError(f"{axis} (addr {spec['addr']}) did not acknowledge enable")

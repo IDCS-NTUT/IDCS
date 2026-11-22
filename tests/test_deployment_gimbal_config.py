@@ -18,9 +18,9 @@ def test_qualified_ch341_serial_settings_are_consistent(monkeypatch) -> None:
     monkeypatch.setattr("sys.argv", ["serial_io_service"])
     args = _parse_args()
     assert args.port == "/dev/ttyCH341USB0"
-    assert args.baud == 38_400
+    assert args.baud == 115_200  # drivers set to 115200 (8AH 06) on 2026-11-22
     assert gimbal["encoder_imu_horizon_enabled"] is False
-    assert DEFAULT_BAUDRATE == 38_400
+    assert DEFAULT_BAUDRATE == 115_200
 
 
 def test_motor_parameter_template_preserves_qualified_baud() -> None:
@@ -30,5 +30,5 @@ def test_motor_parameter_template_preserves_qualified_baud() -> None:
 
     for address in (1, 2, 3):
         parameters = parameter_map[address]["parameters"]
-        assert parameters[10] == 0x04  # Byte14: 38,400-baud UART selector.
+        assert parameters[10] == 0x06  # Byte14: 115,200-baud UART selector (since 2026-11-22).
         assert parameters[11] == address  # Byte15: motor address.

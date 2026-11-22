@@ -1,0 +1,153 @@
+"""Streamed F5 lead targets for resident HIL (fake bus only; no device access)."""
+import hashlib
+import math
+
+import pytest
+
+from common.gimbal import f5_position as f5
+from common.resident_hil import HilAxis
+from common.serial_io.runtime_fence import SerialEpochFence, TimedSerialWrite
+from tests import test_resident_hil as hil
+
+
+def axis(**changes):
+    data = dict(address=2, axis='pitch', motor_sign=-1, feedback_sign=-1, gear_ratio=3.,
+                counts_per_rev=16384, steps_per_rev=3200, zero_rad=.25)
+    data.update(changes)
+    return HilAxis(**data)
+
+
+def test_codec_roundtrip_and_feedback_frame():
+    a = axis()
+    payload = f5.encode_payload(600, 2, -0x4000)
+    assert payload == (0x02, 0x58, 0x02, 0xFF, 0xFF, 0xC0, 0x00)  # manual 11.4.1 example bytes
+    assert f5.decode_payload(payload) == (600, 2, -0x4000)
+    for counts in (-123456, -1, 0, 1, 98765):
+        assert f5.rad_to_counts(a, f5.counts_to_rad(a, counts)) == counts
+    # Same conversion hil_serial applies to 0x31 feedback.
+    scale = 2 * math.pi / (a.counts_per_rev * a.gear_ratio) * a.feedback_sign
+    assert f5.counts_to_rad(a, 5000) == pytest.approx(5000 * scale - a.zero_rad)
+    assert f5.rate_to_rpm(a, 0.) == 0 and f5.rate_to_rpm(a, 1e-6) == 1
+    assert f5.rate_to_rpm(a, -1.) == round(3 * 60 / (2 * math.pi))
+    for bad in ((3001, 0, 0), (1, 256, 0), (1, 0, 1 << 31)):
+        with pytest.raises(ValueError):
+            f5.encode_payload(*bad)
+
+
+def test_lead_target_clamps_inside_travel():
+    assert f5.lead_target(.1, .5, .1, -1., 1.) == pytest.approx(.15)
+    assert f5.lead_target(.98, .5, .1, -1., 1.) == 1.  # the limit itself near the edge
+    assert f5.lead_target(-.98, -.5, .1, -1., 1.) == -1.
+    assert f5.lead_target(.3, 0., .1, -1., 1.) == .3  # zero rate holds
+    with pytest.raises(ValueError):
+        f5.lead_target(1.2, 0., .1, -1., 1.)
+
+
+def test_fence_requires_a_lead_bound_for_f5_only():
+    payload = f5.encode_payload(10, 2, 1000)
+    with pytest.raises(ValueError):
+        TimedSerialWrite(address=1, function=245, payload=payload)
+    with pytest.raises(ValueError):
+        TimedSerialWrite(address=1, payload=(0, 2, 10, 0, 0, 0, 10), lead_ns=50_000_000)
+    write = TimedSerialWrite(address=1, function=245, payload=payload, lead_ns=100_000_000)
+    assert write.runtime_ns == 100_000_000 and write.wire_function == 'F5'
+    assert TimedSerialWrite(address=1, payload=(0, 2, 10, 0, 0, 0, 10)).wire_function == 'F6'
+    fence = SerialEpochFence('s', addresses=(1,), max_firmware_runtime_ns=100_000_000)
+    too_long = TimedSerialWrite(address=1, function=245, payload=payload, lead_ns=150_000_000)
+    assert too_long.runtime_ns > fence.max_firmware_runtime_ns  # rejected by _check like a long F6 timer
+
+
+def test_f5_is_the_default_and_f6_digests_are_unchanged():
+    env = hil.envelope()
+    assert env.actuation == 'f5_lead'
+    f6 = env.model_copy(update={'actuation': 'f6_timed'})
+    legacy = hashlib.sha256(f6.model_dump_json(exclude={'actuation'}).encode()).hexdigest()
+    assert f6.digest == legacy and env.digest != legacy
+
+
+class F5Bus(hil.FakeBus):
+    """FakeBus plus F5: records targets; optionally moves a motor during the null check."""
+    def __init__(self, now):
+        super().__init__(now)
+        self.f5 = []
+        self.drift = None  # (address, counts) applied on the first F5 to emulate a frame mismatch
+
+    def send_command(self, address, function, payload, **kwargs):
+        if function != 0xF5:
+            return super().send_command(address, function, payload, **kwargs)
+        self.now[0] += 200_000
+        self.last_tx_monotonic_ns = self.now[0] - 100_000
+        self.last_tx_complete_monotonic_ns = self.now[0]
+        self.calls.append((address, function, tuple(payload)))
+        speed, acc, target = f5.decode_payload(payload)
+        self.f5.append((address, speed, acc, target))
+        if self.drift and self.drift[0] == address:
+            self.counts[address] += self.drift[1]
+            self.step_counts[address] = round(self.counts[address] * 3200 / 16384)
+            self.drift = None
+        if target != self.counts[address]:
+            self.moving.add(address)
+        return b'\x01'
+
+
+def f5_fixture(monkeypatch):
+    monkeypatch.setattr(hil, 'FakeBus', F5Bus)
+    return hil.fixture(monkeypatch)  # F5 is the envelope default
+
+
+SEQ = [0]
+
+
+def command_at(f, yaw, pitch, dt_ns=20_000_000):
+    f.now[0] += dt_ns
+    hil.physical(f, auto=True)
+    f.transaction.maintain()  # coordinator permit renewal, as the runtime does every round
+    SEQ[0] += 1
+    value = hil.command(f.bridge.bridge.token, now=f.now[0], sequence=SEQ[0], yaw_rate_rad_s=yaw, pitch_rate_rad_s=pitch)
+    receipt = f.bridge.apply(value, now_ns=f.now[0])
+    f.peer.pump()
+    f.bridge.poll(f.now[0])
+    return receipt
+
+
+def test_null_move_then_lead_targets_and_hold(monkeypatch):
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    receipt = command_at(f, .3, .3)
+    assert receipt.accepted, receipt
+    first = f.bus.f5[-3:]
+    assert {a for a, *_ in first} == {1, 2, 3}
+    assert all(target == f.bus.counts[a] and speed == 1 for a, speed, _, target in first)  # null move
+    while f.now[0] - hil.NOW < 400_000_000:
+        receipt = command_at(f, .3, .3)
+        assert receipt.accepted, receipt
+    yaw = [x for x in f.bus.f5 if x[0] == 1][-1]
+    lead_counts = f5.rad_to_counts(f.grant[0].envelope.axes[0], .3 * .1)
+    assert yaw[3] - f.bus.counts[1] == pytest.approx(lead_counts, abs=2)  # 0.3 rad/s x 100 ms ahead
+    assert yaw[1] == f5.rate_to_rpm(f.grant[0].envelope.axes[0], .3)
+
+
+def test_null_move_detects_a_coordinate_mismatch(monkeypatch):
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    f.bus.drift = (1, 40)  # yaw runs toward a different frame's target during the hold
+    for _ in range(4):
+        command_at(f, .3, .3)
+    assert f.bridge.hil_state != 'ready' and 'F5 null move' in str(f.serial.fault)  # latched, never re-armed
+    assert not any(speed > 1 for _, speed, _, _ in f.bus.f5)  # never left the 1 RPM hold
+
+
+def test_panel_withdrawal_and_resume_under_f5(monkeypatch):
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    while f.now[0] - hil.NOW < 300_000_000:  # past the null move
+        assert command_at(f, .3, .3).accepted
+    assert f.bus.moving == {1, 2, 3}
+    hil.physical(f, auto=False)  # FIRE CTRL off: everything stops, authority withdrawn
+    f.peer.pump()
+    assert f.bridge.paused and not f.bus.moving
+    hil.physical(f, auto=True)
+    receipt = command_at(f, .3, .3)
+    assert receipt.accepted, receipt
+    first = f.bus.f5[-3:]
+    assert all(target == f.bus.counts[a] and speed == 1 for a, speed, _, target in first)  # null move again

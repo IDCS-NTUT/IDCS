@@ -116,3 +116,24 @@ F3 stop and stall assertion before any approach. Store both ends only after
 successful backoff and review; seal a software envelope a margin inside. Gate 4
 must prove stall -> all-axis stop + latched FAULT, missing/stale flag fail-closed,
 failed stop -> STOP UNCONFIRMED, and no automatic rearm or physical fallback.
+
+## F5 lead-target actuation supplement (offline implementation, gates still pending)
+
+`HilEnvelope.actuation: f5_lead` (the default since 2026-11-22; `f6_timed` remains) streams MKS F5H absolute-by-axis
+targets: target = measured axis position + rate x `runtime_ms`, clamped inside travel minus
+the stop/feedback-age margin; zero rate holds position; each activation starts with a 150 ms
+null move that faults on any motion (commit 18f73e29, fake-bus tests only). Run only after
+Gates 0-2, with the same envelope, one axis at a time, E-stop in hand:
+
+1. **Frame check, no motion (Gate 1 extension):** after power-on, read 0x31 on every axis twice;
+   values stable. Record them. The F5 zero must equal the 0x31 frame: the null move proves it.
+2. **Null move (Gate 3 extension):** activate in `f5_lead`, rate 0 for >= 1 s. No axis may move
+   more than 10 counts; otherwise stop, record, stay on F6.
+3. **Update blending:** constant small rate on one axis for 2 s, then a step to a second rate.
+   Log 0x31 at >= 50 Hz. Pass: no stop-go (velocity never drops near zero between updates);
+   record command-to-motion latency and any jerk at each update.
+4. **Self-stop on lost commands:** at a small rate, stop sending (no F7). The axis must stop
+   within rate x `runtime_ms` + the measured deceleration distance; record the distance.
+5. **Limit approach:** command toward a travel limit; the axis must stop at limit - margin
+   without overshoot beyond the recorded stop distance.
+6. Decide F5 vs F6 for tuning from 3-5; tuning stages run on the chosen actuation only.

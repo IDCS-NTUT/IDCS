@@ -21,6 +21,7 @@ class RealMotionBackend:
         self.stop_requested=False
         self.activated=False
         self.status_cache=None
+        self.f5_null=None  # F5 coordinate check per activation: None, dict(ref,since), or 'verified'
         self.refresh()
 
     def refresh(self):
@@ -59,6 +60,7 @@ class RealMotionBackend:
             # The first command gets at most one 20ms controller period.
             if max(map(abs,rates))>envelope.acceleration_limit*.02:
                 raise ValueError('first command exceeds approved acceleration')
+        if envelope.actuation=='f5_lead':return self._apply_f5(command,rates,pose,now_ns)
         from common.gimbal.f6_speed import f6_level_for_rate,f6_level_speed_rad_s
         # Reserve the measured quantized pulse, which can be faster than a
         # small demand. Never use the unquantized request as a travel bound.
@@ -84,6 +86,56 @@ class RealMotionBackend:
         batch=SerialRuntimeBatch(serial_session=self.grant.serial_session,bridge_session=self.bridge_session,
             token=self.token,sequence=self.sequence,issued_ns=now_ns,
             expires_ns=min(command.intent.valid_until_monotonic_ns,self.grant.expires_ns),writes=writes)
+        self.pending=SerialMotionApplication(command,batch,addresses=envelope.addresses)
+        self.serial.motion(batch)
+        self.last_rates=rates;self.last_command_ns=now_ns
+        return self.pending.submission
+
+    F5_NULL_CHECK_NS=150_000_000
+    F5_NULL_TOLERANCE_COUNTS=10
+
+    def _apply_f5(self,command,rates,pose,now_ns):
+        """Streamed F5 lead targets; see common.gimbal.f5_position.
+
+        Each axis motor gets target = its own measured position + rate x lead, clamped inside
+        the approved travel minus the stop/feedback-age margin. Zero rate holds position.
+        The first commands after activation are a null move (target = the current 0x31
+        reading, 1 RPM) for F5_NULL_CHECK_NS: if any motor moves, F5's coordinate frame does
+        not match the feedback frame and the backend faults before any real motion.
+        """
+        from common.gimbal import f5_position as f5
+        envelope=self.grant.envelope;feedback=self.status_cache['feedback']
+        positions={a.address:float(feedback[str(a.address)][1]) for a in envelope.axes}
+        feedback_age=max(now_ns-pose.yaw_sample_ns,now_ns-pose.pitch_sample_ns)/1e9
+        margin=envelope.stop_margin_rad+envelope.rate_limit*feedback_age
+        limits={'yaw':(envelope.yaw_min+margin,envelope.yaw_max-margin),
+                'pitch':(envelope.pitch_min+margin,envelope.pitch_max-margin)}
+        for a in envelope.axes:
+            low,high=limits[a.axis]
+            if not low<=positions[a.address]<=high:raise ValueError('axis outside approved travel margin')
+        lead_ns=envelope.runtime_ms*1_000_000
+        if self.f5_null!='verified':
+            if self.f5_null is None:self.f5_null=dict(ref=dict(positions),since=now_ns)
+            tolerance={a.address:self.F5_NULL_TOLERANCE_COUNTS*abs(f5._scale(a)) for a in envelope.axes}
+            if any(abs(positions[k]-v)>tolerance[k] for k,v in self.f5_null['ref'].items()):
+                raise ValueError('F5 null move: a motor moved, F5 and feedback coordinates differ')
+            if now_ns-self.f5_null['since']<self.F5_NULL_CHECK_NS:
+                axis_rates={a.address:0. for a in envelope.axes};rates=(0.,0.)
+            else:
+                self.f5_null='verified'
+        if self.f5_null=='verified':
+            axis_rates={a.address:rates[a.axis=='pitch'] for a in envelope.axes}
+        writes=[]
+        for a in envelope.axes:
+            rate=axis_rates[a.address];low,high=limits[a.axis]
+            target=f5.lead_target(positions[a.address],rate,lead_ns/1e9,low,high)
+            speed=f5.rate_to_rpm(a,rate) or 1  # zero rate: hold at the measured position
+            writes.append(TimedSerialWrite(address=a.address,function=245,lead_ns=lead_ns,
+                payload=f5.encode_payload(speed,envelope.accel_byte,f5.rad_to_counts(a,target))))
+        self.sequence+=1
+        batch=SerialRuntimeBatch(serial_session=self.grant.serial_session,bridge_session=self.bridge_session,
+            token=self.token,sequence=self.sequence,issued_ns=now_ns,
+            expires_ns=min(command.intent.valid_until_monotonic_ns,self.grant.expires_ns),writes=tuple(writes))
         self.pending=SerialMotionApplication(command,batch,addresses=envelope.addresses)
         self.serial.motion(batch)
         self.last_rates=rates;self.last_command_ns=now_ns
@@ -127,12 +179,14 @@ class RealMotionBackend:
 
     def stop(self,now_ns):
         self.stop_requested=True;self.activated=False;self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None
+        self.f5_null=None
         status=self.serial.stop()
         confirmed=(status.get('stopped') is True and status.get('serial_session')==self.grant.serial_session)
         return StopEvidence(confirmed,'serial stopped' if confirmed else 'STOP UNCONFIRMED')
 
     def pause(self):
         self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None
+        self.f5_null=None
         if not self.serial.pause().get('stopped'):raise ValueError('panel pause STOP UNCONFIRMED')
 
     def resume(self):self.serial.resume()

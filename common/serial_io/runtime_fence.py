@@ -60,20 +60,37 @@ class SerialStoppedEvidence(RuntimeModel):
 
 
 class TimedSerialWrite(RuntimeModel):
+    """Self-terminating motion only: F6 with a firmware timer, or F5 with a bounded lead.
+
+    F6 (246): speed mode; the payload's firmware timer bounds motion after the last write.
+    F5 (245): absolute target by axis; the motor stops AT the target, so lead_ns -- the
+    backend's declared rate x lead horizon -- bounds motion after the last write instead.
+    No enable/home/parameter writes.
+    """
     address:Address
-    function:Literal[246]=246  # F6 only; no enable/home/parameter writes.
+    function:Literal[245,246]=246
     payload:tuple[Byte,...]=Field(min_length=7,max_length=7)
+    lead_ns:int|None=Field(default=None,gt=0,le=1_000_000_000)
 
     @model_validator(mode='after')
     def timed(self):
-        if self.payload[0]&0x70:raise ValueError('invalid F6 direction/speed bits')
-        if ((self.payload[0]&15)<<8|self.payload[1])>3000:raise ValueError('F6 speed exceeds protocol maximum')
-        if not any(self.payload[3:]):raise ValueError('resident serial motion must have a firmware timer')
+        if self.function==246:
+            if self.lead_ns is not None:raise ValueError('F6 is bounded by its firmware timer, not a lead')
+            if self.payload[0]&0x70:raise ValueError('invalid F6 direction/speed bits')
+            if ((self.payload[0]&15)<<8|self.payload[1])>3000:raise ValueError('F6 speed exceeds protocol maximum')
+            if not any(self.payload[3:]):raise ValueError('resident serial motion must have a firmware timer')
+        else:
+            if self.lead_ns is None:raise ValueError('F5 motion requires a declared lead bound')
+            if (self.payload[0]<<8|self.payload[1])>3000:raise ValueError('F5 speed exceeds protocol maximum')
         return self
 
     @property
     def runtime_ns(self):
+        if self.function==245:return self.lead_ns
         return int.from_bytes(bytes(self.payload[3:]),'big')*10_000_000
+
+    @property
+    def wire_function(self):return format(self.function,'X')  # 'F5' / 'F6' 
 
 
 class SerialRuntimeBatch(RuntimeModel):

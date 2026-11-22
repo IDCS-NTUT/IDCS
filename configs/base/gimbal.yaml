@@ -112,8 +112,9 @@ serial_io:
       interval_ms: 5000
       priority: "low"
     # Control position: the motor's microstep count (0x33, ~5 ms on the bus at
-    # 38400 baud). 25 Hz for yaw and pitch-A plus 50 Hz timed F6 writes keeps
-    # the half-duplex bus near 60% busy; 50 Hz polling would need a higher baud.
+    # 38400 baud). 25 Hz for yaw and pitch-A plus 50 Hz timed F6 writes kept
+    # the half-duplex bus near 60% busy at 38400. Drivers run at 115200 since
+    # 2026-11-22 (~3x shorter frames), which leaves room for 50 Hz polling.
     - name: "steps_yaw"
       target: "gimbal"
       func: "0x33"

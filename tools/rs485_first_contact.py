@@ -106,7 +106,7 @@ class PortChannel:
 
 
 @contextmanager
-def exclusive_port(port, baud=38400, *, probe=port_holders):
+def exclusive_port(port, baud=115200, *, probe=port_holders):
     """Pre-open owner scan, device flock, TIOCEXCL, then close-race owner scan.
 
     No pyserial or RS485Bus startup. TIOCEXCL prevents later ordinary opens;
@@ -271,7 +271,7 @@ def summary(report):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True)
-    parser.add_argument("--baud", type=int, default=38400)
+    parser.add_argument("--baud", type=int, default=115200)
     for role, address in DEFAULT_ADDRESSES.items():
         parser.add_argument("--" + role.replace("_", "-") + "-address", type=int, default=address)
     parser.add_argument("--rounds", type=int, default=3)

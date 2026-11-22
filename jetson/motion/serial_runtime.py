@@ -29,7 +29,7 @@ class ResidentSerialQueue:
                 self.stopped_samples[cmd.addr]=FirmwareStoppedSample(address=cmd.addr,
                     query_started_ns=query_started_ns,reply_completed_ns=reply_completed_ns,status=1)
             else:self.stopped_samples.pop(cmd.addr,None)
-        elif function in (0xF6,0xF7):self.stopped_samples.pop(cmd.addr,None)
+        elif function in (0xF5,0xF6,0xF7):self.stopped_samples.pop(cmd.addr,None)
 
     def activate(self,lease):
         now=self.clock();self.fence.revoke(now_ns=now)

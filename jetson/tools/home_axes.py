@@ -100,7 +100,7 @@ def main(argv=None) -> int:
     if not args.execute:
         return 0
     results = {}
-    with RS485Bus(args.port, baudrate=38400, timeout=0.2, max_retries=1) as bus:
+    with RS485Bus(args.port, baudrate=115200, timeout=0.2, max_retries=1) as bus:
         try:
             for axis, spec in targets.items():
                 results[axis] = home_axis(bus, spec["addr"], spec["target_counts"], speed_rpm=args.speed_rpm,

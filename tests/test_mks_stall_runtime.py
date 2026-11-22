@@ -21,7 +21,9 @@ def test_read_only_stall_wire_unsigned_status_and_no_recovery_write(value):
 @pytest.mark.parametrize('address',[1,2,3])
 @pytest.mark.parametrize('fault',['stall','missing','invalid','stop_failure'])
 def test_stall_poll_stops_all_axes_latches_FAULT_and_never_auto_rearms(monkeypatch,address,fault):
-    f=fixture(monkeypatch)
+    # F6: the first command already moves the motors, which the stop-failure case needs;
+    # under F5 the first 150 ms are the null-move hold. Stall handling is actuation-independent.
+    f=fixture(monkeypatch,actuation='f6_timed')
     try:
         enter(f);move(f)
         original=f.bus.send_command

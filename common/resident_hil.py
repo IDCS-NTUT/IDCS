@@ -61,6 +61,10 @@ class HilEnvelope(RuntimeModel):
     agreement_rad:float=Field(gt=0,le=.2)
     pitch_divergence_rad:float=Field(gt=0,le=.2)
     stop_margin_rad:float=Field(gt=0)
+    # f5_lead (in use, user decision 2026-11-22): streamed F5 absolute targets, position +
+    # rate x runtime_ms clamped inside travel; motion after the last command is bounded by
+    # that lead. f6_timed: legacy F6 speed pulses bounded by the firmware timer (runtime_ms).
+    actuation:Literal['f6_timed','f5_lead']='f5_lead'
 
     @model_validator(mode='after')
     def valid(self):
@@ -79,7 +83,10 @@ class HilEnvelope(RuntimeModel):
     def addresses(self):return tuple(a.address for a in self.axes)
 
     @property
-    def digest(self):return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
+    def digest(self):
+        # The default actuation is omitted so existing F6 qualification digests stay valid.
+        exclude={'actuation'} if self.actuation=='f6_timed' else None
+        return hashlib.sha256(self.model_dump_json(exclude=exclude).encode()).hexdigest()
 
 
 class HilGrant(RuntimeModel):

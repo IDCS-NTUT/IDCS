@@ -171,7 +171,7 @@ def run_once(motor: Motor, scenario, *, kp: float, ki: float, kd: float, latency
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", default="/dev/ttyCH341USB0")
-    parser.add_argument("--baud", type=int, default=38400)
+    parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--addr", type=int, required=True)
     parser.add_argument("--motor-sign", type=int, default=1, choices=(-1, 1),
                         help="sign mapping camera-axis rate to F6 direction")

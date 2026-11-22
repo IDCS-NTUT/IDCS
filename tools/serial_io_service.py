@@ -102,7 +102,7 @@ def runtime_serial_commands(fence:SerialEpochFence,batch:SerialRuntimeBatch,*,no
     from common.serial_io.runtime_fence import runtime_command_ids
     identifiers=runtime_command_ids(batch)
     return [SerialCommand(cmd_id=identifiers[ticket.write.address],
-        func='F6',addr=ticket.write.address,payload=ticket.write.payload,expect_reply=expect_reply,
+        func=ticket.write.wire_function,addr=ticket.write.address,payload=ticket.write.payload,expect_reply=expect_reply,
         expected_len=1 if expect_reply else None,priority='high',target=target,
         timeout_ms=None,retry=0,enqueued_monotonic_ns=now_ns,runtime_ticket=ticket)
         for ticket in fence.admit(batch,now_ns=now_ns)]
@@ -363,7 +363,7 @@ def _parse_args() -> argparse.Namespace:
         help="Optional second YAML config merged over --config.",
     )
     parser.add_argument("--port", default="/dev/ttyCH341USB0", help="Serial device path")
-    parser.add_argument("--baud", type=int, default=38400, help="Serial baudrate")
+    parser.add_argument("--baud", type=int, default=115200, help="Serial baudrate")
     parser.add_argument("--timeout", type=float, default=0.1, help="Serial timeout (s)")
     parser.add_argument("--retries", type=int, default=1, help="Serial retry count")
     parser.add_argument(

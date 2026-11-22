@@ -191,7 +191,10 @@ class RoiAutoBlock:
 class PanelIndicators:
     """Lamp requests never depend on the lamp-powered GPIO12/16 contacts.
 
-    Availability = a current detector registration or observed track.
+    Availability = a current detector registration or observed track, an ROI preview, or the local
+    manual switch (user decision 2026-11-22): GPIO12 reads through this lamp, so without the manual
+    exception FIRE CTRL was unreadable -- and manual could not move -- whenever no target was in view.
+    Lighting the lamp grants nothing; movement still needs FIRE CTRL actually ON.
     Safety = applied live tracking/manual at an intent consumer, or local manual.
     Local receive watchdogs are indications, not qualified control timing.
     """
@@ -219,6 +222,7 @@ class PanelIndicators:
         self._hardware_session: str | None = None
         self._retired_hardware_sessions: set[str] = set()
         self._hardware_available = False
+        self._fire_by_manual = False  # lamp currently held on only by the manual exception
 
     def on_perception(self, payload: bytes | str, now_s: float) -> bool:
         snapshot = perception_snapshot_from_json(payload)
@@ -284,6 +288,21 @@ class PanelIndicators:
             # ROI lamp availability is a separate short lease. Its expiry
             # must not preserve lamp power through the ordinary off-delay.
             self.fire.reset()
+        target_lit = self.fire.on and not self._fire_by_manual
+        if fresh and self._snapshot is not None:
+            target_lit = target_lit or any(t.missed_frames == 0 and t.confidence > 0 for t in self._snapshot.tracks) \
+                or any(d.confidence > 0 for d in self._snapshot.detections)
+        target_lit = target_lit or (roi_available and not emergency)
+        if manual_active and not emergency:
+            # Manual exception: keep the lamp-powered FIRE CTRL contact readable in manual.
+            self.fire.update(True, now_s)
+            self._fire_by_manual = not target_lit
+        elif self._fire_by_manual and (emergency or target_lit):
+            if emergency:
+                self.fire.reset()
+            self._fire_by_manual = False
+        elif self._fire_by_manual and not self.fire.on:
+            self._fire_by_manual = False
         hardware = (self._hardware_rx is not None
                     and 0 <= now_s - self._hardware_rx < self.hardware_stale_s
                     and self._hardware_available)

@@ -318,7 +318,8 @@ def test_shadow_or_unapplied_tracking_is_not_active(mode, applied):
 
 def test_manual_exception_without_target_or_backend_and_emergency_override():
     lamps = PanelIndicators()
-    assert lamps.state(0, manual_active=True) == IndicatorState(False, True, False)
+    # FIRE CTRL lamp also lit in manual since 2026-11-22 (its contact reads through the lamp).
+    assert lamps.state(0, manual_active=True) == IndicatorState(True, True, False)
     assert lamps.safety_reason == "manual exception"
     assert not lamps.state(.1, manual_active=True, emergency=True).safety_lamp
     assert lamps.safety_reason == "emergency"
@@ -399,3 +400,29 @@ def test_physical_tracking_requires_fresh_hardware_and_applied_intent():
     assert lamps.on_hardware(restarted.model_dump_json(), .2)
     assert lamps.state(.2).safety_lamp
     assert not lamps.on_hardware(state.model_copy(update={"state_monotonic_ns": 3}).model_dump_json(), .3)
+
+
+def test_manual_keeps_fire_control_contact_readable_without_a_target():
+    lamps = PanelIndicators()
+    assert not lamps.state(0).fire_control_lamp                       # no target, no manual: dark
+    assert lamps.state(.1, manual_active=True).fire_control_lamp       # manual: lit, contact readable
+    assert lamps.state(.5, manual_active=True).fire_control_lamp
+    # Manual off without live perception: dark at once (existing rule: no fresh perception, no lamp).
+    assert not lamps.state(.6, manual_active=False).fire_control_lamp
+
+
+def test_emergency_turns_off_a_manual_only_fire_control_lamp_at_once():
+    lamps = PanelIndicators()
+    assert lamps.state(0, manual_active=True).fire_control_lamp
+    assert not lamps.state(.1, manual_active=True, emergency=True).fire_control_lamp
+    assert lamps.state(.2, manual_active=True).fire_control_lamp       # released E-stop: manual relights
+
+
+def test_manual_exception_does_not_change_target_lamp_or_depend_on_the_contacts():
+    import inspect
+    assert 'fire_control' not in inspect.signature(PanelIndicators.state).parameters
+    lamps = PanelIndicators()
+    assert lamps.state(0, roi_available=True).fire_control_lamp
+    assert lamps.state(.1, roi_available=True, manual_active=True).fire_control_lamp
+    assert not lamps.state(.2, manual_active=False).fire_control_lamp  # ROI lease gone: existing immediate-off rule
+

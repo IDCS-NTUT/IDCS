@@ -140,7 +140,9 @@ def test_new_video_queue_factories_require_explicit_policy_coverage():
     approved={'pc/video_writer.py','pc/ui.py','common/uplink_rtp.py','common/return_rtp.py',
         'jetson/deepstream/pipeline.py','jetson/deepstream/resident_ingest.py',
         'jetson/deepstream/roi_pipeline.py','jetson/visual_lock/live_trial.py',
-        'rpi/display/video.py','rpi/display/recording.py'}
+        'rpi/display/video.py','rpi/display/recording.py',
+        # Bench-only latency measurement: keeps every frame (see the policy test below).
+        'jetson/tools/imu_frame_latency.py'}
     for directory in ('pc','jetson','rpi','common'):
         for path in (ROOT/directory).rglob('*.py'):
             tree=ast.parse(path.read_text())
@@ -161,3 +163,10 @@ def test_file_replay_keeps_its_deterministic_fifo_policy(tmp_path):
         return_h264=True,return_udp_host=None,return_udp_port=None,return_h264_file=None,seamless_roi=True)
     assert 'latest_infer' not in text and 'latest_tracker' not in text and 'return_raw' not in text
     assert 'queue name=roi_owner max-size-buffers=2' in text
+
+
+def test_imu_latency_tool_appsink_keeps_every_frame_bounded():
+    """Bench latency measurement (not a live path): no dropped frames (gaps would corrupt the motion
+    signal), bounded at 8 buffers, not clock-synced (arrival time is what is measured)."""
+    text=(ROOT/'jetson/tools/imu_frame_latency.py').read_text()
+    assert 'appsink name=sink emit-signals=true max-buffers=8 drop=false sync=false' in text

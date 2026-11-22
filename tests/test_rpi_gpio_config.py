@@ -419,7 +419,8 @@ class RpiGpioConfigTests(unittest.TestCase):
         switch.update()
         self.assertTrue(switch.safety)
         self.assertTrue(switch.input_validity["safety"])
-        self.assertFalse(switch.input_validity["fire_control"])
+        # 2026-11-22: the FIRE CTRL lamp is lit in manual too, so its contact is readable without a target.
+        self.assertTrue(switch.input_validity["fire_control"])
         gpio.inputs[5] = gpio.LOW
         self.assertTrue(switch.update()["active"])  # manual latch persists
         gpio.inputs[6] = gpio.HIGH
@@ -428,6 +429,7 @@ class RpiGpioConfigTests(unittest.TestCase):
         switch.update()
         self.assertFalse(switch.safety)
         self.assertFalse(switch.input_validity["safety"])
+        self.assertFalse(switch.input_validity["fire_control"])  # E-stop: manual-only lamp off at once
         self.assertEqual(gpio.outputs[25], gpio.HIGH)
         switch.cleanup()
 

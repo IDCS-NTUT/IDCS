@@ -19,6 +19,7 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 
 import numpy as np
 
+
 try:  # pragma: no cover - exercised by tests when scipy is installed
     from scipy.optimize import least_squares
 except Exception:  # pragma: no cover - optional dependency path
@@ -27,6 +28,8 @@ except Exception:  # pragma: no cover - optional dependency path
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
+
+from common.gimbal.f5_follower import MODEL_NAME as F5_FOLLOWER_MODEL, F5FollowerParams
 
 REPORT_FORMAT = "idcs.gimbal_response_fit"
 REPORT_VERSION = 1
@@ -54,6 +57,8 @@ class SweepSample:
     omega: float
     command_magnitude: float
     source_row: int
+    # Requested axis rate (cmd_rate_rad_s): what the F5 reference integrates. u is the encoded speed.
+    u_requested: float = math.nan
 
     @property
     def group_key(self) -> tuple[str, int, str, int, int, int]:
@@ -135,6 +140,9 @@ def _parse_args() -> argparse.Namespace:
         default=80.0,
         help="Reject rows above this encoder reply latency; use <=0 to disable.",
     )
+    parser.add_argument("--f5-lead-s", type=float, default=None,
+                        help="F5 lead (s) of the sweep; also read from an f5_lead manifest. Enables the F5 follower.")
+    parser.add_argument("--gear-ratio", type=float, default=1.0, help="Axis gear ratio for the F5 speed field")
     parser.add_argument(
         "--theta-residual-weight",
         type=float,
@@ -280,6 +288,7 @@ def load_sweep_samples(
                 omega=omega,
                 command_magnitude=abs(u),
                 source_row=row_idx,
+                u_requested=_float(row.get("cmd_rate_rad_s")),
             )
             samples.append(sample)
             counters["rows_accepted"] += 1
@@ -744,6 +753,8 @@ def _simulate_discrete_sequence(
     delay_s: float,
     model_name: str,
 ) -> dict[str, np.ndarray]:
+    if model_name == F5_FOLLOWER_MODEL:
+        return _simulate_follower_sequence(seq, coeffs=coeffs)
     t = np.asarray([sample.t for sample in seq], dtype=float)
     u = np.asarray([sample.u for sample in seq], dtype=float)
     theta_meas = np.asarray([sample.theta for sample in seq], dtype=float)
@@ -903,7 +914,90 @@ def _discrete_residual_metadata_arrays(
     )
 
 
+def _requested_rate(sample: SweepSample) -> float:
+    return sample.u_requested if math.isfinite(sample.u_requested) else sample.u
+
+
+def _follower_params(coeffs: Mapping[str, float]) -> F5FollowerParams:
+    return F5FollowerParams(tau_s=float(coeffs["tau_s"]),
+                            speed_scale=float(coeffs["speed_scale"]), lead_s=float(coeffs["lead_s"]),
+                            gear_ratio=float(coeffs.get("gear_ratio", 1.0)))
+
+
+def _simulate_follower_sequence(seq: Sequence[SweepSample], *, coeffs: Mapping[str, float]) -> dict[str, np.ndarray]:
+    """F5 target follower (common/gimbal/f5_follower.py), starting at rest at the first sample."""
+    t = np.asarray([sample.t for sample in seq], dtype=float)
+    u = np.asarray([_requested_rate(sample) for sample in seq], dtype=float)
+    theta_meas = np.asarray([sample.theta for sample in seq], dtype=float)
+    omega_meas = np.asarray([sample.omega for sample in seq], dtype=float)
+    theta = np.zeros_like(theta_meas)
+    omega = np.zeros_like(omega_meas)
+    params = _follower_params(coeffs)
+    if theta.size:
+        theta[0] = theta_meas[0]
+        omega[0] = omega_meas[0]
+        x, ref = float(theta_meas[0]), params.reference_at_rest(float(theta_meas[0]))
+        for idx in range(1, len(seq)):
+            x, ref, v = params.step(x, ref, float(u[idx - 1]), float(t[idx] - t[idx - 1]))
+            theta[idx] = x
+            omega[idx] = v if t[idx] > t[idx - 1] else omega[idx - 1]
+    return {"t": t, "u": u, "theta_meas": theta_meas, "omega_meas": omega_meas,
+            "theta_pred": theta, "omega_pred": omega, "failed": False}
+
+
+def _fit_follower_model(
+    samples: Sequence[SweepSample],
+    *,
+    axis: str,
+    lead_s: float,
+    gear_ratio: float,
+    validation_fraction: float,
+    load_counters: Mapping[str, Any],
+) -> Optional[DiscreteModel]:
+    """Fit tau and speed scale of the F5 target follower on theta (simulation error)."""
+    if least_squares is None:
+        return None
+    axis_data = _axis_samples(samples, axis)
+    if len(axis_data) < 8:
+        return None
+    train, validation, train_groups, validation_groups = split_full_trace_by_active_groups(
+        axis_data, validation_fraction)
+    if not train or not validation:
+        return None
+    dts = np.diff(np.asarray([sample.t for sample in train], dtype=float))
+    dt_s = float(np.median(dts[dts > 0])) if np.any(dts > 0) else 0.02
+
+    def coeffs_of(vec: np.ndarray) -> dict[str, float]:
+        return {"tau_s": float(vec[0]), "speed_scale": float(vec[1]),
+                "lead_s": float(lead_s), "gear_ratio": float(gear_ratio), "dt_s": dt_s}
+
+    def residual(vec: np.ndarray) -> np.ndarray:
+        _t, _u, theta_res, _omega_res, _d = _discrete_residual_arrays(
+            train, coeffs=coeffs_of(vec), delay_s=0.0, model_name=F5_FOLLOWER_MODEL)
+        return theta_res if theta_res.size else np.zeros(1)
+
+    best = None
+    for tau0 in (0.02, 0.06, 0.12):
+        result = least_squares(residual, [tau0, 1.2], bounds=([0.003, 0.5], [0.5, 5.0]))
+        if best is None or result.cost < best.cost:
+            best = result
+    coeffs = coeffs_of(best.x)
+    train_metrics = _discrete_metrics(train, coeffs=coeffs, delay_s=0.0, model_name=F5_FOLLOWER_MODEL)
+    validation_metrics = _discrete_metrics(validation, coeffs=coeffs, delay_s=0.0, model_name=F5_FOLLOWER_MODEL)
+    warnings = _warnings_for_fit(samples=axis_data, train_metrics=train_metrics,
+                                 validation_metrics=validation_metrics,
+                                 params=_discrete_to_continuous_params(coeffs), load_counters=load_counters)
+    if coeffs["speed_scale"] >= 4.99:
+        warnings.append("speed cap never binding (speed_scale at its bound)")
+    return DiscreteModel(name=F5_FOLLOWER_MODEL, coeffs=coeffs, delay_s=0.0, train_metrics=train_metrics,
+                         validation_metrics=validation_metrics, warnings=warnings,
+                         train_groups=train_groups, validation_groups=validation_groups)
+
+
 def _discrete_to_continuous_params(coeffs: Mapping[str, float]) -> tuple[float, float, float]:
+    if "tau_s" in coeffs:  # F5 follower: unity-gain first order in the reference (informational)
+        a_f = 1.0 / max(1e-9, float(coeffs["tau_s"]))
+        return (a_f, a_f, 0.0)
     c_omega = float(coeffs.get("c_omega", 1.0))
     dt_s = max(1e-9, float(coeffs.get("dt_s", 1.0)))
     if 0.0 < c_omega < 1.0:
@@ -1187,6 +1281,8 @@ def fit_axis_model_comparison(
     refine: bool,
     theta_residual_weight: float,
     load_counters: Mapping[str, Any],
+    f5_lead_s: Optional[float] = None,
+    gear_ratio: float = 1.0,
 ) -> Optional[AxisFit]:
     candidates: list[AxisFit | DiscreteModel] = []
     legacy = fit_axis(
@@ -1213,6 +1309,12 @@ def fit_axis_model_comparison(
         )
         if candidate is not None:
             candidates.append(candidate)
+    follower = None
+    if f5_lead_s is not None:
+        follower = _fit_follower_model(samples, axis=axis, lead_s=f5_lead_s, gear_ratio=gear_ratio,
+                                       validation_fraction=validation_fraction, load_counters=load_counters)
+        if follower is not None:
+            candidates.append(follower)
     if not candidates:
         return None
 
@@ -1226,7 +1328,9 @@ def fit_axis_model_comparison(
         else:
             reports.append(_candidate_report_from_discrete(candidate))
     reports.sort(key=lambda row: float(row["score"]))
-    best = min(candidates, key=candidate_score)
+    # F5 sweep data: only the follower realizes the F5 actuation the simulators now use; the
+    # velocity models stay in the comparison for reference.
+    best = follower if follower is not None else min(candidates, key=candidate_score)
     if isinstance(best, AxisFit):
         return AxisFit(
             axis=best.axis,
@@ -1252,6 +1356,8 @@ def fit_all_axes(
     refine: bool,
     theta_residual_weight: float,
     load_counters: Mapping[str, Any],
+    f5_lead_s: Optional[float] = None,
+    gear_ratio: float = 1.0,
 ) -> dict[str, AxisFit]:
     axes = sorted({sample.axis for sample in samples})
     fits: dict[str, AxisFit] = {}
@@ -1264,6 +1370,8 @@ def fit_all_axes(
             refine=refine,
             theta_residual_weight=theta_residual_weight,
             load_counters=load_counters,
+            f5_lead_s=f5_lead_s,
+            gear_ratio=gear_ratio,
         )
         if fit is not None:
             fits[axis] = fit
@@ -1434,7 +1542,7 @@ def _selected_candidate(fit: AxisFit) -> Optional[Mapping[str, Any]]:
 
 def _simulate_fit_sequence(seq: Sequence[SweepSample], fit: AxisFit) -> dict[str, np.ndarray]:
     candidate = _selected_candidate(fit)
-    if fit.model_name.startswith("discrete") and candidate and isinstance(candidate.get("coefficients"), Mapping):
+    if (fit.model_name.startswith("discrete") or fit.model_name == F5_FOLLOWER_MODEL) and candidate and isinstance(candidate.get("coefficients"), Mapping):
         return _simulate_discrete_sequence(
             seq,
             coeffs=candidate["coefficients"],
@@ -1449,7 +1557,7 @@ def _fit_residual_metadata_arrays(
     fit: AxisFit,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     candidate = _selected_candidate(fit)
-    if fit.model_name.startswith("discrete") and candidate and isinstance(candidate.get("coefficients"), Mapping):
+    if (fit.model_name.startswith("discrete") or fit.model_name == F5_FOLLOWER_MODEL) and candidate and isinstance(candidate.get("coefficients"), Mapping):
         return _discrete_residual_metadata_arrays(
             samples,
             coeffs=candidate["coefficients"],
@@ -1665,6 +1773,9 @@ def run(args: argparse.Namespace) -> int:
         max_reply_latency_ms=args.max_reply_latency_ms,
     )
     manifest = _load_manifest(manifest_path)
+    f5_lead_s = getattr(args, "f5_lead_s", None)
+    if f5_lead_s is None and isinstance(manifest, Mapping) and manifest.get("actuation") == "f5_lead":
+        f5_lead_s = float((manifest.get("args") or {}).get("lead_s", 0.1))
     fits = fit_all_axes(
         samples,
         delay_values=delay_values,
@@ -1672,6 +1783,8 @@ def run(args: argparse.Namespace) -> int:
         refine=not args.no_refine,
         theta_residual_weight=args.theta_residual_weight,
         load_counters=load_counters,
+        f5_lead_s=f5_lead_s,
+        gear_ratio=getattr(args, "gear_ratio", 1.0),
     )
     report = build_report(
         csv_path=csv_path,

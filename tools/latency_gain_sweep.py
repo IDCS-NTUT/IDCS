@@ -7,7 +7,8 @@ after a sampled latency. The real ``BasicPID`` runs at ``tick_hz`` on the
 newest available frame, with derivative on the fresh encoder-derived gimbal
 rate, as in the controller. Its output passes the trial rate and slew limits, then the
 F6 integer-RPM encoding (``MksServo42Axis.quantized_speed_rad_s``), then the
-qualified fitted plant, which is solved exactly between events.
+qualified fitted plant, which is solved exactly between events. With an F5 target-follower plant
+(``common.gimbal.f5_follower``) the requested rate goes straight to the plant: F5 has no F6 steps.
 
 The score is true pointing error, target(t) - gimbal(t), sampled on a fixed
 grid: the quantity a synthetic-target hardware trial compares against the
@@ -30,7 +31,7 @@ from typing import Callable, Sequence
 
 import numpy as np
 
-from common.gimbal.gray_box import AxisPlant, load_qualified_plants
+from common.gimbal.gray_box import AxisPlant, AxisSimulator, is_f5_follower, load_qualified_plants
 from common.gimbal.mks_servo42_rs485 import MksServo42Axis, min_f6_speed_rad_s
 from jetson.control.feedforward import TargetRateKalman
 from jetson.control.pid import AxisPIDConfig, BasicPID, PIDInput
@@ -201,8 +202,9 @@ def simulate(
     events.sort()
 
     # A stepper commanded to 0 RPM holds position; the fitted bias term only
-    # describes moving commands, so it is switched off while holding.
-    holding_plant = replace(plant, disturbance=0.0)
+    # describes moving commands, so it is switched off while holding (AxisSimulator).
+    sim = AxisSimulator(plant, hold_at_zero=True)
+    quantize = loop.quantize_f6 and not is_f5_follower(plant)
     theta = omega = 0.0
     now = 0.0
     applied = 0.0
@@ -224,8 +226,7 @@ def simulate(
 
     for when, kind in events:
         if when > now:
-            active = holding_plant if applied == 0.0 else plant
-            theta, omega = active.advance(theta, omega, applied, when - now)
+            theta, omega = sim.step(applied, when - now)
             now = when
         observed = _quantize_steps(theta) if loop.step_count_angle else theta
         if kalman is not None and (not history_t or when > history_t[-1]):
@@ -272,7 +273,7 @@ def simulate(
                 command = decision.yaw.final_rad_s
             applied = (MksServo42Axis.quantized_speed_rad_s(
                 command, loop.gear_ratio, loop.rate_limit_rad_s)
-                if loop.quantize_f6 else command)
+                if quantize else command)
             cmd_ticks.append(applied)
         else:
             t_score.append(when)

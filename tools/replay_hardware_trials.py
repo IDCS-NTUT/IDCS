@@ -60,6 +60,8 @@ def load_trial(path: Path) -> dict:
 
 
 def open_loop(plant: AxisPlant, trial: dict) -> dict:
+    if getattr(plant, "source_model", "") == "f5-target-follower":
+        raise ValueError("replay_hardware_trials replays F6 trials; an F5 follower plant does not apply")
     holding = replace(plant, disturbance=0.0)
     t, cmd = trial["t"], trial["command"]
     theta, omega = 0.0, 0.0

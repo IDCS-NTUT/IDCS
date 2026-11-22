@@ -41,7 +41,7 @@ def _selected_discrete_candidate(entry: Mapping[str, Any]) -> Mapping[str, Any] 
     """Return the coefficients for the selected discrete model, if recorded."""
 
     selected_model = str(entry.get("selected_model", ""))
-    if not selected_model.startswith("discrete-"):
+    if not (selected_model.startswith("discrete-") or selected_model == "f5-target-follower"):
         return None
     candidates = entry.get("model_comparison")
     if not isinstance(candidates, Sequence) or isinstance(candidates, (str, bytes)):

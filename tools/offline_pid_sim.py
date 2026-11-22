@@ -17,6 +17,7 @@ import numpy as np
 
 from common.gimbal.gray_box import (
     AxisPlant,
+    AxisSimulator,
     _continuous_decay_rate,
     load_qualified_plants,
 )
@@ -113,6 +114,7 @@ def simulate_pid(
     state = PIDState()
     history_t = [0.0]
     history_u = [0.0]
+    sim = AxisSimulator(plant, hold_at_zero=False)  # this search never special-cased holding
 
     for idx in range(count - 1):
         error = reference[idx] - theta[idx]
@@ -136,7 +138,7 @@ def simulate_pid(
         delayed_at = float(time_s[idx] - plant.delay_s)
         delayed_index = int(np.searchsorted(history_t, delayed_at, side="right") - 1)
         delayed_command = history_u[max(0, delayed_index)]
-        theta[idx + 1], omega[idx + 1] = plant.advance(theta[idx], omega[idx], delayed_command, dt_s)
+        theta[idx + 1], omega[idx + 1] = sim.step(delayed_command, dt_s)
 
     command[-1] = command[-2]
     error = reference - theta

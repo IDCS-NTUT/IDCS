@@ -7,13 +7,15 @@ import math
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Deque, Mapping, Sequence
+from typing import Any, Deque, Mapping, Sequence, Union
+
+from common.gimbal.f5_follower import MODEL_NAME as F5_FOLLOWER_MODEL, F5FollowerParams
 
 
 # First-order models the fitter can select that this plant realizes exactly:
 # per-direction input gains and command deadbands, a pole, and a bias.
 SUPPORTED_MODELS = frozenset({"discrete-first-order", "discrete-first-order-asymmetric",
-                              "discrete-first-order-deadband"})
+                              "discrete-first-order-deadband", F5_FOLLOWER_MODEL})
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,75 @@ class AxisPlant:
             + (dt_s - integral_factor) * steady_omega
         )
         return theta_next, omega_next
+
+
+@dataclass(frozen=True)
+class F5FollowerPlant:
+    """Qualified F5 target-follower axis (common/gimbal/f5_follower.py). Stateful: step it through
+    AxisSimulator, which carries the integrated reference. Commands are requested axis rates, not
+    F6 speeds: no F6 quantization applies, and holding needs no special case (the reference latches)."""
+
+    axis: str
+    params: F5FollowerParams
+    fit_dt_s: float
+    delay_s: float = 0.0
+    source_model: str = F5_FOLLOWER_MODEL
+    disturbance: float = 0.0  # unused; kept so dataclasses.replace(plant, disturbance=0.0) works
+
+    def advance(self, *_args, **_kwargs):
+        raise TypeError("F5FollowerPlant is stateful: step it through gray_box.AxisSimulator")
+
+
+Plant = Union[AxisPlant, F5FollowerPlant]
+
+
+def is_f5_follower(plant: Any) -> bool:
+    return isinstance(plant, F5FollowerPlant)
+
+
+class AxisSimulator:
+    """One stepping interface for every qualified plant type.
+
+    AxisPlant: the original stateless first-order step; with hold_at_zero, a zero command uses the
+    plant without its fitted bias (a stepper told 0 RPM holds), as the callers did before.
+    F5FollowerPlant: keeps the integrated reference; reset() starts it at rest at `theta`.
+    """
+
+    def __init__(self, plant: Plant, *, hold_at_zero: bool = True) -> None:
+        self.plant = plant
+        self.holding = plant if is_f5_follower(plant) else _replace(plant, disturbance=0.0)
+        self.hold_at_zero = hold_at_zero
+        self.theta = 0.0
+        self.omega = 0.0
+        self.ref = 0.0
+        self.reset(0.0)
+
+    def reset(self, theta: float, omega: float = 0.0) -> None:
+        self.theta, self.omega = float(theta), float(omega)
+        if is_f5_follower(self.plant):
+            self.ref = self.plant.params.reference_at_rest(self.theta)
+
+    def clamp(self, lower: float, upper: float) -> None:
+        """Hold the axis inside travel limits (the F5 backend clamps reference and target too)."""
+        if not lower <= self.theta <= upper:
+            self.theta = max(lower, min(upper, self.theta)); self.omega = 0.0
+        if is_f5_follower(self.plant):
+            self.ref = max(lower, min(upper, self.ref))
+
+    def step(self, command: float, dt_s: float) -> tuple[float, float]:
+        if not math.isfinite(dt_s) or dt_s <= 0.0:
+            return self.theta, self.omega
+        if is_f5_follower(self.plant):
+            self.theta, self.ref, self.omega = self.plant.params.step(self.theta, self.ref, command, dt_s)
+        else:
+            active = self.holding if (self.hold_at_zero and command == 0.0) else self.plant
+            self.theta, self.omega = active.advance(self.theta, self.omega, command, dt_s)
+        return self.theta, self.omega
+
+
+def _replace(plant: AxisPlant, **changes: Any) -> AxisPlant:
+    from dataclasses import replace
+    return replace(plant, **changes)
 
 
 def _selected_candidate(entry: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -127,7 +198,7 @@ def load_qualified_plants(
     if not isinstance(validation_axes, Mapping):
         raise ValueError("plant validation report has no axes mapping")
 
-    plants: dict[str, AxisPlant] = {}
+    plants: dict[str, Plant] = {}
     for axis in ("yaw", "pitch"):
         entry = axes.get(axis)
         validation_entry = validation_axes.get(axis)
@@ -147,6 +218,17 @@ def load_qualified_plants(
         coeffs = candidate.get("coefficients")
         if not isinstance(coeffs, Mapping):
             raise ValueError(f"selected {axis} model has no coefficients")
+        if model == F5_FOLLOWER_MODEL:
+            plants[axis] = F5FollowerPlant(
+                axis=axis,
+                params=F5FollowerParams(
+                    tau_s=float(coeffs["tau_s"]),
+                    speed_scale=float(coeffs["speed_scale"]), lead_s=float(coeffs["lead_s"]),
+                    gear_ratio=float(coeffs.get("gear_ratio", 1.0))),
+                fit_dt_s=float(coeffs.get("dt_s", 0.02)),
+                delay_s=float(candidate.get("delay_s", 0.0)),
+            )
+            continue
         c_omega = float(coeffs["c_omega"])
         fit_dt_s = float(coeffs["dt_s"])
         try:
@@ -185,8 +267,9 @@ class AxisPlantState:
 
 
 class _AxisRuntime:
-    def __init__(self, plant: AxisPlant) -> None:
+    def __init__(self, plant: Plant) -> None:
         self.plant = plant
+        self.sim = AxisSimulator(plant, hold_at_zero=False)  # this runtime never special-cased holding
         self.position = 0.0
         self.rate = 0.0
         self.elapsed_s = 0.0
@@ -195,6 +278,7 @@ class _AxisRuntime:
     def reset(self, position: float, rate: float) -> None:
         self.position = float(position)
         self.rate = float(rate)
+        self.sim.reset(self.position, self.rate)
         self.elapsed_s = 0.0
         self.command_history.clear()
         self.command_history.append((0.0, 0.0))
@@ -202,6 +286,7 @@ class _AxisRuntime:
     def synchronize(self, position: float, rate: float) -> None:
         self.position = float(position)
         self.rate = float(rate)
+        self.sim.reset(self.position, self.rate)
 
     def advance(self, command: float, dt_s: float) -> AxisPlantState:
         if not math.isfinite(dt_s) or dt_s <= 0.0:
@@ -222,12 +307,8 @@ class _AxisRuntime:
             and self.command_history[1][0] < keep_after
         ):
             self.command_history.popleft()
-        self.position, self.rate = self.plant.advance(
-            self.position,
-            self.rate,
-            delayed_command,
-            dt_s,
-        )
+        self.sim.theta, self.sim.omega = self.position, self.rate
+        self.position, self.rate = self.sim.step(delayed_command, dt_s)
         self.elapsed_s += dt_s
         return AxisPlantState(self.position, self.rate)
 

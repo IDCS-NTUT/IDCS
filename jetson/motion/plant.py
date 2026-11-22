@@ -11,6 +11,10 @@ The software SIM moves like the real mount (decision 2026-10-28):
   validated), whose bias is not applied while the motor is told 0, because a
   stepper at 0 RPM holds (as in ``tools.replay_hardware_trials``).
 
+A fit whose selected model is the F5 target follower (``common.gimbal.f5_follower``, the resident
+``f5_lead`` actuation since 2026-11-22) takes the requested rate directly: F5 has no F6 speed steps,
+and holding is the latched reference, so no bias switching applies.
+
 ``controller.simulated_mount.plant: ideal`` keeps the former stable
 substitute (exact 50 ms first-order response, no F6 steps). Only a fit that
 passes its validation report is loaded; anything else refuses to start.
@@ -22,7 +26,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from common.gimbal.f6_speed import f6_level_for_rate, f6_level_speed_rad_s
-from common.gimbal.gray_box import AxisPlant, load_qualified_plants
+from common.gimbal.gray_box import AxisSimulator, Plant, is_f5_follower, load_qualified_plants
 from jetson.motion.backends import SimulatedBackend
 
 PLANTS = ("identified", "ideal")
@@ -31,7 +35,7 @@ PLANTS = ("identified", "ideal")
 class IdentifiedPlantBackend(SimulatedBackend):
     """``SimulatedBackend`` lease, bounds and stop rules; identified dynamics."""
 
-    def __init__(self, plants: Mapping[str, AxisPlant], *, rate_limit: float = .8,
+    def __init__(self, plants: Mapping[str, Plant], *, rate_limit: float = .8,
                  gear_ratios: tuple[float, float] = (1., 1.), f6_quantization: bool = True,
                  description: Mapping[str, Any] | None = None, **bounds):
         super().__init__(rate_limit=rate_limit, **bounds)
@@ -39,15 +43,15 @@ class IdentifiedPlantBackend(SimulatedBackend):
             if plants[axis].delay_s != 0.0:
                 raise ValueError(f"{axis} plant has a command delay; the resident backend realizes none")
         self.plants = (plants["yaw"], plants["pitch"])
-        # Told 0, the motor holds: no fitted bias drift at a zero command.
-        self.holding = tuple(replace(plant, disturbance=0.0) for plant in self.plants)
+        # Told 0, the motor holds: no fitted bias drift at a zero command (AxisSimulator).
+        self.sims = tuple(AxisSimulator(plant, hold_at_zero=True) for plant in self.plants)
         self.gear_ratios = gear_ratios
         self.f6_quantization = f6_quantization
         self.description = dict(description or {})
         self.applied = [0., 0.]  # what the motor runs at, after F6 quantization
 
     def wire_rate(self, axis: int, demand: float) -> float:
-        if not self.f6_quantization:
+        if not self.f6_quantization or is_f5_follower(self.plants[axis]):
             return demand
         gear = self.gear_ratios[axis]
         return f6_level_speed_rad_s(f6_level_for_rate(demand, gear, self.rate_limit), gear)
@@ -59,14 +63,14 @@ class IdentifiedPlantBackend(SimulatedBackend):
             self.applied[axis] = applied
             if dt <= 0:
                 continue
-            plant = self.holding[axis] if applied == 0.0 else self.plants[axis]
-            # Exact for a constant input over dt: the plant is first order.
-            self.position[axis], self.velocity[axis] = plant.advance(
-                self.position[axis], self.velocity[axis], applied, dt)
+            sim = self.sims[axis]
+            if sim.theta != self.position[axis]:  # moved/reset by the base backend: restart at rest there
+                sim.reset(self.position[axis], self.velocity[axis])
+            sim.omega = self.velocity[axis]
+            self.position[axis], self.velocity[axis] = sim.step(applied, dt)
             lower, upper = self.bounds[axis]
-            if not lower <= self.position[axis] <= upper:
-                self.position[axis] = max(lower, min(upper, self.position[axis]))
-                self.velocity[axis] = 0.
+            sim.clamp(lower, upper)
+            self.position[axis], self.velocity[axis] = sim.theta, sim.omega
 
 
 @dataclass(frozen=True)

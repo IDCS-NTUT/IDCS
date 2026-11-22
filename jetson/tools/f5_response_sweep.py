@@ -32,7 +32,17 @@ FIELDS = ["sample_idx", "setting_id", "axis", "trial", "direction", "phase", "pr
           "command_addrs", "command_payloads_hex", "command_tx_monotonic_ns", "elapsed_s", "phase_elapsed_s",
           "encoder_addr", "counts", "angle_rad", "omega_rad_s", "encoder_dt_s", "valid_encoder", "send_ok",
           "missing_reply", "send_dropped", "omega_valid", "reply_latency_ms", "pending_query_count",
-          "encoder_sample_monotonic_ns", "counts_b", "mirror_error_counts"]
+          "encoder_sample_monotonic_ns", "counts_b", "mirror_error_counts",
+          # --imu: pitch-stage MPU-9255, gyro minus the bias captured at rest before any motion (rad/s,
+          # raw IMU axes, not yet mapped to yaw/pitch) and accel (g), read right after the encoder.
+          "imu_t_ns", "gyro_x", "gyro_y", "gyro_z", "acc_x", "acc_y", "acc_z"]
+
+
+def open_imu():
+    """BiasedImu from jetson/motion/imu_sampler.py; bias captured now, so the stage must be still."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from jetson.motion.imu_sampler import BiasedImu
+    imu = BiasedImu(); return imu, imu.capture_bias()
 
 
 class Bus:
@@ -116,6 +126,7 @@ def main(argv=None):
     p.add_argument('--max-accel', type=float, default=0.0,
                    help='rad/s^2 slew limit on the commanded rate (0 = steps); the controller limits acceleration too')
     p.add_argument('--out', required=True, help='output CSV path (manifest written next to it)')
+    p.add_argument('--imu', action='store_true', help='log the pitch-stage gyro/accel each tick (bias at rest first)')
     a = p.parse_args(argv)
     rates = [float(x) for x in a.rates.split(',')]
     assert all(0 < r <= a.max_rate <= 1.2 for r in rates) and 0 <= a.acc <= 255
@@ -126,6 +137,7 @@ def main(argv=None):
     addrs = (2, 3) if pitch else (1,)
     sign = -1 if pitch else 1
     bus = Bus(a.port, a.baud)
+    imu, imu_bias = open_imu() if a.imu else (None, None)
     rng = random.Random(a.seed)
     plan = profile(rates, a.step_s, a.settle_s, rng, a.random_steps)
     out = Path(a.out); out.parent.mkdir(parents=True, exist_ok=True)
@@ -156,6 +168,11 @@ def main(argv=None):
                     t_enc = time.monotonic_ns()
                     c = [bus.counts(ad) for ad in addrs]
                     lat = (time.monotonic_ns() - t_enc) / 1e6
+                    imu_row = {}
+                    if imu is not None:
+                        t_imu, g, acc = imu.read()
+                        imu_row = dict(imu_t_ns=t_imu, gyro_x=g[0], gyro_y=g[1], gyro_z=g[2],
+                                       acc_x=acc[0], acc_y=acc[1], acc_z=acc[2])
                     # Guards on measured position.
                     if pitch:
                         twist = abs((c[0] - start[0]) + (c[1] - start[1]))
@@ -207,7 +224,8 @@ def main(argv=None):
                         encoder_addr=addrs[0], counts=c[0], angle_rad=angle, omega_rad_s=omega, encoder_dt_s=dt,
                         valid_encoder=1, send_ok=1, missing_reply=0, send_dropped=0, omega_valid=ov,
                         reply_latency_ms=lat, pending_query_count=0, encoder_sample_monotonic_ns=t_enc,
-                        counts_b=c[1] if pitch else '', mirror_error_counts=(c[0] - start[0]) + (c[1] - start[1]) if pitch else ''))
+                        counts_b=c[1] if pitch else '', mirror_error_counts=(c[0] - start[0]) + (c[1] - start[1]) if pitch else '',
+                        **imu_row))
                     idx += 1
                     nxt += period; time.sleep(max(0.0, nxt - time.monotonic()))
             # Final hold at the reference (latched).
@@ -216,7 +234,8 @@ def main(argv=None):
         except Exception as e:
             ok = False; stop_all(repr(e))
     manifest = dict(tool='jetson.tools.f5_response_sweep', actuation='f5_lead', ok=ok, args=vars(a), samples=idx,
-                    start_counts=start, rad_per_count=RAD_PER_COUNT, sign=sign, plan=plan, events=events)
+                    start_counts=start, rad_per_count=RAD_PER_COUNT, sign=sign, plan=plan, events=events,
+                    imu_bias=imu_bias)
     out.with_suffix('.json').write_text(json.dumps(manifest, indent=1))
     print(json.dumps(dict(ok=ok, samples=idx, csv=str(out))), flush=True)
     return 0 if ok else 2

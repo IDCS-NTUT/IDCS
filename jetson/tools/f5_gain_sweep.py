@@ -157,9 +157,12 @@ def run_once(act: Actuator, scenario, *, kp, ki, kd, latency_s, args, trace, ff=
         act.command(command)
         errors.append(scenario.target(read_t) - angle)
         if trace is not None:
-            trace.append((round(read_t, 4), round(scenario.target(read_t), 6), round(angle, 6),
-                          None if latest_error is None else round(latest_error, 6), round(command, 5),
-                          act.last))
+            point = (round(read_t, 4), round(scenario.target(read_t), 6), round(angle, 6),
+                     None if latest_error is None else round(latest_error, 6), round(command, 5), act.last)
+            if getattr(act, 'imu', None) is not None:  # --imu: + (imu_t_ns, gyro xyz rad/s, accel xyz g)
+                t_imu, g, acc = act.imu.read()
+                point += (t_imu, *(round(x, 5) for x in g), *(round(x, 4) for x in acc))
+            trace.append(point)
     act.hold(); time.sleep(0.4)
     rms = math.sqrt(sum(e * e for e in errors) / len(errors))
     return {'rms_error_rad': rms, 'ticks': len(errors), 'tick_hz_achieved': len(errors) / scenario.duration_s,
@@ -187,6 +190,7 @@ def main(argv=None):
                    help='max excursion from the SESSION start (cumulative over runs)')
     p.add_argument('--seed', type=int, default=1); p.add_argument('--out', type=Path, required=True)
     p.add_argument('--execute', action='store_true')
+    p.add_argument('--imu', action='store_true', help='append pitch-stage gyro/accel to every trace point')
     a = p.parse_args(argv)
     if a.axis == 'pitch':
         if a.pitch_min_a is None or a.pitch_max_a is None: p.error('pitch needs --pitch-min-a/--pitch-max-a')
@@ -206,6 +210,11 @@ def main(argv=None):
     log = (a.out / 'runs.jsonl').open('x')
     log.write(json.dumps(plan) + '\n')
     act = Actuator(Bus(a.port, a.baud), a)
+    act.imu = None
+    if a.imu:
+        from jetson.tools.f5_response_sweep import open_imu
+        act.imu, bias = open_imu()
+        log.write(json.dumps({'event': 'imu_bias', **bias}) + '\n')
     try:
         for index, (kp, ms, ff, rep) in enumerate(order):
             per = {}

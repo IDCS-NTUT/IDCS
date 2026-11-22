@@ -34,7 +34,8 @@ from tools.resident_health import HostHealth
 from tools.resident_host_server import review_config, previous_stability
 
 HOSTS = ('jetson', 'desktop', 'laptop', 'pi')
-ABSENT_APPROVAL = 'user:codex-pc-absent-20261118'
+ABSENT_APPROVALS = ('user:codex-pc-absent-20261118', 'user:claude-f5-baud-20261122')
+ABSENT_APPROVAL = ABSENT_APPROVALS[0]
 PRESENT_HOSTS = ('jetson', 'desktop', 'pi')
 
 
@@ -49,7 +50,7 @@ def checked_plan(value):
     approval = value['approval_ref']
     deferred = 'deferred_pc' in value
     if deferred:
-        if (value['deferred_pc'] != 'laptop' or approval != ABSENT_APPROVAL
+        if (value['deferred_pc'] != 'laptop' or approval not in ABSENT_APPROVALS
                 or value['selection']['active_pc_host'] != 'laptop'
                 or value['selection']['operation'] != 'pi-laptop-20261118-candidate6-sealed'):
             raise ValueError('deferred laptop requires the approved, unchanged candidate6 selection')

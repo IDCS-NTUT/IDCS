@@ -44,6 +44,10 @@ class Actuator:
         self.addrs = (2, 3) if self.pitch else (1,)
         self.sign = -1 if self.pitch else 1
         self.twist_since = None
+        # Session references (fixed for the whole sweep): cumulative excursion and A/B twist are guarded
+        # against these, not against each run's start (2026-11-22: per-run resets hid ~3 deg of
+        # accumulated A/B offset from a slipping coupling and 161 deg of yaw drift).
+        self.session = self.counts()
         self.reset()
 
     def counts(self):
@@ -59,7 +63,7 @@ class Actuator:
         if self.pitch:
             if not a.pitch_min_a <= c[0] <= a.pitch_max_a:
                 raise RuntimeError(f'pitch window {c[0]}')
-            twist = abs((c[0] - self.start[0]) + (c[1] - self.start[1])) * RAD_PER_COUNT
+            twist = abs((c[0] - self.session[0]) + (c[1] - self.session[1])) * RAD_PER_COUNT
             if twist > math.radians(a.twist_hard_deg):
                 raise RuntimeError(f'pitch twist {math.degrees(twist):.2f} deg > hard limit')
             if twist > math.radians(a.twist_deg):
@@ -68,6 +72,9 @@ class Actuator:
                     raise RuntimeError(f'pitch twist {math.degrees(twist):.2f} deg sustained')
             else:
                 self.twist_since = None
+        session_excursion = abs(c[0] - self.session[0]) * RAD_PER_COUNT
+        if session_excursion > a.session_guard_rad:
+            raise RuntimeError(f'cumulative excursion {session_excursion:.2f} rad from the session start')
         return self.sign * (c[0] - self.start[0]) * RAD_PER_COUNT
 
     def command(self, rate):
@@ -174,6 +181,8 @@ def main(argv=None):
     p.add_argument('--pitch-min-a', type=int); p.add_argument('--pitch-max-a', type=int)
     p.add_argument('--twist-deg', type=float, default=1.5); p.add_argument('--twist-hard-deg', type=float, default=2.0)
     p.add_argument('--twist-transient-s', type=float, default=0.1)
+    p.add_argument('--session-guard-rad', type=float, default=0.5,
+                   help='max excursion from the SESSION start (cumulative over runs)')
     p.add_argument('--seed', type=int, default=1); p.add_argument('--out', type=Path, required=True)
     p.add_argument('--execute', action='store_true')
     a = p.parse_args(argv)

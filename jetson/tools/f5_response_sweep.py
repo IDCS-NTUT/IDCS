@@ -110,7 +110,9 @@ def main(argv=None):
     p.add_argument('--hz', type=float, default=50.0)
     p.add_argument('--yaw-travel-deg', type=float, default=90.0)
     p.add_argument('--pitch-min-a', type=int); p.add_argument('--pitch-max-a', type=int)
-    p.add_argument('--diverge-deg', type=float, default=0.6)
+    p.add_argument('--diverge-deg', type=float, default=0.5, help='steady pitch twist limit')
+    p.add_argument('--diverge-transient-deg', type=float, default=1.5, help='hard twist limit (any duration)')
+    p.add_argument('--diverge-transient-s', type=float, default=0.1, help='max time above the steady limit')
     p.add_argument('--max-accel', type=float, default=0.0,
                    help='rad/s^2 slew limit on the commanded rate (0 = steps); the controller limits acceleration too')
     p.add_argument('--out', required=True, help='output CSV path (manifest written next to it)')
@@ -139,6 +141,7 @@ def main(argv=None):
     if pitch and not a.pitch_min_a <= start[0] <= a.pitch_max_a:
         raise SystemExit('pitch A outside window at start')
     div = round(a.diverge_deg / 360 * CPR); yaw_cap = round(a.yaw_travel_deg / 360 * CPR)
+    div_hard = round(a.diverge_transient_deg / 360 * CPR); over_since = None
     period = 1.0 / a.hz; idx = 0; ok = True
     prev = None; t_start = time.monotonic_ns()
     # Integrated reference in A-counts (pitch B mirrors A): never re-anchored to the encoder (see hil_backend).
@@ -155,8 +158,15 @@ def main(argv=None):
                     lat = (time.monotonic_ns() - t_enc) / 1e6
                     # Guards on measured position.
                     if pitch:
-                        if abs((c[0] - start[0]) + (c[1] - start[1])) > div:
-                            raise RuntimeError(f'pitch divergence {c}')
+                        twist = abs((c[0] - start[0]) + (c[1] - start[1]))
+                        if twist > div_hard:
+                            raise RuntimeError(f'pitch twist {twist} counts > hard limit {c}')
+                        if twist > div:
+                            over_since = over_since or time.monotonic()
+                            if time.monotonic() - over_since > a.diverge_transient_s:
+                                raise RuntimeError(f'pitch twist {twist} counts above steady limit too long {c}')
+                        else:
+                            over_since = None
                         if not a.pitch_min_a <= c[0] <= a.pitch_max_a:
                             raise RuntimeError(f'pitch window {c[0]}')
                     elif abs(c[0] - start[0]) > yaw_cap:

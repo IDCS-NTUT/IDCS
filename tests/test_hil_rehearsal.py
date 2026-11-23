@@ -71,5 +71,7 @@ def test_real_time_stop_is_reproven_while_feedback_rounds_keep_the_queue_busy():
     end = time.monotonic() + 0.35          # let the 200 ms proof expire while feedback rounds run
     while time.monotonic() < end:
         owner.tick()
-    assert not owner.status()["stopped"]
-    assert call("stop")["stopped"]          # re-proven although the queue was busy
+    assert owner.status()["stopped"]        # kept fresh by the owner while stopped and not activated
+    owner.runtime.stopped_samples.clear()   # and if it lapses anyway, stop() re-proves behind busy reads
+    assert call("stop")["stopped"]
+    t0 = time.monotonic(); assert call("stop")["stopped"]; assert time.monotonic() - t0 < 0.02

@@ -193,6 +193,19 @@ class HilSerialOwner:
             self.revoke('uncertain serial wire')
         if not self.runtime.queue and self.clock()-self.last_feedback_round>=20_000_000:
             self.query_feedback();self.last_feedback_round=self.clock()
+        self._keep_stop_proof_fresh()
+
+    def _keep_stop_proof_fresh(self,refresh_ns=100_000_000):
+        """While stopped and not activated, keep the F1 stop proof young (status reads only). The first
+        permit re-checks the stop before activating; re-proving on demand behind queued feedback reads
+        outlived the permit's 100 ms window (rehearsal 2026-11-23)."""
+        runtime=self.runtime
+        if runtime is None or self.stop_requested_ns is None or runtime.fence.lease is not None:return
+        if any(_func_to_byte(c.func)==0xF1 for c in runtime.queue):return
+        now=self.clock();samples=runtime.stopped_samples
+        if (set(samples)!=set(runtime.fence.addresses)
+                or any(now-v.query_started_ns>refresh_ns for v in samples.values())):
+            runtime.query_stopped()
 
     def status(self):
         now=self.clock();runtime=self.runtime;stopped=False

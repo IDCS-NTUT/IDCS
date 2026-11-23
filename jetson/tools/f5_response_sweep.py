@@ -42,7 +42,13 @@ def open_imu():
     """BiasedImu from jetson/motion/imu_sampler.py; bias captured now, so the stage must be still."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from jetson.motion.imu_sampler import BiasedImu
-    imu = BiasedImu(); return imu, imu.capture_bias()
+    imu = BiasedImu()
+    # DLPF 41 Hz (CONFIG bits 2:0 = 3, 5.9 ms delay): at 50 Hz logging the default (off, ~250 Hz) aliases
+    # stepper holding vibration into the samples (bench 2026-11-23: instantaneous gyro up to 2x encoder rate).
+    bus, addr = imu.reader.bus, imu.reader.addr
+    before = bus.read_byte_data(addr, 0x1A); bus.write_byte_data(addr, 0x1A, (before & 0xF8) | 3)
+    info = imu.capture_bias(); info.update(dlpf_config_before=before, dlpf_config=(before & 0xF8) | 3)
+    return imu, info
 
 
 class Bus:
@@ -127,6 +133,8 @@ def main(argv=None):
                    help='rad/s^2 slew limit on the commanded rate (0 = steps); the controller limits acceleration too')
     p.add_argument('--out', required=True, help='output CSV path (manifest written next to it)')
     p.add_argument('--imu', action='store_true', help='log the pitch-stage gyro/accel each tick (bias at rest first)')
+    p.add_argument('--track-deg', type=float, default=2.0,
+                   help='static reference/encoder allowance (plus |rate| x 0.15 s); the loaded yaw overshoots ~2.3 deg')
     a = p.parse_args(argv)
     rates = [float(x) for x in a.rates.split(',')]
     assert all(0 < r <= a.max_rate <= 1.2 for r in rates) and 0 <= a.acc <= 255
@@ -157,7 +165,7 @@ def main(argv=None):
     period = 1.0 / a.hz; idx = 0; ok = True
     prev = None; t_start = time.monotonic_ns()
     # Integrated reference in A-counts (pitch B mirrors A): never re-anchored to the encoder (see hil_backend).
-    ref = float(start[0]); ref_t = time.monotonic(); track = round(2.0 / 360 * CPR)
+    ref = float(start[0]); ref_t = time.monotonic(); track = round(a.track_deg / 360 * CPR)
     u = 0.0  # slewed rate actually commanded
     with out.open('x', newline='') as fh:
         w = csv.DictWriter(fh, fieldnames=FIELDS); w.writeheader()

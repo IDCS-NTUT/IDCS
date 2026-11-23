@@ -162,7 +162,11 @@ class HilSerialOwner:
         if self.runtime is not None:
             if self.stop_requested_ns is None:
                 self.stop_requested_ns=self.clock();self.runtime.request_stop()
-            elif not self.runtime.queue and not self.status()['stopped']:
+            elif (not self.status()['stopped']
+                    and not any(_func_to_byte(c.func)==0xF1 for c in self.runtime.queue)):
+                # Re-prove with fresh F1 reads. Waiting for an empty queue never happened in practice: the
+                # 20 ms feedback rounds (~36 ms of reads) keep it busy, so the 200 ms proof from prepare
+                # expired before the first permit ('activation stop unconfirmed', rehearsal 2026-11-23).
                 self.runtime.query_stopped()
         return self.status()
 

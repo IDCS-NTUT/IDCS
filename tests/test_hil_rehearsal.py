@@ -47,3 +47,29 @@ def test_sim_step_count_agrees_with_encoder_in_envelope_units():
     enc = int.from_bytes(b.send_command(3, 0x31, [], response_expected=True, expected_response_len=6), "big", signed=True)
     steps = int.from_bytes(b.send_command(3, 0x33, [], response_expected=True, expected_response_len=4), "big", signed=True)
     assert enc == 16384 and steps == 3200
+
+
+def test_real_time_stop_is_reproven_while_feedback_rounds_keep_the_queue_busy():
+    """Rehearsal 2026-11-23: the first permit's stop re-check never ran ('activation stop unconfirmed')."""
+    from common.gimbal.mks_servo42_rs485 import RS485Bus
+    from jetson.control.resident import ResidentControlProfile
+    from jetson.motion.hil_serial import HilSerialOwner
+    from tests.test_resident_hil import envelope, grant
+    from tools.resident_hil_serial import dispatch
+
+    class SimBus(RS485Bus):
+        def __post_init__(self):
+            self._serial = SimPort(addresses=tuple(envelope().addresses), timeout=self.timeout)
+    g = grant(ResidentControlProfile(acceleration_limit=20.), now=time.monotonic_ns())
+    owner = HilSerialOwner(capable=True, bus_factory=lambda: SimBus("sim", timeout=.05, max_retries=1),
+                           grant_reader=lambda: g, boot_id="boot", clock=time.monotonic_ns, session="serial")
+
+    def call(action, body=None):
+        return dispatch(owner, dict(action=action, body=body))
+    call("authorize", g.grant_id)
+    assert call("stop")["stopped"]
+    end = time.monotonic() + 0.35          # let the 200 ms proof expire while feedback rounds run
+    while time.monotonic() < end:
+        owner.tick()
+    assert not owner.status()["stopped"]
+    assert call("stop")["stopped"]          # re-proven although the queue was busy

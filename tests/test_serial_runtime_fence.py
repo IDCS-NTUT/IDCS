@@ -269,3 +269,13 @@ def test_scoped_terminal_publication_keeps_token_and_actual_wire_time_separate_f
     assert event.type!='SerialFirmwareStopped'
     bad=event.model_dump();bad['wire_completed_ns']=None
     with pytest.raises(ValueError):SerialRuntimeOutcome.model_validate(bad)
+
+
+def test_stop_status_query_allows_one_retry():
+    """Bench 2026-11-23: a single missed F1 reply right after F7 voided the stop proof."""
+    import inspect
+    from jetson.motion import serial_runtime
+    src = inspect.getsource(serial_runtime.ResidentSerialQueue.query_stopped)
+    assert "retry=1" in src
+    from tools import resident_hil_serial
+    assert "max_retries=1" in inspect.getsource(resident_hil_serial.serve)

@@ -64,7 +64,7 @@ def serve(*,port,baud,commands='tcp://127.0.0.1:25576'):
     from common.gimbal.mks_servo42_rs485 import RS485Bus
     # Marker/grant are read only, never created. Bus construction is lazy.
     owner=HilSerialOwner(capable=True,bus_factory=lambda:RS485Bus(port,
-        baudrate=baud,timeout=.01,max_retries=0),
+        baudrate=baud,timeout=.05,max_retries=1),  # 10 ms missed a yaw F1 reply right after F7 (bench 2026-11-23)
         grant_reader=GrantReader(),boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns)
     stop=install_signal_handlers()
     with zmq.Context() as context:

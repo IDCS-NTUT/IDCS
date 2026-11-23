@@ -56,8 +56,9 @@ class ResidentSerialQueue:
 
     def query_stopped(self):
         for address in sorted(self.fence.addresses):
+            # One retry: a status read is harmless to repeat, and a missed reply must not void the stop proof.
             command=SerialCommand(cmd_id=f'resident-status:{address}:{self.clock()}',func='F1',addr=address,
-                payload=(),expect_reply=True,expected_len=1,priority='normal',target='gimbal',timeout_ms=None,retry=0)
+                payload=(),expect_reply=True,expected_len=1,priority='normal',target='gimbal',timeout_ms=None,retry=1)
             self.execution.admit(command);self.queue.append(command)
 
     def request_stop(self):

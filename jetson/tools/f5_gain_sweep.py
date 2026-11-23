@@ -110,6 +110,25 @@ class Actuator:
         else:
             self.bus.f5(self.addrs[0], 1, self.a.acc, target)
 
+    def recentre(self, rpm=3, tolerance=10, timeout_s=15.0, clock=time.monotonic, sleep=time.sleep):
+        """Return slowly to the SESSION start between scenarios: they end away from their start (a ramp
+        holds at +0.3 rad), and chaining them made the session excursion guard trip (2026-11-23)."""
+        target = self.session[0]
+        if self.dual:
+            self.bus.multi_f5([(2, rpm, self.a.acc, target), (3, rpm, self.a.acc, self.a.pitch_b_offset - target)])
+        else:
+            self.bus.f5(self.addrs[0], rpm, self.a.acc, target)
+        end = clock() + timeout_s
+        while True:
+            c = self.counts(); self.last = c
+            if abs(c[0] - target) <= tolerance and all(self.bus.read(ad, 0xF1, 1)[0] == 1 for ad in self.addrs):
+                break
+            if clock() > end:
+                raise RuntimeError(f'recentre timeout at {c} (target {target})')
+            sleep(0.02)
+        sleep(0.3)
+        self.reset()
+
     def stop_all(self):
         for ad in self.addrs:
             try: self.bus.stop(ad)
@@ -233,6 +252,7 @@ def main(argv=None):
             for sc in scenarios:
                 trace = []
                 per[sc.name] = run_once(act, sc, kp=kp, ki=a.ki, kd=a.kd, latency_s=ms / 1000.0, args=a, trace=trace, ff=ff)
+                act.recentre()
                 tag = 'ff' + '_'.join(f'{v:g}' for v in ff)
                 (a.out / f'{a.axis}_kp{kp:g}_L{ms:g}_{tag}_r{rep}_{sc.name}.json').open('x').write(json.dumps(trace))
             row = {'event': 'run', 'index': index, 'axis': a.axis, 'kp': kp, 'ki': a.ki, 'kd': a.kd, 'latency_ms': ms,

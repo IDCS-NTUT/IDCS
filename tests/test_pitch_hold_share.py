@@ -51,3 +51,17 @@ def test_gain_sweep_actuator_b_only_commands_b():
     act = gs.Actuator(GBus(), args)
     act.angle(); act.command(0.2); act.hold()
     assert {ad for ad, _ in act.bus.f5s} == {3}
+
+
+def test_gain_sweep_recentres_to_the_session_start():
+    from jetson.tools import f5_gain_sweep as gs
+    class GBus:
+        def __init__(self): self.c = {1: 100}; self.f5s = []
+        def read(self, ad, func, n): return b'\x01'
+        def counts(self, ad): return self.c[ad]
+        def f5(self, ad, rpm, acc, t): self.f5s.append((ad, rpm, t)); self.c[ad] = t
+    args = SimpleNamespace(axis='yaw', acc=50, lead_s=0.1, session_guard_rad=0.5, pitch_b_offset=0)
+    act = gs.Actuator(GBus(), args)
+    act.bus.c[1] = 1500                                  # a scenario ended 0.5 rad away
+    act.recentre(sleep=lambda s: None)
+    assert act.bus.f5s[-1] == (1, 3, 100) and act.start == [100]

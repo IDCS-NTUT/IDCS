@@ -5,8 +5,9 @@
 1. **Manual movement** (Camera real HIL): manual on (GPIO5), FIRE CTRL on, joystick slews (<= 0.5 rad/s,
    2 rad/s^2). Check both axes move the right way and stop when the stick centres or FIRE CTRL goes off.
 2. **ROI lock on a stationary target**: Menu -> Select ROI -> box -> lock (SOP). Automatic, FIRE CTRL on.
-   Switch to manual, slew the gimbal a little off the target with the joystick, switch back to automatic
-   and watch it return: the step response on the real camera.
+   Switch to manual, slew the gimbal a little off the target with the joystick, switch manual off (motion
+   pauses), then re-arm automatic with FIRE CTRL off -> on, joystick centred, and watch it return: the step
+   response on the real camera.
 3. **ROI on a slowly moving target**: the gimbal follows. No distance estimation: an ROI target has no
    class size, so the controller aims the camera centre at it (no laser parallax).
 4. **SIM HIL** (Single, Fast, Swarm) as below, if time allows.

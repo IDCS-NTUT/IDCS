@@ -44,20 +44,22 @@ def test_command_to_motion():
 
 
 class _Reader:
+    """Holding vibration (zero-mean wobble) always; `moving` adds a real rotation that speeds up."""
     def __init__(self, moving=False):
         self.moving = moving; self.i = 0
 
     def read(self):
         self.i += 1
-        wobble = 0.05 * math.sin(self.i) if self.moving else 0.0
-        return (0.0, 0.0, 1.0), (0.01 + wobble, -0.02, 0.003)
+        wobble = 0.015 * math.sin(self.i)
+        ramp = 0.0001 * self.i if self.moving else 0.0
+        return (0.0, 0.0, 1.0), (0.01 + wobble + ramp, -0.02, 0.003)
 
 
 def test_bias_capture_and_refusal():
     imu = BiasedImu(reader=_Reader(), clock=lambda: 5)
     info = imu.capture_bias(sleep=lambda s: None)
-    assert info['bias_rad_s'] == pytest.approx([0.01, -0.02, 0.003])
-    assert imu.read()[1] == pytest.approx((0.0, 0.0, 0.0))
+    assert info['bias_rad_s'] == pytest.approx([0.01, -0.02, 0.003], abs=2e-4)   # vibration averages out
+    assert info['std_rad_s'] > 0.01                                               # ... though it is there
     with pytest.raises(RuntimeError):
         BiasedImu(reader=_Reader(moving=True)).capture_bias(sleep=lambda s: None)
 

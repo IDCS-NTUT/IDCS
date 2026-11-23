@@ -94,17 +94,23 @@ class BiasedImu:
         self.clock = clock
         self.bias = (0.0, 0.0, 0.0)
 
-    def capture_bias(self, seconds=1.0, hz=200.0, max_std_rad_s=0.01, sleep=time.sleep):
-        """Average the gyro while the stage is still; refuses if it is not (std above max_std)."""
+    def capture_bias(self, seconds=1.0, hz=200.0, max_drift_rad_s=0.005, sleep=time.sleep):
+        """Average the gyro while the stage is still. Stillness = the first- and second-half means agree
+        within max_drift: holding vibration (DLPF off, per-sample spread ~0.01 rad/s) averages out,
+        real motion does not (bench 2026-11-23)."""
         n = max(10, int(seconds * hz)); rows = []
         for _ in range(n):
             rows.append(self.reader.read()[1]); sleep(1.0 / hz)
+        h = n // 2
         mean = tuple(sum(r[i] for r in rows) / n for i in range(3))
+        first = [sum(r[i] for r in rows[:h]) / h for i in range(3)]
+        second = [sum(r[i] for r in rows[h:]) / (n - h) for i in range(3)]
+        drift = max(abs(first[i] - second[i]) for i in range(3))
         std = max(math.sqrt(sum((r[i] - mean[i]) ** 2 for r in rows) / n) for i in range(3))
-        if std > max_std_rad_s:
-            raise RuntimeError(f'gyro not still during bias capture (std {std:.4f} rad/s)')
+        if drift > max_drift_rad_s:
+            raise RuntimeError(f'gyro not still during bias capture (mean changed {drift:.4f} rad/s)')
         self.bias = mean
-        return dict(bias_rad_s=list(mean), std_rad_s=std, samples=n)
+        return dict(bias_rad_s=list(mean), std_rad_s=std, half_mean_drift_rad_s=drift, samples=n)
 
     def read(self):
         """(t_ns, gyro minus bias, accel)."""

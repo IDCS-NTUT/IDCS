@@ -36,3 +36,8 @@ def test_owner_status_reports_the_panel_session(monkeypatch):
     hil.physical(f)
     status = f.bridge.handle(OwnerCommand(request_id="s", phase="status"), now_ns=f.now[0])
     assert status["panel_session"] == "panel"
+
+
+def test_coordinator_session_from_operator_status_when_owner_has_no_token():
+    grant, missing = build(owner=dict(OWNER, token=None), coordinator_session="from-operator")
+    assert missing == [] and grant["coordinator_session"] == "from-operator"

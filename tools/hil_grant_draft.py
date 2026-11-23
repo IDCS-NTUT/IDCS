@@ -33,6 +33,17 @@ def owner_status(endpoint="tcp://127.0.0.1:25560", timeout_ms=3000):
         return json.loads(s.recv_string())
 
 
+def operator_coordinator_session(endpoint="tcp://127.0.0.1:5590", timeout_ms=3000):
+    """Read-only: the operator agent's `status` command (as the panel display polls) carries the
+    coordinator session in its runtime state; used when the motion owner holds no token yet."""
+    import zmq
+    with zmq.Context() as ctx, ctx.socket(zmq.REQ) as s:
+        s.setsockopt(zmq.LINGER, 0); s.setsockopt(zmq.RCVTIMEO, timeout_ms); s.connect(endpoint)
+        s.send_string(json.dumps({"type": "OperatorCommand", "command": "status"}))
+        reply = json.loads(s.recv_string())
+    return ((reply.get("state") or {}).get("runtime") or {}).get("coordinator_session")
+
+
 def serial_status():
     from common.resident_hil_rpc import HilSerialClient
     return HilSerialClient().status()
@@ -47,13 +58,14 @@ def profile_digests(config_dir: Path, sources):
 
 
 def assemble(*, boot_id, owner, serial, envelope_text, digests, sources, calibration, qualification,
-             attest, minutes, now_ns):
+             attest, minutes, now_ns, coordinator_session=None):
     from common.resident_hil import HilGrant
     missing = []
     if not owner.get("real_capable"):
         missing.append("motion owner is not HIL-capable (resident_hil.enabled false or owners not restarted)")
     token = owner.get("token") or {}
-    sessions = dict(coordinator_session=token.get("coordinator_session"), bridge_session=owner.get("bridge_session"),
+    sessions = dict(coordinator_session=token.get("coordinator_session") or coordinator_session,
+                    bridge_session=owner.get("bridge_session"),
                     panel_session=owner.get("panel_session"),
                     serial_session=(serial or {}).get("serial_session"))
     for key, value in sessions.items():
@@ -92,6 +104,12 @@ def main(argv=None):
     assert 0 < a.minutes < 60, "a bench grant expires within one hour"
     sources = tuple(x for x in a.sources.split(",") if x)
     owner = owner_status()
+    coordinator = None
+    if not (owner.get("token") or {}).get("coordinator_session"):
+        try:
+            coordinator = operator_coordinator_session()
+        except Exception as exc:  # noqa: BLE001 - reported as missing
+            print(f"operator status: {exc!r}")
     try:
         serial = serial_status()
     except Exception as exc:  # noqa: BLE001 - serial service not running is a reported gap
@@ -102,7 +120,7 @@ def main(argv=None):
         calibration=sha256_file(a.calibration_evidence), qualification=sha256_file(a.qualification_evidence),
         attest=dict(wiring=a.attest_wiring_repaired, motors=a.attest_every_motor_answers,
                     stop=a.attest_loaded_stop_qualified),
-        minutes=a.minutes, now_ns=time.monotonic_ns())  # the clock the HIL owner checks against
+        minutes=a.minutes, now_ns=time.monotonic_ns(), coordinator_session=coordinator)  # the clock the HIL owner checks against
     if missing:
         print("NOT READY:"); [print("  -", m) for m in missing]
         return 2

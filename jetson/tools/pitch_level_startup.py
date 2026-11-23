@@ -52,6 +52,7 @@ def main(argv=None):
     p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=115200)
     p.add_argument('--rpm', type=int, default=2); p.add_argument('--acc', type=int, default=50)
     p.add_argument('--imu-bus', type=int, default=7)
+    p.add_argument('--settle-s', type=float, default=1.5, help='wait before each IMU averaging window')
     p.add_argument('--static-gyro', type=float, default=0.005,
                    help='max change of the mean gyro between the halves of the averaging window (rad/s)')
     p.add_argument('--record', required=True, help='JSON record path (must not exist)')
@@ -94,8 +95,16 @@ def main(argv=None):
         step('null_move', max_deviation_counts=dev)
 
     def imu_pitch():
-        acc, gmax = imu.average()
-        if gmax > a.static_gyro: stop(f'IMU not static (mean gyro changed {gmax:.4f} rad/s within the window)', 3)
+        # The stage keeps swaying briefly after streamed hold frames or a move (bench 2026-11-23):
+        # settle first, then up to three averaging windows.
+        for attempt in range(3):
+            time.sleep(a.settle_s)
+            acc, gmax = imu.average()
+            step('imu_window', attempt=attempt, mean_gyro_change=round(gmax, 5))
+            if gmax <= a.static_gyro:
+                break
+        else:
+            stop(f'IMU not static (mean gyro changed {gmax:.4f} rad/s within the window, 3 tries)', 3)
         ax, ay, az = acc; roll = math.atan2(-ay, az)
         return imu_pitch_up_rad(ax, ay, az, mount), roll, acc
 

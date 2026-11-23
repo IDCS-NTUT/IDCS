@@ -237,6 +237,8 @@ class HilMotionOwner(SoftwareMotionOwner):
             self.last_slip_warnings=list(getattr(backend,'slip_warnings',[]))
         return dict(reply,real_capable=True,bridge_session=self.session,boot_id=self.boot_id,
             slip_warnings=self.last_slip_warnings,
+            # Read-only: the panel process's session, so a bench grant can be bound to it (tools/hil_grant_draft.py).
+            panel_session=None if self.panel is None else self.panel.panel_session,
             imu_error=None if self.imu is None else self.imu.error,
             hil_state=self.hil_state,hil_reason=self.hil_reason,deliberate=self.deliberate,
             actual_backend=self.bridge.backend.kind,stopped=self.bridge.gate.stopped and self.hil_state!='fault')

@@ -1,0 +1,122 @@
+"""Turn the resident HIL capability on or off for one bench session, without touching the sealed release.
+
+`enable` adds a systemd drop-in to each participating unit that appends configs/bench/hil_session.yaml
+(resident_hil.enabled: true) to its --config-extra, reloads systemd and restarts the units that run;
+`disable` removes every drop-in (the units are then exactly the sealed ones again) and restarts them.
+`status` reports drop-ins, unit state and, on the Jetson, the motion owner's capability.
+
+Jetson (system units, run with sudo): idcs-bridge, idcs-controller, idcs-operator-agent, idcs-serial
+(the serial unit is only restarted if it already runs). Pi (user units): idcs-manual (panel runtime).
+The capability grants nothing by itself: movement still needs the serial service, the root-owned real-bus
+marker and grant, and the physical panel's deliberate FIRE CTRL edge (docs/sim_hil_runsheet.md).
+`disable` refuses while the motion owner reports a ready or active HIL session (revoke first).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+OVERLAY = "configs/bench/hil_session.yaml"
+DROPIN = "50-hil-session.conf"
+UNITS = {"jetson": ("idcs-bridge", "idcs-controller", "idcs-operator-agent", "idcs-serial"),
+         "pi": ("idcs-manual",)}
+
+
+def compose_exec(exec_line: str, overlay: str = OVERLAY) -> str:
+    """The unit's ExecStart with the overlay added to --config-extra (appended if absent)."""
+    args = shlex.split(exec_line)
+    if overlay in " ".join(args):
+        raise ValueError("overlay already present")
+    for i, arg in enumerate(args):
+        if arg == "--config-extra" and i + 1 < len(args):
+            args[i + 1] = args[i + 1] + "," + overlay if args[i + 1] else overlay
+            return shlex.join(args)
+        if arg.startswith("--config-extra="):
+            value = arg.split("=", 1)[1]
+            args[i] = "--config-extra=" + (value + "," + overlay if value else overlay)
+            return shlex.join(args)
+    return shlex.join(args + ["--config-extra", overlay])
+
+
+def dropin_text(exec_line: str) -> str:
+    return ("# tools/hil_session.py: bench HIL session only; `hil_session.py disable` removes this file.\n"
+            "[Service]\nExecStart=\nExecStart=" + compose_exec(exec_line) + "\n")
+
+
+def main_exec_line(unit_cat: str) -> str:
+    """First ExecStart= of the unit file itself (before any drop-in) from `systemctl cat`."""
+    for line in unit_cat.splitlines():
+        if line.startswith("# /") and ".service.d/" in line:
+            break
+        if line.startswith("ExecStart=") and line != "ExecStart=":
+            return line[len("ExecStart="):]
+    raise ValueError("no ExecStart in the unit file")
+
+
+class Host:
+    def __init__(self, role, run=subprocess.run):
+        self.role, self.run = role, run
+        self.user = role == "pi"
+        self.base = (Path.home() / ".config/systemd/user") if self.user else Path("/etc/systemd/system")
+
+    def sc(self, *args, check=True):
+        cmd = ["systemctl"] + (["--user"] if self.user else []) + list(args)
+        return self.run(cmd, check=check, capture_output=True, text=True)
+
+    def dropin(self, unit):
+        return self.base / f"{unit}.service.d" / DROPIN
+
+    def active(self, unit):
+        return self.sc("is-active", unit, check=False).stdout.strip() == "active"
+
+
+def owner_capable():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from tools.hil_grant_draft import owner_status
+    return owner_status()
+
+
+def main(argv=None, host=None, owner=owner_capable):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("action", choices=("enable", "disable", "status"))
+    p.add_argument("--role", choices=tuple(UNITS), required=True)
+    a = p.parse_args(argv)
+    h = host or Host(a.role)
+    units = UNITS[a.role]
+    if a.action == "disable" and a.role == "jetson":
+        st = owner()
+        if st.get("hil_state") in ("ready", "active") or (st.get("real_capable") and st.get("stopped") is False):
+            raise SystemExit(f"refused: HIL session {st.get('hil_state')} / stopped={st.get('stopped')}; revoke first")
+    changed = []
+    for unit in units:
+        f = h.dropin(unit)
+        if a.action == "enable" and not f.exists():
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(dropin_text(main_exec_line(h.sc("cat", unit).stdout)))
+            changed.append(unit)
+        elif a.action == "disable" and f.exists():
+            f.unlink()
+            try: f.parent.rmdir()
+            except OSError: pass
+            changed.append(unit)
+    if changed:
+        h.sc("daemon-reload")
+        for unit in changed:
+            if h.active(unit) or unit != "idcs-serial":
+                h.sc("try-restart", unit)
+    report = {u: dict(dropin=h.dropin(u).exists(), active=h.active(u)) for u in units}
+    if a.role == "jetson":
+        try:
+            st = owner(); report["motion_owner"] = {k: st.get(k) for k in ("real_capable", "hil_state", "stopped")}
+        except Exception as exc:  # noqa: BLE001 - reported, the restart may still be in progress
+            report["motion_owner"] = dict(error=repr(exc))
+    print(json.dumps(dict(action=a.action, changed=changed, units=report), indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

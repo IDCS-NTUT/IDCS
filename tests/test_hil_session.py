@@ -1,0 +1,54 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from tools import hil_session as hs
+
+
+def test_compose_appends_or_extends_config_extra():
+    assert hs.compose_exec("/py -m jetson.motion.runtime --config configs/base --pose-export tcp://0.0.0.0:5558") \
+        == "/py -m jetson.motion.runtime --config configs/base --pose-export tcp://0.0.0.0:5558 --config-extra configs/bench/hil_session.yaml"
+    assert hs.compose_exec("/py -m tools.serial_io_service --config configs/base --config-extra configs/bench/uncoupled.yaml") \
+        .endswith("--config-extra configs/bench/uncoupled.yaml,configs/bench/hil_session.yaml")
+    with pytest.raises(ValueError):
+        hs.compose_exec("/py x --config-extra configs/bench/hil_session.yaml")
+
+
+def test_main_exec_line_ignores_dropins():
+    cat = "# /etc/systemd/system/u.service\n[Service]\nExecStartPre=/g\nExecStart=/py -m a --config c\n" \
+          "# /etc/systemd/system/u.service.d/50-hil-session.conf\n[Service]\nExecStart=\nExecStart=/py -m a --config c --config-extra x\n"
+    assert hs.main_exec_line(cat) == "/py -m a --config c"
+
+
+class FakeHost:
+    def __init__(self, tmp, active=("idcs-bridge", "idcs-controller", "idcs-operator-agent")):
+        self.base = tmp; self.calls = []; self.act = set(active)
+
+    def dropin(self, unit): return self.base / f"{unit}.service.d" / hs.DROPIN
+    def active(self, unit): return unit in self.act
+
+    def sc(self, *args, check=True):
+        self.calls.append(args)
+        out = "# /etc/systemd/system/x.service\nExecStart=/py -m m --config configs/base\n" if args[0] == "cat" else ""
+        return SimpleNamespace(stdout=out)
+
+
+def test_enable_then_disable_leaves_no_dropin_and_restarts_only_running_serial(tmp_path, capsys):
+    h = FakeHost(tmp_path)
+    ok = lambda: dict(real_capable=True, hil_state="disabled", stopped=True)
+    assert hs.main(["enable", "--role", "jetson"], host=h, owner=ok) == 0
+    assert all(h.dropin(u).exists() for u in hs.UNITS["jetson"])
+    assert "--config-extra configs/bench/hil_session.yaml" in h.dropin("idcs-bridge").read_text()
+    restarted = [c[1] for c in h.calls if c[0] == "try-restart"]
+    assert "idcs-serial" not in restarted and "idcs-bridge" in restarted
+    assert hs.main(["disable", "--role", "jetson"], host=h, owner=ok) == 0
+    assert not any(h.dropin(u).exists() for u in hs.UNITS["jetson"])
+
+
+def test_disable_refused_during_a_live_session(tmp_path):
+    h = FakeHost(tmp_path)
+    hs.main(["enable", "--role", "jetson"], host=h, owner=lambda: {})
+    with pytest.raises(SystemExit):
+        hs.main(["disable", "--role", "jetson"], host=h, owner=lambda: dict(real_capable=True, hil_state="active"))
+    assert h.dropin("idcs-bridge").exists()

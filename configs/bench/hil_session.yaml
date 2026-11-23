@@ -1,0 +1,5 @@
+# Bench HIL session overlay (tools/hil_session.py adds it through systemd drop-ins; never loaded by default).
+# Makes the participating owners HIL-capable; grants nothing by itself: movement still needs the serial
+# service, the root-owned real-bus marker and grant, and the physical panel's deliberate FIRE CTRL edge.
+resident_hil:
+  enabled: true

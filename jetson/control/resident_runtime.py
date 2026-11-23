@@ -103,6 +103,8 @@ class SoftwareControllerOwner:
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',default='configs/base')
+    parser.add_argument('--config-extra',default='',
+        help='comma-separated overlays, e.g. configs/bench/hil_session.yaml (tools/hil_session.py)')
     parser.add_argument('--commands',type=loopback_endpoint,default='tcp://127.0.0.1:25561')
     parser.add_argument('--snapshots',type=loopback_endpoint,default='tcp://127.0.0.1:25564')
     parser.add_argument('--intents',type=loopback_endpoint,default='tcp://127.0.0.1:25557')
@@ -119,7 +121,7 @@ def main(argv=None):
     parser.add_argument('--check',action='store_true')
     args=parser.parse_args(argv)
     if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
-    paths=resolve_config_paths(args.config);bundle=runtime_bundle(paths);config=bundle.mutable_copy()
+    paths=resolve_config_paths(args.config,args.config_extra);bundle=runtime_bundle(paths);config=bundle.mutable_copy()
     control=ControlConfig.from_raw_config(config,(1280,720));laser=LaserMountConfig.from_raw_config(config)
     from common.resident_hil import enabled,command_context
     hil_capable=enabled(config)

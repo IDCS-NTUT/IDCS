@@ -139,6 +139,8 @@ def main(argv=None):
     parser.add_argument('--pose-period-ms',type=float,default=5.,
         help='pose publication period (the controller still ticks at 50 Hz)')
     parser.add_argument('--config',default='configs/base')
+    parser.add_argument('--config-extra',default='',
+        help='comma-separated overlays, e.g. configs/bench/hil_session.yaml (tools/hil_session.py)')
     parser.add_argument('--duration-s',type=float)
     parser.add_argument('--check',action='store_true')
     args=parser.parse_args(argv)
@@ -146,7 +148,7 @@ def main(argv=None):
     if not 1<=args.pose_period_ms<=20:parser.error('pose period must be 1..20 ms')
     from common.config import resolve_config_paths
     from common.live_config import runtime_bundle,resident_settings
-    paths=resolve_config_paths(args.config);bundle=runtime_bundle(paths)
+    paths=resolve_config_paths(args.config,args.config_extra);bundle=runtime_bundle(paths)
     from jetson.motion.plant import SimulatedMountConfig
     from common.resident_hil import enabled,command_context
     hil_capable=enabled(bundle.data)

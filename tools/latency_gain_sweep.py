@@ -31,7 +31,8 @@ from typing import Callable, Sequence
 
 import numpy as np
 
-from common.gimbal.gray_box import AxisPlant, AxisSimulator, is_f5_follower, load_qualified_plants
+from common.gimbal.gray_box import (AxisPlant, AxisSimulator, is_f5_follower, load_plants_accepting_deviation,
+                                    load_qualified_plants)
 from common.gimbal.mks_servo42_rs485 import MksServo42Axis, min_f6_speed_rad_s
 from jetson.control.feedforward import TargetRateKalman
 from jetson.control.pid import AxisPIDConfig, BasicPID, PIDInput
@@ -364,17 +365,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--fps", type=float, default=60.0, help="observation rate (frames or encoder samples)")
     parser.add_argument("--rate-limit", type=float, default=0.8,
                         help="rate cap on actual speed (rad/s); must reach the slowest F6 level")
+    parser.add_argument("--accel-limit", type=float, default=3.5, help="controller acceleration limit (rad/s^2)")
+    parser.add_argument("--accept-deviation", default=None,
+                        help="reason: tune on a fit whose validation did not qualify (recorded in the output)")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
 
-    plants = load_qualified_plants(args.fit_report, args.validation_report)
+    deviation = None
+    if args.accept_deviation is not None:
+        plants, failures = load_plants_accepting_deviation(args.fit_report, args.validation_report,
+                                                           reason=args.accept_deviation)
+        deviation = {"reason": args.accept_deviation, "validation_failures": failures}
+    else:
+        plants = load_qualified_plants(args.fit_report, args.validation_report)
     kp_grid = np.geomspace(0.25, 40.0, 48)
     compare = dict(item.split(":") for item in args.compare.split(",") if item)
     report = {
         "format": REPORT_FORMAT, "version": REPORT_VERSION,
         "objective": "mean true-pointing RMS error over search scenarios",
         "loop": asdict(LoopConfig(quantize_f6=not args.no_quantize, fps=args.fps,
-                                  rate_limit_rad_s=args.rate_limit)),
+                                  rate_limit_rad_s=args.rate_limit, accel_limit_rad_s2=args.accel_limit)),
+        "deviation": deviation,
         "f6_speed_model": "measured_2026_09_27",
         "sources": {
             "fit_report": str(args.fit_report), "fit_report_sha256": _sha256(args.fit_report),
@@ -389,7 +400,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for axis in args.axes.split(","):
         plant = plants[axis]
         loop = LoopConfig(quantize_f6=not args.no_quantize, fps=args.fps,
-                          rate_limit_rad_s=args.rate_limit)
+                          rate_limit_rad_s=args.rate_limit, accel_limit_rad_s2=args.accel_limit)
         report["axes"][axis] = {}
         for ms in (float(v) for v in args.latencies_ms.split(",")):
             latency = LatencySpec(base_s=ms / 1000.0, jitter_s=args.jitter_ms / 1000.0)

@@ -22,7 +22,7 @@ from typing import Sequence
 
 import numpy as np
 
-from common.gimbal.gray_box import load_qualified_plants
+from common.gimbal.gray_box import load_plants_accepting_deviation, load_qualified_plants
 from tools.latency_gain_sweep import (
     FeedforwardConfig,
     Gains,
@@ -106,9 +106,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--latencies-ms", default="30,60,120")
     parser.add_argument("--rate-limit", type=float, default=1.0)
     parser.add_argument("--accel-limit", type=float, default=10.0)
+    parser.add_argument("--fit-report", type=Path, default=fit_dir / "fit_report.json")
+    parser.add_argument("--validation-report", type=Path, default=fit_dir / "independent_validation_report.json")
+    parser.add_argument("--accept-deviation", default=None,
+                        help="reason: tune on a fit whose validation did not qualify (recorded in the output)")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
-    plant = load_qualified_plants(fit_dir / "fit_report.json", fit_dir / "independent_validation_report.json")[args.axis]
+    deviation = None
+    if args.accept_deviation is not None:
+        plants, failures = load_plants_accepting_deviation(args.fit_report, args.validation_report,
+                                                           reason=args.accept_deviation)
+        deviation = {"reason": args.accept_deviation, "validation_failures": failures}
+    else:
+        plants = load_qualified_plants(args.fit_report, args.validation_report)
+    plant = plants[args.axis]
     kp_grid = [float(v) for v in np.geomspace(1.0, 40.0, 16)]
     actuators = {
         "f6_measured": dict(quantize_f6=True),
@@ -116,7 +127,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     report = {"format": "idcs.feedforward_sweep", "version": 1, "axis": args.axis,
               "rate_limit_rad_s": args.rate_limit, "accel_limit_rad_s2": args.accel_limit,
-              "blend_s": BLEND_S, "kp_grid": kp_grid,
+              "blend_s": BLEND_S, "kp_grid": kp_grid, "deviation": deviation,
               "fast_scenarios": [s.name for s in fast_scenarios()], "results": []}
     for ms in (float(v) for v in args.latencies_ms.split(",")):
         latency = LatencySpec(ms / 1000.0)

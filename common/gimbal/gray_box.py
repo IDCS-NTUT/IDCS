@@ -168,17 +168,38 @@ def _validation_fit_candidates(
     return tuple(candidates)
 
 
+def load_plants_accepting_deviation(
+    fit_path: Path | str,
+    validation_path: Path | str,
+    *,
+    reason: str,
+) -> tuple[dict[str, Plant], list[str]]:
+    """Offline tuning only (never the motion SIM mount): load a fit whose independent validation
+    ran but did not qualify, as a recorded user deviation. Every other check still applies.
+    Returns the plants and the validation failures, for the caller to record with `reason`."""
+    if not reason or not reason.strip():
+        raise ValueError("a deviation needs a recorded reason")
+    validation = json.loads(Path(validation_path).expanduser().read_text(encoding="utf-8"))
+    failures = list((validation.get("qualification") or {}).get("failures") or [])
+    return _load_plants(fit_path, validation_path, require_qualified=False), failures
+
+
 def load_qualified_plants(
     fit_path: Path | str,
     validation_path: Path | str,
 ) -> dict[str, AxisPlant]:
     """Load a fit only when its independent validation explicitly qualifies it."""
+    return _load_plants(fit_path, validation_path, require_qualified=True)
 
+
+def _load_plants(fit_path, validation_path, *, require_qualified: bool) -> dict[str, Plant]:
     fit_path = Path(fit_path).expanduser().resolve()
     validation_path = Path(validation_path).expanduser().resolve()
     validation = json.loads(validation_path.read_text(encoding="utf-8"))
     qualification = validation.get("qualification")
-    if not isinstance(qualification, Mapping) or qualification.get("qualified") is not True:
+    if not isinstance(qualification, Mapping):
+        raise ValueError("plant validation report has no qualification")
+    if require_qualified and qualification.get("qualified") is not True:
         raise ValueError("plant validation report is not qualified")
     if validation.get("format") != "idcs.gimbal_frozen_fit_validation":
         raise ValueError("plant validation report has an unsupported format")
@@ -204,10 +225,9 @@ def load_qualified_plants(
         validation_entry = validation_axes.get(axis)
         if not isinstance(entry, Mapping):
             raise ValueError(f"fit report has no {axis} axis")
-        if (
-            not isinstance(validation_entry, Mapping)
-            or validation_entry.get("qualified") is not True
-        ):
+        if not isinstance(validation_entry, Mapping):
+            raise ValueError(f"plant validation report has no {axis} axis")
+        if require_qualified and validation_entry.get("qualified") is not True:
             raise ValueError(f"plant validation report does not qualify {axis}")
         candidate = _selected_candidate(entry)
         model = str(candidate.get("model", ""))

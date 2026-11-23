@@ -197,3 +197,17 @@ def test_follower_is_simulated_over_whole_runs_not_per_step(tmp_path):
         # Exact model; the residue (~0.9 mrad) is the run starting one sample late (the loader drops the
         # first row, which has no velocity yet).
         assert v["axes"][axis]["metrics"]["theta_rmse"] < 2e-3
+
+
+def test_deviation_loader_needs_a_reason_and_reports_failures(tmp_path, qualified):
+    from common.gimbal.gray_box import load_plants_accepting_deviation
+    report, validation, report_path, _vp = qualified
+    bad = json.loads(json.dumps(validation)); bad["qualification"]["qualified"] = False
+    bad["qualification"]["failures"] = ["yaw:theta_rmse"]; bad["axes"]["yaw"]["qualified"] = False
+    path = tmp_path / "val.json"; path.write_text(json.dumps(bad))
+    with pytest.raises(ValueError):
+        load_qualified_plants(report_path, path)
+    with pytest.raises(ValueError):
+        load_plants_accepting_deviation(report_path, path, reason=" ")
+    plants, failures = load_plants_accepting_deviation(report_path, path, reason="user 2026-11-23")
+    assert failures == ["yaw:theta_rmse"] and isinstance(plants["yaw"], F5FollowerPlant)

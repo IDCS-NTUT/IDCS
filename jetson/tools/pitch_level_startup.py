@@ -33,11 +33,15 @@ class Mpu9255(_Mpu9255):
     """Shared reader (jetson/motion/imu_sampler.py); wakes the MPU only if it is asleep."""
 
     def average(self, seconds=1.0, hz=100):
-        n = max(1, int(seconds * hz)); acc = [0.0] * 3; gmax = 0.0
+        """Mean accel and the largest per-axis gyro standard deviation (rad/s). The deviation, not the
+        magnitude, decides stillness: this gyro's own offset at rest is ~0.03 rad/s (bench 2026-11-23)."""
+        n = max(1, int(seconds * hz)); acc = [0.0] * 3; gyros = []
         for _ in range(n):
             a, g = self.read(); acc = [acc[i] + a[i] / n for i in range(3)]
-            gmax = max(gmax, math.sqrt(sum(x * x for x in g))); time.sleep(1 / hz)
-        return acc, gmax
+            gyros.append(g); time.sleep(1 / hz)
+        mean = [sum(g[i] for g in gyros) / n for i in range(3)]
+        spread = max(math.sqrt(sum((g[i] - mean[i]) ** 2 for g in gyros) / n) for i in range(3))
+        return acc, spread
 
 
 def main(argv=None):
@@ -45,7 +49,7 @@ def main(argv=None):
     p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=115200)
     p.add_argument('--rpm', type=int, default=2); p.add_argument('--acc', type=int, default=50)
     p.add_argument('--imu-bus', type=int, default=7)
-    p.add_argument('--static-gyro', type=float, default=0.03, help='max |gyro| rad/s while averaging')
+    p.add_argument('--static-gyro', type=float, default=0.01, help='max per-axis gyro std (rad/s) while averaging')
     p.add_argument('--record', required=True, help='JSON record path (must not exist)')
     a = p.parse_args(argv)
     from f5_response_sweep import Bus  # same bench bus helpers as the sysid tool
@@ -87,7 +91,7 @@ def main(argv=None):
 
     def imu_pitch():
         acc, gmax = imu.average()
-        if gmax > a.static_gyro: stop(f'IMU not static (|gyro| {gmax:.3f} rad/s)', 3)
+        if gmax > a.static_gyro: stop(f'IMU not static (gyro std {gmax:.4f} rad/s)', 3)
         ax, ay, az = acc; roll = math.atan2(-ay, az)
         return imu_pitch_up_rad(ax, ay, az, mount), roll, acc
 

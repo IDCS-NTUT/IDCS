@@ -286,6 +286,7 @@ class RealMotionBackend:
                     and event.reply_confirmed is False):raise ValueError('required motor command reply missing')
             evidence=self.pending.observe(event,now_ns=now_ns)
             if self.pending.fault:raise ValueError(self.pending.fault)
+            if getattr(self.pending,'dropped',False):self.pending=None;return None  # never written
             if evidence is not None:
                 self.pending=None;return evidence
         return None

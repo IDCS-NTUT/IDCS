@@ -24,7 +24,7 @@ class SerialMotionApplication:
         self.command_ids=runtime_command_ids(batch)
         self.submission=MotionSubmission(command.token,command.intent.sequence,
             hashlib.sha256(batch.model_dump_json().encode()).hexdigest())
-        self.receipts={};self.fault=None;self.completed=False
+        self.receipts={};self.fault=None;self.completed=False;self.dropped=False
 
     def observe(self,event,*,now_ns):
         if type(now_ns) is not int or now_ns<0:raise ValueError('actual local outcome receipt time required')
@@ -41,6 +41,11 @@ class SerialMotionApplication:
             if previous!=event:self.fault='contradictory serial terminal outcome'
             return None
         self.receipts[event.address]=event
+        if (event.event=='cancelled' and event.wire_completed_ns is None
+                and event.serial_session==batch.serial_session):
+            # Cancelled in the queue (a stop/pause got there first) and never written: nothing moved, so the
+            # batch is simply not applied, not a fault (rehearsal 2026-11-24, 1 in 8).
+            self.dropped=True;return None
         if (event.event!='wire_sent' or event.serial_session!=batch.serial_session
                 or event.wire_completed_ns is None or event.wire_completed_ns<batch.issued_ns):
             self.fault=('serial write not confirmed in current service session '

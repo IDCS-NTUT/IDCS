@@ -134,3 +134,11 @@ def test_in_time_write_with_late_confirmation_is_dropped_without_stop():
     receipt=bridge.confirm_application(evidence,now_ns=NOW+50_000_000)
     assert not receipt.accepted and receipt.reason==CONFIRMED_LATE
     assert bridge.pending_application is None and bridge.fault is None
+
+
+def test_batch_cancelled_before_the_wire_is_dropped_without_fault():
+    bridge,backend,tok=fixture();bridge.apply(command(tok),now_ns=NOW)
+    ledger=backend.ledgers[-1]
+    cancelled=outcome(ledger,1).model_copy(update={'event':'cancelled','wire_completed_ns':None})
+    assert ledger.observe(cancelled,now_ns=NOW+5_000_000) is None
+    assert ledger.dropped and ledger.fault is None

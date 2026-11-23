@@ -41,8 +41,15 @@ class Actuator:
     def __init__(self, bus: Bus, args):
         self.bus, self.a = bus, args
         self.pitch = args.axis == 'pitch'
-        self.addrs = (2, 3) if self.pitch else (1,)
-        self.sign = -1 if self.pitch else 1
+        self.bonly = self.pitch and getattr(args, 'pitch_motor', 'both') == 'b'
+        self.dual = self.pitch and not self.bonly
+        self.addrs = (3,) if self.bonly else (2, 3) if self.pitch else (1,)
+        self.sign = 1 if self.bonly else -1 if self.pitch else 1   # B +counts = up, A +counts = down
+        if self.pitch:  # window in A-count convention (+ = down), mirrored onto B in B-only mode
+            self.pmin, self.pmax = ((-args.pitch_max_a, -args.pitch_min_a) if self.bonly
+                                    else (args.pitch_min_a, args.pitch_max_a))
+        if self.bonly and bus.read(2, 0x3A, 1)[0] != 0:
+            raise SystemExit('pitch A is enabled: disable it first (jetson/tools/pitch_hold_share.py off)')
         self.twist_since = None
         # Session references (fixed for the whole sweep): cumulative excursion and A/B twist are guarded
         # against these, not against each run's start (2026-11-22: per-run resets hid ~3 deg of
@@ -60,9 +67,9 @@ class Actuator:
     def angle(self):
         c = self.counts(); self.last = c
         a = self.a
-        if self.pitch:
-            if not a.pitch_min_a <= c[0] <= a.pitch_max_a:
-                raise RuntimeError(f'pitch window {c[0]}')
+        if self.pitch and not self.pmin <= c[0] <= self.pmax:
+            raise RuntimeError(f'pitch window {c[0]}')
+        if self.dual:
             twist = abs(c[0] + c[1] - a.pitch_b_offset) * RAD_PER_COUNT  # absolute mirror error
             if twist > math.radians(a.twist_hard_deg):
                 raise RuntimeError(f'pitch twist {math.degrees(twist):.2f} deg > hard limit')
@@ -82,23 +89,26 @@ class Actuator:
         now = time.monotonic(); dt = now - self.ref_t; self.ref_t = now
         self.ref += self.sign * rate * dt / RAD_PER_COUNT
         if self.pitch:
-            self.ref = min(a.pitch_max_a, max(a.pitch_min_a, self.ref))
+            self.ref = min(self.pmax, max(self.pmin, self.ref))
         if abs(self.ref - self.last[0]) * RAD_PER_COUNT > 0.035 + abs(rate) * 0.15:
             raise RuntimeError('reference/encoder divergence (stall, collision or slip)')
         target = round(self.ref + self.sign * rate * a.lead_s / RAD_PER_COUNT)
         rpm = max(1, rpm_of(rate))
-        if self.pitch:
-            target = min(a.pitch_max_a, max(a.pitch_min_a, target))
+        if self.bonly:
+            target = min(self.pmax, max(self.pmin, target))
+            self.bus.f5(3, rpm, a.acc, target)
+        elif self.pitch:
+            target = min(self.pmax, max(self.pmin, target))
             self.bus.multi_f5([(2, rpm, a.acc, target), (3, rpm, a.acc, a.pitch_b_offset - target)])
         else:
             self.bus.f5(1, rpm, a.acc, target)
 
     def hold(self):
         target = round(self.ref)
-        if self.pitch:
+        if self.dual:
             self.bus.multi_f5([(2, 1, self.a.acc, target), (3, 1, self.a.acc, self.a.pitch_b_offset - target)])
         else:
-            self.bus.f5(1, 1, self.a.acc, target)
+            self.bus.f5(self.addrs[0], 1, self.a.acc, target)
 
     def stop_all(self):
         for ad in self.addrs:
@@ -187,6 +197,7 @@ def main(argv=None):
     p.add_argument('--twist-deg', type=float, default=0.5); p.add_argument('--twist-hard-deg', type=float, default=1.0)
     p.add_argument('--twist-transient-s', type=float, default=0.1)
     p.add_argument('--pitch-b-offset', type=int, default=0, help='pitch B target = -A target + offset (shared 92H zero)')
+    p.add_argument('--pitch-motor', choices=('both', 'b'), default='both', help="'b': B drives pitch alone, A disabled")
     p.add_argument('--session-guard-rad', type=float, default=0.5,
                    help='max excursion from the SESSION start (cumulative over runs)')
     p.add_argument('--seed', type=int, default=1); p.add_argument('--out', type=Path, required=True)

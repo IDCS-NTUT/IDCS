@@ -14,6 +14,9 @@ from common.gimbal.slip_monitor import ImuMount,PitchSlipMonitor,YawSlipMonitor,
 
 _LOG=logging.getLogger(__name__)
 PITCH_A_ADDRESS=2  # physical rule (bench 2026-11-22): +A counts = pitch DOWN
+# Counts direction that physically raises pitch, per motor (A and B are mounted mirrored). Single-motor
+# pitch (user 2026-11-23: B drives, A only shares parked holds) uses B alone.
+PITCH_UP_COUNT_SIGN={2:-1,3:1}
 
 
 class RealMotionBackend:
@@ -213,9 +216,8 @@ class RealMotionBackend:
     def _slip_check(self,now_ns,values,yaw,pitch):
         # Warning-only: any failure here is recorded and must never affect motion.
         try:
-            a=next((x for x in pitch if x.address==PITCH_A_ADDRESS),pitch[0])
-            up=-a.feedback_sign  # axis value -> pitch-up radians, independent of the grant's chosen sign
-            ups=[up*values[x.address] for x in pitch]
+            # axis value -> pitch-up radians, independent of the grant's chosen feedback sign
+            ups=[PITCH_UP_COUNT_SIGN.get(x.address,-1)*x.feedback_sign*values[x.address] for x in pitch]
             imu=None if self.imu is None else self.imu.latest(now_ns)
             t=now_ns/1e9;warnings=[]
             if imu is not None:

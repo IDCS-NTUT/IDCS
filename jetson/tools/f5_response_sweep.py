@@ -133,6 +133,9 @@ def main(argv=None):
                    help='rad/s^2 slew limit on the commanded rate (0 = steps); the controller limits acceleration too')
     p.add_argument('--out', required=True, help='output CSV path (manifest written next to it)')
     p.add_argument('--imu', action='store_true', help='log the pitch-stage gyro/accel each tick (bias at rest first)')
+    p.add_argument('--pitch-motor', choices=('both', 'b'), default='both',
+                   help="'b': pitch driven by motor B alone (A must be disabled; user 2026-11-23). Window "
+                        "arguments stay in A-count convention (+ = down) and are mirrored onto B")
     p.add_argument('--pitch-b-offset', type=int, default=0,
                    help='pitch B target = -A target + offset (counts, from the shared 92H zero; 2026-11-23: '
                         'relative mirroring let A/B targets random-walk ~1.3 deg apart over runs)')
@@ -145,8 +148,11 @@ def main(argv=None):
     if pitch:
         assert a.pitch_min_a is not None and a.pitch_max_a is not None and a.pitch_min_a < a.pitch_max_a
         assert a.acc != 0, 'acc 0 made the coupled pitch motors diverge (2026-11-22)'
-    addrs = (2, 3) if pitch else (1,)
-    sign = -1 if pitch else 1
+    bonly = pitch and a.pitch_motor == 'b'
+    dual = pitch and not bonly
+    addrs = (3,) if bonly else (2, 3) if pitch else (1,)
+    sign = 1 if bonly else -1 if pitch else 1   # counts per +angle (up): A +counts = down, B +counts = up
+    pmin, pmax = ((-a.pitch_max_a, -a.pitch_min_a) if bonly else (a.pitch_min_a, a.pitch_max_a)) if pitch else (None, None)
     bus = Bus(a.port, a.baud)
     imu, imu_bias = open_imu() if a.imu else (None, None)
     rng = random.Random(a.seed)
@@ -161,9 +167,11 @@ def main(argv=None):
         events.append(dict(event='ABORT_F7', reason=reason)); print('ABORT_F7', reason, flush=True)
 
     start = [bus.counts(ad) for ad in addrs]
-    if pitch and not a.pitch_min_a <= start[0] <= a.pitch_max_a:
-        raise SystemExit('pitch A outside window at start')
-    if pitch and abs(start[0] + start[1] - a.pitch_b_offset) > round(1.0 / 360 * CPR):
+    if bonly and bus.read(2, 0x3A, 1)[0] != 0:
+        raise SystemExit('pitch A is enabled: disable it first (jetson/tools/pitch_hold_share.py off)')
+    if pitch and not pmin <= start[0] <= pmax:
+        raise SystemExit('pitch outside window at start')
+    if dual and abs(start[0] + start[1] - a.pitch_b_offset) > round(1.0 / 360 * CPR):
         raise SystemExit(f'pitch A/B mirror off by {start[0] + start[1] - a.pitch_b_offset} counts (> 1 deg): '
                          're-centre with jetson/tools/pitch_mirror_centre.py first')
     div = round(a.diverge_deg / 360 * CPR); yaw_cap = round(a.yaw_travel_deg / 360 * CPR)
@@ -188,7 +196,7 @@ def main(argv=None):
                         imu_row = dict(imu_t_ns=t_imu, gyro_x=g[0], gyro_y=g[1], gyro_z=g[2],
                                        acc_x=acc[0], acc_y=acc[1], acc_z=acc[2])
                     # Guards on measured position.
-                    if pitch:
+                    if dual:
                         twist = abs(c[0] + c[1] - a.pitch_b_offset)  # absolute mirror error
                         if twist > div_hard:
                             raise RuntimeError(f'pitch twist {twist} counts > hard limit {c}')
@@ -198,9 +206,9 @@ def main(argv=None):
                                 raise RuntimeError(f'pitch twist {twist} counts above steady limit too long {c}')
                         else:
                             over_since = None
-                        if not a.pitch_min_a <= c[0] <= a.pitch_max_a:
-                            raise RuntimeError(f'pitch window {c[0]}')
-                    elif abs(c[0] - start[0]) > yaw_cap:
+                    if pitch and not pmin <= c[0] <= pmax:
+                        raise RuntimeError(f'pitch window {c[0]}')
+                    elif not pitch and abs(c[0] - start[0]) > yaw_cap:
                         raise RuntimeError(f'yaw travel cap {c[0] - start[0]}')
                     # Command (rate in axis frame; counts frame = sign x axis for A).
                     now = time.monotonic(); dt_cmd = now - ref_t
@@ -210,13 +218,16 @@ def main(argv=None):
                         u = rate
                     rpm = rpm_of(u); applied = math.copysign(rpm * 2 * math.pi / 60, u) if rpm else 0.0
                     ref += sign * u * dt_cmd / RAD_PER_COUNT; ref_t = now
-                    if pitch: ref = min(a.pitch_max_a, max(a.pitch_min_a, ref))
+                    if pitch: ref = min(pmax, max(pmin, ref))
                     if abs(ref - c[0]) > track + abs(u) * 0.15 / RAD_PER_COUNT:  # same rule as hil_backend
                         raise RuntimeError(f'reference/encoder divergence {ref - c[0]:.0f} counts')
                     lead = round(sign * u * a.lead_s / RAD_PER_COUNT)
                     ta = round(ref) + lead
-                    if pitch:
-                        ta = min(a.pitch_max_a, max(a.pitch_min_a, ta))
+                    if bonly:
+                        ta = min(pmax, max(pmin, ta))
+                        payload = bus.f5(3, max(rpm, 1), a.acc, ta)
+                    elif dual:
+                        ta = min(pmax, max(pmin, ta))
                         tb = a.pitch_b_offset - ta
                         payload = bus.multi_f5([(2, max(rpm, 1), a.acc, ta), (3, max(rpm, 1), a.acc, tb)])
                         time.sleep(0.003)
@@ -238,13 +249,13 @@ def main(argv=None):
                         encoder_addr=addrs[0], counts=c[0], angle_rad=angle, omega_rad_s=omega, encoder_dt_s=dt,
                         valid_encoder=1, send_ok=1, missing_reply=0, send_dropped=0, omega_valid=ov,
                         reply_latency_ms=lat, pending_query_count=0, encoder_sample_monotonic_ns=t_enc,
-                        counts_b=c[1] if pitch else '', mirror_error_counts=c[0] + c[1] - a.pitch_b_offset if pitch else '',
+                        counts_b=c[1] if dual else '', mirror_error_counts=c[0] + c[1] - a.pitch_b_offset if dual else '',
                         **imu_row))
                     idx += 1
                     nxt += period; time.sleep(max(0.0, nxt - time.monotonic()))
             # Final hold at the reference (latched).
-            if pitch: bus.multi_f5([(2, 1, a.acc, round(ref)), (3, 1, a.acc, a.pitch_b_offset - round(ref))])
-            else: bus.f5(1, 1, a.acc, round(ref))
+            if dual: bus.multi_f5([(2, 1, a.acc, round(ref)), (3, 1, a.acc, a.pitch_b_offset - round(ref))])
+            else: bus.f5(addrs[0], 1, a.acc, round(ref))
         except Exception as e:
             ok = False; stop_all(repr(e))
     manifest = dict(tool='jetson.tools.f5_response_sweep', actuation='f5_lead', ok=ok, args=vars(a), samples=idx,

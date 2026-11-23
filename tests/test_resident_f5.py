@@ -297,3 +297,29 @@ def test_pitch_b_reference_follows_a_after_the_null_check(monkeypatch):
     a_targets = [t for a, _s, _acc, t in f.bus.f5 if a == 2]
     assert b_targets[0] == 15                    # null move: hold where it is
     assert b_targets[-1] == -a_targets[-1] == 0  # then: exact mirror of A (axis frames equal)
+
+
+def single_pitch_fixture(monkeypatch):
+    """Envelope with yaw (1) and pitch B (3) only: A is not part of the session."""
+    original = hil.envelope
+    def env():
+        e = original()
+        return e.model_copy(update={'axes': tuple(a for a in e.axes if a.address != 2)})
+    monkeypatch.setattr(hil, 'envelope', env)
+    return f5_fixture(monkeypatch)
+
+
+def test_single_motor_pitch_drives_b_only(monkeypatch):
+    f = single_pitch_fixture(monkeypatch)
+    hil.enter(f)
+    while f.now[0] - hil.NOW < 600_000_000:
+        assert command_at(f, 0., .2).accepted
+    addressed = {a for a, *_ in f.bus.f5}
+    assert addressed == {1, 3}                       # A is never commanded
+    b = [t for a, _s, _acc, t in f.bus.f5 if a == 3]
+    assert b[-1] != b[0]                             # pitch actually moves on B
+
+
+def test_slip_monitor_pitch_up_sign_is_per_motor():
+    from jetson.motion import hil_backend as hb
+    assert hb.PITCH_UP_COUNT_SIGN == {2: -1, 3: 1}

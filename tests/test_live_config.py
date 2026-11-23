@@ -252,7 +252,7 @@ def test_live_applies_next_tick_idle_waits_until_disengaged():
     write_overlay({"controller": {"yaw_kp": 7.0, "rate_limit_rad_s": 0.7}})
     assert settle(settings, engaged=True)
     assert applied[-1]["controller"]["yaw_kp"] == 7
-    assert applied[-1]["controller"]["rate_limit_rad_s"] == 0.8
+    assert applied[-1]["controller"]["rate_limit_rad_s"] == 1.0
     assert settings.pending == ["controller.rate_limit_rad_s"]
     assert settings.bundle.digest != original
     assert settle(settings, engaged=False)
@@ -493,7 +493,7 @@ def test_controller_gain_swap_keeps_sequence_history_and_caps_wait():
     assert controller.pid._pid is previous_pid
     assert controller.pid._last_sequence == observations[1].sequence
     assert previous_pid._config[0].kp == 8
-    assert previous_pid._config[0].rate_limit_rad_s == 0.8
+    assert previous_pid._config[0].rate_limit_rad_s == 1.0
     assert second.pid.pid.yaw.proportional_rad_s == pytest.approx(
         observations[1].target.bearing_error_rad[0] * 8)
     settle(settings, engaged=False)

@@ -10,15 +10,19 @@
 # PID-only at its own optimum (Kp 5.1). Deployment overlays set mode: live.
 controller:
   mode: "shadow"             # shadow | live (live publishes intents to the bridge)
-  yaw_kp: 5.9
-  pitch_kp: 5.9
-  rate_limit_rad_s: 0.8      # motors uncoupled; must be >= 0.224 (slowest F6 speed)
+  # Tuned 2026-11-23 for the loaded F5 gimbal (single-motor pitch on B): sim sweep on the F5 follower
+  # fit at the measured ~50 ms scene->measurement latency, confirmed on hardware (gain sweep, 2 repeats):
+  # Kp 2.5 + FF 1.0 / predict 0.5 / sigma 8 -> yaw 9.6 | 48.1 mrad, pitch 7.7 | 39.5 mrad (slow | fast
+  # targets), 25-35 % below the previous FF 0.5 / sigma 2 on slow targets. Kp >~4 fails on fast targets.
+  yaw_kp: 2.5
+  pitch_kp: 2.5
+  rate_limit_rad_s: 1.0      # user: >= 1 rad/s (pitch reaches ~0.95 inside its travel at 2 rad/s^2)
   # Real loaded gimbal (bench 2026-11-23, F5): at 4 rad/s^2 yaw overshot stops by ~5 deg; at 2 it stops
   # within ~1.4 deg. HIL/camera profile only (the software SIM has its own controller.sim section).
   accel_limit_rad_s2: 2.0
-  feedforward_scale: 0.5
+  feedforward_scale: 1.0
   predict: 0.5
-  feedforward_accel_sigma_rad_s2: 2.0
+  feedforward_accel_sigma_rad_s2: 8.0
   # Software SIM mount (jetson.motion.plant; decision 2026-10-28): moves like
   # the real one. "identified" = the measured F6 speed steps (as the bridge
   # sends them) driving the qualified 2026-09-14 fitted plant (unloaded,

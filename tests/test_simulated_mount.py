@@ -42,7 +42,7 @@ def test_the_shipped_config_builds_the_identified_mount_from_the_qualified_fit()
     assert isinstance(backend, IdentifiedPlantBackend)
     assert backend.description == dict(plant="identified", fit_report=str(
         "artifacts/gimbal_fit/controller_sysid_pid_range_wire_20260914/fit_report.json"), f6_quantization=True)
-    assert backend.rate_limit == .8 and backend.f6_quantization
+    assert backend.rate_limit == 1.0 and backend.f6_quantization
 
 
 def test_requests_run_at_the_measured_f6_speeds_and_small_ones_do_not_move():
@@ -58,7 +58,7 @@ def test_requests_run_at_the_measured_f6_speeds_and_small_ones_do_not_move():
 
 def test_the_rate_cap_holds_on_actual_speed():
     pose, _ = drive(shipped_mount(), 5.0, 5.0)
-    assert .7 < pose.yaw_rate <= .8 and .7 < pose.pitch_rate <= .8
+    assert .9 < pose.yaw_rate <= 1.0 and .9 < pose.pitch_rate <= 1.0
 
 
 def test_a_zero_command_holds_without_the_fitted_drift():

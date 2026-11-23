@@ -341,8 +341,8 @@ def test_remote_process_session_change_is_not_hidden_by_same_numeric_pid():
 def test_config_profile_matches_established_defaults_and_rejects_nonfinite():
     config=load_config_bundle(resolve_config_paths('configs/base')).mutable_copy()
     profile=ResidentControlProfile.from_config(config,source_clock='jetson_monotonic')
-    assert profile.acceleration_limit==3.5 and profile.coast_s==.5 and profile.idle_return_s==1
-    assert profile.feedforward_scale==.5 and profile.yaw_kp==5.9
+    assert profile.acceleration_limit==2.0 and profile.coast_s==.5 and profile.idle_return_s==1
+    assert profile.feedforward_scale==1.0 and profile.yaw_kp==2.5
     for patch in ({'yaw_kp':float('nan')},{'rate_limit':0},{'predict':2},{'coast_s':-1}):
         with pytest.raises(ValueError):replace(profile,**patch)
 

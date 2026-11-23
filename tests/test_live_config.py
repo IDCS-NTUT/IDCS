@@ -226,6 +226,15 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
                 modes[name]["stop"] = [u for u in modes[name]["stop"] if u not in
                     ("idcs-visual-lock-camera.service", "idcs-visual-lock-sim.service")]
                 modes[name]["pc_stop"] = [u for u in modes[name]["pc_stop"] if u != "idcs-sim-visual-lock.target"]
+        # Gains/limits tuned for the loaded F5 gimbal (2026-11-23) in the base profile; stacks whose
+        # overlays restate their own values keep them.
+        for section, keys in {"controller": {"yaw_kp": (5.9, 2.5), "pitch_kp": (5.9, 2.5),
+                                             "rate_limit_rad_s": (0.8, 1.0), "feedforward_scale": (0.5, 1.0),
+                                             "feedforward_accel_sigma_rad_s2": (2.0, 8.0)},
+                              "gimbal": {"yaw_rate_limit_rad_s": (0.8, 1.0), "pitch_rate_limit_rad_s": (0.8, 1.0)}}.items():
+            for key, (old, new) in keys.items():
+                if (before.get(section) or {}).get(key) == old and (after.get(section) or {}).get(key) == new:
+                    after[section][key] = old
         assert before == after, (unit, changed(before, after))
 
 
@@ -304,7 +313,7 @@ def test_restart_only_affected_active_unit_and_never_inactive_or_physical_owner(
     assert result["units"]["jetson/idcs-deepstream-camera.service"]["state"] == "inactive"
     runner.reset_mock()
     active.append("idcs-bridge.service")
-    result = command(service, "set", key="gimbal.yaw_rate_limit_rad_s", value=0.9)
+    result = command(service, "set", key="gimbal.yaw_rate_limit_rad_s", value=1.1)  # above the 1.0 base
     assert result["ok"]
     assert result["units"]["jetson/idcs-bridge.service"]["state"] == "cannot_restart"
     runner.assert_not_called()
@@ -808,10 +817,12 @@ def test_agent_reports_pending_then_service_journals_later_application():
 
 def test_overlay_gimbal_change_cannot_raise_actual_release_bridge_ceiling():
     service, runner = agent(host="jetson")
-    assert command(service, "set", key="gimbal.yaw_rate_limit_rad_s", value=0.9)["ok"]
-    assert command(service, "set", key="gimbal.pitch_rate_limit_rad_s", value=0.9)["ok"]
-    result = command(service, "set", key="controller.rate_limit_rad_s", value=0.9)
-    assert not result["ok"] and "release bridge" in result["error"]
+    assert command(service, "set", key="gimbal.yaw_rate_limit_rad_s", value=1.1)["ok"]   # base is 1.0
+    assert command(service, "set", key="gimbal.pitch_rate_limit_rad_s", value=1.1)["ok"]
+    result = command(service, "set", key="controller.rate_limit_rad_s", value=1.1)
+    # Since 2026-11-23 the release ceiling (1.0) equals the controller's schema maximum, so the range
+    # check refuses first; either way an overlay cannot lift the controller above the release bridge.
+    assert not result["ok"] and ("release bridge" in result["error"] or "outside" in result["error"])
     runner.assert_not_called()
 
 

@@ -228,12 +228,18 @@ class SerialEpochFence:
 
     def _check(self,batch,now_ns):
         self.poll(now_ns);lease=self.lease
-        if (self.inhibited or lease is None or batch.serial_session!=self.serial_session
-                or batch.bridge_session!=lease.bridge_session or batch.token!=lease.token
-                or not batch.issued_ns<=now_ns<batch.expires_ns or batch.expires_ns>lease.expires_ns
-                or {value.address for value in batch.writes}!=self.addresses
-                or any(value.runtime_ns>self.max_firmware_runtime_ns for value in batch.writes)):
-            raise ValueError('serial command scope/lease/timer invalid')
+        problems=[name for name,bad in (
+            ('inhibited',self.inhibited),('no lease',lease is None),
+            ('serial session',batch.serial_session!=self.serial_session),
+            ('bridge session',lease is not None and batch.bridge_session!=lease.bridge_session),
+            ('token',lease is not None and batch.token!=lease.token),
+            ('not yet issued',now_ns<batch.issued_ns),
+            ('expired',not now_ns<batch.expires_ns),
+            ('outlives lease',lease is not None and batch.expires_ns>lease.expires_ns),
+            ('addresses',{value.address for value in batch.writes}!=self.addresses),
+            ('runtime',any(value.runtime_ns>self.max_firmware_runtime_ns for value in batch.writes))) if bad]
+        if problems:
+            raise ValueError('serial command scope/lease/timer invalid: '+', '.join(problems))
 
     def admit(self,batch,*,now_ns):
         self._check(batch,now_ns)

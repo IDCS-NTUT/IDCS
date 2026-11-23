@@ -127,55 +127,41 @@ class SimPort:
 
 
 def serve_sim(log_path, commands="tcp://127.0.0.1:25576"):
-    """tools.resident_hil_serial.serve with the simulated port (same owner, dispatcher and timeouts)."""
-    import zmq
+    """tools.resident_hil_serial.serve itself (same threads, dispatcher, owner) with the simulated port."""
     from common.gimbal.mks_servo42_rs485 import RS485Bus
     from common.resident_hil import GrantReader
-    from common.shutdown import install_signal_handlers
     from jetson.motion.hil_serial import HilSerialOwner
-    from tools.resident_hil_serial import dispatch
+    from tools.resident_hil_serial import serve
     log = open(log_path, "a")
 
     class SimBus(RS485Bus):
         def __post_init__(self):
             self._serial = SimPort(log=log, timeout=self.timeout)
 
-    owner = HilSerialOwner(capable=True, bus_factory=lambda: SimBus("sim", baudrate=115200, timeout=.05, max_retries=5),
-                           grant_reader=GrantReader(),
-                           boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(), clock=time.monotonic_ns)
-    stop = install_signal_handlers()
-    with zmq.Context() as context, context.socket(zmq.REP) as socket:
-        socket.setsockopt(zmq.LINGER, 0); socket.bind(commands)
+    holder = {}
+
+    def owner_factory():
+        owner = HilSerialOwner(capable=True, bus_factory=lambda: SimBus("sim", baudrate=115200, timeout=.05, max_retries=5),
+                               grant_reader=GrantReader(),
+                               boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(), clock=time.monotonic_ns)
+        holder["owner"] = owner
         print(json.dumps(dict(sim_serial=True, session=owner.session, log=str(log_path))), flush=True)
-        try:
-            while not stop.is_set():
-                if socket.poll(1):
-                    t0 = time.monotonic(); request = socket.recv_json()
-                    try:
-                        reply = dict(ok=True, state=dispatch(owner, request))
-                    except (ValueError, RuntimeError, OSError, TimeoutError) as exc:
-                        if owner.runtime is not None:
-                            owner.revoke("serial RPC fault: " + str(exc))
-                        reply = dict(ok=False, error=str(exc))
-                    socket.send_json(reply)
-                    if request.get("action") != "status":
-                        lease = request.get("body") if isinstance(request.get("body"), dict) else {}
-                        print(json.dumps(dict(rpc=request.get("action"), t=round(t0, 4), ms=round((time.monotonic() - t0) * 1000, 1),
-                            ok=reply.get("ok"), err=(reply.get("error") or "")[:80],
-                            lease_left_ms=round((lease.get("expires_ns", 0) - time.monotonic_ns()) / 1e6, 1) if lease.get("expires_ns") else None)), flush=True)
-                    if time.monotonic() - t0 > 0.02:
-                        print(json.dumps(dict(slow_dispatch=request.get("action"), ms=round((time.monotonic() - t0) * 1000, 1))), flush=True)
-                t1 = time.monotonic(); head = owner.runtime.queue[0].func if owner.runtime is not None and owner.runtime.queue else None
-                owner.tick()
-                if owner.fault and not getattr(owner, "_fault_logged", False):
-                    owner._fault_logged = True
-                    print(json.dumps(dict(first_fault=owner.fault, t=round(time.monotonic(), 4))), flush=True)
-                if time.monotonic() - t1 > 0.02:
-                    print(json.dumps(dict(slow_tick=head, ms=round((time.monotonic() - t1) * 1000, 1))), flush=True)
-        finally:
-            if owner.runtime is not None:
-                dispatch(owner, dict(action="revoke", body="rehearsal shutdown"))
-    return 0
+        return owner
+
+    def on_rpc(request, reply, t0):
+        owner = holder.get("owner")
+        if owner is not None and owner.fault and not holder.get("fault_logged"):
+            holder["fault_logged"] = True
+            print(json.dumps(dict(first_fault=owner.fault, t=round(time.monotonic(), 4))), flush=True)
+        if request.get("action") != "status":
+            lease = request.get("body") if isinstance(request.get("body"), dict) else {}
+            print(json.dumps(dict(rpc=request.get("action"), t=round(t0, 4), ms=round((time.monotonic() - t0) * 1000, 1),
+                ok=reply.get("ok"), err=(reply.get("error") or "")[:80],
+                lease_left_ms=round((lease.get("expires_ns", 0) - time.monotonic_ns()) / 1e6, 1) if lease.get("expires_ns") else None)), flush=True)
+        elif time.monotonic() - t0 > 0.005:
+            print(json.dumps(dict(slow_status_ms=round((time.monotonic() - t0) * 1000, 1), t=round(t0, 4))), flush=True)
+
+    return serve(port="sim", baud=115200, commands=commands, owner_factory=owner_factory, on_rpc=on_rpc)
 
 
 # ---------------------------------------------------------------- scripted panel run

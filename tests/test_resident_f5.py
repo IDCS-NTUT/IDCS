@@ -74,9 +74,15 @@ class F5Bus(hil.FakeBus):
         self.drift = None  # (address, counts) applied on the first F5 to emulate a frame mismatch
         self.follow = True  # motors follow streamed targets (an idle fake would trip the tracking fault)
         self.offset = {}    # address -> standing load offset in counts (encoder short of target)
+        self.targets = {}   # address -> last F5 target (the physical model reads against it)
 
     def send_command(self, address, function, payload, **kwargs):
         if function != 0xF5:
+            if function in (0x31, 0x33) and self.follow and address in self.targets:
+                # Physical model: the encoder sits at the last target minus the current offset, at read time
+                # (holds are not rewritten every tick, so an offset must not wait for the next write).
+                self.counts[address] = self.targets[address] - self.offset.get(address, 0)
+                self.step_counts[address] = round(self.counts[address] * 3200 / 16384)
             return super().send_command(address, function, payload, **kwargs)
         self.now[0] += 200_000
         self.last_tx_monotonic_ns = self.now[0] - 100_000
@@ -91,6 +97,7 @@ class F5Bus(hil.FakeBus):
         if target != self.counts[address]:
             self.moving.add(address)
         if self.follow:
+            self.targets[address] = target
             # The motor reaches each streamed target, short by a standing load offset.
             self.counts[address] = target - self.offset.get(address, 0)
             self.step_counts[address] = round(self.counts[address] * 3200 / 16384)
@@ -129,8 +136,10 @@ def test_null_move_then_lead_targets_and_hold(monkeypatch):
         receipt = command_at(f, .3, .3)
         assert receipt.accepted, receipt
     yaw = [x for x in f.bus.f5 if x[0] == 1]
-    step = f5.rad_to_counts(f.grant[0].envelope.axes[0], .3 * .02)  # reference advance per 20 ms tick
-    assert yaw[-1][3] - yaw[-2][3] == pytest.approx(step, abs=2)  # integrated reference, not the encoder
+    # Moving targets are rewritten every 40 ms (two 20 ms ticks; each target leads by 100 ms):
+    axis = f.grant[0].envelope.axes[0]
+    low, high = f5.rad_to_counts(axis, .3 * .04), f5.rad_to_counts(axis, .3 * .06)  # 40-60 ms between writes
+    assert low - 2 <= yaw[-1][3] - yaw[-2][3] <= high + 2  # integrated reference, not the encoder
     assert yaw[-1][1] == f5.rate_to_rpm(f.grant[0].envelope.axes[0], .3)
 
 
@@ -229,7 +238,7 @@ def test_sustained_pitch_twist_faults(monkeypatch):
 
 def test_hard_pitch_twist_faults_immediately(monkeypatch):
     f = twist_fixture(monkeypatch)
-    f.bus.offset = {3: 100}  # ~2.2 deg > hard limit
+    f.bus.offset = {3: 100}  # ~2.2 deg > hard limit (the fake encoder applies it at the next read)
     receipts = [command_at(f, 0., 0.) for _ in range(3)]
     assert not all(r.accepted for r in receipts)
 
@@ -323,3 +332,62 @@ def test_single_motor_pitch_drives_b_only(monkeypatch):
 def test_slip_monitor_pitch_up_sign_is_per_motor():
     from jetson.motion import hil_backend as hb
     assert hb.PITCH_UP_COUNT_SIGN == {2: -1, 3: 1}
+
+
+def test_ramp_from_the_null_hold_is_limited_not_faulted(monkeypatch):
+    """Rehearsal 2026-11-23: the controller ramped during the null-check hold; the hand-over must ramp."""
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    rate = 0.0
+    while f.now[0] - hil.NOW < 300_000_000:          # controller ramps at 2 rad/s^2 through the null check
+        rate = min(0.3, rate + 0.04)
+        receipt = command_at(f, rate, 0.)
+        assert receipt.accepted, receipt
+    speeds = [speed for a, speed, _, _ in f.bus.f5 if a == 1]
+    assert speeds[-1] > 1                             # moving after the check
+    env = f.grant[0].envelope
+    yaw_axis = env.axes[0]
+    assert speeds[-1] <= f5.rate_to_rpm(yaw_axis, 0.3) + 1
+
+
+def test_pause_after_holds_only_sends_no_f7_but_after_motion_does(monkeypatch):
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    while f.now[0] - hil.NOW < 300_000_000:          # hold targets only (zero rate)
+        assert command_at(f, 0., 0.).accepted
+    mark = len(f.bus.calls)
+    f.bridge.bridge.gate._stopped = False             # as after an accepted hold intent
+    hil.physical(f, auto=False); f.peer.pump()       # FIRE CTRL off: pause
+    assert f.bridge.paused
+    assert not any(func == 0xF7 for _, func, _ in f.bus.calls[mark:])
+
+    g = f5_fixture(monkeypatch)
+    hil.enter(g)
+    while g.now[0] - hil.NOW < 300_000_000:          # real motion
+        assert command_at(g, .3, .3).accepted
+    mark = len(g.bus.calls)
+    hil.physical(g, auto=False); g.peer.pump()
+    assert g.bridge.paused
+    assert any(func == 0xF7 for _, func, _ in g.bus.calls[mark:])
+
+
+def test_stop_command_is_never_refused_by_the_acceleration_limit(monkeypatch):
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    rate = 0.0
+    while f.now[0] - hil.NOW < 500_000_000:
+        rate = min(0.3, rate + 0.04)
+        assert command_at(f, rate, 0.).accepted
+    receipt = command_at(f, 0., 0.)                  # immediate stop from 0.3 rad/s
+    assert receipt.accepted, receipt
+
+
+def test_resume_after_a_zero_ramps_instead_of_faulting(monkeypatch):
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    rate = 0.0
+    while f.now[0] - hil.NOW < 500_000_000:
+        rate = min(0.3, rate + 0.04)
+        assert command_at(f, rate, 0.).accepted
+    assert command_at(f, 0., 0.).accepted            # zero interrupts
+    assert command_at(f, 0.26, 0.).accepted          # resumes: ramped, not faulted

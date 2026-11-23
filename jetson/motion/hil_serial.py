@@ -20,7 +20,7 @@ class HilSerialOwner:
         self.bus_factory=bus_factory;self.grant_reader=grant_reader;self.boot_id=boot_id;self.clock=clock
         self.session=session or uuid.uuid4().hex
         self.runtime=None;self.grant=None;self.revoked=set();self.anchor=StepAnchor()
-        self.feedback={};self.steps={};self.outcomes=deque(maxlen=64);self.fault=None
+        self.feedback={};self.steps={};self.outcomes=deque(maxlen=64);self.fault=None;self._agreed_ns={}
         self.stop_requested_ns=None
         self.stall_samples={}
         self.last_feedback_round=-1
@@ -57,7 +57,9 @@ class HilSerialOwner:
         class Outcomes:
             def send_string(self,payload,**kwargs):
                 if payload.startswith('serial.runtime.'):
-                    owner.outcomes.append(SerialRuntimeOutcome.model_validate_json(payload.split(' ',1)[1]))
+                    # Validated once and kept serialised: status() runs after every bus step (threaded serve),
+                    # and re-dumping 64 models each time cost ~1.5 ms per transaction (rehearsal 2026-11-23).
+                    owner.outcomes.append(SerialRuntimeOutcome.model_validate_json(payload.split(' ',1)[1]).model_dump(mode='json'))
         execution=SerialExecutionPublisher(Outcomes(),ExecutionFeedbackConfig(publish_command_events=True),
             service_epoch=self.session)
         self.runtime=ResidentSerialQueue(bus,execution,addresses=grant.envelope.addresses,
@@ -90,7 +92,19 @@ class HilSerialOwner:
             axis=next(a for a in self.grant.envelope.axes if a.address==cmd.addr)
             count=round(count*axis.counts_per_rev/axis.steps_per_rev)
             self.steps[cmd.addr]=(count,query_started_ns)
-            self.anchor.observe_steps(cmd.addr,count)
+            anchored=self.anchor.observe_steps(cmd.addr,count)
+            # Publish position from the anchored step count at once (every round), not only after the encoder
+            # read (every other round): per-axis feedback reached 100 ms age (rehearsal 2026-11-23). The encoder
+            # agreement check still runs on each encoder read; it needs a recent pass to publish from steps.
+            agreed=self._agreed_ns.get(cmd.addr)
+            if (anchored is not None and agreed is not None
+                    and 0<=query_started_ns-agreed<=self.AGREEMENT_MAX_AGE_NS):
+                scale=2*math.pi/(axis.counts_per_rev*axis.gear_ratio)*axis.feedback_sign
+                position=anchored*scale-axis.zero_rad;stamp=query_started_ns
+                previous=self.feedback.get(cmd.addr)
+                rate=0. if previous is None else ((position-previous[1])*1e9/(stamp-previous[0])
+                    if stamp>previous[0] else previous[2])
+                self.feedback[cmd.addr]=(stamp,position,rate)
         else:
             # Anchoring is numeric only; never writes a motor reference.
             if (self.runtime.fence.inhibited and cmd.addr not in self.feedback
@@ -105,6 +119,7 @@ class HilSerialOwner:
             encoder=count*scale-axis.zero_rad;position=anchored*scale-axis.zero_rad
             if abs(encoder-position)>self.grant.envelope.agreement_rad:
                 self.fault='encoder/step disagreement';self.revoke(self.fault);return
+            self._agreed_ns[cmd.addr]=query_started_ns
             # Query start is the conservative age bound, never publication time.
             stamp=min(step[1],query_started_ns)
             previous=self.feedback.get(cmd.addr)
@@ -112,9 +127,16 @@ class HilSerialOwner:
                 if stamp>previous[0] else previous[2])
             self.feedback[cmd.addr]=(stamp,position,rate)
 
+    AGREEMENT_MAX_AGE_NS=200_000_000
+
     def query_feedback(self):
+        # Stall status and step counts every round; the encoder (agreement check) on alternate rounds, so rounds
+        # are shorter and each axis's position refreshes more often (rehearsal 2026-11-23). Stall status stays
+        # every round: it must be <=100 ms old while moving.
+        self._full_round=not getattr(self,'_full_round',False)
+        functions=(('0x3E',1),('0x33',4),('0x31',6)) if self._full_round else (('0x3E',1),('0x33',4))
         for address in self.grant.envelope.addresses:
-            for function,length in (('0x3E',1),('0x33',4),('0x31',6)):
+            for function,length in functions:
                 cmd=SerialCommand(cmd_id=f'hil-pose:{address}:{function}:{self.clock()}',
                     func=function,addr=address,payload=(),expect_reply=True,expected_len=length,
                     priority='normal',target='gimbal',timeout_ms=10,retry=0)
@@ -145,10 +167,15 @@ class HilSerialOwner:
         self._check_stall_fresh()
         self.runtime.motion(batch,expect_reply=True)
 
-    def pause(self):
+    def pause(self,hold_only=False):
+        """hold_only: the bridge has sent only hold targets (zero rate) since the last stop proof, so the
+        motors are commanded to stay put; queued commands are cancelled and the stop is proven by F1 reads
+        without an F7 (yaw's post-F7 silence staled feedback right after HIL READY, rehearsal 2026-11-23).
+        Otherwise F7 as before."""
         self._grant()
         self.paused=True;self.pause_started_ns=self.clock()
-        self.runtime.interrupt_motion()
+        if hold_only:self.runtime.interrupt_motion(f7=False)
+        else:self.runtime.interrupt_motion()
         return self.status()
 
     def resume(self):
@@ -195,7 +222,10 @@ class HilSerialOwner:
             self.revoke('serial dispatch fault: '+str(exc));return
         if self.runtime.fence.uncertain_wire and self.stop_requested_ns is None:
             self.revoke('uncertain serial wire')
-        if not self.runtime.queue and self.clock()-self.last_feedback_round>=20_000_000:
+        # A feedback round every 20 ms unless one is still queued: waiting for an empty queue let stop-proof
+        # reads (re-queued while yaw is silent after F7) starve feedback past 100 ms (rehearsal 2026-11-23).
+        if (self.clock()-self.last_feedback_round>=20_000_000
+                and not any(c.func in ('0x3E','0x33','0x31') for c in self.runtime.queue)):
             self.query_feedback();self.last_feedback_round=self.clock()
         self._keep_stop_proof_fresh()
 
@@ -204,7 +234,9 @@ class HilSerialOwner:
         permit re-checks the stop before activating; re-proving on demand behind queued feedback reads
         outlived the permit's 100 ms window (rehearsal 2026-11-23)."""
         runtime=self.runtime
-        if runtime is None or self.stop_requested_ns is None or runtime.fence.lease is not None:return
+        # Stopped before activation, or paused (resume needs a proof newer than the pause).
+        if runtime is None:return
+        if not (self.paused or (self.stop_requested_ns is not None and runtime.fence.lease is None)):return
         if any(_func_to_byte(c.func)==0xF1 for c in runtime.queue):return
         now=self.clock();samples=runtime.stopped_samples
         if (set(samples)!=set(runtime.fence.addresses)
@@ -230,5 +262,5 @@ class HilSerialOwner:
             uncertain=runtime is not None and runtime.fence.uncertain_wire,
             stall_samples={str(k):list(v) for k,v in self.stall_samples.items()},
             feedback={str(k):list(v) for k,v in self.feedback.items()},
-            outcomes=[v.model_dump(mode='json') for v in self.outcomes],
+            outcomes=list(self.outcomes),
             grant_id=None if self.grant is None else self.grant.grant_id)

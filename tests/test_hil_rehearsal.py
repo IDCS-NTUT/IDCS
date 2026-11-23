@@ -106,3 +106,86 @@ def test_stop_while_proven_stopped_sends_no_f7_but_after_motion_does():
             if not q.tick(): break
         except Exception: break
     assert any(json.loads(l)["func"] == "0xf7" for l in log.getvalue().splitlines()[mark:])
+
+
+def test_threaded_serial_owner_answers_status_while_the_bus_is_busy():
+    """Structural fix 2026-11-23: status is served from a snapshot while the bus thread works through a stop
+    proof (yaw silent after F7); before, a status call waited up to 73 ms for the current bus transaction."""
+    import socket as pysocket, threading, zmq
+    from common.gimbal.mks_servo42_rs485 import RS485Bus
+    from jetson.control.resident import ResidentControlProfile
+    from jetson.motion.hil_serial import HilSerialOwner
+    from tests.test_resident_hil import envelope, grant
+    from tools.resident_hil_serial import serve
+    with pysocket.socket() as probe:
+        probe.bind(("127.0.0.1", 0)); endpoint = f"tcp://127.0.0.1:{probe.getsockname()[1]}"
+
+    class SlowPort(SimPort):
+        def write(self, frame):  # every transaction costs ~8 ms of bus time
+            time.sleep(0.008); return super().write(frame)
+
+    class SimBus(RS485Bus):
+        def __post_init__(self):
+            self._serial = SlowPort(addresses=tuple(envelope().addresses), timeout=self.timeout)
+    g = grant(ResidentControlProfile(acceleration_limit=20.), now=time.monotonic_ns())
+    owner_box = {}
+
+    def factory():
+        owner_box["o"] = HilSerialOwner(capable=True, bus_factory=lambda: SimBus("sim", timeout=.05, max_retries=5),
+                                        grant_reader=lambda: g, boot_id="boot", clock=time.monotonic_ns, session="serial")
+        return owner_box["o"]
+    stop = threading.Event()
+    server = threading.Thread(target=serve, kwargs=dict(port="sim", baud=115200, commands=endpoint,
+                              owner_factory=factory, stop_event=stop), daemon=True)
+    server.start()
+    ctx = zmq.Context()
+
+    def call(action, body=None, timeout=3000):
+        s = ctx.socket(zmq.REQ); s.setsockopt(zmq.LINGER, 0); s.connect(endpoint)
+        s.send_json(dict(action=action, body=body)); assert s.poll(timeout); r = s.recv_json(); s.close(); return r
+    try:
+        time.sleep(0.2)
+        assert call("authorize", g.grant_id)["ok"]
+        time.sleep(0.1)
+        q = owner_box["o"].runtime
+        q.fence.wire_completed.update({a: time.monotonic_ns() for a in q.fence.addresses})  # "moved": no standing proof
+        poller = ctx.socket(zmq.REQ); poller.setsockopt(zmq.LINGER, 0); poller.connect(endpoint)
+        poller.send_json(dict(action="status", body=None)); assert poller.poll(3000); poller.recv_json()  # connected
+        result = {}
+        stopper = threading.Thread(target=lambda: result.update(stop=call("stop")), daemon=True)
+        stopper.start()
+        lat = []
+        while stopper.is_alive():
+            t = time.monotonic(); poller.send_json(dict(action="status", body=None))
+            assert poller.poll(3000); r = poller.recv_json(); lat.append((time.monotonic() - t) * 1000)
+            assert r["ok"]
+        stopper.join(); poller.close()
+        assert result["stop"]["state"]["stopped"]
+        assert len(lat) >= 5 and max(lat) < 10, lat
+    finally:
+        stop.set(); server.join(2); ctx.term()
+
+
+def test_status_poller_keeps_a_fresh_snapshot_without_blocking_the_caller():
+    import socket as pysocket, threading
+    from common.resident_hil_rpc import StatusPoller
+    from jetson.motion.hil_serial import HilSerialOwner
+    from tools.resident_hil_serial import serve
+    with pysocket.socket() as probe:
+        probe.bind(("127.0.0.1", 0)); endpoint = f"tcp://127.0.0.1:{probe.getsockname()[1]}"
+    stop = threading.Event()
+    factory = lambda: HilSerialOwner(capable=True, bus_factory=lambda: None, grant_reader=lambda: None,
+                                     boot_id="boot", clock=time.monotonic_ns, session="serial-x")
+    server = threading.Thread(target=serve, kwargs=dict(port="sim", baud=115200, commands=endpoint,
+                              owner_factory=factory, stop_event=stop), daemon=True)
+    server.start()
+    poller = StatusPoller(endpoint).start()
+    try:
+        deadline = time.monotonic() + 2
+        while poller.latest(30_000_000) is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        t = time.monotonic(); value = poller.latest(30_000_000); took = time.monotonic() - t
+        assert value is not None and value["serial_session"] == "serial-x" and took < 0.001
+        assert poller.latest(0, now_ns=time.monotonic_ns() + 10**9) is None   # older than allowed: no value
+    finally:
+        poller.close(); stop.set(); server.join(2)

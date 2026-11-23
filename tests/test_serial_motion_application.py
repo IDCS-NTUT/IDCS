@@ -124,3 +124,13 @@ assert 'serial' not in sys.modules and 'common.gimbal.mks_servo42_rs485' not in 
 """
     result=subprocess.run([sys.executable,'-c',code],capture_output=True,text=True,timeout=10)
     assert result.returncode==0,result.stderr
+
+
+def test_in_time_write_with_late_confirmation_is_dropped_without_stop():
+    """Rehearsal 2026-11-23: the wire write was valid; only the bridge's confirmation came after validity."""
+    from jetson.motion.bridge import CONFIRMED_LATE
+    bridge,backend,tok=fixture();bridge.apply(command(tok),now_ns=NOW)
+    evidence=complete(backend.ledgers[-1])
+    receipt=bridge.confirm_application(evidence,now_ns=NOW+50_000_000)
+    assert not receipt.accepted and receipt.reason==CONFIRMED_LATE
+    assert bridge.pending_application is None and bridge.fault is None

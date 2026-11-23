@@ -162,7 +162,9 @@ class VideoControllerCore:
         dt = 0.0 if self._manual_ns is None else max(0.0, (now_ns - self._manual_ns) / 1e9)
         self._manual_ns = now_ns
         limit = self.policy.manual_rate_limit_rad_s
-        step = self.policy.manual_accel_limit_rad_s2 * min(dt, 0.1)
+        # At most one controller tick (20 ms) per step: after a stretch without manual ticks, a 0.1 s cap let
+        # one step jump 0 -> 0.2 rad/s, which the HIL bridge refuses (rehearsal 2026-11-23).
+        step = self.policy.manual_accel_limit_rad_s2 * min(dt, 0.02)
         rates = []
         for demand, previous in zip(observation.safety.manual_rate_rad_s, self._manual_rates):
             demand = max(-limit, min(limit, float(demand)))

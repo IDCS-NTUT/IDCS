@@ -200,10 +200,13 @@ def main(argv=None):
         if telemetry is not None:telemetry.setsockopt(zmq.CONFLATE,1)
         records=None if args.record_bind is None else socket(zmq.PUB,args.record_bind,True)
         if records is not None:records.setsockopt(zmq.SNDHWM,1000)
+        from common.gc_watch import freeze_startup;freeze_startup('controller')
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_tick=time.monotonic_ns()
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
             settings.tick(engaged=owner.session is not None and not owner.inhibited)
+            from common.gc_watch import maybe_full_collect
+            maybe_full_collect(owner.session is None or owner.session.token.backend!='real')
             if commands.poll(1):
                 try:reply=owner.handle(OwnerCommand.model_validate_json(commands.recv(),context=command_context(hil_capable)),now_ns=time.monotonic_ns())
                 except (ValueError,RuntimeError,TypeError) as exc:reply=dict(ok=False,error=str(exc))

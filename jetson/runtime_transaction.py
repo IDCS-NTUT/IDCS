@@ -213,6 +213,8 @@ class RuntimeTransaction:
                     except (RuntimeError,ValueError,TimeoutError):pass
         return self.status()
 
+    REAL_RENEW_INTERVAL_NS=50_000_000
+
     def maintain(self):
         """Call at <100ms cadence; verify every participant before renewal."""
         state=self.coordinator
@@ -220,6 +222,12 @@ class RuntimeTransaction:
         shadow=state.selection.execution!='active'
         if state.inhibited and not shadow:return
         if shadow and self._shadow_health_ns is not None and self.clock()-self._shadow_health_ns<100_000_000:
+            return
+        # Real backend: a health round + renewal at most every 50 ms (6 per 300 ms permit). Every ~10 ms, the
+        # status/permit calls took most of the motion owner's loop and its intents expired (rehearsal 2026-11-23).
+        last=getattr(self,'_real_permit_ns',None)
+        if (not shadow and state.token is not None and state.token.backend=='real' and last is not None
+                and 0<=self.clock()-last<self.REAL_RENEW_INTERVAL_NS):
             return
         try:
             if self._health_pool is None:
@@ -262,6 +270,7 @@ class RuntimeTransaction:
                 token=state.token,issued_ns=now,expires_ns=now+permit_lease_ns(state.token.backend)))
             if reply.get('inhibited') is not False:
                 raise RuntimeError('bridge did not accept coordinator lease')
+            if state.token.backend=='real':self._real_permit_ns=now
         except (RuntimeError,ValueError,TimeoutError) as exc:
             print(f'[runtime] stopped: {exc}',flush=True)
             self.error=str(exc)

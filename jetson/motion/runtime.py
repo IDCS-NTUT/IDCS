@@ -168,13 +168,16 @@ def main(argv=None):
     if hil_capable:
         from pathlib import Path
         from common.resident_hil import GrantReader
-        from common.resident_hil_rpc import HilSerialClient
+        from common.resident_hil_rpc import HilSerialClient,StatusPoller
         from jetson.motion.hil_owner import HilMotionOwner
         from jetson.motion.imu_sampler import ImuSampler
-        imu=ImuSampler().start()  # pitch-stage IMU for slip warnings; failures only reported in status
+        # Pitch-stage IMU for slip warnings only (failures only reported in status). IDCS_HIL_NO_IMU=1 leaves
+        # it off (bench diagnostics: its I2C reads run in this process).
+        import os as _os
+        imu=None if _os.environ.get('IDCS_HIL_NO_IMU') else ImuSampler().start()
         owner=HilMotionOwner(serial=HilSerialClient(),grant_reader=GrantReader(),
             boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns,simulated=mount.build,
-            imu=imu)
+            imu=imu,status_poller=StatusPoller().start())  # main loop never waits on serial status
     else:owner=SoftwareMotionOwner(simulated=mount.build)
     clock=None
     watch=StallWatch('motion')  # permits are renewed through this loop
@@ -210,6 +213,7 @@ def main(argv=None):
                 except ValueError:owner.revoke('malformed panel sample',time.monotonic_ns());return
             if batch:owner.on_panels(batch,now_ns=time.monotonic_ns())
         if hil_panel is not None:owner.panel_drain=drain_panel
+        from common.gc_watch import freeze_startup;freeze_startup('motion')
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_tick=time.monotonic_ns()
         slow_log_s=0.0
@@ -217,20 +221,9 @@ def main(argv=None):
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
             marks=[('start',time.monotonic_ns())]
             watch.tick('settings')
+            from common.gc_watch import maybe_full_collect;maybe_full_collect(owner.bridge.backend.kind!='real')
             settings.tick(engaged=not owner.inhibited)
-            watch.phase='commands'
             drain_panel()
-            if commands.poll(1):
-                try:
-                    payload=commands.recv()
-                    if hil_capable and json.loads(payload).get('type')=='ResidentHilRevoke':
-                        owner.revoke('explicit operator revoke',time.monotonic_ns())
-                        reply=dict(ok=True,stopped=owner.hil_state=='disabled',hil_state=owner.hil_state)
-                    else:reply=owner.handle(OwnerCommand.model_validate_json(payload,context=command_context(hil_capable)),now_ns=time.monotonic_ns())
-                except (ValueError,RuntimeError) as exc:reply=dict(ok=False,error=str(exc))
-                commands.send_json(reply)
-                drain_panel()
-            marks.append(('commands',time.monotonic_ns()))
             newest=None
             for _ in range(32):
                 try:payload=intents.recv(zmq.NOBLOCK)
@@ -249,15 +242,27 @@ def main(argv=None):
                 if newest is None or command.intent.sequence>newest.intent.sequence:newest=command
             if newest is not None:owner.apply(newest,now_ns=time.monotonic_ns())
             marks.append(('intents',time.monotonic_ns()))
+            watch.phase='commands'
+            if commands.poll(1):
+                try:
+                    payload=commands.recv()
+                    if hil_capable and json.loads(payload).get('type')=='ResidentHilRevoke':
+                        owner.revoke('explicit operator revoke',time.monotonic_ns())
+                        reply=dict(ok=True,stopped=owner.hil_state=='disabled',hil_state=owner.hil_state)
+                    else:reply=owner.handle(OwnerCommand.model_validate_json(payload,context=command_context(hil_capable)),now_ns=time.monotonic_ns())
+                except (ValueError,RuntimeError) as exc:reply=dict(ok=False,error=str(exc))
+                commands.send_json(reply)
+                drain_panel()
+            marks.append(('commands',time.monotonic_ns()))
             now=time.monotonic_ns()
             owner.poll(now)
             marks.append(('poll',time.monotonic_ns()))
             if hil_capable:now=time.monotonic_ns()
             if now>=next_tick:
                 try:state=owner.bridge.sample(now_ns=now)
-                except (ValueError,RuntimeError,OSError,TimeoutError):
+                except (ValueError,RuntimeError,OSError,TimeoutError) as exc:
                     if not hil_capable:raise
-                    owner.revoke('pose/stop fault',time.monotonic_ns());state=None
+                    owner.revoke('pose/stop fault: '+str(exc)[:300],time.monotonic_ns());state=None
                 if state is not None and clock is not None:
                     bounds,_=clock.bounds(now_ns=now)
                     if bounds is not None:

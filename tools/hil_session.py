@@ -46,9 +46,15 @@ def compose_exec(exec_line: str, overlay: str = OVERLAY) -> str:
     return shlex.join(args + ["--config-extra", overlay])
 
 
-def dropin_text(exec_line: str) -> str:
+PRIORITY_UNITS = ("idcs-bridge", "idcs-controller", "idcs-serial", "idcs-operator-agent")
+
+
+def dropin_text(exec_line: str, unit: str = "") -> str:
+    # Control-path units get CPU priority during the session: 20-60 ms scheduling stalls on the loaded
+    # Jetson (perception ~1.2 cores) tripped 50-100 ms safety windows (rehearsal 2026-11-23).
+    nice = "Nice=-10\n" if unit in PRIORITY_UNITS else ""
     return ("# tools/hil_session.py: bench HIL session only; `hil_session.py disable` removes this file.\n"
-            "[Service]\nExecStart=\nExecStart=" + compose_exec(exec_line) + "\n")
+            "[Service]\n" + nice + "ExecStart=\nExecStart=" + compose_exec(exec_line) + "\n")
 
 
 def main_exec_line(unit_cat: str) -> str:
@@ -101,7 +107,7 @@ def main(argv=None, host=None, owner=owner_capable):
         f = h.dropin(unit)
         if a.action == "enable" and not f.exists():
             f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(dropin_text(main_exec_line(h.sc("cat", unit).stdout)))
+            f.write_text(dropin_text(main_exec_line(h.sc("cat", unit).stdout), unit))
             changed.append(unit)
         elif a.action == "disable" and f.exists():
             f.unlink()

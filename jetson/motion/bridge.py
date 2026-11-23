@@ -16,6 +16,9 @@ class ApplyReceipt:
     applied: bool = False
 
 
+CONFIRMED_LATE='write was in time; confirmation after validity (not counted)'
+
+
 class ResidentMotionBridge:
     def __init__(self):
         self.backend: MotionBackend = DisabledBackend()
@@ -88,6 +91,11 @@ class ResidentMotionBridge:
             return ApplyReceipt(False, verdict.reason)
         try:
             submission=self.backend.apply(command, now_ns)
+            if getattr(submission,'hold_unchanged',False) and self.backend.kind=='real':
+                # The backend checked this tick and kept an identical, recent hold write (see hil_backend).
+                self.gate.mark_command_sent(command.intent)
+                self.activity.mark_applied(command.intent)
+                return ApplyReceipt(True,'hold unchanged; not rewritten',True)
             if isinstance(submission,MotionSubmission):
                 if (self.backend.kind!='real' or submission.token!=command.token
                         or submission.intent_sequence!=command.intent.sequence):
@@ -118,11 +126,22 @@ class ResidentMotionBridge:
         command,submission=pending
         if evidence.submission!=submission or command.token!=self.token or self.backend.kind!='real':
             return ApplyReceipt(False,'application scope differs')
-        if (self.fault is not None or self.real_permit_until_ns is None
-                or now_ns>=min(command.intent.valid_until_monotonic_ns,self.real_permit_until_ns)
-                or not command.intent.issued_monotonic_ns<=evidence.completed_ns<=now_ns):
+        valid_until=None if self.real_permit_until_ns is None else min(command.intent.valid_until_monotonic_ns,self.real_permit_until_ns)
+        if (self.fault is None and valid_until is not None and now_ns>=valid_until
+                and command.intent.issued_monotonic_ns<=evidence.completed_ns<valid_until):
+            # The write reached the wire while valid; only the confirmation is late (bookkeeping latency;
+            # it revoked healthy sessions, rehearsal 2026-11-23). Not counted as current application, but no
+            # stop/fault: the next intent carries on and the watchdog still covers missing intents.
+            self.pending_application=None
+            return ApplyReceipt(False,CONFIRMED_LATE)
+        problems=[name for name,bad in (('fault',self.fault is not None),('no permit',self.real_permit_until_ns is None),
+            ('late',self.real_permit_until_ns is not None
+                and now_ns>=min(command.intent.valid_until_monotonic_ns,self.real_permit_until_ns)),
+            ('before issue',evidence.completed_ns<command.intent.issued_monotonic_ns),
+            ('future',evidence.completed_ns>now_ns)) if bad]
+        if problems:
             self.stop(now_ns)
-            return ApplyReceipt(False,'application late/future/inhibited')
+            return ApplyReceipt(False,'application late/future/inhibited: '+', '.join(problems))
         self.pending_application=None
         self.gate.mark_command_sent(command.intent)
         self.activity.mark_applied(command.intent)

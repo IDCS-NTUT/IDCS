@@ -19,10 +19,23 @@ PITCH_A_ADDRESS=2  # physical rule (bench 2026-11-22): +A counts = pitch DOWN
 PITCH_UP_COUNT_SIGN={2:-1,3:1}
 
 
+class _HoldUnchanged:
+    hold_unchanged=True
+
+
+HOLD_UNCHANGED=_HoldUnchanged()
+
+
 class RealMotionBackend:
     kind='real'
-    def __init__(self,serial,grant,*,bridge_session,clock,imu=None):
+    HOLD_REWRITE_NS=100_000_000
+    MOTION_REWRITE_NS=40_000_000
+    MOTION_REWRITE_RATE=0.1
+    ACCEL_JITTER_S=0.02
+    SERIAL_RENEW_MARGIN_NS=150_000_000
+    def __init__(self,serial,grant,*,bridge_session,clock,imu=None,status_poller=None):
         self.serial,self.grant,self.clock=serial,grant,clock
+        self.status_poller=status_poller  # common.resident_hil_rpc.StatusPoller, or None (synchronous)
         self.bridge_session=bridge_session
         self.token=None;self.revision=0;self.sequence=0;self.pending=None
         self.last_rates=(0.,0.);self.last_command_ns=None
@@ -40,6 +53,7 @@ class RealMotionBackend:
         self.refresh()
 
     REFRESH_REUSE_NS=8_000_000
+    POLLER_MAX_AGE_NS=30_000_000
 
     def refresh(self,reuse=False):
         # reuse=True (apply's pre-check): keep a status under 8 ms old. apply() and the loop's poll() both
@@ -49,6 +63,11 @@ class RealMotionBackend:
         if (reuse and last is not None and 0<=now-last<self.REFRESH_REUSE_NS
                 and getattr(self,'status_cache',None) is not None):
             return
+        if self.status_poller is not None:
+            # Non-blocking: the background poller's newest status (request sent <=30 ms ago).
+            value=self.status_poller.latest(self.POLLER_MAX_AGE_NS,now_ns=now)
+            if value is not None:
+                self.status_cache=value;self._refreshed_ns=now;return
         self.status_cache=self.serial.status();self._refreshed_ns=self.clock()
 
     def _lease(self,token,now_ns,expires_ns):
@@ -72,20 +91,54 @@ class RealMotionBackend:
                     f'after handling began, stop check {(t1-t0)/1e6:.1f} ms, {(t1-expires)/1e6:.1f} ms past expiry '
                     f'(window {(expires-now_ns)/1e6:.1f} ms)')
             self.serial.activate(self._lease(self.token,t1,expires))
-            self.activated=True
-        else:self.serial.renew(self._lease(self.token,now_ns,min(expires_ns,self.grant.expires_ns)))
+            self.activated=True;self._serial_lease_until=expires
+        else:
+            # Renew the serial lease only when under 150 ms remain (permits arrive every ~50 ms with 300 ms):
+            # a synchronous renew per permit cost ~7 ms of the motion loop each (rehearsal 2026-11-23). The serial
+            # lease never extends beyond a granted permit.
+            left=getattr(self,'_serial_lease_until',None)
+            if left is not None and left-now_ns>self.SERIAL_RENEW_MARGIN_NS:return
+            lease=self._lease(self.token,now_ns,min(expires_ns,self.grant.expires_ns))
+            self.serial.renew(lease);self._serial_lease_until=lease.expires_ns
 
     def apply(self,command,now_ns):
         if command.token!=self.token or self.stop_requested:raise ValueError('backend token revoked/differs')
+        if not any((command.intent.yaw_rate_rad_s,command.intent.pitch_rate_rad_s)) and any(self.last_rates):
+            # A zero command (controller hold, guard, stop) interrupted motion; the controller's ramp may resume
+            # where it was, so resumed motion ramps up from zero at the envelope limit instead of faulting
+            # (rehearsal 2026-11-23). A jump between two moving speeds without a zero still faults.
+            self.ramp_from_hold=True
         pose=self.sample(now_ns);envelope=self.grant.envelope
         rates=(command.intent.yaw_rate_rad_s,command.intent.pitch_rate_rad_s)
         if max(map(abs,rates))>envelope.rate_limit:raise ValueError('rate exceeds approved envelope')
         # Reject an acceleration violation rather than silently changing a demand.
         if self.last_command_ns is not None:
-            dt=(now_ns-self.last_command_ns)/1e9
-            if dt<=0 or any(abs(new-old)>envelope.acceleration_limit*dt+1e-9
-                    for new,old in zip(rates,self.last_rates)):
-                raise ValueError('acceleration exceeds approved envelope')
+            # dt between the controller's own issue times (same host clock): the rates were ramped against
+            # that cadence. Bridge receipt times jitter; two intents read 5 ms apart made a normal 2 rad/s^2
+            # manual ramp look like 8 rad/s^2 (rehearsal 2026-11-23).
+            issued=command.intent.issued_monotonic_ns;last_issued=getattr(self,'last_issued_ns',None)
+            dt=((issued-last_issued) if last_issued is not None else (now_ns-self.last_command_ns))/1e9
+            if dt<=0:raise ValueError('acceleration exceeds approved envelope')
+            # One controller tick (20 ms) of timing jitter: the controller ramps on its own tick clock and a
+            # superseded intermediate intent shows up here as one tick of quantisation (0.12 vs 0.10 rad/s,
+            # rehearsal 2026-11-23). The drivers' acceleration setting still bounds the physical ramp.
+            step=envelope.acceleration_limit*(dt+self.ACCEL_JITTER_S)
+            def too_fast(new,old):
+                # Only speeding up is limited: slowing toward zero (a stop/hold) is always allowed; the drivers
+                # decelerate at their own setting. A zero command after 0.3 rad/s was refused as 'acceleration'
+                # and revoked the session (rehearsal 2026-11-23). A reversal may only build up within the limit.
+                if new*old>=0 and abs(new)<=abs(old):return False
+                if new*old<0:return abs(new)>step+1e-9
+                return abs(new)-abs(old)>step+1e-9
+            if any(too_fast(new,old) for new,old in zip(rates,self.last_rates)):
+                if not getattr(self,'ramp_from_hold',False):
+                    raise ValueError(f'acceleration exceeds approved envelope (rates {tuple(round(r,4) for r in rates)} '
+                        f'from {tuple(round(r,4) for r in self.last_rates)} over {dt*1000:.1f} ms; '
+                        f'limit {envelope.acceleration_limit} rad/s^2)')
+                # The backend itself held the motors (F5 null check) while the controller ramped: ramp up from
+                # the held rates at the envelope limit instead of faulting (rehearsal 2026-11-23). Only here.
+                rates=tuple(max(old-step,min(old+step,new)) for new,old in zip(rates,self.last_rates))
+            elif any(rates):self.ramp_from_hold=False  # cleared once motion resumed within the limit
         elif any(rates):
             # The first command gets at most one 20ms controller period.
             if max(map(abs,rates))>envelope.acceleration_limit*.02:
@@ -117,8 +170,9 @@ class RealMotionBackend:
             token=self.token,sequence=self.sequence,issued_ns=now_ns,
             expires_ns=min(command.intent.valid_until_monotonic_ns,self.grant.expires_ns),writes=writes)
         self.pending=SerialMotionApplication(command,batch,addresses=envelope.addresses)
+        self.moved_since_proof=getattr(self,'moved_since_proof',False) or any(rates)
         self.serial.motion(batch)
-        self.last_rates=rates;self.last_command_ns=now_ns
+        self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
         return self.pending.submission
 
     F5_NULL_CHECK_NS=150_000_000
@@ -160,6 +214,7 @@ class RealMotionBackend:
                 raise ValueError('F5 null move: a motor moved, F5 and feedback coordinates differ')
             if now_ns-self.f5_null['since']<self.F5_NULL_CHECK_NS:
                 axis_rates={a.address:0. for a in envelope.axes};rates=(0.,0.)
+                self.ramp_from_hold=True  # the controller's ramp continues meanwhile; see apply()
             else:
                 self.f5_null='verified'
                 # Dual pitch: B follows A's reference in the shared axis frame, not its own reading.
@@ -182,13 +237,36 @@ class RealMotionBackend:
             speed=f5.rate_to_rpm(a,rate) or 1  # zero rate: hold at the latched reference
             writes.append(TimedSerialWrite(address=a.address,function=245,lead_ns=lead_ns,
                 payload=f5.encode_payload(speed,envelope.accel_byte,f5.rad_to_counts(a,target))))
+        # Every check above ran for this tick. An unchanged hold (zero rate, same targets) written <100 ms ago is
+        # not rewritten: the drivers hold their last target, and 50 Hz hold writes left room for only 2-3
+        # feedback reads per tick (per-axis feedback 65-78 ms apart, rehearsal 2026-11-23).
+        payloads=tuple((w.address,tuple(w.payload)) for w in writes)
+        last_hold=getattr(self,'_last_hold',None)
+        # Also during the null check: its encoder comparison runs every tick above; resending the same null
+        # target each tick only starved feedback after a re-arm.
+        if (not any(rates) and self.pending is None and last_hold is not None
+                and last_hold[0]==payloads and 0<=now_ns-last_hold[1]<self.HOLD_REWRITE_NS):
+            self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
+            return HOLD_UNCHANGED
+        # While moving, each F5 target already leads by runtime_ms (100 ms): rewrite after 40 ms, on a rate
+        # change > 0.1 rad/s, or at once when starting/stopping. 50 Hz writes of two axes left feedback ~45 ms
+        # apart per axis and its age crossed 100 ms during motion (rehearsal 2026-11-23).
+        last_write=getattr(self,'_last_motion_write',None)
+        if (any(rates) and self.pending is None and last_write is not None and any(last_write[0])
+                and 0<=now_ns-last_write[1]<self.MOTION_REWRITE_NS
+                and max(abs(a-b) for a,b in zip(rates,last_write[0]))<=self.MOTION_REWRITE_RATE):
+            self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
+            return HOLD_UNCHANGED
+        self._last_hold=(payloads,now_ns) if not any(rates) else None
+        self._last_motion_write=(tuple(rates),now_ns)
         self.sequence+=1
         batch=SerialRuntimeBatch(serial_session=self.grant.serial_session,bridge_session=self.bridge_session,
             token=self.token,sequence=self.sequence,issued_ns=now_ns,
             expires_ns=min(command.intent.valid_until_monotonic_ns,self.grant.expires_ns),writes=tuple(writes))
         self.pending=SerialMotionApplication(command,batch,addresses=envelope.addresses)
+        self.moved_since_proof=getattr(self,'moved_since_proof',False) or any(rates)
         self.serial.motion(batch)
-        self.last_rates=rates;self.last_command_ns=now_ns
+        self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
         return self.pending.submission
 
     def completion(self,now_ns):
@@ -208,6 +286,11 @@ class RealMotionBackend:
         # The owner refreshes before taking publication/decision time. A
         # synchronous status RPC here could acquire samples AFTER that time.
         status=self.status_cache
+        if self.status_poller is not None:
+            # The poller's newest status (request sent <=30 ms before now_ns, so it predates now_ns): freshness
+            # no longer depends on how long the bridge's last loop iteration took (rehearsal 2026-11-23).
+            value=self.status_poller.latest(self.POLLER_MAX_AGE_NS,now_ns=now_ns)
+            if value is not None:status=self.status_cache=value
         if status.get('fault'):raise ValueError('serial fault: '+str(status['fault']))
         if status['serial_session']!=self.grant.serial_session or status.get('uncertain'):
             raise ValueError('serial identity/physical state unknown')
@@ -272,7 +355,9 @@ class RealMotionBackend:
         last=getattr(self,'_stop_confirmed_ns',None)
         if self.stop_requested and last is not None and 0<=self.clock()-last<=self.STOP_REUSE_NS:
             return StopEvidence(True,'serial stopped')
+        self.moved_since_proof=False
         self.stop_requested=True;self.activated=False;self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None
+        self.last_issued_ns=None
         self.f5_null=None;self.f5_ref=None
         self._stop_confirmed_ns=None
         status=self.serial.stop()
@@ -281,10 +366,12 @@ class RealMotionBackend:
         return StopEvidence(confirmed,'serial stopped' if confirmed else 'STOP UNCONFIRMED')
 
     def pause(self):
-        self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None
+        self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None;self.last_issued_ns=None
         self.f5_null=None;self.f5_ref=None
         # The stop goes to the drivers at once; its proof gates resume (serial resume requires it), not the
         # pause call. Waiting here blocked the bridge loop ~30 ms and staled feedback (rehearsal 2026-11-23).
-        self.serial.pause()
+        # F7 only if a moving command went out since the last proof; hold targets keep the motors put.
+        self.serial.pause(hold_only=not getattr(self,'moved_since_proof',True))
+        self.moved_since_proof=False
 
     def resume(self):self.serial.resume()

@@ -29,7 +29,7 @@ class HilSerialClient:
                 socket.setsockopt(zmq.LINGER,0);socket.setsockopt(zmq.SNDTIMEO,100)
                 socket.connect(self.endpoint)
                 socket.send_json(dict(action=action,body=body))
-                if not socket.poll(750 if action in ('stop','revoke','authorize') else 100):
+                if not socket.poll(750 if action in ('stop','revoke','authorize','resume') else 100):
                     raise TimeoutError('resident serial '+action+' timeout')
                 reply=socket.recv_json()
                 if reply.get('ok') is not True:raise RuntimeError(reply.get('error','serial refused'))
@@ -41,6 +41,56 @@ class HilSerialClient:
     def renew(self,lease):return self._call('renew',json.loads(lease.model_dump_json()))
     def motion(self,batch):return self._call('motion',json.loads(batch.model_dump_json()))
     def stop(self):return self._call('stop')
-    def pause(self):return self._call('pause')
+    def pause(self,hold_only=False):return self._call('pause','hold-only' if hold_only else None)
     def resume(self):return self._call('resume')
     def revoke(self,reason='operator revoked HIL'):return self._call('revoke',reason)
+
+
+class StatusPoller:
+    """Background serial status fetch for the bridge (structural fix 2026-11-23).
+
+    A thread with its own connection asks the serial owner for its status every ``period_s`` and keeps the
+    newest reply with the monotonic time the request was SENT (a conservative age). The bridge main loop
+    reads ``latest(max_age_ns)`` without blocking; state-changing calls stay synchronous on HilSerialClient.
+    """
+
+    def __init__(self,endpoint='tcp://127.0.0.1:25576',period_s=.005,timeout_ms=200):
+        import threading
+        self.endpoint=loopback_endpoint(endpoint);self.period_s=period_s;self.timeout_ms=timeout_ms
+        self._latest=None  # (status, sent_ns), replaced whole
+        self._stop=threading.Event()
+        self._thread=threading.Thread(target=self._run,name='serial-status-poller',daemon=True)
+
+    def start(self):
+        self._thread.start();return self
+
+    def close(self):
+        self._stop.set();self._thread.join(1)
+
+    def latest(self,max_age_ns,now_ns=None):
+        value=self._latest
+        if value is None:return None
+        now_ns=time.monotonic_ns() if now_ns is None else now_ns
+        return value[0] if 0<=now_ns-value[1]<=max_age_ns else None
+
+    def _run(self):
+        with zmq.Context() as context:
+            socket=None
+            while not self._stop.is_set():
+                if socket is None:
+                    socket=context.socket(zmq.REQ);socket.setsockopt(zmq.LINGER,0);socket.connect(self.endpoint)
+                sent=time.monotonic_ns()
+                try:
+                    socket.send_json(dict(action='status',body=None))
+                    if socket.poll(self.timeout_ms):
+                        reply=socket.recv_json()
+                        if reply.get('ok') is True:self._latest=(reply['state'],sent)
+                        if _DIAG and time.monotonic_ns()-sent>15_000_000:
+                            print(f'[status-poller] fetch {(time.monotonic_ns()-sent)/1e6:.1f} ms',flush=True)
+                    else:
+                        socket.close(0);socket=None  # reset a stuck REQ; the next round reconnects
+                except zmq.ZMQError:
+                    if socket is not None:socket.close(0)
+                    socket=None
+                self._stop.wait(self.period_s)
+            if socket is not None:socket.close(0)

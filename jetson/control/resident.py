@@ -200,9 +200,13 @@ class ResidentController:
                     # A short gap (a pause's F7 bus block, one late pose) holds at zero; only a gap longer than
                     # HIL_HOLD_GRACE_NS latches the fault (rehearsal 2026-11-23: one 60 ms pose gap ended the
                     # session). The bridge independently refuses motion on stale feedback.
-                    if self._hil_invalid_since_ns is None:self._hil_invalid_since_ns=now_ns
-                    if now_ns-self._hil_invalid_since_ns>self.HIL_HOLD_GRACE_NS:self.hil_fault=reason
-                    else:self.hil_hold_reason=reason
+                    # Only a stale physical pose holds (frame timing has its own coasting grace above; clock
+                    # loss and other timing faults still latch at once).
+                    if reason!='physical pose unavailable':self.hil_fault=reason
+                    else:
+                        if self._hil_invalid_since_ns is None:self._hil_invalid_since_ns=now_ns
+                        if now_ns-self._hil_invalid_since_ns>self.HIL_HOLD_GRACE_NS:self.hil_fault=reason
+                        else:self.hil_hold_reason=reason
         decision = self.core.decide(observation, clock)
         if self.token.backend=='real' and self.hil_fault is not None:
             decision=replace(decision,intent=decision.intent.model_copy(update={

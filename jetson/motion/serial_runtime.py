@@ -12,7 +12,7 @@ from tools.serial_io_service import (SerialCommand,runtime_serial_commands,_proc
     _func_to_byte,_pop_next_command)
 
 
-STOP_STATUS_BUDGET_MS=20.0  # per F1 attempt (one attempt per bus step; misses are re-queued)
+STOP_STATUS_BUDGET_MS=8.0  # per F1 attempt (one per bus step; misses re-queued); replies take ~3 ms on the bus
 
 
 class ResidentSerialQueue:
@@ -96,7 +96,7 @@ class ResidentSerialQueue:
         self.interrupt_motion()
         return dict(authority_revoked=True,stopped=False)  # Enqueue is NOT physical stop proof.
 
-    def interrupt_motion(self):
+    def interrupt_motion(self,f7=True):
         """Cancel the admitted batch before ordinary panel authority changes.
 
         A live grant/lease may remain, but no old dispatch ticket survives.
@@ -105,7 +105,7 @@ class ResidentSerialQueue:
         self.fence.last_batch=None
         while self.queue:self.execution.terminal(self.queue.popleft(),'cancelled',reason='resident authority revoked')
         self.stopped_samples.clear()
-        for address in sorted(self.fence.addresses):
+        for address in (sorted(self.fence.addresses) if f7 else ()):
             command=SerialCommand(cmd_id=f'resident-stop:{address}:{self.clock()}',func='F7',addr=address,
                 payload=(),expect_reply=False,expected_len=None,priority='critical',target='gimbal',timeout_ms=None,retry=0)
             self.execution.admit(command);self.queue.append(command)

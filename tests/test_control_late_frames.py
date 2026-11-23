@@ -165,6 +165,10 @@ def test_hil_clock_loss_and_pose_loss_still_latch_immediately():
     assert session.hil_fault=='clock_unavailable' and value.intent.reason=='hil_source_fault'
     session,start=ready_hil()
     value=hil_tick(session,start+160*MS,2,pose=False)
+    # Pose loss holds at zero for up to HIL_HOLD_GRACE_NS (a pause's bus block, rehearsal 2026-11-23), then latches.
+    assert session.hil_fault is None and value.intent.reason=='hil_source_hold'
+    assert (value.intent.yaw_rate_rad_s,value.intent.pitch_rate_rad_s)==(0.,0.)
+    value=hil_tick(session,start+160*MS+session.HIL_HOLD_GRACE_NS+20*MS,3,pose=False)
     assert session.hil_fault and value.intent.reason=='hil_source_fault'
 
 

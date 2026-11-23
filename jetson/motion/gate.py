@@ -52,7 +52,10 @@ class LiveIntentGate:
         self._last_observation_sequence = intent.observation_sequence
         self._last_received_ns = now_ns
         self._last_valid_until_ns = intent.valid_until_monotonic_ns
-        self._stopped = False
+        # A zero-rate hold accepted while already stopped keeps the gate stopped: the intent watchdog guards
+        # motion, and arming it for holds revoked HIL sessions before any movement (rehearsal 2026-11-23).
+        # While moving, any accepted intent keeps the watchdog armed until the stop is confirmed.
+        self._stopped = self._stopped and not rates_have_motion(*rates)
         return IntentGateResult(True, 'accepted', False)
 
     def watchdog_stop_required(self, *, now_ns: int) -> bool:

@@ -26,11 +26,17 @@ def dispatch(owner,message):
     elif action=='activate':owner.activate(SerialRuntimeLease.model_validate_json(json.dumps(body)))
     elif action=='renew':owner.renew(SerialRuntimeLease.model_validate_json(json.dumps(body)))
     elif action=='motion':owner.motion(SerialRuntimeBatch.model_validate_json(json.dumps(body)))
-    elif action=='pause' and body is None:owner.pause()
+    elif action=='pause' and (body is None or body in ('hold-only',)):owner.pause(hold_only=body=='hold-only')
     elif action=='resume' and body is None:
         # The pause reply no longer waits for the stop proof; resume collects it first (bounded), since
         # resume requires it. Only the deliberate re-arm pays this wait.
         deadline=time.monotonic()+.5
+        if owner.runtime is not None and not owner.status()['stopped']:
+            # Proof reads go first, not behind a feedback round (resume took 159 ms, rehearsal 2026-11-23).
+            queued=[c for c in owner.runtime.queue if c.func=='F1']
+            if not queued:
+                owner.runtime.query_stopped()
+                for _ in owner.runtime.fence.addresses:owner.runtime.queue.rotate(1)
         while owner.runtime is not None and not owner.status()['stopped'] and time.monotonic()<deadline:
             if not owner.runtime.queue:owner.runtime.query_stopped()
             owner.tick()
@@ -70,31 +76,86 @@ def main(argv=None):
     return serve(port=args.port,baud=args.baud,commands=args.commands)
 
 
-def serve(*,port,baud,commands='tcp://127.0.0.1:25576'):
+class StatusSnapshot:
+    """Latest owner.status(), replaced whole after every bus step and action (reads need no lock)."""
+
+    def __init__(self,owner):
+        self.owner=owner;self.value=owner.status()
+
+    def publish(self):
+        self.value=self.owner.status()
+
+
+def serve(*,port,baud,commands='tcp://127.0.0.1:25576',bus_factory=None,on_rpc=None,owner_factory=None,stop_event=None):
+    """Bus thread (this one) owns the owner object, the RS485 bus and every state change; an RPC thread
+    answers 'status' from the latest snapshot and hands every other action to the bus thread, which runs it
+    between bus steps. Before (rehearsal 2026-11-23) one thread did both, so a status call waited for the
+    current bus transaction (up to 73 ms) and the bridge's 50-100 ms safety windows tripped."""
+    import queue,threading
     from jetson.motion.hil_serial import HilSerialOwner
     from common.gimbal.mks_servo42_rs485 import RS485Bus
     # Marker/grant are read only, never created. Bus construction is lazy.
-    owner=HilSerialOwner(capable=True,bus_factory=lambda:RS485Bus(port,
-        baudrate=baud,timeout=.05,max_retries=5),  # 10 ms missed a yaw F1 reply right after F7 (bench 2026-11-23)
-        grant_reader=GrantReader(),boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns)
-    stop=install_signal_handlers()
-    with zmq.Context() as context:
-        with context.socket(zmq.REP) as socket:
-            socket.setsockopt(zmq.LINGER,0);socket.setsockopt(zmq.MAXMSGSIZE,32768)
-            socket.bind(commands)
-            try:
+    if owner_factory is not None:owner=owner_factory()
+    else:
+        owner=HilSerialOwner(capable=True,bus_factory=bus_factory or (lambda:RS485Bus(port,
+            baudrate=baud,timeout=.05,max_retries=5)),  # F1 reads: single tries, re-queued on a miss
+            grant_reader=GrantReader(),boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns)
+    snapshot=StatusSnapshot(owner)
+    plain_tick=owner.tick
+    def tick():
+        plain_tick();snapshot.publish()
+    owner.tick=tick  # dispatch loops (stop/revoke/resume/authorize) also refresh the snapshot
+    stop=stop_event if stop_event is not None else install_signal_handlers()
+    requests=queue.Queue()
+
+    replies=queue.Queue()  # (route, message, reply, started) from the bus thread
+
+    def rpc_thread():
+        # ROUTER: requests are answered out of order, so status never waits behind an action that the
+        # bus thread is still working on (a REP socket must answer before it can receive the next one).
+        with zmq.Context() as context:
+            with context.socket(zmq.ROUTER) as socket:
+                socket.setsockopt(zmq.LINGER,0);socket.setsockopt(zmq.MAXMSGSIZE,32768)
+                socket.bind(commands)
+
+                def send(route,message,reply,started):
+                    socket.send_multipart(route+[json.dumps(reply).encode()])
+                    if on_rpc is not None:on_rpc(message,reply,started)
                 while not stop.is_set():
-                    if socket.poll(1):
-                        try:reply=dict(ok=True,state=dispatch(owner,socket.recv_json()))
-                        except (ValueError,RuntimeError,OSError,TimeoutError) as exc:
-                            if owner.runtime is not None:owner.revoke('serial RPC fault: '+str(exc))
-                            reply=dict(ok=False,error=str(exc))
-                        socket.send_json(reply)
-                    owner.tick()
-            finally:
-                if owner.runtime is not None:
-                    dispatch(owner,dict(action='revoke',body='serial shutdown'))
-                    owner.runtime.bus.close()
+                    while True:
+                        try:send(*replies.get_nowait())
+                        except queue.Empty:break
+                    if not socket.poll(1):continue
+                    frames=socket.recv_multipart();started=time.monotonic()
+                    route,payload=frames[:-1],frames[-1]
+                    try:message=json.loads(payload)
+                    except ValueError:
+                        send(route,None,dict(ok=False,error='strict serial request required'),started);continue
+                    if isinstance(message,dict) and message.get('action')=='status' and message.get('body') is None \
+                            and set(message)=={'action','body'}:
+                        send(route,message,dict(ok=True,state=snapshot.value),started)
+                    else:requests.put((route,message,started))
+
+    from common.gc_watch import freeze_startup;freeze_startup('serial')
+    worker=threading.Thread(target=rpc_thread,name='serial-rpc',daemon=True);worker.start()
+    try:
+        while not stop.is_set():
+            try:route,message,started=requests.get(timeout=.001)
+            except queue.Empty:message=None
+            if message is not None:
+                try:reply=dict(ok=True,state=dispatch(owner,message))
+                except (ValueError,RuntimeError,OSError,TimeoutError) as exc:
+                    if owner.runtime is not None:owner.revoke('serial RPC fault: '+str(exc))
+                    reply=dict(ok=False,error=str(exc))
+                snapshot.publish();replies.put((route,message,reply,started))
+            owner.tick()
+            from common.gc_watch import maybe_full_collect
+            maybe_full_collect(owner.runtime is None or owner.runtime.fence.lease is None)
+    finally:
+        if owner.runtime is not None:
+            dispatch(owner,dict(action='revoke',body='serial shutdown'))
+            owner.runtime.bus.close()
+        stop.set();worker.join(1)
     return 0
 
 

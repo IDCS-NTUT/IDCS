@@ -3,15 +3,16 @@ import os
 import uuid
 
 _DIAG=bool(os.environ.get('IDCS_BRIDGE_SLOW_LOOP_MS'))  # bench diagnostics only
+_PROFILE=bool(os.environ.get('IDCS_BRIDGE_PROFILE'));_PROFILE_STATS=[];_PROFILE_HANDLE=[]  # bench profiling only
 
 from common.resident_hil import HilPanelSample
 from jetson.motion.hil_backend import RealMotionBackend
 from jetson.motion.runtime import SoftwareMotionOwner
-from jetson.motion.bridge import ApplyReceipt
+from jetson.motion.bridge import ApplyReceipt,CONFIRMED_LATE
 
 
 class HilMotionOwner(SoftwareMotionOwner):
-    def __init__(self,*,serial,grant_reader,boot_id,clock,simulated,session=None,imu=None):
+    def __init__(self,*,serial,grant_reader,boot_id,clock,simulated,session=None,imu=None,status_poller=None):
         super().__init__(simulated)
         self.real_capable=True
         self.serial=serial;self.grant_reader=grant_reader;self.boot_id=boot_id;self.clock=clock
@@ -23,11 +24,16 @@ class HilMotionOwner(SoftwareMotionOwner):
         self.bootstrap_probe_done=False
         self.paused=False
         self.imu=imu  # optional ImuSampler for coupling-slip warnings
+        self.status_poller=status_poller
         self.panel_drain=None  # runtime callback: read queued panel samples right before a freshness check
         self.last_slip_warnings=[]
 
     def _grant(self,token=None,source=None,serial_session=None):
         grant=self.grant_reader()
+        if serial_session is None and self.status_poller is not None:
+            # The serial session is fixed for the serial owner's lifetime: the poller's copy (<=30 ms) serves.
+            latest=self.status_poller.latest(30_000_000)
+            if latest is not None:serial_session=latest.get('serial_session')
         if serial_session is None:serial_session=self.serial.status()['serial_session']
         grant.check(boot_id=self.boot_id,coordinator_session=grant.coordinator_session,
             bridge_session=self.session,serial_session=serial_session,
@@ -113,7 +119,7 @@ class HilMotionOwner(SoftwareMotionOwner):
             self.hil_state='fault';self.bridge.fault='STOP UNCONFIRMED: '+reason
         return self.hil_state=='disabled'
 
-    def poll(self,now_ns,reuse_status=False):
+    def poll(self,now_ns,reuse_status=False,check_watchdog=True):
         if self.bridge.backend.kind!='real':
             if not self.bootstrap_checked:
                 if self.bootstrap_probe_done:return
@@ -145,14 +151,31 @@ class HilMotionOwner(SoftwareMotionOwner):
             evidence=self.bridge.backend.completion(now_ns)
             if evidence is not None:
                 receipt=self.bridge.confirm_application(evidence,now_ns=now_ns)
-                if not receipt.applied:raise ValueError(receipt.reason)
-                self.hil_state='ready' if self.bridge.gate.stopped else 'active'
+                if not receipt.applied and receipt.reason!=CONFIRMED_LATE:raise ValueError(receipt.reason)
+                if receipt.applied:self.hil_state='ready' if self.bridge.gate.stopped else 'active'
             self.bridge.backend.sample(now_ns)
-            if self.bridge.gate.watchdog_stop_required(now_ns=now_ns):raise ValueError('controller intent watchdog expired')
+            # The intent watchdog is judged by the loop's own poll, after queued intents were read: checked here
+            # while a fresh intent was in hand (apply) or waiting (a command handled first), it fired on the
+            # previous intent's expiry (rehearsal 2026-11-23).
+            if check_watchdog and self.bridge.gate.watchdog_stop_required(now_ns=now_ns):
+                g=self.bridge.gate;permit=self.bridge.real_permit_until_ns
+                raise ValueError('controller intent watchdog expired (last intent received '
+                    f'{(now_ns-(g._last_received_ns or now_ns))/1e6:.1f} ms ago, valid until '
+                    f'{((g._last_valid_until_ns or now_ns)-now_ns)/1e6:.1f} ms, permit until '
+                    f'{None if permit is None else round((permit-now_ns)/1e6,1)} ms)')
         except (OSError,ValueError,RuntimeError,TimeoutError) as exc:self.revoke(str(exc),now_ns)
 
     def apply(self,command,*,now_ns):
-        receipt=self._apply(command,now_ns=now_ns)
+        if _PROFILE:
+            import cProfile,pstats,io
+            prof=cProfile.Profile();prof.enable()
+            receipt=self._apply(command,now_ns=now_ns)
+            prof.disable();_PROFILE_STATS.append(prof)
+            if len(_PROFILE_STATS)==200:
+                out=io.StringIO();stats=pstats.Stats(_PROFILE_STATS[0],stream=out)
+                for extra in _PROFILE_STATS[1:]:stats.add(extra)
+                stats.sort_stats('cumulative').print_stats(25);print(out.getvalue()[:6000],flush=True)
+        else:receipt=self._apply(command,now_ns=now_ns)
         if _DIAG and not (receipt.accepted and 'queued' in str(receipt.reason)):
             print(f'[motion] intent seq {command.intent.sequence} {command.intent.reason}: '
                   f'{"accepted" if receipt.accepted else "REJECTED"} {receipt.reason} (hil {self.hil_state}, '
@@ -161,7 +184,7 @@ class HilMotionOwner(SoftwareMotionOwner):
         return receipt
 
     def _apply(self,command,*,now_ns):
-        self.poll(now_ns,reuse_status=True)
+        self.poll(now_ns,reuse_status=True,check_watchdog=False)
         now_ns=self.clock()
         if self.bridge.backend.kind!='real':return super().apply(command,now_ns=now_ns)
         if self.hil_state not in ('ready','active') or self.inhibited:
@@ -196,7 +219,20 @@ class HilMotionOwner(SoftwareMotionOwner):
             self.revoke(str(exc),now_ns);return ApplyReceipt(False,str(exc))
 
     def handle(self,command,*,now_ns):
-        self.poll(now_ns)
+        if _PROFILE:
+            import cProfile,pstats,io
+            prof=cProfile.Profile();prof.enable()
+            try:return self._handle(command,now_ns=now_ns)
+            finally:
+                prof.disable();_PROFILE_HANDLE.append(prof)
+                if len(_PROFILE_HANDLE)==60:
+                    out=io.StringIO();stats=pstats.Stats(_PROFILE_HANDLE[0],stream=out)
+                    for extra in _PROFILE_HANDLE[1:]:stats.add(extra)
+                    stats.sort_stats('cumulative').print_stats(22);print('[handle-profile]',out.getvalue()[:5000],flush=True)
+        return self._handle(command,now_ns=now_ns)
+
+    def _handle(self,command,*,now_ns):
+        self.poll(now_ns,check_watchdog=False)
         now_ns=self.clock()
         phase=command.phase
         if phase=='status':return self._status(super().handle(command,now_ns=now_ns))
@@ -235,7 +271,8 @@ class HilMotionOwner(SoftwareMotionOwner):
                 self._await_feedback(grant)
                 self.bootstrap_checked=True;self.bridge.fault=None;self.hil_state='disabled'
                 self.grant=grant
-                self.prepared_backend=RealMotionBackend(self.serial,grant,bridge_session=self.session,clock=self.clock,imu=self.imu)
+                self.prepared_backend=RealMotionBackend(self.serial,grant,bridge_session=self.session,clock=self.clock,imu=self.imu,
+                    status_poller=self.status_poller)
             elif self.bridge.backend.kind=='real' or not self.bootstrap_checked:
                 # Explicit software resume must prove stop again, never clear
                 # uncertainty just because a new source was requested.

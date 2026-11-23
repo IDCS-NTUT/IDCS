@@ -137,9 +137,12 @@ class RuntimeMenuActions:
         # 0.5 s on a slow owner (the round log names it), so only a stall past
         # every owner deadline is this loop's own.
         watch=StallWatch('resident-operator runtime',threshold_s=.75,rearm_s=.1)
+        from common.gc_watch import freeze_startup;freeze_startup('coordinator')  # short full collections
         try:
             while not self.stop.is_set():
                 watch.tick('queue')
+                from common.gc_watch import maybe_full_collect
+                maybe_full_collect(getattr(getattr(transaction.coordinator,'selection',None),'backend',None)!='real')
                 try:item=self.commands.get(timeout=.01)
                 except queue.Empty:item=None
                 mode_error=None

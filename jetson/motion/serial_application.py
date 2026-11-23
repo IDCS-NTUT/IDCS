@@ -43,7 +43,10 @@ class SerialMotionApplication:
         self.receipts[event.address]=event
         if (event.event!='wire_sent' or event.serial_session!=batch.serial_session
                 or event.wire_completed_ns is None or event.wire_completed_ns<batch.issued_ns):
-            self.fault='serial write not confirmed in current service session';return None
+            self.fault=('serial write not confirmed in current service session '
+                f'(event {event.event}, session match {event.serial_session==batch.serial_session}, '
+                f'wire {"none" if event.wire_completed_ns is None else "before issue" if event.wire_completed_ns<batch.issued_ns else "ok"})')
+            return None
         if self.fault or self.completed or set(self.receipts)!=set(self.command_ids):return None
         self.completed=True
         return MotionApplication(self.submission,max(value.wire_completed_ns for value in self.receipts.values()))

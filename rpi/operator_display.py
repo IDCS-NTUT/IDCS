@@ -44,7 +44,8 @@ from rpi.display.commands import CommandClient  # noqa: E402
 from rpi.display.faults import DEBOUNCE_S, FaultMonitor, Repairs  # noqa: E402
 from rpi.display.repair_hub import RepairHub  # noqa: E402
 from rpi.display.inputs import KeyboardInput, PanelNavigator  # noqa: E402
-from rpi.display.menu import Action, Choice, Menu, NavEvent, Page, SettingSpec, Settings  # noqa: E402
+from rpi.display.menu import Action, Choice, Menu, NavEvent, Page, SettingSpec, Settings, _Level  # noqa: E402
+from rpi.display.panel_check import PanelCheck  # noqa: E402
 from rpi.display.menu_link import FAULT_ACK, MenuLinkServer, panel_feedback, view_payload  # noqa: E402
 from rpi.display import maintenance as install_lock  # noqa: E402
 from rpi.display import hints as input_hints  # noqa: E402
@@ -185,6 +186,7 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
                roi_preview: Callable[[], None] = lambda: None,
                visual_roi_trial: bool = False,
                roi_available: Callable[[], bool] = lambda: False,
+               hil_check: Callable[[str], None] | None = None,
                roi_release: Callable[[], None] = lambda: None,
                video_recovery: Callable[[], dict] = lambda: {},
                video_retry: Callable[[], None] = lambda: None,
@@ -307,11 +309,13 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
         ]
         hil=(status.agent_state.get('runtime') or {}).get('hil') or {}
         if hil.get('capable') is True:
-            items.append(Action('Enable SIM HIL',lambda:send(OperatorCommand('hil_enable',mode='sim')),
-                confirm='Enable authorized SIM with real motors? OFF/centred panel required.',
+            enable=(lambda mode:lambda:hil_check(mode)) if hil_check is not None else \
+                (lambda mode:lambda:send(OperatorCommand('hil_enable',mode=mode)))
+            items.append(Action('Enable SIM HIL',enable('sim'),
+                confirm='Enable authorized SIM with real motors? Guided panel check follows.',
                 unavailable=pc_sim_unavailable))
-            items.append(Action('Enable Camera real',lambda:send(OperatorCommand('hil_enable',mode='camera')),
-                confirm='Enable authorized Camera with real motors? OFF/centred panel required.'))
+            items.append(Action('Enable Camera real',enable('camera'),
+                confirm='Enable authorized Camera with real motors? Guided panel check follows.'))
             items.append(Action('Revoke HIL',lambda:send(OperatorCommand('hil_revoke'))))
         if video_recovery().get('state') == 'failed':
             items.append(Action('Reconnect video', video_retry))
@@ -413,7 +417,10 @@ class OperatorDisplay:
                                lambda: self._sim_roi_source_available(time.monotonic()), self._menu_release_roi,
                                video_recovery=lambda: self.video.recovery_status(),
                                video_retry=lambda: self.video.retry_receiver(),
-                               processing_mode=self._set_processing_mode)
+                               processing_mode=self._set_processing_mode,
+                               hil_check=self._start_panel_check)
+        self.panel_check: PanelCheck | None = None
+        self._panel_check_page: Page | None = None
         self.config_menu = ConfigMenu(self._send_config,
             lambda: fire_control_enabled(self.status, time.monotonic()))
         self.menu.config_menu = self.config_menu
@@ -647,6 +654,7 @@ class OperatorDisplay:
         if getattr(self,'live_settings',None) is not None:self.live_settings.tick(engaged=False)
         self.video.service(now)
         self._read_messages(now)
+        self._service_panel_check(now)
         if self._processing_pending is not None and now-self._processing_pending[1] > 2.0:
             self._processing_pending=None
             self.status.show_notice('Tracking-mode acknowledgement timed out; check current mode',now)
@@ -663,6 +671,8 @@ class OperatorDisplay:
                          and self.status.panel.live(now)
                          and panel.get('manual_active') is True
                          and panel.get('emergency') is False)
+            # Guided HIL check: keep the lamp-powered FIRE CTRL contact readable (lamp only, grants nothing).
+            available = available or (self.panel_check is not None and self.panel_check.lamp_wanted(now))
             try:
                 self.roi_lamp_pub.send_json(dict(type='roi_lamp_v1', available=bool(available),
                                                  roi_active=bool(self.roi_editor.active),
@@ -884,6 +894,30 @@ class OperatorDisplay:
                 except zmq.Again:
                     pass
             self.status.show_notice('ROI open: Manual ON to move; FIRE CTRL OFF then ON locks', now)
+
+    def _start_panel_check(self, mode: str) -> None:
+        now = time.monotonic()
+        self.panel_check = PanelCheck(mode=mode, started_s=now)
+        self._panel_check_page = Page('HIL startup check', lines=self.panel_check.lines)
+        self._panel_check_pending_push = True
+
+    def _service_panel_check(self, now: float) -> None:
+        check = self.panel_check
+        if check is None:
+            return
+        if getattr(self, '_panel_check_pending_push', False):
+            # The confirm page pops after the action runs; show the check page on the next tick.
+            self._panel_check_pending_push = False
+            if not self.menu.is_open:
+                self.menu._open()
+            self.menu._stack.append(_Level(self._panel_check_page))
+        showing = self.menu.is_open and self.menu._stack and self.menu._stack[-1].page is self._panel_check_page
+        if check.running and not showing:
+            check.cancel('check page closed')
+        if check.update(self.status.panel_state, self.status.panel.live(now), now):
+            self._send(OperatorCommand('hil_enable', mode=check.mode))
+        hil = (self.status.agent_state.get('runtime') or {}).get('hil') or {}
+        check.note_hil(hil.get('state'), now)
 
     def _release_roi(self, request_id: str | None = None) -> None:
         self._roi_open_cache = False

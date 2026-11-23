@@ -47,7 +47,15 @@ def open_imu():
     # stepper holding vibration into the samples (bench 2026-11-23: instantaneous gyro up to 2x encoder rate).
     bus, addr = imu.reader.bus, imu.reader.addr
     before = bus.read_byte_data(addr, 0x1A); bus.write_byte_data(addr, 0x1A, (before & 0xF8) | 3)
-    info = imu.capture_bias(); info.update(dlpf_config_before=before, dlpf_config=(before & 0xF8) | 3)
+    # The stage sways briefly after a centring move: settle, then up to three capture windows.
+    for attempt in range(3):
+        time.sleep(1.5)
+        try:
+            info = imu.capture_bias(); break
+        except RuntimeError:
+            if attempt == 2:
+                raise
+    info.update(dlpf_config_before=before, dlpf_config=(before & 0xF8) | 3, bias_attempts=attempt + 1)
     return imu, info
 
 

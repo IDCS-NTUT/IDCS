@@ -5,7 +5,7 @@ controller, bridge, perception, grant files), with two stand-ins:
 
   serial  A serial owner identical to tools.resident_hil_serial.serve, except the RS485 bus talks to
           SimPort: simulated drivers at the grant's addresses (yaw 1, pitch B 3) with ~5 ms replies, F5
-          targets reached at the commanded speed, and yaw ignoring frames for 45 ms after an F7 (the bench miss).
+          targets reached at the commanded speed, and yaw ignoring frames for 20 ms after an F7 (the bench miss).
           The real RS485Bus framing/timeout/retry code runs unchanged. No serial device is opened.
   run     A scripted panel replaces the Pi panel runtime (stop idcs-manual on the Pi first, or its samples
           collide): handback state, grant drafted and installed for this rehearsal's sessions, hil_enable,
@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 COUNTS_PER_REV = 16384
 REPLY_DELAY_S = 0.005
-F7_SILENCE_S = {1: 0.045}  # bench: first F1 after F7 lost even at 50 ms; the retry (~51 ms) answered
+F7_SILENCE_S = {1: 0.020}  # bench: a 10 ms try missed, the retry at ~16 ms answered; 20 ms models it worse
 
 
 class SimPort:

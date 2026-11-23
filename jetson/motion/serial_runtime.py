@@ -12,6 +12,9 @@ from tools.serial_io_service import (SerialCommand,runtime_serial_commands,_proc
     _func_to_byte,_pop_next_command)
 
 
+STOP_STATUS_BUDGET_MS=120.0
+
+
 class ResidentSerialQueue:
     """All methods belong to the single serial-owner thread, never concurrent."""
     def __init__(self,bus,execution,*,addresses,max_firmware_runtime_ns,clock=time.monotonic_ns):
@@ -86,8 +89,12 @@ class ResidentSerialQueue:
         if not self.queue:return False
         command=_pop_next_command(self.queue)
         try:
+            # Stop-status reads (F1) get their own budget: 50 ms per attempt plus one retry. The default
+            # 20 ms budget split over two attempts left 10 ms, and yaw stays silent briefly after an F7
+            # (bench 2026-11-23). F1 only runs while stopping or proving a stop, never between motion writes.
+            extra=dict(max_non_emergency_block_ms=STOP_STATUS_BUDGET_MS) if command.func=='F1' else {}
             _process_command(self.bus,command,None,execution=self.execution,runtime_fence=self.fence,
-                on_wire_result=self.status_result)
+                on_wire_result=self.status_result,**extra)
         except Exception:
             self.fence.revoke(now_ns=self.clock())
             raise

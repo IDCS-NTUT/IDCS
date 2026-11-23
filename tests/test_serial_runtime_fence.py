@@ -271,11 +271,26 @@ def test_scoped_terminal_publication_keeps_token_and_actual_wire_time_separate_f
     with pytest.raises(ValueError):SerialRuntimeOutcome.model_validate(bad)
 
 
-def test_stop_status_query_allows_one_retry():
-    """Bench 2026-11-23: a single missed F1 reply right after F7 voided the stop proof."""
-    import inspect
+
+@pytest.mark.parametrize("budget_ms,proven", [(120.0, True), (20.0, False)])
+def test_stop_proof_survives_yaw_silence_after_f7(monkeypatch, budget_ms, proven):
+    """Bench 2026-11-23: yaw ignores frames briefly after F7; the old 20 ms budget (10 ms per try) lost the proof."""
+    from unittest.mock import Mock
+    from common.gimbal.mks_servo42_rs485 import RS485Bus
     from jetson.motion import serial_runtime
-    src = inspect.getsource(serial_runtime.ResidentSerialQueue.query_stopped)
-    assert "retry=1" in src
-    from tools import resident_hil_serial
-    assert "max_retries=1" in inspect.getsource(resident_hil_serial.serve)
+    from tools.hil_rehearsal import SimPort
+    monkeypatch.setattr(serial_runtime, "STOP_STATUS_BUDGET_MS", budget_ms)
+
+    class SimBus(RS485Bus):
+        def __post_init__(self):
+            self._serial = SimPort(timeout=self.timeout)
+    queue = serial_runtime.ResidentSerialQueue(SimBus("sim", timeout=.05, max_retries=1), Mock(), addresses=(1, 3),
+                                               max_firmware_runtime_ns=100_000_000)
+    queue.request_stop()
+    while True:
+        try:
+            if not queue.tick():
+                break
+        except Exception:
+            break
+    assert (set(queue.stopped_samples) == {1, 3}) is proven

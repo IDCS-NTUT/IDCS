@@ -33,7 +33,13 @@ class HilMotionOwner(SoftwareMotionOwner):
             raise ValueError('active bench grant changed')
         return grant
 
-    def on_panel(self,sample,*,now_ns):
+    def on_panels(self,samples,*,now_ns):
+        """A drained batch in arrival order: every sample's content (E-stop, readable switches) and switch
+        edges count; freshness is judged on the newest, since older ones are superseded, not stale."""
+        for i,sample in enumerate(samples):
+            self.on_panel(sample,now_ns=now_ns,newest=i==len(samples)-1)
+
+    def on_panel(self,sample,*,now_ns,newest=True):
         if not isinstance(sample,HilPanelSample):raise ValueError('typed physical panel sample required')
         if (sample.sequence<=self.panel_sequence or sample.received_ns>now_ns
                 or self.grant is not None and sample.panel_session!=self.grant.panel_session):
@@ -42,7 +48,9 @@ class HilMotionOwner(SoftwareMotionOwner):
         old=self.panel
         self.panel=sample;self.panel_sequence=sample.sequence
         if self.bridge.backend.kind=='real':
-            if not sample.safe(now_ns):self.revoke('E-stop or unreadable/foreign panel',now_ns)
+            if not (sample.safe(now_ns) if newest else sample.content_safe()):
+                self.revoke('E-stop or unreadable/foreign panel' if not sample.content_safe()
+                    else f'panel stale on arrival ({(now_ns-sample.received_ns)/1e6:.0f} ms)',now_ns)
             elif old is not None:
                 authority_changed=(sample.manual!=old.manual or old.auto
                     and (not sample.auto_valid or not sample.auto))
@@ -100,7 +108,9 @@ class HilMotionOwner(SoftwareMotionOwner):
             self._grant(self.bridge.token)
             self.bridge.backend.refresh()
             now_ns=self.clock()
-            if self.panel is None or not self.panel.safe(now_ns):raise ValueError('panel link/E-stop freshness lost')
+            if self.panel is None or not self.panel.safe(now_ns):
+                age='none' if self.panel is None else f'{(now_ns-self.panel.received_ns)/1e6:.0f} ms'
+                raise ValueError(f'panel link/E-stop freshness lost (newest sample age {age})')
             if self.permit_until_ns is not None and now_ns>=self.permit_until_ns:raise ValueError('coordinator permit expired')
             evidence=self.bridge.backend.completion(now_ns)
             if evidence is not None:

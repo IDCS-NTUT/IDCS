@@ -100,6 +100,40 @@ class SoftwareControllerOwner:
         return result
 
 
+PANEL_MAIN='inproc://resident-controller-panel'
+
+
+def panel_relay(context,panel_endpoint,hil_endpoint,stop,*,main_endpoint=PANEL_MAIN,clock=time.monotonic_ns,ready=None):
+    """Own the Pi panel ingress in a dedicated thread (bench 2026-11-23).
+
+    The controller's main loop also handles transition commands; while it was busy the physical panel
+    samples were neither stamped nor forwarded, and the bridge revoked HIL on a stale panel during the
+    enable. Here every Pi message is stamped on arrival and its typed HIL sample published at once on a
+    dedicated channel (never shared with motion intents, never dropped behind them); the raw message
+    goes on to the main loop, which still decodes it for manual control and inhibits on malformed input.
+    """
+    from common.resident_hil import HilPanelSample
+    ingress=context.socket(zmq.PULL);hil=context.socket(zmq.PUB);main=context.socket(zmq.PUSH)
+    try:
+        for sock in (ingress,hil,main):sock.setsockopt(zmq.LINGER,0)
+        ingress.setsockopt(zmq.RCVHWM,64);hil.setsockopt(zmq.SNDHWM,64);main.setsockopt(zmq.SNDHWM,16)
+        ingress.bind(panel_endpoint);hil.bind(hil_endpoint);main.connect(main_endpoint)
+        if ready is not None:ready.set()
+        while not stop.is_set():
+            if not ingress.poll(10):continue
+            payload=ingress.recv();now=clock()
+            try:
+                sample=manual_control_state_from_json(payload)
+                if sample.source=='rpi.runtime_control' and sample.hil is not None:
+                    physical=HilPanelSample.model_validate(dict(sample.hil,received_ns=now))
+                    hil.send_string(physical.model_dump_json(),flags=zmq.NOBLOCK)
+            except (ValueError,TypeError,zmq.Again):pass  # the main loop sees the same payload and inhibits
+            try:main.send(payload,flags=zmq.NOBLOCK)
+            except zmq.Again:pass
+    finally:
+        for sock in (ingress,hil,main):sock.close(0)
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',default='configs/base')
@@ -111,6 +145,8 @@ def main(argv=None):
     parser.add_argument('--pose',type=loopback_endpoint,default='tcp://127.0.0.1:25558')
     parser.add_argument('--panel',type=lambda value:tcp_endpoint(value,bind=True),default='tcp://127.0.0.1:25559',
         help='panel PUSH ingress; explicit trusted-LAN bind permits real Pi inputs, never creates synthetic authority')
+    parser.add_argument('--hil-panel',type=loopback_endpoint,default='tcp://127.0.0.1:25556',
+        help='typed physical panel samples to the motion owner (HIL-capable only; dedicated relay thread)')
     parser.add_argument('--telemetry-bind',type=lambda value:tcp_endpoint(value,bind=True),
         help='optional read-only epoch-scoped controller diagnostics publication')
     parser.add_argument('--record-bind',type=lambda value:tcp_endpoint(value,bind=True),
@@ -128,6 +164,7 @@ def main(argv=None):
     if args.check:print(json.dumps(dict(real_capable=hil_capable,panel_required=True,device_access=False,
         panel=args.panel,telemetry=args.telemetry_bind,records=args.record_bind)));return 0
     stop=install_signal_handlers();context=keepalive_context();sockets=[]
+    relay=None
     def socket(kind,endpoint,bind):
         sock=context.socket(kind);sock.setsockopt(zmq.LINGER,0)
         sock.setsockopt(zmq.SNDHWM,4);sock.setsockopt(zmq.RCVHWM,4)
@@ -148,7 +185,16 @@ def main(argv=None):
                 max_mapping_uncertainty_ns=20_000_000))
             clock.start()
         commands=socket(zmq.REP,args.commands,True);snapshots=socket(zmq.SUB,args.snapshots,False)
-        pose=socket(zmq.SUB,args.pose,False);panel=socket(zmq.PULL,args.panel,True)
+        pose=socket(zmq.SUB,args.pose,False)
+        if hil_capable:
+            import threading
+            panel=socket(zmq.PULL,PANEL_MAIN,True)
+            relay_ready=threading.Event()
+            relay=threading.Thread(target=panel_relay,args=(context,args.panel,args.hil_panel,stop),
+                kwargs=dict(ready=relay_ready),name='panel-relay',daemon=True)
+            relay.start()
+            if not relay_ready.wait(5):raise RuntimeError('panel relay did not start')
+        else:panel=socket(zmq.PULL,args.panel,True)
         intents=socket(zmq.PUB,args.intents,True)
         telemetry=None if args.telemetry_bind is None else socket(zmq.PUB,args.telemetry_bind,True)
         if telemetry is not None:telemetry.setsockopt(zmq.CONFLATE,1)
@@ -168,12 +214,6 @@ def main(argv=None):
                     except zmq.Again:break
                     now=time.monotonic_ns()
                     try:
-                        if kind=='panel' and hil_capable:
-                            panel_sample=manual_control_state_from_json(payload)
-                            if panel_sample.source=='rpi.runtime_control' and panel_sample.hil is not None:
-                                from common.resident_hil import HilPanelSample
-                                physical=HilPanelSample.model_validate(dict(panel_sample.hil,received_ns=now))
-                                intents.send_string(physical.model_dump_json(),flags=zmq.NOBLOCK)
                         if owner.session is None or owner.inhibited:continue
                         if kind=='frame':
                             observation=RuntimePerception.model_validate_json(payload)
@@ -205,6 +245,8 @@ def main(argv=None):
                                 except zmq.Again:owner.counts['telemetry_dropped']+=1
                 next_tick=advance_deadline(next_tick,time.monotonic_ns(),20_000_000)
     finally:
+        stop.set()  # also ends the panel relay thread, which closes its own sockets
+        if relay is not None:relay.join(2)
         settings.close()
         if clock is not None:clock.close()
         for sock in sockets:sock.close(0)

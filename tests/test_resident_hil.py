@@ -491,10 +491,10 @@ def test_actual_controller_forwards_typed_panel_before_any_source_commit(tmp_pat
     import os,socket,subprocess,sys,time
     import zmq
     ports=[]
-    for _ in range(5):
+    for _ in range(6):
         with socket.socket() as probe:
             probe.bind(('127.0.0.1',0));ports.append(probe.getsockname()[1])
-    commands,intents,pose,panel_port,frames=[f'tcp://127.0.0.1:{p}' for p in ports]
+    commands,intents,pose,panel_port,frames,hil_panel=[f'tcp://127.0.0.1:{p}' for p in ports]
     import yaml
     from common.config import load_config_bundle,resolve_config_paths
     config=load_config_bundle(resolve_config_paths('configs/base')).mutable_copy()
@@ -503,11 +503,11 @@ def test_actual_controller_forwards_typed_panel_before_any_source_commit(tmp_pat
     env=dict(os.environ,PYTHONDONTWRITEBYTECODE='1',IDCS_LIVE_CONFIG=str(tmp_path/'absent-live.yaml'))
     child=subprocess.Popen([sys.executable,'-m','jetson.control.resident_runtime',
         '--config',str(flag),'--commands',commands,'--intents',intents,
-        '--pose',pose,'--panel',panel_port,'--snapshots',frames,'--duration-s','3'],
+        '--pose',pose,'--panel',panel_port,'--snapshots',frames,'--hil-panel',hil_panel,'--duration-s','3'],
         stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=env)
     context=zmq.Context();sub=context.socket(zmq.SUB);push=context.socket(zmq.PUSH)
     for s in (sub,push):s.setsockopt(zmq.LINGER,0)
-    sub.setsockopt(zmq.SUBSCRIBE,b'');sub.connect(intents);push.connect(panel_port)
+    sub.setsockopt(zmq.SUBSCRIBE,b'');sub.connect(hil_panel);push.connect(panel_port)
     push.setsockopt(zmq.SNDTIMEO,20)
     sample=HilPanelSample(panel_session='physical-fixture',sequence=1,received_ns=0,emergency=False,
         emergency_valid=True,auto=False,auto_valid=True,manual=False,manual_valid=True,centred=True,
@@ -664,3 +664,73 @@ def test_serial_encoder_step_fault_is_visible_before_the_next_motion_intent(monk
         assert f.bridge.inhibited and f.bridge.hil_state in ('disabled','fault')
         assert not f.bus.moving
     finally:f.transaction.close()
+
+
+
+def _sample(f,seq,age_ns=0,**changes):
+    data=dict(panel_session='panel',sequence=seq,received_ns=f.now[0]-age_ns,emergency=False,emergency_valid=True,
+        auto=False,auto_valid=True,manual=False,manual_valid=True,centred=True,pc_override=False,joystick_valid=True)
+    data.update(changes);return HilPanelSample(**data)
+
+
+def test_superseded_old_samples_in_a_batch_do_not_revoke(monkeypatch):
+    """Bench 2026-11-23: samples queued behind a blocking step are older than 100 ms; the newest is fresh."""
+    f=fixture(monkeypatch)
+    try:
+        enter(f);seq=f.bridge.panel.sequence
+        f.bridge.on_panels([_sample(f,seq+1,180_000_000),_sample(f,seq+2,130_000_000),_sample(f,seq+3,5_000_000)],
+                           now_ns=f.now[0])
+        assert f.bridge.hil_state=='ready',f.bridge.hil_reason
+    finally:f.transaction.close()
+
+
+def test_batch_with_estop_or_stale_newest_still_revokes(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        enter(f);seq=f.bridge.panel.sequence
+        f.bridge.on_panels([_sample(f,seq+1,150_000_000,emergency=True),_sample(f,seq+2)],now_ns=f.now[0])
+        assert f.bridge.hil_state!='ready' and 'E-stop' in f.bridge.hil_reason
+    finally:f.transaction.close()
+    f=fixture(monkeypatch)
+    try:
+        enter(f);seq=f.bridge.panel.sequence
+        f.bridge.on_panels([_sample(f,seq+1,150_000_000)],now_ns=f.now[0])
+        assert f.bridge.hil_state!='ready' and 'stale' in f.bridge.hil_reason
+    finally:f.transaction.close()
+
+
+def test_panel_relay_keeps_stamping_while_the_main_loop_is_busy():
+    """The relay thread forwards fresh typed samples although nobody reads the main-loop side."""
+    import socket,threading,time
+    import zmq
+    from jetson.control.resident_runtime import panel_relay
+    ports=[]
+    for _ in range(2):
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1',0));ports.append(probe.getsockname()[1])
+    ingress,hil=[f'tcp://127.0.0.1:{p}' for p in ports]
+    context=zmq.Context();stop=threading.Event();ready=threading.Event()
+    main=context.socket(zmq.PULL);main.setsockopt(zmq.LINGER,0);main.bind('inproc://relay-test')  # never read
+    thread=threading.Thread(target=panel_relay,args=(context,ingress,hil,stop),
+        kwargs=dict(main_endpoint='inproc://relay-test',ready=ready),daemon=True)
+    thread.start();assert ready.wait(5)
+    sub=context.socket(zmq.SUB);push=context.socket(zmq.PUSH)
+    for s in (sub,push):s.setsockopt(zmq.LINGER,0)
+    sub.setsockopt(zmq.SUBSCRIBE,b'');sub.connect(hil);push.connect(ingress)
+    metadata=HilPanelSample(panel_session='p',sequence=0,received_ns=0,emergency=False,emergency_valid=True,
+        auto=False,auto_valid=True,manual=False,manual_valid=True,centred=True,pc_override=False,
+        joystick_valid=True).model_dump(exclude={'received_ns','type'})
+    got=[]
+    try:
+        time.sleep(.2)
+        for seq in range(60):  # 3 s at 20 Hz; far beyond any main-loop queue limit
+            push.send_string(panel(source='rpi.runtime_control',control_cmd_enabled=False,
+                hil=dict(metadata,sequence=seq)).model_dump_json())
+            time.sleep(.05)
+            while sub.poll(0):
+                value=HilPanelSample.model_validate_json(sub.recv())
+                got.append((value.sequence,time.monotonic_ns()-value.received_ns))
+        assert len(got)>=55,len(got)
+        assert max(age for _,age in got)<100_000_000
+    finally:
+        stop.set();thread.join(2);sub.close(0);push.close(0);main.close(0);context.term()

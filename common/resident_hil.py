@@ -172,6 +172,9 @@ class GrantReader:
         return grant
 
 
+PANEL_FRESH_NS=100_000_000  # physical panel freshness: unchanged, strict
+
+
 class HilPanelSample(RuntimeModel):
     """Physical panel evidence in Jetson receive time, never a PC override.
 
@@ -193,10 +196,16 @@ class HilPanelSample(RuntimeModel):
     pc_override:bool
     joystick_valid:bool
 
-    def safe(self,now_ns):
-        return (0<=now_ns-self.received_ns<100_000_000 and self.emergency_valid
-            and self.manual_valid and (not self.manual or self.joystick_valid)
+    def content_safe(self):
+        """E-stop released and readable, switches readable, no PC override (no freshness)."""
+        return (self.emergency_valid and self.manual_valid and (not self.manual or self.joystick_valid)
             and not self.emergency and not self.pc_override)
+
+    def fresh(self,now_ns):
+        return 0<=now_ns-self.received_ns<PANEL_FRESH_NS
+
+    def safe(self,now_ns):
+        return self.fresh(now_ns) and self.content_safe()
 
     def handback(self,now_ns):
         return self.safe(now_ns) and self.joystick_valid and self.auto_valid and not self.auto and not self.manual and self.centred

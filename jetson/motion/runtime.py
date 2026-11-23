@@ -138,6 +138,8 @@ def main(argv=None):
     # render delay must exceed this period; 5 ms keeps that delay ~12 ms.
     parser.add_argument('--pose-period-ms',type=float,default=5.,
         help='pose publication period (the controller still ticks at 50 Hz)')
+    parser.add_argument('--hil-panel',type=loopback_endpoint,default='tcp://127.0.0.1:25556',
+        help='typed physical panel samples from the controller relay (HIL-capable only)')
     parser.add_argument('--config',default='configs/base')
     parser.add_argument('--config-extra',default='',
         help='comma-separated overlays, e.g. configs/bench/hil_session.yaml (tools/hil_session.py)')
@@ -192,12 +194,28 @@ def main(argv=None):
         commands=socket(zmq.REP,args.commands,True);intents=socket(zmq.SUB,args.intents,False)
         pose=socket(zmq.PUB,args.pose,True)
         if args.pose_export:pose.bind(args.pose_export)
+        hil_panel=None
+        if hil_capable:
+            hil_panel=socket(zmq.SUB,args.hil_panel,False);hil_panel.setsockopt(zmq.RCVHWM,64)
+        def drain_panel():
+            # Read before and after every command, so a blocking step (stop proof) never leaves the
+            # owner judging an old sample while newer ones wait in the queue.
+            if hil_panel is None:return
+            from common.resident_hil import HilPanelSample
+            batch=[]
+            for _ in range(64):
+                try:payload=hil_panel.recv(zmq.NOBLOCK)
+                except zmq.Again:break
+                try:batch.append(HilPanelSample.model_validate_json(payload))
+                except ValueError:owner.revoke('malformed panel sample',time.monotonic_ns());return
+            if batch:owner.on_panels(batch,now_ns=time.monotonic_ns())
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_tick=time.monotonic_ns()
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
             watch.tick('settings')
             settings.tick(engaged=not owner.inhibited)
             watch.phase='commands'
+            drain_panel()
             if commands.poll(1):
                 try:
                     payload=commands.recv()
@@ -207,6 +225,7 @@ def main(argv=None):
                     else:reply=owner.handle(OwnerCommand.model_validate_json(payload,context=command_context(hil_capable)),now_ns=time.monotonic_ns())
                 except (ValueError,RuntimeError) as exc:reply=dict(ok=False,error=str(exc))
                 commands.send_json(reply)
+                drain_panel()
             for _ in range(32):
                 try:payload=intents.recv(zmq.NOBLOCK)
                 except zmq.Again:break

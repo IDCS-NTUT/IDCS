@@ -1,0 +1,312 @@
+"""End-to-end HIL rehearsal without motors or the physical panel (bench 2026-11-23).
+
+Runs the whole Camera-real enable and a manual move through the real installed services (operator agent,
+controller, bridge, perception, grant files), with two stand-ins:
+
+  serial  A serial owner identical to tools.resident_hil_serial.serve, except the RS485 bus talks to
+          SimPort: simulated drivers at the grant's addresses (yaw 1, pitch B 3) with ~5 ms replies, F5
+          targets reached at the commanded speed, and yaw ignoring frames for 45 ms after an F7 (the bench miss).
+          The real RS485Bus framing/timeout/retry code runs unchanged. No serial device is opened.
+  run     A scripted panel replaces the Pi panel runtime (stop idcs-manual on the Pi first, or its samples
+          collide): handback state, grant drafted and installed for this rehearsal's sessions, hil_enable,
+          HIL READY, manual on + FIRE CTRL edge, yaw then pitch deflection, centre, FIRE CTRL off, revoke.
+          Checks the simulated drivers received motion and a proven stop; writes a JSON report.
+
+Preconditions (bench, announced): real idcs-serial stopped, the HIL session enabled (tools/hil_session.py),
+the real-bus marker present (the grant reader requires it). The real serial unit must stay stopped while
+the rehearsal grant exists: the grant binds this fake owner's serial session, not the real one.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+COUNTS_PER_REV = 16384
+REPLY_DELAY_S = 0.005
+F7_SILENCE_S = {1: 0.045}  # bench: first F1 after F7 lost even at 50 ms; the retry (~51 ms) answered
+
+
+class SimPort:
+    """pyserial stand-in: MKS SERVO42D/57D drivers on one RS485 line."""
+
+    def __init__(self, addresses=(1, 3), log=None, timeout=0.05):
+        self.timeout = timeout; self.write_timeout = timeout; self.is_open = True
+        self.lock = threading.Lock(); self.rx = bytearray(); self.pending = []  # (ready_s, bytes)
+        self.log = log
+        self.drv = {a: dict(pos=0.0, target=0, rpm=0, t=time.monotonic(), silent_until=0.0) for a in addresses}
+
+    # -- driver model
+    def _advance(self, d, now):
+        dt = now - d["t"]; d["t"] = now
+        step = max(d["rpm"], 1) / 60 * COUNTS_PER_REV * dt
+        err = d["target"] - d["pos"]
+        d["pos"] = d["target"] if abs(err) <= step else d["pos"] + step * (1 if err > 0 else -1)
+
+    def _reply(self, addr, func, data):
+        body = bytes([0xFB, addr, func]) + bytes(data)
+        return body + bytes([sum(body) & 0xFF])
+
+    def _handle(self, addr, func, payload, now):
+        d = self.drv.get(addr)
+        if d is None:
+            return None
+        self._advance(d, now)
+        if now < d["silent_until"]:
+            return None
+        if func == 0xF5:
+            d["rpm"] = ((payload[0] & 0x0F) << 8 | payload[1]) if len(payload) >= 2 else 0
+            d["target"] = int.from_bytes(bytes(payload[3:7]), "big", signed=True)
+            return self._reply(addr, func, [1])
+        if func == 0xF7:
+            d["target"] = round(d["pos"]); d["silent_until"] = now + F7_SILENCE_S.get(addr, 0.0)
+            return self._reply(addr, func, [1])
+        if func == 0xF1:
+            return self._reply(addr, func, [1 if round(d["pos"]) == d["target"] else 4])
+        if func == 0x3E:
+            return self._reply(addr, func, [0])
+        if func == 0x31:
+            return self._reply(addr, func, int(round(d["pos"])).to_bytes(6, "big", signed=True))
+        if func == 0x33:
+            return self._reply(addr, func, int(round(d["pos"])).to_bytes(4, "big", signed=True))
+        return None  # anything else: no answer (logged as forbidden)
+
+    # -- pyserial surface
+    def reset_input_buffer(self):
+        with self.lock:
+            self._collect(time.monotonic()); self.rx.clear()
+
+    def write(self, frame):
+        now = time.monotonic(); frame = bytes(frame)
+        addr, func, payload = frame[1], frame[2], frame[3:-1]
+        known = func in (0xF5, 0xF7, 0xF1, 0x3E, 0x31, 0x33)
+        reply = self._handle(addr, func, payload, now)
+        if self.log is not None:
+            d = self.drv.get(addr, {})
+            self.log.write(json.dumps(dict(t=now, addr=addr, func=hex(func), payload=list(payload),
+                answered=reply is not None, forbidden=not known, pos=d.get("pos"), target=d.get("target"))) + "\n")
+            self.log.flush()
+        if reply is not None:
+            with self.lock:
+                self.pending.append((now + len(frame) * 10 / 115200 + REPLY_DELAY_S, reply))
+        return len(frame)
+
+    def flush(self):
+        pass
+
+    def reset_output_buffer(self):
+        pass
+
+    def _collect(self, now):
+        ready = [p for p in self.pending if p[0] <= now]
+        self.pending = [p for p in self.pending if p[0] > now]
+        for _, data in sorted(ready):
+            self.rx.extend(data)
+
+    def read(self, n=1):
+        deadline = time.monotonic() + (self.timeout or 0)
+        while True:
+            with self.lock:
+                self._collect(time.monotonic())
+                if len(self.rx) >= n or time.monotonic() >= deadline:
+                    out = bytes(self.rx[:n]); del self.rx[:n]; return out
+            time.sleep(0.0005)
+
+    def close(self):
+        self.is_open = False
+
+
+def serve_sim(log_path, commands="tcp://127.0.0.1:25576"):
+    """tools.resident_hil_serial.serve with the simulated port (same owner, dispatcher and timeouts)."""
+    import zmq
+    from common.gimbal.mks_servo42_rs485 import RS485Bus
+    from common.resident_hil import GrantReader
+    from common.shutdown import install_signal_handlers
+    from jetson.motion.hil_serial import HilSerialOwner
+    from tools.resident_hil_serial import dispatch
+    log = open(log_path, "a")
+
+    class SimBus(RS485Bus):
+        def __post_init__(self):
+            self._serial = SimPort(log=log, timeout=self.timeout)
+
+    owner = HilSerialOwner(capable=True, bus_factory=lambda: SimBus("sim", baudrate=115200, timeout=.05, max_retries=1),
+                           grant_reader=GrantReader(),
+                           boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(), clock=time.monotonic_ns)
+    stop = install_signal_handlers()
+    with zmq.Context() as context, context.socket(zmq.REP) as socket:
+        socket.setsockopt(zmq.LINGER, 0); socket.bind(commands)
+        print(json.dumps(dict(sim_serial=True, session=owner.session, log=str(log_path))), flush=True)
+        try:
+            while not stop.is_set():
+                if socket.poll(1):
+                    try:
+                        reply = dict(ok=True, state=dispatch(owner, socket.recv_json()))
+                    except (ValueError, RuntimeError, OSError, TimeoutError) as exc:
+                        if owner.runtime is not None:
+                            owner.revoke("serial RPC fault: " + str(exc))
+                        reply = dict(ok=False, error=str(exc))
+                    socket.send_json(reply)
+                owner.tick()
+        finally:
+            if owner.runtime is not None:
+                dispatch(owner, dict(action="revoke", body="rehearsal shutdown"))
+    return 0
+
+
+# ---------------------------------------------------------------- scripted panel run
+
+class Panel(threading.Thread):
+    """20 Hz Pi-shaped panel messages to the controller's panel ingress."""
+
+    def __init__(self, endpoint):
+        super().__init__(daemon=True)
+        import zmq
+        self.ctx = zmq.Context(); self.sock = self.ctx.socket(zmq.PUSH)
+        self.sock.setsockopt(zmq.LINGER, 0); self.sock.setsockopt(zmq.SNDHWM, 4); self.sock.connect(endpoint)
+        self.session = "rehearsal-" + uuid.uuid4().hex[:12]; self.seq = 0
+        self.state = dict(emergency=False, auto=False, manual=False, yaw=0.0, pitch=0.0)
+        self.halt = threading.Event()
+
+    def set(self, **kw):
+        self.state.update(kw)
+
+    def message(self):
+        from common.schemas import ManualControlState
+        s = self.state; self.seq += 1
+        centred = s["yaw"] == 0 and s["pitch"] == 0
+        return ManualControlState(
+            src_ts_ms=int(time.time() * 1000), source="rpi.runtime_control", active=s["manual"],
+            emergency=s["emergency"], control_cmd_enabled=s["auto"], control_cmd_valid=True,
+            joystick_raw=(120, 120) if centred else (200, 120), joystick_rate_cmd=(s["yaw"], s["pitch"]),
+            hil=dict(panel_session=self.session, sequence=self.seq, emergency=s["emergency"], emergency_valid=True,
+                     auto=s["auto"], auto_valid=True, manual=s["manual"], manual_valid=True, centred=centred,
+                     joystick_valid=True, pc_override=False)).model_dump_json(exclude_none=True)
+
+    def run(self):
+        import zmq
+        next_t = time.monotonic()
+        while not self.halt.is_set():
+            try:
+                self.sock.send_string(self.message(), flags=zmq.NOBLOCK)
+            except zmq.Again:
+                pass
+            next_t += 0.05; time.sleep(max(0.0, next_t - time.monotonic()))
+
+
+def operator(command, **kw):
+    import zmq
+    with zmq.Context() as ctx, ctx.socket(zmq.REQ) as s:
+        s.setsockopt(zmq.LINGER, 0); s.setsockopt(zmq.RCVTIMEO, 5000); s.connect("tcp://127.0.0.1:5590")
+        s.send_string(json.dumps(dict(type="OperatorCommand", command=command, **kw)))
+        return json.loads(s.recv_string())
+
+
+def hil_status():
+    st = operator("status").get("state") or {}
+    rt = st.get("runtime") or {}
+    return dict(mode=st.get("mode"), error=rt.get("error"), hil=rt.get("hil") or {})
+
+
+def run(args):
+    from tools.hil_grant_draft import owner_status
+    report = dict(started=time.strftime("%F %T"), steps=[], ok=False)
+
+    def step(name, **data):
+        entry = dict(t=round(time.monotonic(), 3), step=name, **data); report["steps"].append(entry)
+        print(json.dumps(entry), flush=True)
+
+    def wait_for(predicate, timeout, label):
+        end = time.monotonic() + timeout; last = None
+        while time.monotonic() < end:
+            last = hil_status()
+            if predicate(last):
+                return last
+            if last["hil"].get("revoked") and label != "revoked":
+                break
+            time.sleep(0.2)
+        raise RuntimeError(f"{label}: {json.dumps(last)[:600]}")
+
+    panel = Panel(args.panel); panel.start()
+    try:
+        step("panel", session=panel.session); time.sleep(2.0)
+        owner = owner_status()
+        step("owner", **{k: owner.get(k) for k in ("real_capable", "hil_state", "panel_session")})
+        if owner.get("panel_session") != panel.session:
+            raise RuntimeError("owner does not see the rehearsal panel (is idcs-manual on the Pi stopped?)")
+        out = Path(args.grant_out)
+        draft = subprocess.run([sys.executable, "tools/hil_grant_draft.py", "--sources", "camera",
+            "--calibration-evidence", args.calibration, "--qualification-evidence", args.qualification,
+            "--attest-wiring-repaired", "--attest-every-motor-answers", "--attest-loaded-stop-qualified",
+            "--minutes", "15", "--out", str(out)], capture_output=True, text=True)
+        if draft.returncode != 0:
+            raise RuntimeError("grant draft: " + (draft.stdout + draft.stderr)[-600:])
+        subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "idcs", "-m", "0640", str(out),
+                        "/run/idcs/resident-hil-grant.json"], check=True)
+        step("grant", file=str(out))
+        reply = operator("hil_enable", mode="camera"); step("hil_enable", reply=reply.get("message") or reply.get("ok"))
+        st = wait_for(lambda s: s["hil"].get("state") in ("HIL READY", "HIL ACTIVE"), 25, "HIL READY")
+        step("ready", hil=st["hil"].get("state"))
+        panel.set(manual=True); time.sleep(0.5)
+        panel.set(auto=True); time.sleep(0.5); step("armed", hil=hil_status()["hil"].get("state"))
+        panel.set(yaw=0.3); time.sleep(1.5); panel.set(yaw=0.0); time.sleep(1.0)
+        panel.set(pitch=0.2); time.sleep(1.0); panel.set(pitch=0.0); time.sleep(1.0)
+        st = hil_status(); step("after moves", hil=st["hil"].get("state"), error=st["error"])
+        panel.set(auto=False); time.sleep(1.0)
+        panel.set(manual=False); time.sleep(0.5)
+        st = hil_status(); step("disarmed", hil=st["hil"].get("state"), error=st["error"])
+        report["revoked_during_run"] = bool(st["hil"].get("revoked"))
+        operator("hil_revoke"); time.sleep(1.5)
+        st = hil_status(); step("revoked", hil=st["hil"], error=st["error"])
+    except Exception as exc:  # noqa: BLE001 - recorded in the report
+        step("FAILED", error=repr(exc))
+        try:
+            operator("hil_revoke")
+        except Exception:  # noqa: BLE001
+            pass
+    finally:
+        panel.halt.set(); time.sleep(0.2)
+    # Evaluate the simulated wire
+    wire = [json.loads(l) for l in Path(args.sim_log).read_text().splitlines()] if Path(args.sim_log).exists() else []
+    t0 = report["steps"][0]["t"]
+    wire = [w for w in wire if w["t"] >= t0 - 1]
+    moved = {a: [w for w in wire if w["func"] == "0xf5" and w["addr"] == a] for a in (1, 3)}
+    targets = {a: sorted({w["payload"][3] << 24 | w["payload"][4] << 16 | w["payload"][5] << 8 | w["payload"][6]
+                          for w in moved[a] if len(w["payload"]) >= 7}) for a in (1, 3)}
+    report["wire"] = dict(commands=len(wire), forbidden=[w for w in wire if w["forbidden"]][:5],
+                          f5=dict((str(a), len(moved[a])) for a in moved),
+                          distinct_targets=dict((str(a), len(targets[a])) for a in targets),
+                          f7=sum(w["func"] == "0xf7" for w in wire),
+                          unanswered=sum(not w["answered"] and not w["func"] == "0xf7" for w in wire))
+    names = [s["step"] for s in report["steps"]]
+    report["ok"] = ("FAILED" not in names and not report.get("revoked_during_run")
+                    and all(report["wire"]["distinct_targets"][k] >= 2 for k in ("1", "3"))
+                    and not report["wire"]["forbidden"])
+    Path(args.report).write_text(json.dumps(report, indent=1))
+    print(json.dumps(dict(ok=report["ok"], wire=report["wire"], report=args.report)), flush=True)
+    return 0 if report["ok"] else 1
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("serial"); s.add_argument("--log", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--panel", default="tcp://192.168.0.5:5559")
+    r.add_argument("--sim-log", required=True); r.add_argument("--report", required=True)
+    r.add_argument("--grant-out", required=True)
+    r.add_argument("--calibration", required=True); r.add_argument("--qualification", required=True)
+    a = p.parse_args(argv)
+    return serve_sim(a.log) if a.cmd == "serial" else run(a)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

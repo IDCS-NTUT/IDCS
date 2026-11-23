@@ -89,8 +89,9 @@ def main(argv=None, host=None, owner=owner_capable):
     units = UNITS[a.role]
     if a.action == "disable" and a.role == "jetson":
         st = owner()
-        if st.get("hil_state") in ("ready", "active") or (st.get("real_capable") and st.get("stopped") is False):
-            raise SystemExit(f"refused: HIL session {st.get('hil_state')} / stopped={st.get('stopped')}; revoke first")
+        if st.get("hil_state") in ("ready", "active"):
+            raise SystemExit(f"refused: HIL session {st.get('hil_state')}; revoke first")
+        # A latched fault (stop unconfirmed) is cleared by exactly this restart: the documented recovery.
     changed = []
     for unit in units:
         f = h.dropin(unit)

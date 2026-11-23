@@ -52,3 +52,10 @@ def test_disable_refused_during_a_live_session(tmp_path):
     with pytest.raises(SystemExit):
         hs.main(["disable", "--role", "jetson"], host=h, owner=lambda: dict(real_capable=True, hil_state="active"))
     assert h.dropin("idcs-bridge").exists()
+
+
+def test_disable_allowed_from_latched_fault(tmp_path):
+    h = FakeHost(tmp_path)
+    hs.main(["enable", "--role", "jetson"], host=h, owner=lambda: {})
+    assert hs.main(["disable", "--role", "jetson"], host=h,
+                   owner=lambda: dict(real_capable=True, hil_state="fault", stopped=False)) == 0

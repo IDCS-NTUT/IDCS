@@ -6,6 +6,7 @@ permit; loss of this executor expires bridge permission within 100ms even if
 the controller keeps producing otherwise valid 50ms intents.
 """
 from __future__ import annotations
+from common import hil_timing
 
 from dataclasses import asdict
 from concurrent.futures import ThreadPoolExecutor
@@ -213,7 +214,8 @@ class RuntimeTransaction:
                     except (RuntimeError,ValueError,TimeoutError):pass
         return self.status()
 
-    REAL_RENEW_INTERVAL_NS=50_000_000
+    @property
+    def REAL_RENEW_INTERVAL_NS(self):return hil_timing.tuning().ns('renew_interval_ms')
 
     def maintain(self):
         """Call at <100ms cadence; verify every participant before renewal."""

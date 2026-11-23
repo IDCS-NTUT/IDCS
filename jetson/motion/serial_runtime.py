@@ -4,6 +4,7 @@ Software tests inject a fake bus. The default-off resident HIL serial owner
 composes it only with a separately scoped bench grant.
 It cannot enable, home, calibrate, write parameters or manufacture permission.
 """
+from common import hil_timing
 from collections import deque
 import time
 
@@ -12,7 +13,6 @@ from tools.serial_io_service import (SerialCommand,runtime_serial_commands,_proc
     _func_to_byte,_pop_next_command)
 
 
-STOP_STATUS_BUDGET_MS=8.0  # per F1 attempt (one per bus step; misses re-queued); replies take ~3 ms on the bus
 
 
 class ResidentSerialQueue:
@@ -61,7 +61,8 @@ class ResidentSerialQueue:
         for command in reversed(commands):self.execution.admit(command);retained.appendleft(command)
         self.queue=retained
 
-    F1_REQUEUE_LIMIT=6
+    @property
+    def F1_REQUEUE_LIMIT(self):return hil_timing.tuning().f1_requeue_limit
 
     def query_stopped(self):
         self.f1_misses.clear()
@@ -73,7 +74,8 @@ class ResidentSerialQueue:
             payload=(),expect_reply=True,expected_len=1,priority='normal',target='gimbal',timeout_ms=None,retry=0)
         self.execution.admit(command);self.queue.append(command)
 
-    def standing_proof_ns(self,max_age_ns=200_000_000):
+    def standing_proof_ns(self,max_age_ns=None):
+        if max_age_ns is None:max_age_ns=hil_timing.limits().ns('stop_proof_valid_ms')
         """Earliest F1 query start of a complete, fresh stop proof taken after every motion write on each
         address (motion writes drop the samples; wire completion is recorded for motion only), else None."""
         now=self.clock();samples=self.stopped_samples;fence=self.fence
@@ -119,7 +121,7 @@ class ResidentSerialQueue:
             # Stop-status reads (F1) get their own budget: 50 ms per attempt plus one retry. The default
             # 20 ms budget split over two attempts left 10 ms, and yaw stays silent briefly after an F7
             # (bench 2026-11-23). F1 only runs while stopping or proving a stop, never between motion writes.
-            extra=dict(max_non_emergency_block_ms=STOP_STATUS_BUDGET_MS) if command.func=='F1' else {}
+            extra=dict(max_non_emergency_block_ms=hil_timing.tuning().f1_attempt_ms) if command.func=='F1' else {}
             before=self.stopped_samples.get(command.addr)
             _process_command(self.bus,command,None,execution=self.execution,runtime_fence=self.fence,
                 on_wire_result=self.status_result,**extra)

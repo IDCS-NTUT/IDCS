@@ -1,4 +1,5 @@
 """Default-off resident motion owner with latched physical fault recovery (R1)."""
+from common import hil_timing
 import os
 import uuid
 
@@ -32,13 +33,14 @@ class HilMotionOwner(SoftwareMotionOwner):
         grant=self.grant_reader()
         if serial_session is None and self.status_poller is not None:
             # The serial session is fixed for the serial owner's lifetime: the poller's copy (<=30 ms) serves.
-            latest=self.status_poller.latest(30_000_000)
+            latest=self.status_poller.latest(hil_timing.tuning().ns('poller_max_age_ms'))
             if latest is not None:serial_session=latest.get('serial_session')
         if serial_session is None:serial_session=self.serial.status()['serial_session']
         grant.check(boot_id=self.boot_id,coordinator_session=grant.coordinator_session,
             bridge_session=self.session,serial_session=serial_session,
             now_ns=self.clock(),token=token,source=source)
         if grant.grant_id in self.revoked:raise ValueError('grant revoked; new bench authorization required')
+        from common.resident_hil import check_grant_timing;check_grant_timing(grant)
         if (self.grant is not None and self.bridge.backend.kind=='real' and grant!=self.grant
                 and self.hil_state not in ('disabled','software')):
             raise ValueError('active bench grant changed')
@@ -297,7 +299,7 @@ class HilMotionOwner(SoftwareMotionOwner):
             now_ns=self._latest_panel()
             if not self.panel.handback(now_ns):raise ValueError('panel changed during preparation')
             self.bridge.switch(command.token,self.prepared_backend,now_ns=now_ns,
-                real_permit_until_ns=min(now_ns+100_000_000,grant.expires_ns))
+                real_permit_until_ns=min(now_ns+hil_timing.limits().ns('permit_ms'),grant.expires_ns))
             # Binding measured pose is not motion permission. First serial
             # admission follows every source/controller application receipt.
             self.bridge.real_permit_until_ns=None

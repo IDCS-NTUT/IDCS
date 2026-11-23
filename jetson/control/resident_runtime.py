@@ -161,6 +161,7 @@ def main(argv=None):
     control=ControlConfig.from_raw_config(config,(1280,720));laser=LaserMountConfig.from_raw_config(config)
     from common.resident_hil import enabled,command_context
     hil_capable=enabled(config)
+    from common import hil_timing;hil_timing.configure(config)
     if args.check:print(json.dumps(dict(real_capable=hil_capable,panel_required=True,device_access=False,
         panel=args.panel,telemetry=args.telemetry_bind,records=args.record_bind)));return 0
     stop=install_signal_handlers();context=keepalive_context();sockets=[]

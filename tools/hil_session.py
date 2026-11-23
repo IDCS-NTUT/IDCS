@@ -49,10 +49,24 @@ def compose_exec(exec_line: str, overlay: str = OVERLAY) -> str:
 PRIORITY_UNITS = ("idcs-bridge", "idcs-controller", "idcs-serial", "idcs-operator-agent")
 
 
+def _tuning_nice():
+    """resident_hil.tuning.nice from the installed configuration (default -10)."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from common import hil_timing
+        from common.config import load_config_bundle, resolve_config_paths
+        root = Path(__file__).resolve().parents[1]
+        _, tun = hil_timing.from_config(load_config_bundle(resolve_config_paths(str(root / "configs/base"))).mutable_copy())
+        return int(tun.nice)
+    except Exception:  # noqa: BLE001 - the drop-in must still be writable; fall back to the default
+        from common.hil_timing import HilTuning
+        return HilTuning().nice
+
+
 def dropin_text(exec_line: str, unit: str = "") -> str:
     # Control-path units get CPU priority during the session: 20-60 ms scheduling stalls on the loaded
     # Jetson (perception ~1.2 cores) tripped 50-100 ms safety windows (rehearsal 2026-11-23).
-    nice = "Nice=-10\n" if unit in PRIORITY_UNITS else ""
+    nice = f"Nice={_tuning_nice()}\n" if unit in PRIORITY_UNITS else ""
     return ("# tools/hil_session.py: bench HIL session only; `hil_session.py disable` removes this file.\n"
             "[Service]\n" + nice + "ExecStart=\nExecStart=" + compose_exec(exec_line) + "\n")
 

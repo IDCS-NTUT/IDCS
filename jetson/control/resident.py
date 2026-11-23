@@ -4,6 +4,7 @@ No transport or hardware driver imports. The service wrapper owns clocks and
 I/O; this session uses the existing V2 assembler/PID/estimator, not a new PID.
 """
 from __future__ import annotations
+from common import hil_timing
 
 from dataclasses import asdict, dataclass, replace
 import hashlib
@@ -124,7 +125,8 @@ class ResidentController:
         self._hil_invalid_since_ns=None
         self.hil_hold_reason=None
 
-    HIL_HOLD_GRACE_NS=300_000_000
+    @property
+    def HIL_HOLD_GRACE_NS(self):return hil_timing.limits().ns('pose_hold_grace_ms')
 
     def observe(self, snapshot: PerceptionSnapshotV2, *, now_ns: int):
         frame = snapshot.frame
@@ -143,7 +145,7 @@ class ResidentController:
         samples = (pose.state.pan_sample_monotonic_ns, pose.state.tilt_sample_monotonic_ns)
         if (pose.state.state_monotonic_ns > now_ns
                 or min(samples) <= self.last_pose_time
-                or any(not 0 <= now_ns-t <= 100_000_000 for t in samples)):
+                or any(not 0 <= now_ns-t <= hil_timing.limits().ns('feedback_max_age_ms') for t in samples)):
             return False
         if not self.core.observe_cam_state(pose.state):return False
         self.last_pose_time = min(samples)

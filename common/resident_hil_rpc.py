@@ -54,8 +54,11 @@ class StatusPoller:
     reads ``latest(max_age_ns)`` without blocking; state-changing calls stay synchronous on HilSerialClient.
     """
 
-    def __init__(self,endpoint='tcp://127.0.0.1:25576',period_s=.005,timeout_ms=200):
+    def __init__(self,endpoint='tcp://127.0.0.1:25576',period_s=None,timeout_ms=200):
         import threading
+        if period_s is None:
+            from common import hil_timing
+            period_s=hil_timing.tuning().poller_period_ms/1000
         self.endpoint=loopback_endpoint(endpoint);self.period_s=period_s;self.timeout_ms=timeout_ms
         self._latest=None  # (status, sent_ns), replaced whole
         self._stop=threading.Event()

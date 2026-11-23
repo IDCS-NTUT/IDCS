@@ -1376,6 +1376,9 @@ def main() -> int:
         if args.check:
             print(json.dumps(dict(check_only=True,real_capable=True,device_open=False,startup_commands=0)))
             return 0
+        from common import hil_timing
+        from common.live_config import runtime_bundle
+        hil_timing.configure(runtime_bundle(expand_config_paths(args.config,args.config_extra)).data)
         from tools.resident_hil_serial import serve
         return serve(port=args.port,baud=args.baud)
     schedule = _parse_schedule(config)

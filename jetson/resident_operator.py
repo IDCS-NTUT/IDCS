@@ -234,6 +234,7 @@ def main(argv=None):
         return peer.call(role,command,timeout_s=.5,include_peer=True) if role=='renderer' else local(role,command)
     from common.resident_hil import enabled
     hil_capable=enabled(bundle.data)
+    from common import hil_timing;hil_timing.configure(bundle.data)  # permit length and renewal cadence
     transaction=RuntimeTransaction(call)
     hardware_sim_profile=None
     if hil_capable:

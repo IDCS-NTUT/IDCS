@@ -1,0 +1,143 @@
+"""Resident HIL timing: one source for every limit and tuning value (restructure 2026-11-24).
+
+Two groups:
+
+  HilLimits  safety limits: what is allowed. Bound into the grant envelope (``timing_limits``) by the grant
+             drafter; the motion owner and the serial owner refuse a grant whose limits differ from their
+             own configuration, so a limit cannot drift between processes or change without a new grant.
+  HilTuning  how the limits are met: rewrite intervals, poll periods, renewal cadence. Free to tune within
+             the budget check.
+
+Values come from ``resident_hil.limits`` / ``resident_hil.tuning`` in the configuration (registry: restart
+tier, bounded). Each process calls ``configure(config)`` once at startup; without it (tests, tools) the
+defaults below apply, which are the values the rehearsal of 2026-11-23 qualified.
+
+``check_budget`` verifies the values fit together (renewals per permit, feedback age against the read
+cadence on the measured bus, command validity against the controller cadence) and is run by the grant
+drafter and ``tools/hil_timing.py check``.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, fields, replace
+from typing import Mapping
+
+MS = 1_000_000
+
+
+@dataclass(frozen=True)
+class HilLimits:
+    panel_fresh_ms: float = 100.0        # newest physical panel sample (E-stop path)
+    feedback_max_age_ms: float = 100.0   # motor feedback used for motion and the controller's gimbal pose
+    intent_ttl_ms: float = 50.0          # controller command validity = motion owner intent watchdog
+    permit_ms: float = 300.0             # coordinator permit = serial permission lease cap (real backend)
+    dispatch_lease_ms: float = 50.0      # one serial dispatch lease
+    pose_hold_grace_ms: float = 300.0    # controller holds at zero on a stale pose, then latches
+    stop_proof_valid_ms: float = 200.0   # F1 stop-status samples prove a stop for this long
+
+    def ns(self, name):
+        return int(getattr(self, name) * MS)
+
+
+@dataclass(frozen=True)
+class HilTuning:
+    renew_interval_ms: float = 50.0          # coordinator health round + permit at most this often
+    serial_renew_margin_ms: float = 150.0    # renew the serial lease when less than this remains
+    poller_period_ms: float = 5.0            # motion owner background serial status fetch
+    poller_max_age_ms: float = 30.0          # poller status older than this is not used
+    refresh_reuse_ms: float = 8.0            # apply's pre-check reuses a status this fresh
+    stop_reuse_ms: float = 150.0             # a confirmed stop is reused this long while stopped
+    hold_rewrite_ms: float = 100.0           # unchanged hold/null targets rewritten at most this often
+    motion_rewrite_ms: float = 40.0          # moving targets rewritten after this (F5 lead covers the gap)
+    motion_rewrite_rate: float = 0.1         # ... or on a rate change above this (rad/s)
+    accel_jitter_ms: float = 20.0            # one controller tick of timing jitter in the speed-up check
+    feedback_round_ms: float = 20.0          # serial owner feedback round period
+    f1_attempt_ms: float = 8.0               # one stop-status read attempt
+    f1_requeue_limit: int = 6                # missed stop-status reads re-queued at most this often
+    agreement_max_age_ms: float = 200.0      # step-based position needs an encoder agreement this recent
+    stop_proof_refresh_ms: float = 100.0     # keep a stop proof younger than this while stopped/paused
+    controller_period_ms: float = 20.0       # controller tick (used by the budget check)
+    nice: int = -10                          # session drop-in CPU priority for control-path units
+
+    def ns(self, name):
+        return int(getattr(self, name) * MS)
+
+
+_current = [HilLimits(), HilTuning()]
+
+
+def limits() -> HilLimits:
+    return _current[0]
+
+
+def tuning() -> HilTuning:
+    return _current[1]
+
+
+def _build(cls, values: Mapping | None):
+    values = dict(values or {})
+    names = {f.name for f in fields(cls)}
+    unknown = set(values) - names
+    if unknown:
+        raise ValueError(f'unknown resident_hil {cls.__name__} keys: {sorted(unknown)}')
+    return replace(cls(), **values)
+
+
+def from_config(config: Mapping) -> tuple[HilLimits, HilTuning]:
+    section = (config or {}).get('resident_hil') or {}
+    return _build(HilLimits, section.get('limits')), _build(HilTuning, section.get('tuning'))
+
+
+def configure(config: Mapping) -> tuple[HilLimits, HilTuning]:
+    """Load once at process start (every resident HIL participant)."""
+    _current[0], _current[1] = from_config(config)
+    return tuple(_current)
+
+
+def limits_dict(value: HilLimits | None = None) -> dict:
+    return asdict(value or limits())
+
+
+def check_budget(lim: HilLimits | None = None, tun: HilTuning | None = None, *, bus_ms: float = 3.0,
+                 axes: int = 2, write_ms: float | None = None, overhead_ms: float = 1.5) -> list[dict]:
+    """Rows of (check, value, limit, ok). ``bus_ms``: measured RS485 read round trip (3.0 ms, 2026-11-23);
+    ``overhead_ms``: serial owner time per transaction beyond the wire (1.5 ms measured in the rehearsal).
+    A model: scheduling jitter is not included; the rehearsal report gives the measured p99 against the limits."""
+    lim = lim or limits(); tun = tun or tuning()
+    bus_ms = bus_ms + overhead_ms; write_ms = bus_ms if write_ms is None else write_ms + overhead_ms
+    rows = []
+
+    def row(name, value, bound, ok, note=''):
+        rows.append(dict(check=name, value=round(value, 1), limit=round(bound, 1), ok=bool(ok), note=note))
+    # Permit renewals: at least three per permit, and the serial lease renewed before it can run out.
+    row('renewals per permit', lim.permit_ms / tun.renew_interval_ms, 3, lim.permit_ms / tun.renew_interval_ms >= 3)
+    row('serial renew margin vs renewal interval', tun.serial_renew_margin_ms, 2 * tun.renew_interval_ms,
+        tun.serial_renew_margin_ms >= 2 * tun.renew_interval_ms and tun.serial_renew_margin_ms < lim.permit_ms,
+        'margin must cover two renewal intervals and stay under the permit')
+    # Feedback age: worst = one feedback round period + reading a full round (3 reads/axis) + motion writes
+    # in between + poller age, against the limit.
+    full_round = axes * 3 * bus_ms
+    writes = axes * write_ms * (tun.feedback_round_ms / tun.motion_rewrite_ms + 1)
+    worst_feedback = tun.feedback_round_ms + full_round + writes + tun.poller_max_age_ms
+    row('worst feedback age (ms)', worst_feedback, lim.feedback_max_age_ms, worst_feedback <= lim.feedback_max_age_ms,
+        f'round {tun.feedback_round_ms} + reads {full_round:.0f} + writes {writes:.0f} + poller {tun.poller_max_age_ms}')
+    row('stall/encoder agreement age vs limit', tun.agreement_max_age_ms, 2 * lim.feedback_max_age_ms,
+        tun.agreement_max_age_ms <= 2 * lim.feedback_max_age_ms)
+    # Command validity: a command must survive one missed controller tick plus the motion owner's latency.
+    row('command validity vs two controller ticks', lim.intent_ttl_ms, 2 * tun.controller_period_ms,
+        lim.intent_ttl_ms >= 2 * tun.controller_period_ms)
+    row('moving rewrite within F5 lead (100 ms)', tun.motion_rewrite_ms, 100, tun.motion_rewrite_ms < 100)
+    row('hold rewrite vs feedback age', tun.hold_rewrite_ms, lim.feedback_max_age_ms,
+        tun.hold_rewrite_ms <= lim.feedback_max_age_ms)
+    row('stop-proof refresh vs proof validity', tun.stop_proof_refresh_ms, lim.stop_proof_valid_ms,
+        tun.stop_proof_refresh_ms < lim.stop_proof_valid_ms)
+    row('stop-status attempts (ms)', tun.f1_attempt_ms * tun.f1_requeue_limit, lim.permit_ms / 2,
+        tun.f1_attempt_ms * tun.f1_requeue_limit <= lim.permit_ms / 2)
+    row('poller age vs feedback limit', tun.poller_max_age_ms, lim.feedback_max_age_ms / 2,
+        tun.poller_max_age_ms <= lim.feedback_max_age_ms / 2)
+    row('dispatch lease vs command validity', lim.dispatch_lease_ms, lim.intent_ttl_ms,
+        lim.dispatch_lease_ms <= lim.intent_ttl_ms)
+    return rows
+
+
+def budget_problems(**kwargs) -> list[str]:
+    return [f"{r['check']}: {r['value']} vs {r['limit']} {r['note']}".strip() for r in check_budget(**kwargs) if not r['ok']]

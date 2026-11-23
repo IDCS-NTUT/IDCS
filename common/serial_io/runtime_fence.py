@@ -6,6 +6,7 @@ Firmware-status evidence must be built by the serial owner from actual replies.
 Only the explicit default-off resident HIL composition accepts these contracts;
 legacy unfenced producers cannot acquire resident dispatch authority.
 """
+from common import hil_timing
 from dataclasses import dataclass
 import hashlib
 from typing import Annotated,Literal
@@ -30,7 +31,8 @@ class SerialRuntimeLease(RuntimeModel):
     def scoped(self):
         if self.token.backend!='real':raise ValueError('serial lease requires an explicitly real backend')
         # Mirrors the coordinator permit for real hardware (300 ms, common.runtime_ipc.permit_lease_ns).
-        if not 0<self.expires_ns-self.issued_ns<=300_000_000:raise ValueError('serial permission lease exceeds 300ms')
+        cap=hil_timing.limits().ns('permit_ms')  # = the coordinator permit
+        if not 0<self.expires_ns-self.issued_ns<=cap:raise ValueError(f'serial permission lease exceeds {cap//1_000_000} ms')
         if len(set(self.addresses))!=len(self.addresses):raise ValueError('duplicate serial addresses')
         return self
 
@@ -108,7 +110,8 @@ class SerialRuntimeBatch(RuntimeModel):
     @model_validator(mode='after')
     def bounded(self):
         if self.token.backend!='real':raise ValueError('serial batch requires real scope')
-        if not 0<self.expires_ns-self.issued_ns<=50_000_000:raise ValueError('serial dispatch lease exceeds50ms')
+        cap=hil_timing.limits().ns('dispatch_lease_ms')
+        if not 0<self.expires_ns-self.issued_ns<=cap:raise ValueError(f'serial dispatch lease exceeds {cap//1_000_000} ms')
         if len({value.address for value in self.writes})!=len(self.writes):raise ValueError('duplicate batch address')
         return self
 
@@ -200,7 +203,7 @@ class SerialEpochFence:
             raise ValueError('every configured motor needs independent stopped evidence')
         for address,value in samples.items():
             if (value.query_started_ns<=self.wire_completed.get(address,-1)
-                    or not 0<=now_ns-value.query_started_ns<=200_000_000
+                    or not 0<=now_ns-value.query_started_ns<=hil_timing.limits().ns('stop_proof_valid_ms')
                     or value.reply_completed_ns>now_ns):
                 raise ValueError('stop evidence is stale/future or predates actual motion wire')
         old=self.lease

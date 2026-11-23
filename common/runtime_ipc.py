@@ -51,7 +51,10 @@ def permit_lease_ns(backend):
     status round plus permit call outlasted 100 ms on the loaded Jetson and revoked healthy sessions.
     This bounds only a frozen coordinator; controller intents (50 ms), serial dispatch leases (50 ms)
     and panel freshness (100 ms) are unchanged. 'disabled' keeps 100 ms."""
-    return 300_000_000 if backend in ('simulated', 'real') else 100_000_000
+    if backend=='real':
+        from common import hil_timing
+        return hil_timing.limits().ns('permit_ms')
+    return 300_000_000 if backend=='simulated' else 100_000_000
 
 
 class OwnerCommand(RuntimeModel):

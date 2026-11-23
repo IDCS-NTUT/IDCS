@@ -7,7 +7,9 @@ for a separately authorized runtime; the default output is expired shadow.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+
+from common import hil_timing
 
 from common.schemas import CamState, ControlIntent, ControlObservation
 from jetson.control.pid import AxisPIDConfig, BasicPID
@@ -27,7 +29,8 @@ class VideoControllerPolicy:
     predict: float = 0.0
     feedforward_accel_sigma_rad_s2: float = 0.4
     live_authorized: bool = False
-    live_intent_ttl_ns: int = 50_000_000
+    # Command validity = the motion owner's intent watchdog: both from resident_hil.limits.intent_ttl_ms.
+    live_intent_ttl_ns: int = field(default_factory=lambda: hil_timing.limits().ns('intent_ttl_ms'))
     max_capture_age_ns: int = 150_000_000
     max_travel_rad: float = 0.15
     source_clock_domain: str = "pc_monotonic"
@@ -53,8 +56,8 @@ class VideoControllerPolicy:
             raise ValueError("predict must be in [0, 1]")
         if not math.isfinite(self.feedforward_accel_sigma_rad_s2) or self.feedforward_accel_sigma_rad_s2 <= 0:
             raise ValueError("feedforward acceleration sigma must be positive")
-        if not 0 < self.live_intent_ttl_ns <= 50_000_000:
-            raise ValueError("live intent TTL must be in (0, 50 ms]")
+        if not 0 < self.live_intent_ttl_ns <= hil_timing.limits().ns('intent_ttl_ms'):
+            raise ValueError("live intent TTL must be in (0, resident_hil.limits.intent_ttl_ms]")
         if not 0 < self.max_capture_age_ns <= 250_000_000:
             raise ValueError("capture age gate must be in (0, 250 ms]")
         if not math.isfinite(self.max_travel_rad) or not 0 < self.max_travel_rad <= math.pi:

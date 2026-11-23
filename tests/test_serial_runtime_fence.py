@@ -272,14 +272,12 @@ def test_scoped_terminal_publication_keeps_token_and_actual_wire_time_separate_f
 
 
 
-@pytest.mark.parametrize("budget_ms,proven", [(120.0, True)])
-def test_stop_proof_survives_yaw_silence_after_f7(monkeypatch, budget_ms, proven):
+def test_stop_proof_survives_yaw_silence_after_f7():
     """Bench 2026-11-23: yaw ignores frames briefly after F7; the old 20 ms budget (10 ms per try) lost the proof."""
     from unittest.mock import Mock
     from common.gimbal.mks_servo42_rs485 import RS485Bus
     from jetson.motion import serial_runtime
     from tools.hil_rehearsal import SimPort
-    monkeypatch.setattr(serial_runtime, "STOP_STATUS_BUDGET_MS", budget_ms)
 
     class SimBus(RS485Bus):
         def __post_init__(self):
@@ -293,7 +291,7 @@ def test_stop_proof_survives_yaw_silence_after_f7(monkeypatch, budget_ms, proven
                 break
         except Exception:
             break
-    assert (set(queue.stopped_samples) == {1, 3}) is proven
+    assert set(queue.stopped_samples) == {1, 3}
 
 
 def test_stop_proof_after_f7_blocks_the_bus_briefly():

@@ -128,6 +128,9 @@ class SimPort:
 
 def serve_sim(log_path, commands="tcp://127.0.0.1:25576"):
     """tools.resident_hil_serial.serve itself (same threads, dispatcher, owner) with the simulated port."""
+    from common import hil_timing
+    from common.config import load_config_bundle, resolve_config_paths
+    hil_timing.configure(load_config_bundle(resolve_config_paths("configs/base")).mutable_copy())
     from common.gimbal.mks_servo42_rs485 import RS485Bus
     from common.resident_hil import GrantReader
     from jetson.motion.hil_serial import HilSerialOwner
@@ -268,6 +271,9 @@ def hil_status():
 
 def run(args):
     from tools.hil_grant_draft import owner_status
+    from common import hil_timing
+    from common.config import load_config_bundle, resolve_config_paths
+    hil_timing.configure(load_config_bundle(resolve_config_paths("configs/base")).mutable_copy())
     report = dict(started=time.strftime("%F %T"), steps=[], ok=False)
 
     def step(name, **data):
@@ -337,12 +343,29 @@ def run(args):
                           distinct_targets=dict((str(a), len(targets[a])) for a in targets),
                           f7=sum(w["func"] == "0xf7" for w in wire),
                           unanswered=sum(not w["answered"] and not w["func"] == "0xf7" for w in wire))
+    # Measured margins against the configured limits (restructure 2026-11-24): what the controller sees.
+    from common import hil_timing
+    lim = hil_timing.limits()
+    rec = Path(args.report).with_name("intents.jsonl")
+    if rec.exists():
+        rows = [json.loads(l) for l in rec.read_text().splitlines()]
+        steps = {s["step"]: s["t"] for s in report["steps"]}
+        lo, hi = steps.get("ready", 0), steps.get("disarmed", float("inf"))
+        ages = sorted(r["age_ms"] for r in rows if r["type"] == "pose" and lo <= r["t"] <= hi)
+        times = [r["t"] for r in rows if r["type"] == "MotionIntent" and lo <= r["t"] <= hi]
+        gaps = sorted((b - a) * 1000 for a, b in zip(times, times[1:]))
+
+        def pct(v, q):
+            return None if not v else round(v[min(len(v) - 1, int(len(v) * q))], 1)
+        report["margins"] = dict(
+            feedback_age_ms=dict(p50=pct(ages, .5), p99=pct(ages, .99), max=pct(ages, 1), limit=lim.feedback_max_age_ms),
+            command_gap_ms=dict(p50=pct(gaps, .5), p99=pct(gaps, .99), max=pct(gaps, 1), limit=lim.intent_ttl_ms))
     names = [s["step"] for s in report["steps"]]
     report["ok"] = ("FAILED" not in names and not report.get("revoked_during_run")
                     and all(report["wire"]["distinct_targets"][k] >= 2 for k in ("1", "3"))
                     and not report["wire"]["forbidden"])
     Path(args.report).write_text(json.dumps(report, indent=1))
-    print(json.dumps(dict(ok=report["ok"], wire=report["wire"], report=args.report)), flush=True)
+    print(json.dumps(dict(ok=report["ok"], margins=report.get("margins"), wire=report["wire"], report=args.report)), flush=True)
     return 0 if report["ok"] else 1
 
 

@@ -76,9 +76,18 @@ def assemble(*, boot_id, owner, serial, envelope_text, digests, sources, calibra
                        "--attest-loaded-stop-qualified)")
     if missing:
         return None, missing
+    from common import hil_timing
+    envelope = json.loads(envelope_text)
+    # Single source for timing limits is the configuration (common/hil_timing.py); the envelope file's
+    # feedback age must agree with it, and the limits are bound into the grant.
+    limits = hil_timing.limits_dict()
+    if int(limits["feedback_max_age_ms"] * 1_000_000) != envelope.get("feedback_max_age_ns"):
+        return None, [f"envelope feedback_max_age_ns {envelope.get('feedback_max_age_ns')} differs from "
+                      f"resident_hil.limits.feedback_max_age_ms {limits['feedback_max_age_ms']}"]
+    envelope["timing_limits"] = limits
     grant = dict(version=1, grant_id="bench-" + uuid.uuid4().hex[:12], boot_id=boot_id, **sessions,
                  profile_digests=list(digests), calibration_digest=calibration, qualification_digest=qualification,
-                 envelope=json.loads(envelope_text), sources=list(sources), issued_ns=now_ns,
+                 envelope=envelope, sources=list(sources), issued_ns=now_ns,
                  expires_ns=now_ns + int(minutes * 60e9), wiring_repaired=attest["wiring"],
                  every_motor_answers=attest["motors"], loaded_stop_qualified=attest["stop"])
     text = json.dumps(grant)
@@ -100,8 +109,16 @@ def main(argv=None):
     p.add_argument("--attest-every-motor-answers", action="store_true")
     p.add_argument("--attest-loaded-stop-qualified", action="store_true")
     p.add_argument("--out", type=Path, default=None)
+    p.add_argument("--bus-ms", type=float, default=3.0, help="measured RS485 read round trip for the budget check")
     a = p.parse_args(argv)
     assert 0 < a.minutes < 60, "a bench grant expires within one hour"
+    from common import hil_timing
+    from common.config import load_config_bundle, resolve_config_paths
+    hil_timing.configure(load_config_bundle(resolve_config_paths(str(a.config))).mutable_copy())
+    problems = hil_timing.budget_problems(bus_ms=a.bus_ms)
+    if problems:
+        print("TIMING BUDGET FAILS (tools/hil_timing.py check):"); [print("  -", m) for m in problems]
+        return 3
     sources = tuple(x for x in a.sources.split(",") if x)
     owner = owner_status()
     coordinator = None

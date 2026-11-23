@@ -4,6 +4,7 @@ This module has no implicit startup, enable/init, GPIO, homing or calibration
 writes. Its bus factory is called only by an explicitly scoped authorization.
 All methods execute on the sole serial thread. The service wrapper owns I/O.
 """
+from common import hil_timing
 from collections import deque
 import math
 import uuid
@@ -31,6 +32,7 @@ class HilSerialOwner:
         grant.check(boot_id=self.boot_id,coordinator_session=grant.coordinator_session,
             bridge_session=grant.bridge_session,serial_session=self.session,now_ns=self.clock(),token=token)
         if grant.grant_id in self.revoked:raise ValueError('bench grant was revoked')
+        from common.resident_hil import check_grant_timing;check_grant_timing(grant)
         if self.grant is not None and grant!=self.grant:raise ValueError('bench grant changed during serial session')
         return grant
 
@@ -127,7 +129,8 @@ class HilSerialOwner:
                 if stamp>previous[0] else previous[2])
             self.feedback[cmd.addr]=(stamp,position,rate)
 
-    AGREEMENT_MAX_AGE_NS=200_000_000
+    @property
+    def AGREEMENT_MAX_AGE_NS(self):return hil_timing.tuning().ns('agreement_max_age_ms')
 
     def query_feedback(self):
         # Stall status and step counts every round; the encoder (agreement check) on alternate rounds, so rounds
@@ -224,12 +227,13 @@ class HilSerialOwner:
             self.revoke('uncertain serial wire')
         # A feedback round every 20 ms unless one is still queued: waiting for an empty queue let stop-proof
         # reads (re-queued while yaw is silent after F7) starve feedback past 100 ms (rehearsal 2026-11-23).
-        if (self.clock()-self.last_feedback_round>=20_000_000
+        if (self.clock()-self.last_feedback_round>=hil_timing.tuning().ns('feedback_round_ms')
                 and not any(c.func in ('0x3E','0x33','0x31') for c in self.runtime.queue)):
             self.query_feedback();self.last_feedback_round=self.clock()
         self._keep_stop_proof_fresh()
 
-    def _keep_stop_proof_fresh(self,refresh_ns=100_000_000):
+    def _keep_stop_proof_fresh(self,refresh_ns=None):
+        if refresh_ns is None:refresh_ns=hil_timing.tuning().ns('stop_proof_refresh_ms')
         """While stopped and not activated, keep the F1 stop proof young (status reads only). The first
         permit re-checks the stop before activating; re-proving on demand behind queued feedback reads
         outlived the permit's 100 ms window (rehearsal 2026-11-23)."""
@@ -253,7 +257,7 @@ class HilSerialOwner:
             stopped=(requested is not None and not fence.uncertain_wire and fence.in_flight is None
                 and set(samples)==fence.addresses and all(
                     s.query_started_ns>=requested and s.query_started_ns>fence.wire_completed.get(a,-1)
-                    and 0<=now-s.query_started_ns<=200_000_000 and s.reply_completed_ns<=now
+                    and 0<=now-s.query_started_ns<=hil_timing.limits().ns('stop_proof_valid_ms') and s.reply_completed_ns<=now
                     for a,s in samples.items()))
         return dict(serial_session=self.session,boot_id=self.boot_id,real_capable=True,
             opened=runtime is not None,inhibited=runtime is None or runtime.fence.inhibited,

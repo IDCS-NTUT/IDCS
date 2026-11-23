@@ -39,7 +39,8 @@ def envelope():
         gear_ratio=1.,counts_per_rev=16384,steps_per_rev=3200,zero_rad=0.) for address in (1,2,3)),
         yaw_min=-1.,yaw_max=1.,pitch_min=-.2,pitch_max=1.,rate_limit=.8,
         acceleration_limit=20.,accel_byte=10,runtime_ms=100,feedback_max_age_ns=100_000_000,
-        agreement_rad=.02,pitch_divergence_rad=.03,stop_margin_rad=.01)
+        agreement_rad=.02,pitch_divergence_rad=.03,stop_margin_rad=.01,
+        timing_limits=__import__('common.hil_timing',fromlist=['x']).limits_dict())
 
 
 def grant(profile,now=NOW,**changes):

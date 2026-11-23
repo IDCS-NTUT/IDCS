@@ -57,7 +57,7 @@ class HilEnvelope(RuntimeModel):
     acceleration_limit:float=Field(gt=0,le=20)
     accel_byte:int=Field(ge=0,le=255)
     runtime_ms:int=Field(ge=10,le=100)
-    feedback_max_age_ns:int=Field(gt=0,le=100_000_000)
+    feedback_max_age_ns:int=Field(gt=0,le=250_000_000)  # = timing_limits.feedback_max_age_ms (checked below)
     agreement_rad:float=Field(gt=0,le=.2)
     pitch_divergence_rad:float=Field(gt=0,le=.2)
     # Two-level dual-pitch twist (user 2026-11-22): above pitch_divergence_rad (steady) for longer than
@@ -72,9 +72,20 @@ class HilEnvelope(RuntimeModel):
     # rate x runtime_ms clamped inside travel; motion after the last command is bounded by
     # that lead. f6_timed: legacy F6 speed pulses bounded by the firmware timer (runtime_ms).
     actuation:Literal['f6_timed','f5_lead']='f5_lead'
+    # Safety timing limits (common/hil_timing.HilLimits) bound into the grant by the drafter; the motion and
+    # serial owners refuse a grant whose limits differ from their configuration (restructure 2026-11-24).
+    timing_limits:dict[str,float]|None=None
 
     @model_validator(mode='after')
     def valid(self):
+        if self.timing_limits is not None:
+            from dataclasses import fields as _fields
+            from common.hil_timing import HilLimits
+            names={f.name for f in _fields(HilLimits)}
+            if set(self.timing_limits)!=names:
+                raise ValueError(f'timing_limits keys must be exactly {sorted(names)}')
+            if int(self.timing_limits['feedback_max_age_ms']*1_000_000)!=self.feedback_max_age_ns:
+                raise ValueError('feedback_max_age_ns differs from timing_limits.feedback_max_age_ms')
         addresses=[a.address for a in self.axes]
         if len(set(addresses))!=len(addresses) or sum(a.axis=='yaw' for a in self.axes)!=1:
             raise ValueError('one yaw and one or two individually addressed pitch axes required')
@@ -202,10 +213,20 @@ class HilPanelSample(RuntimeModel):
             and not self.emergency and not self.pc_override)
 
     def fresh(self,now_ns):
-        return 0<=now_ns-self.received_ns<PANEL_FRESH_NS
+        from common import hil_timing
+        return 0<=now_ns-self.received_ns<hil_timing.limits().ns('panel_fresh_ms')
 
     def safe(self,now_ns):
         return self.fresh(now_ns) and self.content_safe()
 
     def handback(self,now_ns):
         return self.safe(now_ns) and self.joystick_valid and self.auto_valid and not self.auto and not self.manual and self.centred
+
+
+def check_grant_timing(grant):
+    """Refuse a grant whose bound timing limits differ from this process's configuration (or lack them)."""
+    from common import hil_timing
+    bound=grant.envelope.timing_limits
+    if bound is None:raise ValueError('grant has no timing_limits; draft a new grant (tools/hil_grant_draft.py)')
+    if {k:float(v) for k,v in bound.items()}!={k:float(v) for k,v in hil_timing.limits_dict().items()}:
+        raise ValueError('grant timing limits differ from this configuration; draft a new grant')

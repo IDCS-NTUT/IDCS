@@ -69,6 +69,7 @@ def main(argv=None):
     parser.add_argument('--check',action='store_true')
     args=parser.parse_args(argv)
     config=runtime_bundle(resolve_config_paths(args.config)).mutable_copy()
+    from common import hil_timing;hil_timing.configure(config)
     if not enabled(config):raise ValueError('resident_hil.enabled is OFF; no resident physical entry')
     if args.check:
         print(json.dumps(dict(real_capable=True,device_open=False,grant_required=True,

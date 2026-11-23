@@ -82,3 +82,32 @@ controller:
 # Restart-tier capability only; no bus or bench authority.
 resident_hil:
   enabled: false
+  # Safety limits: bound into every HIL grant envelope (timing_limits); the motion and serial owners refuse a
+  # grant whose limits differ from these. Changing one needs a new grant. (common/hil_timing.py)
+  limits:
+    panel_fresh_ms: 100.0
+    feedback_max_age_ms: 100.0
+    intent_ttl_ms: 50.0
+    permit_ms: 300.0
+    dispatch_lease_ms: 50.0
+    pose_hold_grace_ms: 300.0
+    stop_proof_valid_ms: 200.0
+  # How the limits are met; tools/hil_timing.py check verifies they fit the limits on the measured bus.
+  tuning:
+    renew_interval_ms: 50.0
+    serial_renew_margin_ms: 150.0
+    poller_period_ms: 5.0
+    poller_max_age_ms: 30.0
+    refresh_reuse_ms: 8.0
+    stop_reuse_ms: 150.0
+    hold_rewrite_ms: 100.0
+    motion_rewrite_ms: 40.0
+    motion_rewrite_rate: 0.1
+    accel_jitter_ms: 20.0
+    feedback_round_ms: 20.0
+    f1_attempt_ms: 8.0
+    f1_requeue_limit: 6
+    agreement_max_age_ms: 200.0
+    stop_proof_refresh_ms: 100.0
+    controller_period_ms: 20.0
+    nice: -10

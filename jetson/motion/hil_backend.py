@@ -3,6 +3,7 @@
 No serial open, enables, sensor readers or GPIO. The injected sole serial owner
 may be a deterministic fake or the separately authorized serial service.
 """
+from common import hil_timing
 import math
 import json
 import logging
@@ -28,11 +29,16 @@ HOLD_UNCHANGED=_HoldUnchanged()
 
 class RealMotionBackend:
     kind='real'
-    HOLD_REWRITE_NS=100_000_000
-    MOTION_REWRITE_NS=40_000_000
-    MOTION_REWRITE_RATE=0.1
-    ACCEL_JITTER_S=0.02
-    SERIAL_RENEW_MARGIN_NS=150_000_000
+    @property
+    def HOLD_REWRITE_NS(self):return hil_timing.tuning().ns('hold_rewrite_ms')
+    @property
+    def MOTION_REWRITE_NS(self):return hil_timing.tuning().ns('motion_rewrite_ms')
+    @property
+    def MOTION_REWRITE_RATE(self):return hil_timing.tuning().motion_rewrite_rate
+    @property
+    def ACCEL_JITTER_S(self):return hil_timing.tuning().accel_jitter_ms/1000
+    @property
+    def SERIAL_RENEW_MARGIN_NS(self):return hil_timing.tuning().ns('serial_renew_margin_ms')
     def __init__(self,serial,grant,*,bridge_session,clock,imu=None,status_poller=None):
         self.serial,self.grant,self.clock=serial,grant,clock
         self.status_poller=status_poller  # common.resident_hil_rpc.StatusPoller, or None (synchronous)
@@ -52,8 +58,10 @@ class RealMotionBackend:
         self.slip_warnings=[];self.slip_error=None
         self.refresh()
 
-    REFRESH_REUSE_NS=8_000_000
-    POLLER_MAX_AGE_NS=30_000_000
+    @property
+    def REFRESH_REUSE_NS(self):return hil_timing.tuning().ns('refresh_reuse_ms')
+    @property
+    def POLLER_MAX_AGE_NS(self):return hil_timing.tuning().ns('poller_max_age_ms')
 
     def refresh(self,reuse=False):
         # reuse=True (apply's pre-check): keep a status under 8 ms old. apply() and the loop's poll() both
@@ -346,7 +354,8 @@ class RealMotionBackend:
         if self.twist_since is None:self.twist_since=now_ns
         return now_ns-self.twist_since>envelope.pitch_divergence_transient_ns
 
-    STOP_REUSE_NS=150_000_000
+    @property
+    def STOP_REUSE_NS(self):return hil_timing.tuning().ns('stop_reuse_ms')
 
     def stop(self,now_ns):
         # Repeated stops while already stopped (permit lapse, watchdog) re-used to call the serial owner every

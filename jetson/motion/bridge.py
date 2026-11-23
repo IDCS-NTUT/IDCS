@@ -1,6 +1,8 @@
 """Resident backend-neutral bridge. Real backend injection is explicit, never fallback."""
 from __future__ import annotations
 
+from common import hil_timing
+
 from dataclasses import dataclass
 from common.control_activity import IntentActivityMonitor
 from common.runtime_state import MotionIntent, MotionPose, RuntimeToken
@@ -23,7 +25,7 @@ class ResidentMotionBridge:
     def __init__(self):
         self.backend: MotionBackend = DisabledBackend()
         self.token = None
-        self.gate = LiveIntentGate(watchdog_ns=50_000_000, future_tolerance_ns=0)
+        self.gate = LiveIntentGate(watchdog_ns=hil_timing.limits().ns('intent_ttl_ms'), future_tolerance_ns=0)
         self.activity = IntentActivityMonitor('sim')
         self.sequence = 0
         self.fault = None
@@ -64,7 +66,7 @@ class ResidentMotionBridge:
             raise
         self.backend, self.token = backend, token
         self.real_permit_until_ns = real_permit_until_ns if backend.kind == 'real' else None
-        self.gate = LiveIntentGate(watchdog_ns=50_000_000, future_tolerance_ns=0)
+        self.gate = LiveIntentGate(watchdog_ns=hil_timing.limits().ns('intent_ttl_ms'), future_tolerance_ns=0)
         self.activity = IntentActivityMonitor('gimbal' if backend.kind == 'real' else 'sim')
 
     def apply(self, command: MotionIntent, *, now_ns: int) -> ApplyReceipt:

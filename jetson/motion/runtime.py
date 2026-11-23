@@ -154,6 +154,7 @@ def main(argv=None):
     from jetson.motion.plant import SimulatedMountConfig
     from common.resident_hil import enabled,command_context
     hil_capable=enabled(bundle.data)
+    from common import hil_timing;hil_timing.configure(bundle.data)
     mount=SimulatedMountConfig.from_config(bundle.data)
     mount.build()  # an unqualified or missing fit refuses here, not at the first SIM switch
     if args.check:

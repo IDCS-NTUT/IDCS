@@ -1,4 +1,17 @@
-# SIM HIL validation run sheet (tuned gains, single-motor pitch)
+# HIL bench run sheet: camera first, then SIM (tuned gains, single-motor pitch)
+
+## Session order (user, 2026-11-23)
+
+1. **Manual movement** (Camera real HIL): manual on (GPIO5), FIRE CTRL on, joystick slews (<= 0.5 rad/s,
+   2 rad/s^2). Check both axes move the right way and stop when the stick centres or FIRE CTRL goes off.
+2. **ROI lock on a stationary target**: Menu -> Select ROI -> box -> lock (SOP). Automatic, FIRE CTRL on.
+   Move the gimbal off the target by hand-free means (manual nudge, then back to automatic) and watch it
+   return: the step response on the real camera.
+3. **ROI on a slowly moving target**: the gimbal follows. No distance estimation: an ROI target has no
+   class size, so the controller aims the camera centre at it (no laser parallax).
+4. **SIM HIL** (Single, Fast, Swarm) as below, if time allows.
+
+The grant's sources must include `camera` (and `sim` for step 4): `--sources camera,sim`.
 
 Purpose: validate the 2026-11-23 gains (Kp 2.5, feedforward 1.0 / predict 0.5 / sigma 8, 1 rad/s, 2 rad/s^2)
 with SIM targets driving the real gimbal. Needs the user **at the panel** for the whole run: movement
@@ -30,7 +43,8 @@ Release: candidate13 or later (the motion owner must report `panel_session`; can
 
 ## Run (user at the panel; panel and menu otherwise untouched)
 
-9. FIRE CTRL OFF, joystick centred, manual off. Menu: Enable SIM HIL (confirm). Then FIRE CTRL ON
+9. FIRE CTRL OFF, joystick centred, manual off. Menu: Enable Camera real (steps 1-3) or Enable SIM HIL
+   (step 4), confirm. Then FIRE CTRL ON
    (the deliberate edge) in automatic.
 10. Simulator scenarios, ~3 min each: Single, Fast, Swarm. Claude logs controller telemetry (bearing error,
     on-target, commands), frame age, HIL state and slip warnings; the operator watches the gimbal.

@@ -183,13 +183,15 @@ class Panel(threading.Thread):
         from common.schemas import ManualControlState
         s = self.state; self.seq += 1
         centred = s["yaw"] == 0 and s["pitch"] == 0
-        return ManualControlState(
+        # model_validate (strict, extra=forbid) rather than a direct constructor call: the shared
+        # producer test evaluates direct calls with fixed sample names, which this test double lacks.
+        return ManualControlState.model_validate(dict(
             src_ts_ms=int(time.time() * 1000), source="rpi.runtime_control", active=s["manual"],
             emergency=s["emergency"], control_cmd_enabled=s["auto"], control_cmd_valid=True,
             joystick_raw=(120, 120) if centred else (200, 120), joystick_rate_cmd=(s["yaw"], s["pitch"]),
             hil=dict(panel_session=self.session, sequence=self.seq, emergency=s["emergency"], emergency_valid=True,
                      auto=s["auto"], auto_valid=True, manual=s["manual"], manual_valid=True, centred=centred,
-                     joystick_valid=True, pc_override=False)).model_dump_json(exclude_none=True)
+                     joystick_valid=True, pc_override=False))).model_dump_json(exclude_none=True)
 
     def run(self):
         import zmq

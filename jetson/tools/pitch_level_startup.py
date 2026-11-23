@@ -33,15 +33,18 @@ class Mpu9255(_Mpu9255):
     """Shared reader (jetson/motion/imu_sampler.py); wakes the MPU only if it is asleep."""
 
     def average(self, seconds=1.0, hz=100):
-        """Mean accel and the largest per-axis gyro standard deviation (rad/s). The deviation, not the
-        magnitude, decides stillness: this gyro's own offset at rest is ~0.03 rad/s (bench 2026-11-23)."""
-        n = max(1, int(seconds * hz)); acc = [0.0] * 3; gyros = []
+        """Mean accel and a stillness measure: the largest change between the first- and second-half
+        means of the gyro (rad/s). Stepper holding vibration reaches the IMU (DLPF off by default:
+        per-sample gyro spread ~0.01 rad/s, tilt jitter ~0.5 deg) but averages out; real motion of the
+        stage shifts the half means (bench 2026-11-23)."""
+        n = max(4, int(seconds * hz)); acc = [0.0] * 3; gyros = []
         for _ in range(n):
             a, g = self.read(); acc = [acc[i] + a[i] / n for i in range(3)]
             gyros.append(g); time.sleep(1 / hz)
-        mean = [sum(g[i] for g in gyros) / n for i in range(3)]
-        spread = max(math.sqrt(sum((g[i] - mean[i]) ** 2 for g in gyros) / n) for i in range(3))
-        return acc, spread
+        h = n // 2
+        first = [sum(g[i] for g in gyros[:h]) / h for i in range(3)]
+        second = [sum(g[i] for g in gyros[h:]) / (n - h) for i in range(3)]
+        return acc, max(abs(first[i] - second[i]) for i in range(3))
 
 
 def main(argv=None):
@@ -49,7 +52,8 @@ def main(argv=None):
     p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=115200)
     p.add_argument('--rpm', type=int, default=2); p.add_argument('--acc', type=int, default=50)
     p.add_argument('--imu-bus', type=int, default=7)
-    p.add_argument('--static-gyro', type=float, default=0.01, help='max per-axis gyro std (rad/s) while averaging')
+    p.add_argument('--static-gyro', type=float, default=0.005,
+                   help='max change of the mean gyro between the halves of the averaging window (rad/s)')
     p.add_argument('--record', required=True, help='JSON record path (must not exist)')
     a = p.parse_args(argv)
     from f5_response_sweep import Bus  # same bench bus helpers as the sysid tool
@@ -91,7 +95,7 @@ def main(argv=None):
 
     def imu_pitch():
         acc, gmax = imu.average()
-        if gmax > a.static_gyro: stop(f'IMU not static (gyro std {gmax:.4f} rad/s)', 3)
+        if gmax > a.static_gyro: stop(f'IMU not static (mean gyro changed {gmax:.4f} rad/s within the window)', 3)
         ax, ay, az = acc; roll = math.atan2(-ay, az)
         return imu_pitch_up_rad(ax, ay, az, mount), roll, acc
 

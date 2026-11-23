@@ -10,7 +10,7 @@ class FakeBus:
     a_enabled = 0
 
     def __init__(self, *a):
-        self.c = {1: 0, 2: 0, 3: 100}; self.cmds = []; self.stopped = []
+        self.c = {1: 0, 2: 0, 3: 100}; self.cmds = []; self.stopped = []; self.rpms = []
 
     def counts(self, ad): return self.c[ad]
 
@@ -19,7 +19,8 @@ class FakeBus:
         return bytes([FakeBus.a_enabled])
 
     def f5(self, ad, rpm, acc, target):
-        self.cmds.append((ad, target)); self.c[ad] = target; return bytes([rpm >> 8, rpm & 0xFF, acc])
+        self.cmds.append((ad, target)); self.rpms.append(rpm); self.c[ad] = target
+        return bytes([rpm >> 8, rpm & 0xFF, acc])
 
     def multi_f5(self, cmds): raise AssertionError('B-only mode must not send the dual frame')
     def stop(self, ad): self.stopped.append(ad)
@@ -57,3 +58,11 @@ def test_b_only_refuses_while_a_is_enabled(tmp_path, bus):
     with pytest.raises(SystemExit):
         sweep.main(ARGS + ['--out', str(tmp_path / 'run.csv')])
     assert bus[0].cmds == []
+
+
+def test_speed_field_default_and_headroom(tmp_path, bus):
+    FakeBus.a_enabled = 0
+    assert sweep.main(ARGS + ['--out', str(tmp_path / 'a.csv')]) == 0
+    assert max(bus[0].rpms) == 2 and min(bus[0].rpms) == 1           # 0.2 rad/s = 1.9 RPM -> 2; hold 1
+    assert sweep.main(ARGS + ['--speed-scale', '1.5', '--speed-add-rpm', '1', '--out', str(tmp_path / 'b.csv')]) == 0
+    assert max(bus[1].rpms) == 4 and min(bus[1].rpms) == 2           # round(2 x 1.5) + 1; hold 1 + 1

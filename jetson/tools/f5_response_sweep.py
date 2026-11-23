@@ -35,7 +35,9 @@ FIELDS = ["sample_idx", "setting_id", "axis", "trial", "direction", "phase", "pr
           "encoder_sample_monotonic_ns", "counts_b", "mirror_error_counts",
           # --imu: pitch-stage MPU-9255, gyro minus the bias captured at rest before any motion (rad/s,
           # raw IMU axes, not yet mapped to yaw/pitch) and accel (g), read right after the encoder.
-          "imu_t_ns", "gyro_x", "gyro_y", "gyro_z", "acc_x", "acc_y", "acc_z"]
+          "imu_t_ns", "gyro_x", "gyro_y", "gyro_z", "acc_x", "acc_y", "acc_z",
+          # F5 speed field actually sent (RPM): reference rate's RPM x --speed-scale + --speed-add-rpm.
+          "f5_speed_rpm"]
 
 
 def open_imu():
@@ -147,6 +149,10 @@ def main(argv=None):
     p.add_argument('--pitch-b-offset', type=int, default=0,
                    help='pitch B target = -A target + offset (counts, from the shared 92H zero; 2026-11-23: '
                         'relative mirroring let A/B targets random-walk ~1.3 deg apart over runs)')
+    p.add_argument('--speed-scale', type=float, default=1.0,
+                   help='F5 speed field = RPM of the reference rate x this (+ --speed-add-rpm); 1.0 = the backend. '
+                        '>1 lets the driver catch up lag built while accelerating')
+    p.add_argument('--speed-add-rpm', type=int, default=0, help='added to the speed field, also while holding')
     p.add_argument('--track-deg', type=float, default=2.0,
                    help='static reference/encoder allowance (plus |rate| x 0.15 s); the loaded yaw overshoots ~2.3 deg')
     a = p.parse_args(argv)
@@ -225,6 +231,7 @@ def main(argv=None):
                     else:
                         u = rate
                     rpm = rpm_of(u); applied = math.copysign(rpm * 2 * math.pi / 60, u) if rpm else 0.0
+                    field = (max(1, round(rpm * a.speed_scale)) if rpm else 1) + a.speed_add_rpm
                     ref += sign * u * dt_cmd / RAD_PER_COUNT; ref_t = now
                     if pitch: ref = min(pmax, max(pmin, ref))
                     if abs(ref - c[0]) > track + abs(u) * 0.15 / RAD_PER_COUNT:  # same rule as hil_backend
@@ -233,14 +240,14 @@ def main(argv=None):
                     ta = round(ref) + lead
                     if bonly:
                         ta = min(pmax, max(pmin, ta))
-                        payload = bus.f5(3, max(rpm, 1), a.acc, ta)
+                        payload = bus.f5(3, field, a.acc, ta)
                     elif dual:
                         ta = min(pmax, max(pmin, ta))
                         tb = a.pitch_b_offset - ta
-                        payload = bus.multi_f5([(2, max(rpm, 1), a.acc, ta), (3, max(rpm, 1), a.acc, tb)])
+                        payload = bus.multi_f5([(2, field, a.acc, ta), (3, field, a.acc, tb)])
                         time.sleep(0.003)
                     else:
-                        payload = bus.f5(1, max(rpm, 1), a.acc, ta)
+                        payload = bus.f5(1, field, a.acc, ta)
                     t_tx = time.monotonic_ns()
                     angle = sign * (c[0] - start[0]) * RAD_PER_COUNT
                     omega, dt, ov = 0.0, 0.0, 0
@@ -258,12 +265,13 @@ def main(argv=None):
                         valid_encoder=1, send_ok=1, missing_reply=0, send_dropped=0, omega_valid=ov,
                         reply_latency_ms=lat, pending_query_count=0, encoder_sample_monotonic_ns=t_enc,
                         counts_b=c[1] if dual else '', mirror_error_counts=c[0] + c[1] - a.pitch_b_offset if dual else '',
-                        **imu_row))
+                        f5_speed_rpm=field, **imu_row))
                     idx += 1
                     nxt += period; time.sleep(max(0.0, nxt - time.monotonic()))
             # Final hold at the reference (latched).
-            if dual: bus.multi_f5([(2, 1, a.acc, round(ref)), (3, 1, a.acc, a.pitch_b_offset - round(ref))])
-            else: bus.f5(addrs[0], 1, a.acc, round(ref))
+            hold = 1 + a.speed_add_rpm
+            if dual: bus.multi_f5([(2, hold, a.acc, round(ref)), (3, hold, a.acc, a.pitch_b_offset - round(ref))])
+            else: bus.f5(addrs[0], hold, a.acc, round(ref))
         except Exception as e:
             ok = False; stop_all(repr(e))
     manifest = dict(tool='jetson.tools.f5_response_sweep', actuation='f5_lead', ok=ok, args=vars(a), samples=idx,

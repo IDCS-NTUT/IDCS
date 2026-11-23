@@ -110,9 +110,11 @@ class Actuator:
         else:
             self.bus.f5(self.addrs[0], 1, self.a.acc, target)
 
-    def recentre(self, rpm=3, tolerance=10, timeout_s=15.0, clock=time.monotonic, sleep=time.sleep):
+    def recentre(self, rpm=3, tolerance=60, timeout_s=15.0, clock=time.monotonic, sleep=time.sleep):
         """Return slowly to the SESSION start between scenarios: they end away from their start (a ramp
-        holds at +0.3 rad), and chaining them made the session excursion guard trip (2026-11-23)."""
+        holds at +0.3 rad), and chaining them made the session excursion guard trip (2026-11-23).
+        Tolerance 60 counts (1.3 deg): the loaded yaw stops 10-60 counts short at low speed; the next
+        scenario starts from wherever this ends (its own start reference)."""
         target = self.session[0]
         if self.dual:
             self.bus.multi_f5([(2, rpm, self.a.acc, target), (3, rpm, self.a.acc, self.a.pitch_b_offset - target)])

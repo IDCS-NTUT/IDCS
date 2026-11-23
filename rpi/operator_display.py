@@ -186,11 +186,11 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
                roi_preview: Callable[[], None] = lambda: None,
                visual_roi_trial: bool = False,
                roi_available: Callable[[], bool] = lambda: False,
-               hil_check: Callable[[str], None] | None = None,
                roi_release: Callable[[], None] = lambda: None,
                video_recovery: Callable[[], dict] = lambda: {},
                video_retry: Callable[[], None] = lambda: None,
-               processing_mode: Callable[[str], None] = lambda mode: None) -> Menu:
+               processing_mode: Callable[[str], None] = lambda mode: None, *,
+               hil_check: Callable[[str], None] | None = None) -> Menu:
     version = _version()
 
     def visual_mode() -> bool:

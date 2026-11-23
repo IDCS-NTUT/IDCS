@@ -226,6 +226,10 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
                 modes[name]["stop"] = [u for u in modes[name]["stop"] if u not in
                     ("idcs-visual-lock-camera.service", "idcs-visual-lock-sim.service")]
                 modes[name]["pc_stop"] = [u for u in modes[name]["pc_stop"] if u != "idcs-sim-visual-lock.target"]
+        # Argus capture-time correction (2026-11-23 gyro measurement), a reviewed base addition.
+        if ("deepstream" in after and "argus_capture_offset_ms" in after["deepstream"]
+                and "argus_capture_offset_ms" not in (before.get("deepstream") or {})):
+            assert after["deepstream"].pop("argus_capture_offset_ms") == -23.5
         # Gains/limits tuned for the loaded F5 gimbal (2026-11-23) in the base profile; stacks whose
         # overlays restate their own values keep them.
         for section, keys in {"controller": {"yaw_kp": (5.9, 2.5), "pitch_kp": (5.9, 2.5),

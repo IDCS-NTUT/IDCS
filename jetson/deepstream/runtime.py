@@ -72,6 +72,8 @@ class RuntimeSettings:
     resident_python_switch_interval_ms: float = 5.0
     resident_newest_frame: bool = False
     uplink_feedback_host: str | None = None
+    # Image content precedes its Argus stamp (2026-11-23 measurement); see argus_sensor_meta.
+    argus_capture_offset_ms: float = -23.5
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -265,7 +267,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
     elif resident:
         raise ValueError('deepstream.resident requires resident input mode')
     frame_trace = _frame_trace(ds)
-    return RuntimeSettings(
+    settings = RuntimeSettings(
         mode,
         rtp_port if mode in ("rtp","resident") else None,
         path,
@@ -314,6 +316,7 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         newest_frame if mode == 'resident' else False,
         str(net.get('pc_bind_ip') or urlsplit(str(net.get('zmq_source_clock_sync','tcp://'+__import__('common.pc_host',fromlist=['pc_address']).pc_address()+':5575'))).hostname),
     )
+    return replace(settings, argus_capture_offset_ms=_argus_capture_offset(ds))
 
 
 def _return_mirror_hosts(net: Mapping[str, Any], primary: str) -> tuple[str, ...]:
@@ -362,6 +365,13 @@ def _frame_trace(ds: Mapping[str, Any]) -> tuple[bool, str, int]:
     maximum=int(raw.get('max_frames',4096))
     if not 1<=maximum<=1_000_000:raise ValueError('deepstream.frame_trace.max_frames must be in 1..1000000')
     return enabled,path,maximum
+
+
+def _argus_capture_offset(ds: Mapping[str, Any]) -> float:
+    value = float(ds.get("argus_capture_offset_ms", -23.5))
+    if not -50.0 <= value <= 0.0:
+        raise ValueError("deepstream.argus_capture_offset_ms must be within -50..0")
+    return value
 
 
 def _argus_wb_mode(ds: Mapping[str, Any]) -> int:
@@ -442,6 +452,7 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
                 "--argus-fps", str(settings.argus_fps),
                 "--argus-flip-method", str(settings.argus_flip_method),
                 "--argus-wb-mode", str(settings.argus_wb_mode),
+                "--argus-capture-offset-ms", str(settings.argus_capture_offset_ms),
             ])
     if settings.input_mode=='resident':
         argv.extend(['--resident-sim-decoded-queue-buffers',str(settings.resident_sim_decoded_queue_buffers),

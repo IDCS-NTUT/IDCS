@@ -33,10 +33,19 @@ class SensorFrame:
     start_ns: int
 
 
+# The image content is older than its Argus stamp: measured 23.5 ms on the IMX219 at 1280x720/60 fps
+# (gyro vs image motion, jetson/tools/imu_frame_latency.py, 2026-11-23; ~one frame of readout plus half
+# the exposure). Applied to the start-of-frame time so capture ages are true; 0 gives the raw stamp.
+DEFAULT_CAPTURE_OFFSET_NS = -23_500_000
+
+
 class ArgusSensorMetaReader:
     """Reads the ``GstBufferMetaData`` qdata from a Gst.Buffer."""
 
-    def __init__(self) -> None:
+    def __init__(self, capture_offset_ns: int = DEFAULT_CAPTURE_OFFSET_NS) -> None:
+        if not -50_000_000 <= int(capture_offset_ns) <= 0:
+            raise ValueError("Argus capture offset must be within -50..0 ms")
+        self.capture_offset_ns = int(capture_offset_ns)
         gst = ctypes.CDLL(ctypes.util.find_library("gstreamer-1.0") or "libgstreamer-1.0.so.0")
         glib = ctypes.CDLL(ctypes.util.find_library("glib-2.0") or "libglib-2.0.so.0")
         glib.g_quark_from_string.restype = ctypes.c_uint32
@@ -54,7 +63,8 @@ class ArgusSensorMetaReader:
         aux = _AuxData.from_address(pointer)
         if aux.frame_num < 0 or aux.timestamp <= 0:
             return None
-        return SensorFrame(int(aux.frame_num), int(aux.timestamp))
+        start = int(aux.timestamp) + self.capture_offset_ns
+        return SensorFrame(int(aux.frame_num), start) if start > 0 else None
 
 
 class SensorFrameIndex:

@@ -1337,6 +1337,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
                         help="return video keyframe interval in frames (1 = every frame intra)")
     parser.add_argument("--return-vbv-bits", type=int, default=0,
                         help="return encoder VBV buffer in bits, caps one frame's burst (0 = encoder default)")
+    parser.add_argument("--argus-capture-offset-ms", type=float, default=-23.5,
+                        help="added to the Argus start-of-frame stamp: image content is older (measured 2026-11-23)")
     parser.add_argument("--argus-wb-mode", type=int, default=1, choices=range(0, 10),
                         help="nvarguscamerasrc white balance: 1 auto, 3 fluorescent, 5 daylight, ...")
     parser.add_argument("--argus-flip-method", type=int, default=0, choices=(0, 2, 4, 6),
@@ -1824,7 +1826,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     if args.live_argus:
         stats.sensor_frames = SensorFrameIndex()
         source_src_pad.add_probe(Gst.PadProbeType.BUFFER, _argus_sensor_probe,
-                                 (Gst, ArgusSensorMetaReader(), stats.sensor_frames, stats.lock_trace))
+                                 (Gst, ArgusSensorMetaReader(round(args.argus_capture_offset_ms * 1e6)),
+                                  stats.sensor_frames, stats.lock_trace))
     if (getattr(stage_clock, "native", False) is True):
         for stage, pad in [("decode", decode_pad), ("infer_input", primary_sink_pad)]:
             stage_clock.attach(pad, stage)

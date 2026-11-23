@@ -164,6 +164,7 @@
   "deepstream": {"tier": "restart", "types": ["map"]},
   "deepstream.argus_flip_method": {"integer": true, "tier": "restart", "types": ["number"]},
   "deepstream.argus_fps": {"integer": true, "tier": "restart", "types": ["number"]},
+  "deepstream.argus_capture_offset_ms": {"max": 0, "min": -50, "tier": "restart", "types": ["number"]},
   "deepstream.argus_height": {"integer": true, "tier": "restart", "types": ["number"]},
   "deepstream.argus_sensor_id": {"integer": true, "tier": "restart", "types": ["number"]},
   "deepstream.argus_sensor_mode": {"integer": true, "tier": "restart", "types": ["number"]},

@@ -64,7 +64,7 @@ class Camera:
             f'video/x-raw(memory:NVMM),width={width},height={height},framerate={fps}/1,format=NV12 ! '
             f'nvvidconv ! video/x-raw,format=GRAY8,width={out_w},height={out_h} ! '
             'appsink name=sink emit-signals=true max-buffers=8 drop=false sync=false')
-        self.meta, self.index = ArgusSensorMetaReader(), SensorFrameIndex(512)
+        self.meta, self.index = ArgusSensorMetaReader(0), SensorFrameIndex(512)  # raw stamp: this tool measures the offset
         self.frames, self.rows = [], []   # rows: (arrival_ns, sof_ns or -1, pts)
         self.w, self.h = out_w, out_h
         pad = self.pipe.get_by_name('camera').get_static_pad('src')

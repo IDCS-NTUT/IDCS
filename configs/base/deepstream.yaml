@@ -37,6 +37,9 @@ deepstream:
   # 6 cloudy daylight. Auto balance is unreliable on this IMX219 (magenta
   # under the lab's fluorescent light, 2026-09-29): prefer a fixed preset.
   argus_wb_mode: 1
+  # Image content is 23.5 ms older than its Argus sensor stamp (gyro measurement 2026-11-23); added to the
+  # stamp so capture ages are true. 0 = raw stamp. Camera source only.
+  argus_capture_offset_ms: -23.5
   # nvsort (motion only) | nvdcf (visual correlation filter; keeps tracking when
   # YOLO misses). nvdcf is under evaluation against simulator ground truth.
   tracker: nvdcf

@@ -31,6 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 COUNTS_PER_REV = 16384
+STEPS_PER_REV = 3200  # envelope steps_per_rev (16 microsteps)
 REPLY_DELAY_S = 0.005
 F7_SILENCE_S = {1: 0.020}  # bench: a 10 ms try missed, the retry at ~16 ms answered; 20 ms models it worse
 
@@ -76,7 +77,8 @@ class SimPort:
         if func == 0x31:
             return self._reply(addr, func, int(round(d["pos"])).to_bytes(6, "big", signed=True))
         if func == 0x33:
-            return self._reply(addr, func, int(round(d["pos"])).to_bytes(4, "big", signed=True))
+            steps = round(d["pos"] * STEPS_PER_REV / COUNTS_PER_REV)  # 0x33 is motor steps, not encoder counts
+            return self._reply(addr, func, int(steps).to_bytes(4, "big", signed=True))
         return None  # anything else: no answer (logged as forbidden)
 
     # -- pyserial surface

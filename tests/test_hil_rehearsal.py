@@ -36,3 +36,14 @@ def test_sim_f5_moves_toward_target_and_reports_moving_then_stopped():
     assert b.send_command(1, 0xF1, [], response_expected=True, expected_response_len=1) == b"\x01"
     assert int.from_bytes(b.send_command(1, 0x31, [], response_expected=True, expected_response_len=6),
                           "big", signed=True) == target
+
+
+def test_sim_step_count_agrees_with_encoder_in_envelope_units():
+    b = bus(.05, 1)
+    target = 16384
+    b.send_command(3, 0xF5, [0x00, 200, 50] + list(target.to_bytes(4, "big", signed=True)),
+                   response_expected=True, expected_response_len=1)
+    time.sleep(0.4)
+    enc = int.from_bytes(b.send_command(3, 0x31, [], response_expected=True, expected_response_len=6), "big", signed=True)
+    steps = int.from_bytes(b.send_command(3, 0x33, [], response_expected=True, expected_response_len=4), "big", signed=True)
+    assert enc == 16384 and steps == 3200

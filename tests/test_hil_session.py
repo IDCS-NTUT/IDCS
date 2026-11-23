@@ -59,3 +59,12 @@ def test_disable_allowed_from_latched_fault(tmp_path):
     hs.main(["enable", "--role", "jetson"], host=h, owner=lambda: {})
     assert hs.main(["disable", "--role", "jetson"], host=h,
                    owner=lambda: dict(real_capable=True, hil_state="fault", stopped=False)) == 0
+
+
+def test_sim_runtime_extra_config_spelling_and_every_capability_reader_covered():
+    assert hs.compose_exec("/py -m pc.sim_runtime --config configs/base --extra-config a.yaml,b.yaml --x 1") \
+        == "/py -m pc.sim_runtime --config configs/base --extra-config a.yaml,b.yaml,configs/bench/hil_session.yaml --x 1"
+    units = {u for us in hs.UNITS.values() for u in us}
+    # Every service whose module reads resident_hil.enabled (bench 2026-11-23: perception was missed).
+    assert {"idcs-perception", "idcs-sim-runtime", "idcs-pc-mode-agent", "idcs-bridge", "idcs-controller",
+            "idcs-operator-agent", "idcs-serial", "idcs-manual"} <= units

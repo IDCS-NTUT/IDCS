@@ -5,8 +5,9 @@
 `disable` removes every drop-in (the units are then exactly the sealed ones again) and restarts them.
 `status` reports drop-ins, unit state and, on the Jetson, the motion owner's capability.
 
-Jetson (system units, run with sudo): idcs-bridge, idcs-controller, idcs-operator-agent, idcs-serial
-(the serial unit is only restarted if it already runs). Pi (user units): idcs-manual (panel runtime).
+Jetson (system units, run with sudo): idcs-bridge, idcs-controller, idcs-operator-agent, idcs-perception,
+idcs-serial (the serial unit is only restarted if it already runs). Pi (user units): idcs-manual (panel
+runtime). PC (user units): idcs-pc-mode-agent, idcs-sim-runtime (SIM renderer).
 The capability grants nothing by itself: movement still needs the serial service, the root-owned real-bus
 marker and grant, and the physical panel's deliberate FIRE CTRL edge (docs/sim_hil_runsheet.md).
 `disable` refuses while the motion owner reports a ready or active HIL session (revoke first).
@@ -22,8 +23,10 @@ from pathlib import Path
 
 OVERLAY = "configs/bench/hil_session.yaml"
 DROPIN = "50-hil-session.conf"
-UNITS = {"jetson": ("idcs-bridge", "idcs-controller", "idcs-operator-agent", "idcs-serial"),
-         "pi": ("idcs-manual",)}
+UNITS = {"jetson": ("idcs-bridge", "idcs-controller", "idcs-operator-agent", "idcs-perception", "idcs-serial"),
+         "pi": ("idcs-manual",),
+         "pc": ("idcs-pc-mode-agent", "idcs-sim-runtime")}
+EXTRA_FLAGS = ("--config-extra", "--extra-config")  # pc.sim_runtime spells it --extra-config
 
 
 def compose_exec(exec_line: str, overlay: str = OVERLAY) -> str:
@@ -32,13 +35,14 @@ def compose_exec(exec_line: str, overlay: str = OVERLAY) -> str:
     if overlay in " ".join(args):
         raise ValueError("overlay already present")
     for i, arg in enumerate(args):
-        if arg == "--config-extra" and i + 1 < len(args):
-            args[i + 1] = args[i + 1] + "," + overlay if args[i + 1] else overlay
-            return shlex.join(args)
-        if arg.startswith("--config-extra="):
-            value = arg.split("=", 1)[1]
-            args[i] = "--config-extra=" + (value + "," + overlay if value else overlay)
-            return shlex.join(args)
+        for flag in EXTRA_FLAGS:
+            if arg == flag and i + 1 < len(args):
+                args[i + 1] = args[i + 1] + "," + overlay if args[i + 1] else overlay
+                return shlex.join(args)
+            if arg.startswith(flag + "="):
+                value = arg.split("=", 1)[1]
+                args[i] = flag + "=" + (value + "," + overlay if value else overlay)
+                return shlex.join(args)
     return shlex.join(args + ["--config-extra", overlay])
 
 
@@ -60,7 +64,7 @@ def main_exec_line(unit_cat: str) -> str:
 class Host:
     def __init__(self, role, run=subprocess.run):
         self.role, self.run = role, run
-        self.user = role == "pi"
+        self.user = role in ("pi", "pc")
         self.base = (Path.home() / ".config/systemd/user") if self.user else Path("/etc/systemd/system")
 
     def sc(self, *args, check=True):

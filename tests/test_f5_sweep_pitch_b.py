@@ -66,3 +66,24 @@ def test_speed_field_default_and_headroom(tmp_path, bus):
     assert max(bus[0].rpms) == 2 and min(bus[0].rpms) == 1           # 0.2 rad/s = 1.9 RPM -> 2; hold 1
     assert sweep.main(ARGS + ['--speed-scale', '1.5', '--speed-add-rpm', '1', '--out', str(tmp_path / 'b.csv')]) == 0
     assert max(bus[1].rpms) == 4 and min(bus[1].rpms) == 2           # round(2 x 1.5) + 1; hold 1 + 1
+
+
+def test_chirp_plan_respects_rate_accel_and_swing():
+    import math
+    plan = sweep.chirp_plan(0.1, 5.0, 60.0, 1.0, 2.0, 0.10, 50.0)
+    rates = [r for ph, r, _ in plan if ph == 'chirp']
+    assert max(abs(r) for r in rates) <= 1.0
+    accel = max(abs(b - a) * 50.0 for a, b in zip(rates, rates[1:]))
+    assert accel <= 2.0 * 1.05                       # within the acceleration limit (sampling slack)
+    angle, swing = 0.0, 0.0
+    for r in rates:
+        angle += r / 50.0; swing = max(swing, abs(angle))
+    assert swing <= 0.12 and abs(rates[0]) < 1e-9 and abs(rates[-1]) < 0.01
+
+
+def test_chirp_run_commands_b_only(tmp_path, bus):
+    FakeBus.a_enabled = 0
+    args = ['--axis', 'pitch', '--pitch-motor', 'b', '--pitch-min-a', '-2048', '--pitch-max-a', '455',
+            '--rates', '1.0', '--chirp', '0.2,2,5', '--max-accel', '2', '--acc', '50', '--out', str(tmp_path / 'c.csv')]
+    assert sweep.main(args) == 0
+    assert {ad for ad, _ in bus[0].cmds} == {3}

@@ -125,6 +125,30 @@ def profile(rates, step_s, settle_s, rng, random_steps):
     return out
 
 
+def chirp_plan(f0, f1, duration_s, max_rate, max_accel, pos_amp, hz):
+    """Log-frequency rate chirp f0 -> f1 Hz as one-tick (phase, rate, dt) entries, for frequency-response
+    measurement. Rate amplitude at frequency f: min(max_rate, 0.9 max_accel / (2 pi f), pos_amp 2 pi f),
+    so it never asks for more than the rate cap or the acceleration limit and the angle swing stays
+    within +-pos_amp. Fades in and out over 1 s (zero rate at both ends), net travel ~0."""
+    dt = 1.0 / hz; n = int(duration_s * hz); k = f1 / f0; out = []
+    for i in range(n + 1):
+        t = i * dt
+        f = f0 * k ** (t / duration_s)
+        phase = 2 * math.pi * f0 * duration_s / math.log(k) * (k ** (t / duration_s) - 1)
+        amp = min(max_rate, 0.9 * max_accel / (2 * math.pi * f), pos_amp * 2 * math.pi * f)
+        taper = min(1.0, t / 1.0, (duration_s - t) / 1.0)  # 1 s fade in/out
+        # cos rate -> sin angle: the swing is centred (a sin rate would swing one-sidedly, 0..2x).
+        out.append(('chirp', max(0.0, taper) * amp * math.cos(phase), dt))
+    # Guarantee the swing: integrate the planned angle and scale the whole profile if needed.
+    angle = swing = 0.0
+    for _ph, r, d in out:
+        angle += r * d; swing = max(swing, abs(angle))
+    if swing > pos_amp:
+        out = [(ph, r * pos_amp / swing, d) for ph, r, d in out]
+    out.append(('settle', 0.0, 1.0))
+    return out
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--axis', choices=('yaw', 'pitch'), required=True)
@@ -153,6 +177,9 @@ def main(argv=None):
                    help='F5 speed field = RPM of the reference rate x this (+ --speed-add-rpm); 1.0 = the backend. '
                         '>1 lets the driver catch up lag built while accelerating')
     p.add_argument('--speed-add-rpm', type=int, default=0, help='added to the speed field, also while holding')
+    p.add_argument('--chirp', default=None, metavar='F0,F1,SECONDS',
+                   help='log rate chirp instead of steps (frequency response), e.g. 0.1,5,60')
+    p.add_argument('--chirp-pos-amp', type=float, default=0.10, help='max angle swing of the chirp (rad)')
     p.add_argument('--track-deg', type=float, default=2.0,
                    help='static reference/encoder allowance (plus |rate| x 0.15 s); the loaded yaw overshoots ~2.3 deg')
     a = p.parse_args(argv)
@@ -170,7 +197,12 @@ def main(argv=None):
     bus = Bus(a.port, a.baud)
     imu, imu_bias = open_imu() if a.imu else (None, None)
     rng = random.Random(a.seed)
-    plan = profile(rates, a.step_s, a.settle_s, rng, a.random_steps)
+    if a.chirp:
+        f0, f1, dur = (float(x) for x in a.chirp.split(','))
+        assert 0 < f0 < f1 <= 10 and 5 <= dur <= 180
+        plan = chirp_plan(f0, f1, dur, max(rates), a.max_accel if a.max_accel > 0 else 2.0, a.chirp_pos_amp, a.hz)
+    else:
+        plan = profile(rates, a.step_s, a.settle_s, rng, a.random_steps)
     out = Path(a.out); out.parent.mkdir(parents=True, exist_ok=True)
     events = []
 

@@ -142,6 +142,8 @@ class HilMotionOwner(SoftwareMotionOwner):
             # One serial status RPC per loop: the grant check reuses the status just refreshed (each RPC
             # waits for the serial owner's current bus transaction; two per loop slowed the bridge so a
             # 100 ms coordinator permit arrived stale, rehearsal 2026-11-23).
+            collect=getattr(self.serial,'collect_async',None)
+            if collect is not None:collect()  # replies to non-blocking motion sends; a refusal raises here
             self.bridge.backend.refresh(reuse=reuse_status)
             self._grant(self.bridge.token,serial_session=self.bridge.backend.status_cache['serial_session'])
             now_ns=self._latest_panel()
@@ -195,6 +197,10 @@ class HilMotionOwner(SoftwareMotionOwner):
         if self.hil_state not in ('ready','active') or self.inhibited:
             return ApplyReceipt(False,'HIL disabled/faulted')
         intent=command.intent;sample=self.panel
+        if intent.valid_until_monotonic_ns<=now_ns:
+            # Already expired on arrival: never acted on, but not a fault either; the intent watchdog stops
+            # motion if no valid intent follows (an expired arrival revoked healthy sessions, 2026-11-24).
+            return ApplyReceipt(False,'intent expired on arrival; ignored')
         if sample is None or not sample.safe(now_ns):
             self.revoke('panel safety lost',now_ns);return ApplyReceipt(False,self.hil_reason)
         motion=bool(intent.yaw_rate_rad_s or intent.pitch_rate_rad_s)

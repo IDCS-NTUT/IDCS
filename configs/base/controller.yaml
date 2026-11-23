@@ -110,4 +110,5 @@ resident_hil:
     agreement_max_age_ms: 200.0
     stop_proof_refresh_ms: 100.0
     controller_period_ms: 20.0
+    late_completion_grace_ms: 10.0
     nice: -10

@@ -141,13 +141,21 @@ def serve(*,port,baud,commands='tcp://127.0.0.1:25576',bus_factory=None,on_rpc=N
     worker=threading.Thread(target=rpc_thread,name='serial-rpc',daemon=True);worker.start()
     try:
         while not stop.is_set():
-            try:route,message,started=requests.get(timeout=.001)
+            # Wait for a request only when the bus has nothing queued: a 1 ms wait between every bus step cost
+            # ~25% of the bus thread's throughput and staled feedback (headroom 2026-11-24).
+            busy=owner.runtime is not None and bool(owner.runtime.queue)
+            try:route,message,started=requests.get_nowait() if busy else requests.get(timeout=.001)
             except queue.Empty:message=None
             if message is not None:
                 try:reply=dict(ok=True,state=dispatch(owner,message))
                 except (ValueError,RuntimeError,OSError,TimeoutError) as exc:
-                    if owner.runtime is not None:owner.revoke('serial RPC fault: '+str(exc))
-                    reply=dict(ok=False,error=str(exc))
+                    if (message.get('action')=='motion' and isinstance(exc,ValueError)
+                            and str(exc).endswith('scope/lease/timer invalid: expired')):
+                        # Only stale (expired before it got here): refused, never written, no revoke (2026-11-24).
+                        reply=dict(ok=False,error=str(exc),stale=True)
+                    else:
+                        if owner.runtime is not None:owner.revoke('serial RPC fault: '+str(exc))
+                        reply=dict(ok=False,error=str(exc))
                 snapshot.publish();replies.put((route,message,reply,started))
             owner.tick()
             from common.gc_watch import maybe_full_collect

@@ -130,7 +130,7 @@ class ResidentMotionBridge:
             return ApplyReceipt(False,'application scope differs')
         valid_until=None if self.real_permit_until_ns is None else min(command.intent.valid_until_monotonic_ns,self.real_permit_until_ns)
         if (self.fault is None and valid_until is not None and now_ns>=valid_until
-                and command.intent.issued_monotonic_ns<=evidence.completed_ns<valid_until):
+                and command.intent.issued_monotonic_ns<=evidence.completed_ns<valid_until+hil_timing.tuning().ns('late_completion_grace_ms')):
             # The write reached the wire while valid; only the confirmation is late (bookkeeping latency;
             # it revoked healthy sessions, rehearsal 2026-11-23). Not counted as current application, but no
             # stop/fault: the next intent carries on and the watchdog still covers missing intents.

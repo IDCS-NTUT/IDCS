@@ -56,6 +56,7 @@ class HilTuning:
     agreement_max_age_ms: float = 200.0      # step-based position needs an encoder agreement this recent
     stop_proof_refresh_ms: float = 100.0     # keep a stop proof younger than this while stopped/paused
     controller_period_ms: float = 20.0       # controller tick (used by the budget check)
+    late_completion_grace_ms: float = 10.0   # a write admitted in time may complete this much after validity
     nice: int = -10                          # session drop-in CPU priority for control-path units
 
     def ns(self, name):

@@ -179,7 +179,7 @@ class RealMotionBackend:
             expires_ns=min(command.intent.valid_until_monotonic_ns,self.grant.expires_ns),writes=writes)
         self.pending=SerialMotionApplication(command,batch,addresses=envelope.addresses)
         self.moved_since_proof=getattr(self,'moved_since_proof',False) or any(rates)
-        self.serial.motion(batch)
+        getattr(self.serial,'motion_async',self.serial.motion)(batch)  # non-blocking when available
         self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
         return self.pending.submission
 
@@ -273,7 +273,7 @@ class RealMotionBackend:
             expires_ns=min(command.intent.valid_until_monotonic_ns,self.grant.expires_ns),writes=tuple(writes))
         self.pending=SerialMotionApplication(command,batch,addresses=envelope.addresses)
         self.moved_since_proof=getattr(self,'moved_since_proof',False) or any(rates)
-        self.serial.motion(batch)
+        getattr(self.serial,'motion_async',self.serial.motion)(batch)  # non-blocking when available
         self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
         return self.pending.submission
 

@@ -373,7 +373,10 @@ def test_limits_and_invalid_intents_fail_closed(monkeypatch,change):
         values=dict(yaw_rate_rad_s=.3,pitch_rate_rad_s=.3);values.update(change)
         value=command(f.bridge.bridge.token,now=f.now[0],**values)
         assert not f.bridge.apply(value,now_ns=f.now[0]).accepted
-        assert f.bridge.inhibited and not f.bus.moving
+        if 'valid_until_monotonic_ns' in change:
+            # An expired arrival is ignored (never acted on); the intent watchdog covers a missing valid one.
+            assert not f.bus.moving and f.bridge.hil_state in ('ready','active')
+        else:assert f.bridge.inhibited and not f.bus.moving
         assert not any(c[1]==0xF6 for c in f.bus.calls)
     finally:f.transaction.close()
 

@@ -971,6 +971,7 @@
   "resident_hil.tuning.f1_requeue_limit": {"max": 20, "min": 0, "tier": "restart", "types": ["number"]},
   "resident_hil.tuning.feedback_round_ms": {"max": 100, "min": 5, "tier": "restart", "types": ["number"]},
   "resident_hil.tuning.hold_rewrite_ms": {"max": 200, "min": 0, "tier": "restart", "types": ["number"]},
+  "resident_hil.tuning.late_completion_grace_ms": {"max": 20, "min": 0, "tier": "restart", "types": ["number"]},
   "resident_hil.tuning.motion_rewrite_ms": {"max": 90, "min": 0, "tier": "restart", "types": ["number"]},
   "resident_hil.tuning.motion_rewrite_rate": {"max": 0.5, "min": 0, "tier": "restart", "types": ["number"]},
   "resident_hil.tuning.nice": {"max": 0, "min": -19, "tier": "restart", "types": ["number"]},

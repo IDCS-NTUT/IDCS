@@ -189,3 +189,25 @@ def test_status_poller_keeps_a_fresh_snapshot_without_blocking_the_caller():
         assert poller.latest(0, now_ns=time.monotonic_ns() + 10**9) is None   # older than allowed: no value
     finally:
         poller.close(); stop.set(); server.join(2)
+
+
+def test_async_motion_reply_refusal_raises_on_collect():
+    import socket as pysocket, threading, zmq
+    from common.resident_hil_rpc import HilSerialClient
+    with pysocket.socket() as probe:
+        probe.bind(("127.0.0.1", 0)); endpoint = f"tcp://127.0.0.1:{probe.getsockname()[1]}"
+    ctx = zmq.Context(); router = ctx.socket(zmq.ROUTER); router.bind(endpoint)
+
+    def answer():
+        frames = router.recv_multipart()
+        router.send_multipart(frames[:-1] + [b'{"ok": false, "error": "lease expired"}'])
+    t = threading.Thread(target=answer, daemon=True); t.start()
+    client = HilSerialClient(endpoint)
+
+    class Batch:
+        def model_dump_json(self): return "{}"
+    start = time.monotonic(); client.motion_async(Batch()); assert time.monotonic() - start < 0.005  # no wait
+    t.join(2); time.sleep(0.05)
+    with pytest.raises(RuntimeError, match="refused motion"):
+        client.collect_async()
+    router.close(0); client._dealer.close(0); ctx.term()

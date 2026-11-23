@@ -35,6 +35,33 @@ class HilSerialClient:
                 if reply.get('ok') is not True:raise RuntimeError(reply.get('error','serial refused'))
                 return reply['state']
 
+    # Non-blocking motion (headroom 2026-11-24): a synchronous motion call waited ~4 ms per batch for the
+    # serial owner's bus thread. The batch is sent on a DEALER socket (the owner's ROUTER answers it like any
+    # request); replies are collected by collect_async() on the next loop, and a refusal or a missing reply
+    # raises there, so the motion owner revokes exactly as before, one loop later. A refused batch is never
+    # written, so nothing moves meanwhile.
+    ASYNC_REPLY_TIMEOUT_NS=500_000_000
+
+    def motion_async(self,batch):
+        if getattr(self,'_dealer',None) is None:
+            self._async_ctx=zmq.Context();self._dealer=self._async_ctx.socket(zmq.DEALER)
+            self._dealer.setsockopt(zmq.LINGER,0);self._dealer.connect(self.endpoint);self._pending=[]
+        self._dealer.send_multipart([b'',json.dumps(dict(action='motion',body=json.loads(batch.model_dump_json()))).encode()])
+        self._pending.append(time.monotonic_ns())
+
+    def collect_async(self):
+        dealer=getattr(self,'_dealer',None)
+        if dealer is None:return
+        while True:
+            try:frames=dealer.recv_multipart(zmq.NOBLOCK)
+            except zmq.Again:break
+            if self._pending:self._pending.pop(0)
+            reply=json.loads(frames[-1])
+            if reply.get('ok') is not True and not reply.get('stale'):
+                raise RuntimeError('serial refused motion: '+str(reply.get('error','')))
+        if self._pending and time.monotonic_ns()-self._pending[0]>self.ASYNC_REPLY_TIMEOUT_NS:
+            raise TimeoutError('resident serial motion reply missing')
+
     def status(self):return self._call('status')
     def authorize(self,grant_id):return self._call('authorize',grant_id)
     def activate(self,lease):return self._call('activate',json.loads(lease.model_dump_json()))

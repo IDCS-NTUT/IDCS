@@ -67,7 +67,7 @@ def test_levels_from_4_deg_down_and_zeroes_encoders(monkeypatch, tmp_path):
     r = run(monkeypatch, tmp_path, rig)
     assert r['result']['ok'] and abs(math.degrees(rig.up_rad())) <= 0.15
     assert rig.enc(2) == 0 and rig.enc(3) == 0 and rig.stopped == []
-    assert [s['name'] for s in r['steps']][:3] == ['92H', 'null_move', 'imu']
+    assert [s['name'] for s in r['steps']][:4] == ['92H', 'null_move', 'imu_window', 'imu']
 
 
 def test_refuses_far_from_level_without_moving(monkeypatch, tmp_path):

@@ -27,19 +27,30 @@ def dispatch(owner,message):
     elif action=='renew':owner.renew(SerialRuntimeLease.model_validate_json(json.dumps(body)))
     elif action=='motion':owner.motion(SerialRuntimeBatch.model_validate_json(json.dumps(body)))
     elif action=='pause' and body is None:owner.pause()
-    elif action=='resume' and body is None:owner.resume()
+    elif action=='resume' and body is None:
+        # The pause reply no longer waits for the stop proof; resume collects it first (bounded), since
+        # resume requires it. Only the deliberate re-arm pays this wait.
+        deadline=time.monotonic()+.5
+        while owner.runtime is not None and not owner.status()['stopped'] and time.monotonic()<deadline:
+            if not owner.runtime.queue:owner.runtime.query_stopped()
+            owner.tick()
+        owner.resume()
     elif action=='stop' and body is None:owner.stop()
     elif action=='revoke' and isinstance(body,str) and len(body)<=512:owner.revoke(body)
     else:raise ValueError('unsupported resident serial action')
-    if action in ('stop','revoke','authorize','pause'):
+    if action in ('stop','revoke','authorize'):  # pause: proof gates resume, not the pause reply
         # Fence before waiting. Stops are first on the wire; no motion can be
         # admitted while collecting independent per-address F1 evidence.
+        # Until proven or the deadline: missed F1 reads are re-queued (serial_runtime), so a count fixed at the
+        # start ended the loop before the proof (rehearsal 2026-11-23).
         deadline=time.monotonic()+.5
-        budget=0 if owner.runtime is None else len(owner.runtime.queue)
-        for _ in range(budget):
-            if time.monotonic()>=deadline or action!='authorize' and owner.status()['stopped']:break
+        budget=0 if owner.runtime is None else len(owner.runtime.queue)  # authorize: its finite read budget
+        while owner.runtime is not None and owner.runtime.queue and time.monotonic()<deadline:
+            if action=='authorize':
+                if budget<=0:break
+                budget-=1
+            elif owner.status()['stopped']:break
             owner.tick()
-            if owner.runtime is None or not owner.runtime.queue:break
     return owner.status()
 
 
@@ -64,7 +75,7 @@ def serve(*,port,baud,commands='tcp://127.0.0.1:25576'):
     from common.gimbal.mks_servo42_rs485 import RS485Bus
     # Marker/grant are read only, never created. Bus construction is lazy.
     owner=HilSerialOwner(capable=True,bus_factory=lambda:RS485Bus(port,
-        baudrate=baud,timeout=.05,max_retries=1),  # 10 ms missed a yaw F1 reply right after F7 (bench 2026-11-23)
+        baudrate=baud,timeout=.05,max_retries=5),  # 10 ms missed a yaw F1 reply right after F7 (bench 2026-11-23)
         grant_reader=GrantReader(),boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns)
     stop=install_signal_handlers()
     with zmq.Context() as context:

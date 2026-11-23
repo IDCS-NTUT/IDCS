@@ -185,7 +185,9 @@ class HilSerialOwner:
             if fence.lease is not None and self.clock()>=fence.lease.expires_ns and self.stop_requested_ns is None:
                 raise ValueError('serial permit expired')
         except (OSError,ValueError) as exc:self.revoke(str(exc))
-        if self.runtime.fence.lease is not None and not self.runtime.fence.inhibited and not self.fault:
+        # Stall freshness gates motion; while paused (manual/FIRE CTRL change) motion() refuses anyway and
+        # re-checks it, so a pause's F7 bus block must not revoke the session (rehearsal 2026-11-23).
+        if self.runtime.fence.lease is not None and not self.runtime.fence.inhibited and not self.fault and not self.paused:
             try:self._check_stall_fresh()
             except ValueError:pass
         try:self.runtime.tick()

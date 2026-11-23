@@ -1,6 +1,10 @@
 """Private HIL serial RPC. No service lifecycle or grant creation."""
 import json
+import os
+import time
 import zmq
+
+_DIAG=bool(os.environ.get('IDCS_BRIDGE_SLOW_LOOP_MS'))  # bench diagnostics only
 
 from common.runtime_ipc import loopback_endpoint
 
@@ -10,6 +14,14 @@ class HilSerialClient:
         self.endpoint=loopback_endpoint(endpoint)
 
     def _call(self,action,body=None):
+        if not _DIAG:return self._call_inner(action,body)
+        started=time.monotonic()
+        try:return self._call_inner(action,body)
+        finally:
+            elapsed=(time.monotonic()-started)*1000
+            if elapsed>15:print(f'[serial-rpc] {action} {elapsed:.1f} ms',flush=True)
+
+    def _call_inner(self,action,body=None):
         # Each caller owns its socket/context; stop is not serialized behind a
         # coordinator-side health lock. The serial owner still serializes wire.
         with zmq.Context() as context:

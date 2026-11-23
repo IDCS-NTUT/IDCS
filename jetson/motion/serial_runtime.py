@@ -12,7 +12,7 @@ from tools.serial_io_service import (SerialCommand,runtime_serial_commands,_proc
     _func_to_byte,_pop_next_command)
 
 
-STOP_STATUS_BUDGET_MS=120.0
+STOP_STATUS_BUDGET_MS=20.0  # per F1 attempt (one attempt per bus step; misses are re-queued)
 
 
 class ResidentSerialQueue:
@@ -21,7 +21,7 @@ class ResidentSerialQueue:
         self.bus,self.execution,self.clock=bus,execution,clock
         self.fence=SerialEpochFence(execution.service_epoch,addresses=addresses,
             max_firmware_runtime_ns=max_firmware_runtime_ns)
-        self.queue=deque();self.stopped_samples={}
+        self.queue=deque();self.stopped_samples={};self.f1_misses={}
 
     def status_result(self,cmd,reply,*,reply_valid,query_started_ns,reply_completed_ns,wire_completed_ns):
         function=_func_to_byte(cmd.func)
@@ -31,6 +31,7 @@ class ResidentSerialQueue:
                     and query_started_ns<=actual<=reply_completed_ns):
                 self.stopped_samples[cmd.addr]=FirmwareStoppedSample(address=cmd.addr,
                     query_started_ns=query_started_ns,reply_completed_ns=reply_completed_ns,status=1)
+                self.f1_misses.pop(cmd.addr,None)
             else:self.stopped_samples.pop(cmd.addr,None)
         elif function in (0xF5,0xF6,0xF7):self.stopped_samples.pop(cmd.addr,None)
 
@@ -54,15 +55,23 @@ class ResidentSerialQueue:
             old=self.queue.popleft()
             if old.runtime_ticket is not None:self.execution.terminal(old,'superseded',reason='new resident batch')
             else:retained.append(old)
+        # Motion goes ahead of queued status/feedback reads (emergency stops are still picked first by
+        # _pop_next_command): FIFO left a batch ~21 ms behind a feedback round and its completion arrived
+        # after the intent's validity (rehearsal 2026-11-23).
+        for command in reversed(commands):self.execution.admit(command);retained.appendleft(command)
         self.queue=retained
-        for command in commands:self.execution.admit(command);self.queue.append(command)
+
+    F1_REQUEUE_LIMIT=6
 
     def query_stopped(self):
-        for address in sorted(self.fence.addresses):
-            # One retry: a status read is harmless to repeat, and a missed reply must not void the stop proof.
-            command=SerialCommand(cmd_id=f'resident-status:{address}:{self.clock()}',func='F1',addr=address,
-                payload=(),expect_reply=True,expected_len=1,priority='normal',target='gimbal',timeout_ms=None,retry=1)
-            self.execution.admit(command);self.queue.append(command)
+        self.f1_misses.clear()
+        for address in sorted(self.fence.addresses):self._queue_f1(address)
+
+    def _queue_f1(self,address):
+        # One attempt per bus step, at most STOP_STATUS_BUDGET_MS; misses are re-queued (status_result).
+        command=SerialCommand(cmd_id=f'resident-status:{address}:{self.clock()}',func='F1',addr=address,
+            payload=(),expect_reply=True,expected_len=1,priority='normal',target='gimbal',timeout_ms=None,retry=0)
+        self.execution.admit(command);self.queue.append(command)
 
     def standing_proof_ns(self,max_age_ns=200_000_000):
         """Earliest F1 query start of a complete, fresh stop proof taken after every motion write on each
@@ -111,8 +120,17 @@ class ResidentSerialQueue:
             # 20 ms budget split over two attempts left 10 ms, and yaw stays silent briefly after an F7
             # (bench 2026-11-23). F1 only runs while stopping or proving a stop, never between motion writes.
             extra=dict(max_non_emergency_block_ms=STOP_STATUS_BUDGET_MS) if command.func=='F1' else {}
+            before=self.stopped_samples.get(command.addr)
             _process_command(self.bus,command,None,execution=self.execution,runtime_fence=self.fence,
                 on_wire_result=self.status_result,**extra)
+            after=self.stopped_samples.get(command.addr)
+            if (command.func=='F1' and (after is None or after is before)
+                    and self.f1_misses.get(command.addr,0)<self.F1_REQUEUE_LIMIT):
+                # A missed F1 (timeout or invalid) goes to the back of the queue instead of retrying inside this
+                # bus step: the owner answers RPCs between attempts and other addresses are read meanwhile (yaw
+                # ignores frames briefly after F7; in-step retries blocked status 73 ms, rehearsal 2026-11-23).
+                self.f1_misses[command.addr]=self.f1_misses.get(command.addr,0)+1
+                self._queue_f1(command.addr)
         except Exception:
             self.fence.revoke(now_ns=self.clock())
             raise

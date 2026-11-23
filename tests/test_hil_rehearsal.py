@@ -61,7 +61,7 @@ def test_real_time_stop_is_reproven_while_feedback_rounds_keep_the_queue_busy():
         def __post_init__(self):
             self._serial = SimPort(addresses=tuple(envelope().addresses), timeout=self.timeout)
     g = grant(ResidentControlProfile(acceleration_limit=20.), now=time.monotonic_ns())
-    owner = HilSerialOwner(capable=True, bus_factory=lambda: SimBus("sim", timeout=.05, max_retries=1),
+    owner = HilSerialOwner(capable=True, bus_factory=lambda: SimBus("sim", timeout=.05, max_retries=5),
                            grant_reader=lambda: g, boot_id="boot", clock=time.monotonic_ns, session="serial")
 
     def call(action, body=None):
@@ -87,7 +87,7 @@ def test_stop_while_proven_stopped_sends_no_f7_but_after_motion_does():
     class SimBus(RS485Bus):
         def __post_init__(self):
             self._serial = SimPort(timeout=self.timeout, log=log)
-    q = serial_runtime.ResidentSerialQueue(SimBus("sim", timeout=.05, max_retries=1), Mock(), addresses=(1, 3),
+    q = serial_runtime.ResidentSerialQueue(SimBus("sim", timeout=.05, max_retries=5), Mock(), addresses=(1, 3),
                                            max_firmware_runtime_ns=100_000_000)
     q.query_stopped()
     while q.tick():

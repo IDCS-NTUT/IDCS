@@ -96,6 +96,8 @@ class Peer:
     def resume(self):return dispatch(self.owner,dict(action='resume',body=None))
     def revoke(self,reason):return dispatch(self.owner,dict(action='revoke',body=reason))
     def pump(self):
+        # The real serial owner ticks continuously; a tick with an empty queue starts a feedback round.
+        if self.owner.runtime is not None and not self.owner.runtime.queue:self.owner.tick()
         for _ in range(80):
             if self.owner.runtime is None or not self.owner.runtime.queue:return
             self.owner.tick()
@@ -401,6 +403,9 @@ def test_controller_source_clock_failure_latches_even_without_a_target(monkeypat
         assert session.hil_ready
         f.now[0]+=200_000_000
         cmd,_=session.tick(now_ns=f.now[0])
+        assert session.hil_fault is None and cmd.intent.reason=='hil_source_hold'  # short gap: hold
+        f.now[0]+=session.HIL_HOLD_GRACE_NS+20_000_000
+        cmd,_=session.tick(now_ns=f.now[0])
         assert session.hil_fault and cmd.intent.reason=='hil_source_fault'
         assert (cmd.intent.yaw_rate_rad_s,cmd.intent.pitch_rate_rad_s)==(0.,0.)
         f.bridge.apply(cmd,now_ns=f.now[0])
@@ -620,6 +625,9 @@ def test_sim_clock_loss_with_no_target_latches_without_fallback(monkeypatch):
             'frame':frame.frame.model_copy(update={'source_clock_domain':'pc_monotonic'})})
         session.observe(frame,now_ns=f.now[0]);f.now[0]+=1_000_000
         value,_=session.tick(now_ns=f.now[0],clock=None,allow_pose_clock=False)
+        assert session.hil_fault is None and value.intent.reason=='hil_source_hold'
+        f.now[0]+=session.HIL_HOLD_GRACE_NS+20_000_000
+        value,_=session.tick(now_ns=f.now[0],clock=None,allow_pose_clock=False)
         assert session.hil_fault=='clock_unavailable'
         assert value.intent.reason=='hil_source_fault'
         f.bridge.apply(value,now_ns=f.now[0])
@@ -771,4 +779,17 @@ def test_freshness_is_judged_after_draining_waiting_panel_samples(monkeypatch):
         f.bridge.panel_drain=lambda:None         # nothing arrived: the strict rule still revokes
         f.bridge.poll(f.now[0])
         assert f.bridge.hil_state!='ready' and 'freshness' in f.bridge.hil_reason
+    finally:f.transaction.close()
+
+
+def test_controller_short_pose_gap_holds_and_recovers(monkeypatch):
+    """Rehearsal 2026-11-23: a 60 ms pose gap during a pause latched the controller fault for good."""
+    f=fixture(monkeypatch)
+    try:
+        enter(f);session=f.owners['controller'].session
+        assert session.hil_ready
+        f.now[0]+=150_000_000                      # pose stale for a moment
+        cmd,_=session.tick(now_ns=f.now[0])
+        assert session.hil_fault is None and cmd.intent.reason=='hil_source_hold'
+        assert (cmd.intent.yaw_rate_rad_s,cmd.intent.pitch_rate_rad_s)==(0.,0.)
     finally:f.transaction.close()

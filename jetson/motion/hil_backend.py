@@ -218,7 +218,11 @@ class RealMotionBackend:
             if (not isinstance(item,(list,tuple)) or len(item)!=3 or type(item[0]) is not int
                     or not 0<=now_ns-item[0]<=envelope.feedback_max_age_ns
                     or not all(math.isfinite(v) for v in item[1:])):
-                raise ValueError('missing/stale independent motor feedback')
+                ages={k:(round((now_ns-v[0])/1e6,1) if isinstance(v,(list,tuple)) and v and type(v[0]) is int else None)
+                      for k,v in feedback.items()}
+                cached=getattr(self,'_refreshed_ns',None)
+                raise ValueError(f'missing/stale independent motor feedback (axis {axis.address}; ages ms {ages}; '
+                    f'status fetched {None if cached is None else round((now_ns-cached)/1e6,1)} ms ago)')
             values[axis.address]=item[1];stamps[axis.address]=item[0]
             rates[axis.address]=item[2]
         yaw=next(a for a in envelope.axes if a.axis=='yaw');pitch=[a for a in envelope.axes if a.axis=='pitch']
@@ -279,6 +283,8 @@ class RealMotionBackend:
     def pause(self):
         self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None
         self.f5_null=None;self.f5_ref=None
-        if not self.serial.pause().get('stopped'):raise ValueError('panel pause STOP UNCONFIRMED')
+        # The stop goes to the drivers at once; its proof gates resume (serial resume requires it), not the
+        # pause call. Waiting here blocked the bridge loop ~30 ms and staled feedback (rehearsal 2026-11-23).
+        self.serial.pause()
 
     def resume(self):self.serial.resume()

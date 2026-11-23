@@ -121,6 +121,10 @@ class ResidentController:
         self.hil_fault=None
         self._hil_last_on_time_ns=None
         self._hil_last_on_time_frame_id=None
+        self._hil_invalid_since_ns=None
+        self.hil_hold_reason=None
+
+    HIL_HOLD_GRACE_NS=300_000_000
 
     def observe(self, snapshot: PerceptionSnapshotV2, *, now_ns: int):
         frame = snapshot.frame
@@ -181,7 +185,7 @@ class ResidentController:
                 valid=verdict.valid and observation.gimbal.valid
                 reason=verdict.reason if not verdict.valid else 'physical pose unavailable'
             if valid and self.hil_fault is None:
-                self.hil_ready=True
+                self.hil_ready=True;self._hil_invalid_since_ns=None;self.hil_hold_reason=None
                 if observation.source_frame_id != self._hil_last_on_time_frame_id:
                     self._hil_last_on_time_ns=now_ns
                     self._hil_last_on_time_frame_id=observation.source_frame_id
@@ -192,11 +196,20 @@ class ResidentController:
                     and self.core.pid.frame_timing(observation,clock).capture_too_old
                     and coast_ns is not None and self._hil_last_on_time_ns is not None
                     and 0 <= now_ns-self._hil_last_on_time_ns <= coast_ns)
-                if not late_grace:self.hil_fault=reason
+                if not late_grace:
+                    # A short gap (a pause's F7 bus block, one late pose) holds at zero; only a gap longer than
+                    # HIL_HOLD_GRACE_NS latches the fault (rehearsal 2026-11-23: one 60 ms pose gap ended the
+                    # session). The bridge independently refuses motion on stale feedback.
+                    if self._hil_invalid_since_ns is None:self._hil_invalid_since_ns=now_ns
+                    if now_ns-self._hil_invalid_since_ns>self.HIL_HOLD_GRACE_NS:self.hil_fault=reason
+                    else:self.hil_hold_reason=reason
         decision = self.core.decide(observation, clock)
         if self.token.backend=='real' and self.hil_fault is not None:
             decision=replace(decision,intent=decision.intent.model_copy(update={
                 'yaw_rate_rad_s':0.,'pitch_rate_rad_s':0.,'reason':'hil_source_fault'}))
+        elif self.token.backend=='real' and self.hil_hold_reason is not None:
+            decision=replace(decision,intent=decision.intent.model_copy(update={
+                'yaw_rate_rad_s':0.,'pitch_rate_rad_s':0.,'reason':'hil_source_hold'}))
         event=self.engagement.update(observation,decision.intent,
             steering_track_id=self.core.pid.track_id if decision.intent.reason=='coasting' else None)
         diagnostics=build_diagnostics(observation,decision,feedforward_scale=self.profile.feedforward_scale,

@@ -140,7 +140,7 @@ def serve_sim(log_path, commands="tcp://127.0.0.1:25576"):
         def __post_init__(self):
             self._serial = SimPort(log=log, timeout=self.timeout)
 
-    owner = HilSerialOwner(capable=True, bus_factory=lambda: SimBus("sim", baudrate=115200, timeout=.05, max_retries=1),
+    owner = HilSerialOwner(capable=True, bus_factory=lambda: SimBus("sim", baudrate=115200, timeout=.05, max_retries=5),
                            grant_reader=GrantReader(),
                            boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(), clock=time.monotonic_ns)
     stop = install_signal_handlers()
@@ -220,6 +220,52 @@ class Panel(threading.Thread):
             next_t += 0.05; time.sleep(max(0.0, next_t - time.monotonic()))
 
 
+class IntentRecorder(threading.Thread):
+    """Read-only SUB on the controller's intent PUB: every intent the bridge could see, with arrival time."""
+
+    def __init__(self, path, endpoint="tcp://127.0.0.1:25557"):
+        super().__init__(daemon=True)
+        import zmq
+        self.ctx = zmq.Context(); self.sock = self.ctx.socket(zmq.SUB)
+        self.sock.setsockopt(zmq.LINGER, 0); self.sock.setsockopt_string(zmq.SUBSCRIBE, ""); self.sock.connect(endpoint)
+        self.pose = self.ctx.socket(zmq.SUB)  # bridge pose PUB (read-only)
+        self.pose.setsockopt(zmq.LINGER, 0); self.pose.setsockopt_string(zmq.SUBSCRIBE, ""); self.pose.connect("tcp://127.0.0.1:25558")
+        self.out = open(path, "w"); self.halt = threading.Event()
+
+    def run(self):
+        import zmq
+        poller = zmq.Poller(); poller.register(self.sock, zmq.POLLIN); poller.register(self.pose, zmq.POLLIN)
+        last_pose = None
+        while not self.halt.is_set():
+            ready = dict(poller.poll(50))
+            if self.pose in ready:
+                while True:
+                    try:
+                        m = json.loads(self.pose.recv(zmq.NOBLOCK))
+                    except zmq.Again:
+                        break
+                    st = m.get("state") or {}; now = time.monotonic_ns()
+                    stamps = (st.get("pan_sample_monotonic_ns"), st.get("tilt_sample_monotonic_ns"))
+                    if None in stamps or stamps == last_pose:
+                        continue
+                    last_pose = stamps
+                    self.out.write(json.dumps(dict(t=now / 1e9, type="pose", hw=st.get("hardware_available"),
+                        age_ms=round((now - min(stamps)) / 1e6, 1))) + "\n")
+            if self.sock not in ready:
+                continue
+            payload = self.sock.recv(); now = time.monotonic_ns()
+            try:
+                m = json.loads(payload)
+            except ValueError:
+                continue
+            i = m.get("intent") or {}
+            self.out.write(json.dumps(dict(t=now / 1e9, type=m.get("type"), seq=i.get("sequence"), reason=i.get("reason"),
+                yaw=i.get("yaw_rate_rad_s"), pitch=i.get("pitch_rate_rad_s"),
+                age_ms=None if i.get("issued_monotonic_ns") is None else round((now - i["issued_monotonic_ns"]) / 1e6, 1),
+                left_ms=None if i.get("valid_until_monotonic_ns") is None else round((i["valid_until_monotonic_ns"] - now) / 1e6, 1))) + "\n")
+            self.out.flush()
+
+
 def operator(command, **kw):
     import zmq
     with zmq.Context() as ctx, ctx.socket(zmq.REQ) as s:
@@ -254,6 +300,7 @@ def run(args):
         raise RuntimeError(f"{label}: {json.dumps(last)[:600]}")
 
     panel = Panel(args.panel); panel.start()
+    recorder = IntentRecorder(str(Path(args.report).with_name("intents.jsonl"))); recorder.start()
     try:
         step("panel", session=panel.session); time.sleep(2.0)
         owner = owner_status()
@@ -291,7 +338,7 @@ def run(args):
         except Exception:  # noqa: BLE001
             pass
     finally:
-        panel.halt.set(); time.sleep(0.2)
+        panel.halt.set(); recorder.halt.set(); time.sleep(0.2)
     # Evaluate the simulated wire
     wire = [json.loads(l) for l in Path(args.sim_log).read_text().splitlines()] if Path(args.sim_log).exists() else []
     t0 = report["steps"][0]["t"]

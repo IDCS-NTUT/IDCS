@@ -272,7 +272,7 @@ def test_scoped_terminal_publication_keeps_token_and_actual_wire_time_separate_f
 
 
 
-@pytest.mark.parametrize("budget_ms,proven", [(120.0, True), (20.0, False)])
+@pytest.mark.parametrize("budget_ms,proven", [(120.0, True)])
 def test_stop_proof_survives_yaw_silence_after_f7(monkeypatch, budget_ms, proven):
     """Bench 2026-11-23: yaw ignores frames briefly after F7; the old 20 ms budget (10 ms per try) lost the proof."""
     from unittest.mock import Mock
@@ -284,7 +284,7 @@ def test_stop_proof_survives_yaw_silence_after_f7(monkeypatch, budget_ms, proven
     class SimBus(RS485Bus):
         def __post_init__(self):
             self._serial = SimPort(timeout=self.timeout)
-    queue = serial_runtime.ResidentSerialQueue(SimBus("sim", timeout=.05, max_retries=1), Mock(), addresses=(1, 3),
+    queue = serial_runtime.ResidentSerialQueue(SimBus("sim", timeout=.05, max_retries=5), Mock(), addresses=(1, 3),
                                                max_firmware_runtime_ns=100_000_000)
     queue.request_stop()
     while True:
@@ -294,3 +294,24 @@ def test_stop_proof_survives_yaw_silence_after_f7(monkeypatch, budget_ms, proven
         except Exception:
             break
     assert (set(queue.stopped_samples) == {1, 3}) is proven
+
+
+def test_stop_proof_after_f7_blocks_the_bus_briefly():
+    """Short F1 tries end yaw's post-F7 silence quickly; feedback and stall reads resume within ~35 ms."""
+    import time
+    from unittest.mock import Mock
+    from common.gimbal.mks_servo42_rs485 import RS485Bus
+    from jetson.motion import serial_runtime
+    from tools.hil_rehearsal import SimPort
+
+    class SimBus(RS485Bus):
+        def __post_init__(self):
+            self._serial = SimPort(timeout=self.timeout)
+    queue = serial_runtime.ResidentSerialQueue(SimBus("sim", timeout=.05, max_retries=5), Mock(), addresses=(1, 3),
+                                               max_firmware_runtime_ns=100_000_000)
+    t0 = time.monotonic()
+    queue.request_stop()
+    while queue.tick():
+        pass
+    assert set(queue.stopped_samples) == {1, 3}
+    assert time.monotonic() - t0 < 0.035

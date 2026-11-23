@@ -1,5 +1,8 @@
 """Default-off resident motion owner with latched physical fault recovery (R1)."""
+import os
 import uuid
+
+_DIAG=bool(os.environ.get('IDCS_BRIDGE_SLOW_LOOP_MS'))  # bench diagnostics only
 
 from common.resident_hil import HilPanelSample
 from jetson.motion.hil_backend import RealMotionBackend
@@ -149,6 +152,15 @@ class HilMotionOwner(SoftwareMotionOwner):
         except (OSError,ValueError,RuntimeError,TimeoutError) as exc:self.revoke(str(exc),now_ns)
 
     def apply(self,command,*,now_ns):
+        receipt=self._apply(command,now_ns=now_ns)
+        if _DIAG and not (receipt.accepted and 'queued' in str(receipt.reason)):
+            print(f'[motion] intent seq {command.intent.sequence} {command.intent.reason}: '
+                  f'{"accepted" if receipt.accepted else "REJECTED"} {receipt.reason} (hil {self.hil_state}, '
+                  f'inhibited {self.inhibited}, paused {self.paused}, pending {self.bridge.pending_application is not None})',
+                  flush=True)
+        return receipt
+
+    def _apply(self,command,*,now_ns):
         self.poll(now_ns,reuse_status=True)
         now_ns=self.clock()
         if self.bridge.backend.kind!='real':return super().apply(command,now_ns=now_ns)

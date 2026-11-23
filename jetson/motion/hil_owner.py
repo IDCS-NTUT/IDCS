@@ -33,6 +33,21 @@ class HilMotionOwner(SoftwareMotionOwner):
             raise ValueError('active bench grant changed')
         return grant
 
+    def _await_feedback(self,grant,polls=50,interval_s=.01):
+        """Prepared means commit-ready: the serial owner establishes per-axis feedback only after the stop
+        proof, and the commit requires it fresh. Rehearsal 2026-11-23: the commit arrived ~20-40 ms before
+        it existed. Wait (bounded, ~0.5 s) for every grant axis instead of racing; refuse if it never comes."""
+        import time as _time
+        limit=grant.envelope.feedback_max_age_ns
+        for _ in range(polls):
+            feedback=self.serial.status().get('feedback') or {};now_ns=self.clock()
+            if all(isinstance(feedback.get(str(a.address)),(list,tuple)) and len(feedback[str(a.address)])==3
+                   and type(feedback[str(a.address)][0]) is int and 0<=now_ns-feedback[str(a.address)][0]<=limit
+                   for a in grant.envelope.axes):
+                return
+            _time.sleep(interval_s)
+        raise ValueError('motor feedback not established after the stop proof')
+
     def on_panels(self,samples,*,now_ns):
         """A drained batch in arrival order: every sample's content (E-stop, readable switches) and switch
         edges count; freshness is judged on the newest, since older ones are superseded, not stale."""
@@ -189,6 +204,7 @@ class HilMotionOwner(SoftwareMotionOwner):
                 proof=self.serial.stop()
                 if not proof.get('stopped') or proof.get('uncertain'):
                     raise ValueError('unknown real stop requires bench recovery')
+                self._await_feedback(grant)
                 self.bootstrap_checked=True;self.bridge.fault=None;self.hil_state='disabled'
                 self.grant=grant
                 self.prepared_backend=RealMotionBackend(self.serial,grant,bridge_session=self.session,clock=self.clock,imu=self.imu)

@@ -734,3 +734,23 @@ def test_panel_relay_keeps_stamping_while_the_main_loop_is_busy():
         assert max(age for _,age in got)<100_000_000
     finally:
         stop.set();thread.join(2);sub.close(0);push.close(0);main.close(0);context.term()
+
+
+def test_prepare_waits_for_post_stop_feedback_then_refuses_if_absent():
+    from types import SimpleNamespace as NS
+    now = [1_000_000_000]
+    grant = NS(envelope=NS(feedback_max_age_ns=100_000_000, axes=[NS(address=1), NS(address=3)]))
+
+    class Serial:
+        def __init__(self, ready_after): self.calls = 0; self.ready_after = ready_after
+        def status(self):
+            self.calls += 1
+            if self.ready_after is not None and self.calls > self.ready_after:
+                return dict(feedback={"1": [now[0], 0., 0.], "3": [now[0], 0., 0.]})
+            return dict(feedback={"1": [now[0], 0., 0.]})
+    owner = HilMotionOwner.__new__(HilMotionOwner); owner.clock = lambda: now[0]
+    owner.serial = Serial(3); owner._await_feedback(grant, interval_s=0)
+    assert owner.serial.calls == 4
+    owner.serial = Serial(None)
+    with pytest.raises(ValueError, match="feedback not established"):
+        owner._await_feedback(grant, polls=5, interval_s=0)

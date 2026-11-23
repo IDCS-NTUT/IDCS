@@ -20,6 +20,7 @@ class HilMotionOwner(SoftwareMotionOwner):
         self.bootstrap_probe_done=False
         self.paused=False
         self.imu=imu  # optional ImuSampler for coupling-slip warnings
+        self.panel_drain=None  # runtime callback: read queued panel samples right before a freshness check
         self.last_slip_warnings=[]
 
     def _grant(self,token=None,source=None):
@@ -32,6 +33,12 @@ class HilMotionOwner(SoftwareMotionOwner):
                 and self.hil_state not in ('disabled','software')):
             raise ValueError('active bench grant changed')
         return grant
+
+    def _latest_panel(self):
+        """Judge freshness on what has arrived, not on what was read before a blocking call (serial RPCs
+        can wait tens of ms; rehearsal 2026-11-23: newest sample 111 ms old at the check)."""
+        if self.panel_drain is not None:self.panel_drain()
+        return self.clock()
 
     def _await_feedback(self,grant,polls=50,interval_s=.01):
         """Prepared means commit-ready: the serial owner establishes per-axis feedback only after the stop
@@ -122,7 +129,8 @@ class HilMotionOwner(SoftwareMotionOwner):
         try:
             self._grant(self.bridge.token)
             self.bridge.backend.refresh()
-            now_ns=self.clock()
+            now_ns=self._latest_panel()
+            if self.hil_state in ('disabled','fault'):return  # a drained sample may have revoked
             if self.panel is None or not self.panel.safe(now_ns):
                 age='none' if self.panel is None else f'{(now_ns-self.panel.received_ns)/1e6:.0f} ms'
                 raise ValueError(f'panel link/E-stop freshness lost (newest sample age {age})')
@@ -140,6 +148,9 @@ class HilMotionOwner(SoftwareMotionOwner):
         self.poll(now_ns)
         now_ns=self.clock()
         if self.bridge.backend.kind!='real':return super().apply(command,now_ns=now_ns)
+        if self.hil_state not in ('ready','active') or self.inhibited:
+            return ApplyReceipt(False,'HIL disabled/faulted')
+        now_ns=self._latest_panel()
         if self.hil_state not in ('ready','active') or self.inhibited:
             return ApplyReceipt(False,'HIL disabled/faulted')
         intent=command.intent;sample=self.panel
@@ -189,6 +200,7 @@ class HilMotionOwner(SoftwareMotionOwner):
         if phase=='prepare':
             if real:
                 grant=self._grant(command.token,command.selection.source)
+                now_ns=self._latest_panel()
                 if self.panel is None or self.panel.panel_session!=grant.panel_session or not self.panel.handback(now_ns):
                     raise ValueError('fresh physical OFF/centred panel handback required')
                 if self.bridge.backend.kind=='real':
@@ -229,7 +241,7 @@ class HilMotionOwner(SoftwareMotionOwner):
                 raise ValueError('matching HIL preparation required')
             grant=self._grant(command.token,self.prepared.selection.source)
             self.prepared_backend.refresh()
-            now_ns=self.clock()
+            now_ns=self._latest_panel()
             if not self.panel.handback(now_ns):raise ValueError('panel changed during preparation')
             self.bridge.switch(command.token,self.prepared_backend,now_ns=now_ns,
                 real_permit_until_ns=min(now_ns+100_000_000,grant.expires_ns))

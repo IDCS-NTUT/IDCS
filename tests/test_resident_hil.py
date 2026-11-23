@@ -754,3 +754,21 @@ def test_prepare_waits_for_post_stop_feedback_then_refuses_if_absent():
     owner.serial = Serial(None)
     with pytest.raises(ValueError, match="feedback not established"):
         owner._await_feedback(grant, polls=5, interval_s=0)
+
+
+def test_freshness_is_judged_after_draining_waiting_panel_samples(monkeypatch):
+    """Rehearsal 2026-11-23: a serial RPC inside poll let the stored sample age to 111 ms while fresh ones waited."""
+    f=fixture(monkeypatch)
+    try:
+        enter(f)
+        def age_stored():  # only the stored panel sample is old; feedback and permit stay current
+            f.bridge.panel=f.bridge.panel.model_copy(update={'received_ns':f.now[0]-150_000_000})
+        age_stored()
+        f.bridge.panel_drain=lambda:physical(f)  # a fresh one is waiting in the channel
+        f.bridge.poll(f.now[0])
+        assert f.bridge.hil_state=='ready',f.bridge.hil_reason
+        age_stored()
+        f.bridge.panel_drain=lambda:None         # nothing arrived: the strict rule still revokes
+        f.bridge.poll(f.now[0])
+        assert f.bridge.hil_state!='ready' and 'freshness' in f.bridge.hil_reason
+    finally:f.transaction.close()

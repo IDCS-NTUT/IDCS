@@ -209,6 +209,7 @@ def main(argv=None):
                 try:batch.append(HilPanelSample.model_validate_json(payload))
                 except ValueError:owner.revoke('malformed panel sample',time.monotonic_ns());return
             if batch:owner.on_panels(batch,now_ns=time.monotonic_ns())
+        if hil_panel is not None:owner.panel_drain=drain_panel
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_tick=time.monotonic_ns()
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):

@@ -47,8 +47,11 @@ def permit_lease_ns(backend):
     """Coordinator motion-permit lease. A simulated backend cannot move hardware,
     so it tolerates one slow owner status round (perception status reached
     125 ms; a lapsed lease latches the bridge off until the next commit:
-    endurance01/02, 9 of ~41 runs). Every other backend keeps 100 ms."""
-    return 300_000_000 if backend == 'simulated' else 100_000_000
+    endurance01/02, 9 of ~41 runs). Real hardware uses the same 300 ms (user decision 2026-11-23): the
+    status round plus permit call outlasted 100 ms on the loaded Jetson and revoked healthy sessions.
+    This bounds only a frozen coordinator; controller intents (50 ms), serial dispatch leases (50 ms)
+    and panel freshness (100 ms) are unchanged. 'disabled' keeps 100 ms."""
+    return 300_000_000 if backend in ('simulated', 'real') else 100_000_000
 
 
 class OwnerCommand(RuntimeModel):

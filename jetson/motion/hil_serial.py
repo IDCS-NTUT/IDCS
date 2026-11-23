@@ -161,7 +161,9 @@ class HilSerialOwner:
         self.paused=False;self.pause_started_ns=None
         if self.runtime is not None:
             if self.stop_requested_ns is None:
-                self.stop_requested_ns=self.clock();self.runtime.request_stop()
+                requested=self.clock();result=self.runtime.request_stop()
+                # A standing proof (no motion since) dates the stop from that proof.
+                self.stop_requested_ns=result.get('proof_ns') or requested
             elif (not self.status()['stopped']
                     and not any(_func_to_byte(c.func)==0xF1 for c in self.runtime.queue)):
                 # Re-prove with fresh F1 reads. Waiting for an empty queue never happened in practice: the

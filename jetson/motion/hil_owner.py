@@ -23,10 +23,11 @@ class HilMotionOwner(SoftwareMotionOwner):
         self.panel_drain=None  # runtime callback: read queued panel samples right before a freshness check
         self.last_slip_warnings=[]
 
-    def _grant(self,token=None,source=None):
+    def _grant(self,token=None,source=None,serial_session=None):
         grant=self.grant_reader()
+        if serial_session is None:serial_session=self.serial.status()['serial_session']
         grant.check(boot_id=self.boot_id,coordinator_session=grant.coordinator_session,
-            bridge_session=self.session,serial_session=self.serial.status()['serial_session'],
+            bridge_session=self.session,serial_session=serial_session,
             now_ns=self.clock(),token=token,source=source)
         if grant.grant_id in self.revoked:raise ValueError('grant revoked; new bench authorization required')
         if (self.grant is not None and self.bridge.backend.kind=='real' and grant!=self.grant
@@ -109,7 +110,7 @@ class HilMotionOwner(SoftwareMotionOwner):
             self.hil_state='fault';self.bridge.fault='STOP UNCONFIRMED: '+reason
         return self.hil_state=='disabled'
 
-    def poll(self,now_ns):
+    def poll(self,now_ns,reuse_status=False):
         if self.bridge.backend.kind!='real':
             if not self.bootstrap_checked:
                 if self.bootstrap_probe_done:return
@@ -127,8 +128,11 @@ class HilMotionOwner(SoftwareMotionOwner):
             return super().poll(now_ns)
         if self.hil_state in ('disabled','fault'):return
         try:
-            self._grant(self.bridge.token)
-            self.bridge.backend.refresh()
+            # One serial status RPC per loop: the grant check reuses the status just refreshed (each RPC
+            # waits for the serial owner's current bus transaction; two per loop slowed the bridge so a
+            # 100 ms coordinator permit arrived stale, rehearsal 2026-11-23).
+            self.bridge.backend.refresh(reuse=reuse_status)
+            self._grant(self.bridge.token,serial_session=self.bridge.backend.status_cache['serial_session'])
             now_ns=self._latest_panel()
             if self.hil_state in ('disabled','fault'):return  # a drained sample may have revoked
             if self.panel is None or not self.panel.safe(now_ns):
@@ -145,7 +149,7 @@ class HilMotionOwner(SoftwareMotionOwner):
         except (OSError,ValueError,RuntimeError,TimeoutError) as exc:self.revoke(str(exc),now_ns)
 
     def apply(self,command,*,now_ns):
-        self.poll(now_ns)
+        self.poll(now_ns,reuse_status=True)
         now_ns=self.clock()
         if self.bridge.backend.kind!='real':return super().apply(command,now_ns=now_ns)
         if self.hil_state not in ('ready','active') or self.inhibited:

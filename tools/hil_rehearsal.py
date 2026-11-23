@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 COUNTS_PER_REV = 16384
 STEPS_PER_REV = 3200  # envelope steps_per_rev (16 microsteps)
-REPLY_DELAY_S = 0.005
+REPLY_DELAY_S = 0.0025  # real bus 2026-11-23: reads 3.0 ms p50 round trip (5.6 max) incl. frame time
 F7_SILENCE_S = {1: 0.020}  # bench: a 10 ms try missed, the retry at ~16 ms answered; 20 ms models it worse
 
 
@@ -150,14 +150,28 @@ def serve_sim(log_path, commands="tcp://127.0.0.1:25576"):
         try:
             while not stop.is_set():
                 if socket.poll(1):
+                    t0 = time.monotonic(); request = socket.recv_json()
                     try:
-                        reply = dict(ok=True, state=dispatch(owner, socket.recv_json()))
+                        reply = dict(ok=True, state=dispatch(owner, request))
                     except (ValueError, RuntimeError, OSError, TimeoutError) as exc:
                         if owner.runtime is not None:
                             owner.revoke("serial RPC fault: " + str(exc))
                         reply = dict(ok=False, error=str(exc))
                     socket.send_json(reply)
+                    if request.get("action") != "status":
+                        lease = request.get("body") if isinstance(request.get("body"), dict) else {}
+                        print(json.dumps(dict(rpc=request.get("action"), t=round(t0, 4), ms=round((time.monotonic() - t0) * 1000, 1),
+                            ok=reply.get("ok"), err=(reply.get("error") or "")[:80],
+                            lease_left_ms=round((lease.get("expires_ns", 0) - time.monotonic_ns()) / 1e6, 1) if lease.get("expires_ns") else None)), flush=True)
+                    if time.monotonic() - t0 > 0.02:
+                        print(json.dumps(dict(slow_dispatch=request.get("action"), ms=round((time.monotonic() - t0) * 1000, 1))), flush=True)
+                t1 = time.monotonic(); head = owner.runtime.queue[0].func if owner.runtime is not None and owner.runtime.queue else None
                 owner.tick()
+                if owner.fault and not getattr(owner, "_fault_logged", False):
+                    owner._fault_logged = True
+                    print(json.dumps(dict(first_fault=owner.fault, t=round(time.monotonic(), 4))), flush=True)
+                if time.monotonic() - t1 > 0.02:
+                    print(json.dumps(dict(slow_tick=head, ms=round((time.monotonic() - t1) * 1000, 1))), flush=True)
         finally:
             if owner.runtime is not None:
                 dispatch(owner, dict(action="revoke", body="rehearsal shutdown"))

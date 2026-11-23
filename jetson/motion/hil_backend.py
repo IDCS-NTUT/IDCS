@@ -39,8 +39,17 @@ class RealMotionBackend:
         self.slip_warnings=[];self.slip_error=None
         self.refresh()
 
-    def refresh(self):
-        self.status_cache=self.serial.status()
+    REFRESH_REUSE_NS=8_000_000
+
+    def refresh(self,reuse=False):
+        # reuse=True (apply's pre-check): keep a status under 8 ms old. apply() and the loop's poll() both
+        # refreshed, each RPC waiting for the serial owner's bus transaction, so controller intents (50 ms
+        # TTL) expired (rehearsal 2026-11-23). The loop's own poll always refreshes.
+        now=self.clock();last=getattr(self,'_refreshed_ns',None)
+        if (reuse and last is not None and 0<=now-last<self.REFRESH_REUSE_NS
+                and getattr(self,'status_cache',None) is not None):
+            return
+        self.status_cache=self.serial.status();self._refreshed_ns=self.clock()
 
     def _lease(self,token,now_ns,expires_ns):
         self.revision+=1
@@ -55,8 +64,14 @@ class RealMotionBackend:
 
     def renew(self,now_ns,expires_ns):
         if not self.activated:
+            t0=self.clock()
             if not self.serial.stop().get('stopped'):raise ValueError('activation stop unconfirmed')
-            self.serial.activate(self._lease(self.token,self.clock(),min(expires_ns,self.grant.expires_ns)))
+            t1=self.clock();expires=min(expires_ns,self.grant.expires_ns)
+            if t1>=expires:
+                raise ValueError(f'permit window elapsed before activation: arrived {(t0-now_ns)/1e6:.1f} ms '
+                    f'after handling began, stop check {(t1-t0)/1e6:.1f} ms, {(t1-expires)/1e6:.1f} ms past expiry '
+                    f'(window {(expires-now_ns)/1e6:.1f} ms)')
+            self.serial.activate(self._lease(self.token,t1,expires))
             self.activated=True
         else:self.serial.renew(self._lease(self.token,now_ns,min(expires_ns,self.grant.expires_ns)))
 
@@ -244,11 +259,21 @@ class RealMotionBackend:
         if self.twist_since is None:self.twist_since=now_ns
         return now_ns-self.twist_since>envelope.pitch_divergence_transient_ns
 
+    STOP_REUSE_NS=150_000_000
+
     def stop(self,now_ns):
+        # Repeated stops while already stopped (permit lapse, watchdog) re-used to call the serial owner every
+        # bridge loop (40-64 ms each), which made the next permit arrive stale. Once confirmed, and with motion
+        # blocked since (stop_requested), the confirmation is reused for up to 150 ms.
+        last=getattr(self,'_stop_confirmed_ns',None)
+        if self.stop_requested and last is not None and 0<=self.clock()-last<=self.STOP_REUSE_NS:
+            return StopEvidence(True,'serial stopped')
         self.stop_requested=True;self.activated=False;self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None
         self.f5_null=None;self.f5_ref=None
+        self._stop_confirmed_ns=None
         status=self.serial.stop()
         confirmed=(status.get('stopped') is True and status.get('serial_session')==self.grant.serial_session)
+        if confirmed:self._stop_confirmed_ns=self.clock()
         return StopEvidence(confirmed,'serial stopped' if confirmed else 'STOP UNCONFIRMED')
 
     def pause(self):

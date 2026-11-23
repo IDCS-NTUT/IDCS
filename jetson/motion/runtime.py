@@ -212,7 +212,10 @@ def main(argv=None):
         if hil_panel is not None:owner.panel_drain=drain_panel
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_tick=time.monotonic_ns()
+        slow_log_s=0.0
+        SLOW_LOOP_NS=int(float(os.environ.get("IDCS_BRIDGE_SLOW_LOOP_MS","40"))*1e6);SLOW_LOG_GAP_S=0.0 if os.environ.get("IDCS_BRIDGE_SLOW_LOOP_MS") else 1.0
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
+            marks=[('start',time.monotonic_ns())]
             watch.tick('settings')
             settings.tick(engaged=not owner.inhibited)
             watch.phase='commands'
@@ -227,6 +230,8 @@ def main(argv=None):
                 except (ValueError,RuntimeError) as exc:reply=dict(ok=False,error=str(exc))
                 commands.send_json(reply)
                 drain_panel()
+            marks.append(('commands',time.monotonic_ns()))
+            newest=None
             for _ in range(32):
                 try:payload=intents.recv(zmq.NOBLOCK)
                 except zmq.Again:break
@@ -237,9 +242,16 @@ def main(argv=None):
                     command=MotionIntent.model_validate_json(payload)
                 except ValueError:
                     (owner.revoke('malformed intent',time.monotonic_ns()) if hil_capable else owner.bridge.stop(time.monotonic_ns()));continue
-                owner.apply(command,now_ns=time.monotonic_ns())
+                if not hil_capable:owner.apply(command,now_ns=time.monotonic_ns());continue
+                # Each intent is the complete current demand; a newer one supersedes older ones. Applying
+                # every queued intent cost one serial status RPC each (131 ms for a backlog, rehearsal
+                # 2026-11-23) and let the newest expire. HIL applies only the newest of the batch.
+                if newest is None or command.intent.sequence>newest.intent.sequence:newest=command
+            if newest is not None:owner.apply(newest,now_ns=time.monotonic_ns())
+            marks.append(('intents',time.monotonic_ns()))
             now=time.monotonic_ns()
             owner.poll(now)
+            marks.append(('poll',time.monotonic_ns()))
             if hil_capable:now=time.monotonic_ns()
             if now>=next_tick:
                 try:state=owner.bridge.sample(now_ns=now)
@@ -254,6 +266,11 @@ def main(argv=None):
                             observed_jetson_ns=bounds.observed_jetson_ns,max_drift_ppm=bounds.max_drift_ppm)})
                 if state is not None:pose.send_string(state.model_dump_json(),flags=zmq.NOBLOCK)
                 next_tick=advance_deadline(next_tick,time.monotonic_ns(),int(args.pose_period_ms*1e6))
+            marks.append(('sample',time.monotonic_ns()))
+            if marks[-1][1]-marks[0][1]>SLOW_LOOP_NS and time.monotonic()-slow_log_s>SLOW_LOG_GAP_S:
+                slow_log_s=time.monotonic()
+                print('[motion] slow loop '+' '.join(f'{name} {(t-marks[i][1])/1e6:.1f}'
+                    for i,(name,t) in enumerate(marks[1:])),flush=True)
     finally:
         watch.close()
         if hil_capable:owner.revoke('bridge shutdown',time.monotonic_ns())

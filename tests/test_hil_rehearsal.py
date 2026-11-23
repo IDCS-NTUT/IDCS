@@ -75,3 +75,34 @@ def test_real_time_stop_is_reproven_while_feedback_rounds_keep_the_queue_busy():
     owner.runtime.stopped_samples.clear()   # and if it lapses anyway, stop() re-proves behind busy reads
     assert call("stop")["stopped"]
     t0 = time.monotonic(); assert call("stop")["stopped"]; assert time.monotonic() - t0 < 0.02
+
+
+def test_stop_while_proven_stopped_sends_no_f7_but_after_motion_does():
+    import io, json
+    from unittest.mock import Mock
+    from common.gimbal.mks_servo42_rs485 import RS485Bus
+    from jetson.motion import serial_runtime
+    log = io.StringIO()
+
+    class SimBus(RS485Bus):
+        def __post_init__(self):
+            self._serial = SimPort(timeout=self.timeout, log=log)
+    q = serial_runtime.ResidentSerialQueue(SimBus("sim", timeout=.05, max_retries=1), Mock(), addresses=(1, 3),
+                                           max_firmware_runtime_ns=100_000_000)
+    q.query_stopped()
+    while q.tick():
+        pass
+    assert q.standing_proof_ns() is not None
+    mark = len(log.getvalue().splitlines())
+    assert q.request_stop()["stopped"] is True
+    while q.tick():
+        pass
+    assert not any(json.loads(l)["func"] == "0xf7" for l in log.getvalue().splitlines()[mark:])
+    q.fence.wire_completed[1] = time.monotonic_ns()      # a motion write after the proof
+    assert q.standing_proof_ns() is None
+    assert q.request_stop()["stopped"] is False
+    while True:
+        try:
+            if not q.tick(): break
+        except Exception: break
+    assert any(json.loads(l)["func"] == "0xf7" for l in log.getvalue().splitlines()[mark:])

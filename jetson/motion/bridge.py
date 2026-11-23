@@ -72,12 +72,16 @@ class ResidentMotionBridge:
         elif self.backend.kind == 'disabled': reason = 'motion disabled'
         elif self.backend.kind == 'real' and (self.real_permit_until_ns is None or now_ns >= self.real_permit_until_ns):
             reason = 'real permission expired'
-        elif self.backend.kind == 'real' and command.intent.valid_until_monotonic_ns > self.real_permit_until_ns:
-            reason = 'intent exceeds real permission lease'
         elif command.intent.valid_until_monotonic_ns <= now_ns: reason = 'intent expired'
         if reason:
             self.stop(now_ns)
             return ApplyReceipt(False, reason)
+        if self.backend.kind == 'real' and command.intent.valid_until_monotonic_ns > self.real_permit_until_ns:
+            # Clamp to the coordinator permit instead of revoking: an intent issued just before a permit
+            # renewal naturally reaches past it (rehearsal 2026-11-23). Motion stays inside the permit;
+            # the serial lease bounds every actual write.
+            command = command.model_copy(update={'intent': command.intent.model_copy(
+                update={'valid_until_monotonic_ns': self.real_permit_until_ns})})
         verdict = self.gate.accept(command.intent, now_ns=now_ns)
         if not verdict.accepted:
             if verdict.stop_required: self.stop(now_ns)

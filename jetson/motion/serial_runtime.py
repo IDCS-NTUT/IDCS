@@ -64,8 +64,26 @@ class ResidentSerialQueue:
                 payload=(),expect_reply=True,expected_len=1,priority='normal',target='gimbal',timeout_ms=None,retry=1)
             self.execution.admit(command);self.queue.append(command)
 
+    def standing_proof_ns(self,max_age_ns=200_000_000):
+        """Earliest F1 query start of a complete, fresh stop proof taken after every motion write on each
+        address (motion writes drop the samples; wire completion is recorded for motion only), else None."""
+        now=self.clock();samples=self.stopped_samples;fence=self.fence
+        if (set(samples)!=set(fence.addresses) or fence.in_flight is not None or fence.uncertain_wire
+                or any(not (v.query_started_ns>fence.wire_completed.get(a,-1) and 0<=now-v.query_started_ns<=max_age_ns)
+                       for a,v in samples.items())):
+            return None
+        return min(v.query_started_ns for v in samples.values())
+
     def request_stop(self):
+        proof_ns=self.standing_proof_ns()
         self.fence.revoke(now_ns=self.clock())
+        if proof_ns is not None:
+            # Already proven stopped with no motion since: withdraw authority and cancel everything queued,
+            # without a new F7. Its post-F7 silence (yaw) blocked the line ~150 ms, stale pose latched the
+            # controller fault right after HIL READY (rehearsal 2026-11-23).
+            self.fence.last_batch=None
+            while self.queue:self.execution.terminal(self.queue.popleft(),'cancelled',reason='resident authority revoked')
+            return dict(authority_revoked=True,stopped=True,proof_ns=proof_ns)
         self.interrupt_motion()
         return dict(authority_revoked=True,stopped=False)  # Enqueue is NOT physical stop proof.
 

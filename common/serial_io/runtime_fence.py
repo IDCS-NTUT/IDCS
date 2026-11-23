@@ -29,7 +29,8 @@ class SerialRuntimeLease(RuntimeModel):
     @model_validator(mode='after')
     def scoped(self):
         if self.token.backend!='real':raise ValueError('serial lease requires an explicitly real backend')
-        if not 0<self.expires_ns-self.issued_ns<=100_000_000:raise ValueError('serial permission lease exceeds100ms')
+        # Mirrors the coordinator permit for real hardware (300 ms, common.runtime_ipc.permit_lease_ns).
+        if not 0<self.expires_ns-self.issued_ns<=300_000_000:raise ValueError('serial permission lease exceeds 300ms')
         if len(set(self.addresses))!=len(self.addresses):raise ValueError('duplicate serial addresses')
         return self
 

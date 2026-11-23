@@ -434,7 +434,8 @@ def test_failed_native_application_withholds_old_source_until_explicit_recovery(
     assert session.fault is None
 
 
-def test_permit_lease_is_longer_only_for_the_simulated_backend():
+def test_permit_lease_is_300ms_for_simulated_and_real_backends():
+    """User decision 2026-11-23: real hardware uses the SIM permit length; only a frozen coordinator is bounded by it."""
     from common.runtime_ipc import permit_lease_ns
-    assert permit_lease_ns('simulated')==300_000_000
-    assert permit_lease_ns('disabled')==permit_lease_ns('real')==100_000_000
+    assert permit_lease_ns('simulated')==permit_lease_ns('real')==300_000_000
+    assert permit_lease_ns('disabled')==100_000_000

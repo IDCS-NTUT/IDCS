@@ -208,6 +208,11 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
         if "controller" in after and "sim" in after["controller"]:
             assert after["controller"].pop("sim")["feedforward_scale"] == 0.5
             assert after["controller"].pop("simulated_mount")["plant"] == "identified"
+        # Real loaded gimbal acceleration limit (2026-11-23) added to the base controller profile;
+        # stacks whose overlay already set it keep their value.
+        if ("controller" in after and "accel_limit_rad_s2" in after["controller"]
+                and "accel_limit_rad_s2" not in (before.get("controller") or {})):
+            assert after["controller"].pop("accel_limit_rad_s2") == 2.0
         # Visual-lock modes are the reviewed source alternatives added after
         # this historical baseline. Existing stacks keep their prior values;
         # only their stop lists gain both mutually exclusive new video owners.

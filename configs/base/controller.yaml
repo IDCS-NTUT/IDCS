@@ -13,6 +13,9 @@ controller:
   yaw_kp: 5.9
   pitch_kp: 5.9
   rate_limit_rad_s: 0.8      # motors uncoupled; must be >= 0.224 (slowest F6 speed)
+  # Real loaded gimbal (bench 2026-11-23, F5): at 4 rad/s^2 yaw overshot stops by ~5 deg; at 2 it stops
+  # within ~1.4 deg. HIL/camera profile only (the software SIM has its own controller.sim section).
+  accel_limit_rad_s2: 2.0
   feedforward_scale: 0.5
   predict: 0.5
   feedforward_accel_sigma_rad_s2: 2.0

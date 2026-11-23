@@ -283,3 +283,17 @@ def test_imu_failure_never_affects_motion(monkeypatch):
     f = slip_fixture(monkeypatch, _StillImu(fail=True))
     assert all(command_at(f, .2, .1).accepted for _ in range(10))
     assert 'i2c gone' in f.bridge.bridge.backend.slip_error
+
+
+def test_pitch_b_reference_follows_a_after_the_null_check(monkeypatch):
+    """B starting slightly off A's mirror is driven back to it, not held at its own reading."""
+    f = f5_fixture(monkeypatch)
+    f.bus.counts[3] = 15            # B sits 15 counts off the mirror of A (inside the twist limit)
+    f.bus.step_counts[3] = round(15 * 3200 / 16384)
+    hil.enter(f)
+    while f.now[0] - hil.NOW < 300_000_000:   # past the null move
+        assert command_at(f, 0., 0.).accepted
+    b_targets = [t for a, _s, _acc, t in f.bus.f5 if a == 3]
+    a_targets = [t for a, _s, _acc, t in f.bus.f5 if a == 2]
+    assert b_targets[0] == 15                    # null move: hold where it is
+    assert b_targets[-1] == -a_targets[-1] == 0  # then: exact mirror of A (axis frames equal)

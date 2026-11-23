@@ -144,6 +144,13 @@ class RealMotionBackend:
                 axis_rates={a.address:0. for a in envelope.axes};rates=(0.,0.)
             else:
                 self.f5_null='verified'
+                # Dual pitch: B follows A's reference in the shared axis frame, not its own reading.
+                # Seeding each motor from its own reading preserved any A/B offset sitting in the
+                # couplings' play, and offsets random-walked ~1.3 deg over a bench session (2026-11-23).
+                pitch=[x for x in envelope.axes if x.axis=='pitch']
+                if len(pitch)==2:
+                    lead=next((x for x in pitch if x.address==PITCH_A_ADDRESS),pitch[0])
+                    for x in pitch:self.f5_ref[x.address]=self.f5_ref[lead.address]
         if self.f5_null=='verified':
             axis_rates={a.address:rates[a.axis=='pitch'] for a in envelope.axes}
         dt=max(0.,(now_ns-self.f5_ref_ns)/1e9);self.f5_ref_ns=now_ns

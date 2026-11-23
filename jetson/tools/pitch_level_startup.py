@@ -109,12 +109,13 @@ def main(argv=None):
         return imu_pitch_up_rad(ax, ay, az, mount), roll, acc
 
     def move(mv):
-        a0, b0 = bus.counts(PA), bus.counts(PB); ta, tb = a0 + mv.delta_a, b0 + mv.delta_b
+        # Absolute mirror from the shared 92H zero (B = -A): relative mirroring let offsets accumulate.
+        a0, b0 = bus.counts(PA), bus.counts(PB); ta = a0 + mv.delta_a; tb = -ta
         bus.multi_f5([(PA, a.rpm, a.acc, ta), (PB, a.rpm, a.acc, tb)]); time.sleep(0.02)
         t_lim = time.monotonic() + 3 + abs(mv.up_rad) / (a.rpm * 2 * math.pi / 60) * 2
         while True:
             ca, cb = bus.counts(PA), bus.counts(PB)
-            if not pl.mirror_ok(ca - a0, cb - b0): stop(f'A/B twist during levelling: {ca - a0} / {cb - b0}')
+            if not pl.mirror_ok(ca, cb): stop(f'A/B twist during levelling: A {ca} B {cb}')
             if abs(ca - a0) > abs(mv.delta_a) + pl.NULL_MAX_COUNTS: stop(f'overtravel {ca - a0} for {mv.delta_a}')
             if abs(ca - ta) <= 10 and bus.read(PA, 0xF1, 1)[0] == 1 and bus.read(PB, 0xF1, 1)[0] == 1: break
             if time.monotonic() > t_lim: stop(f'move timeout at {ca},{cb} target {ta},{tb}')

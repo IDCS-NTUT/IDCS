@@ -133,6 +133,9 @@ def main(argv=None):
                    help='rad/s^2 slew limit on the commanded rate (0 = steps); the controller limits acceleration too')
     p.add_argument('--out', required=True, help='output CSV path (manifest written next to it)')
     p.add_argument('--imu', action='store_true', help='log the pitch-stage gyro/accel each tick (bias at rest first)')
+    p.add_argument('--pitch-b-offset', type=int, default=0,
+                   help='pitch B target = -A target + offset (counts, from the shared 92H zero; 2026-11-23: '
+                        'relative mirroring let A/B targets random-walk ~1.3 deg apart over runs)')
     p.add_argument('--track-deg', type=float, default=2.0,
                    help='static reference/encoder allowance (plus |rate| x 0.15 s); the loaded yaw overshoots ~2.3 deg')
     a = p.parse_args(argv)
@@ -160,6 +163,9 @@ def main(argv=None):
     start = [bus.counts(ad) for ad in addrs]
     if pitch and not a.pitch_min_a <= start[0] <= a.pitch_max_a:
         raise SystemExit('pitch A outside window at start')
+    if pitch and abs(start[0] + start[1] - a.pitch_b_offset) > round(1.0 / 360 * CPR):
+        raise SystemExit(f'pitch A/B mirror off by {start[0] + start[1] - a.pitch_b_offset} counts (> 1 deg): '
+                         're-centre with jetson/tools/pitch_mirror_centre.py first')
     div = round(a.diverge_deg / 360 * CPR); yaw_cap = round(a.yaw_travel_deg / 360 * CPR)
     div_hard = round(a.diverge_transient_deg / 360 * CPR); over_since = None
     period = 1.0 / a.hz; idx = 0; ok = True
@@ -183,7 +189,7 @@ def main(argv=None):
                                        acc_x=acc[0], acc_y=acc[1], acc_z=acc[2])
                     # Guards on measured position.
                     if pitch:
-                        twist = abs((c[0] - start[0]) + (c[1] - start[1]))
+                        twist = abs(c[0] + c[1] - a.pitch_b_offset)  # absolute mirror error
                         if twist > div_hard:
                             raise RuntimeError(f'pitch twist {twist} counts > hard limit {c}')
                         if twist > div:
@@ -211,7 +217,7 @@ def main(argv=None):
                     ta = round(ref) + lead
                     if pitch:
                         ta = min(a.pitch_max_a, max(a.pitch_min_a, ta))
-                        tb = start[1] - (ta - start[0])
+                        tb = a.pitch_b_offset - ta
                         payload = bus.multi_f5([(2, max(rpm, 1), a.acc, ta), (3, max(rpm, 1), a.acc, tb)])
                         time.sleep(0.003)
                     else:
@@ -232,12 +238,12 @@ def main(argv=None):
                         encoder_addr=addrs[0], counts=c[0], angle_rad=angle, omega_rad_s=omega, encoder_dt_s=dt,
                         valid_encoder=1, send_ok=1, missing_reply=0, send_dropped=0, omega_valid=ov,
                         reply_latency_ms=lat, pending_query_count=0, encoder_sample_monotonic_ns=t_enc,
-                        counts_b=c[1] if pitch else '', mirror_error_counts=(c[0] - start[0]) + (c[1] - start[1]) if pitch else '',
+                        counts_b=c[1] if pitch else '', mirror_error_counts=c[0] + c[1] - a.pitch_b_offset if pitch else '',
                         **imu_row))
                     idx += 1
                     nxt += period; time.sleep(max(0.0, nxt - time.monotonic()))
             # Final hold at the reference (latched).
-            if pitch: bus.multi_f5([(2, 1, a.acc, round(ref)), (3, 1, a.acc, start[1] - (round(ref) - start[0]))])
+            if pitch: bus.multi_f5([(2, 1, a.acc, round(ref)), (3, 1, a.acc, a.pitch_b_offset - round(ref))])
             else: bus.f5(1, 1, a.acc, round(ref))
         except Exception as e:
             ok = False; stop_all(repr(e))

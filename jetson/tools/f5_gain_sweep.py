@@ -63,7 +63,7 @@ class Actuator:
         if self.pitch:
             if not a.pitch_min_a <= c[0] <= a.pitch_max_a:
                 raise RuntimeError(f'pitch window {c[0]}')
-            twist = abs((c[0] - self.session[0]) + (c[1] - self.session[1])) * RAD_PER_COUNT
+            twist = abs(c[0] + c[1] - a.pitch_b_offset) * RAD_PER_COUNT  # absolute mirror error
             if twist > math.radians(a.twist_hard_deg):
                 raise RuntimeError(f'pitch twist {math.degrees(twist):.2f} deg > hard limit')
             if twist > math.radians(a.twist_deg):
@@ -89,14 +89,14 @@ class Actuator:
         rpm = max(1, rpm_of(rate))
         if self.pitch:
             target = min(a.pitch_max_a, max(a.pitch_min_a, target))
-            self.bus.multi_f5([(2, rpm, a.acc, target), (3, rpm, a.acc, self.start[1] - (target - self.start[0]))])
+            self.bus.multi_f5([(2, rpm, a.acc, target), (3, rpm, a.acc, a.pitch_b_offset - target)])
         else:
             self.bus.f5(1, rpm, a.acc, target)
 
     def hold(self):
         target = round(self.ref)
         if self.pitch:
-            self.bus.multi_f5([(2, 1, self.a.acc, target), (3, 1, self.a.acc, self.start[1] - (target - self.start[0]))])
+            self.bus.multi_f5([(2, 1, self.a.acc, target), (3, 1, self.a.acc, self.a.pitch_b_offset - target)])
         else:
             self.bus.f5(1, 1, self.a.acc, target)
 
@@ -186,6 +186,7 @@ def main(argv=None):
     # after the repair A and B held within +-7 counts (0.15 deg).
     p.add_argument('--twist-deg', type=float, default=0.5); p.add_argument('--twist-hard-deg', type=float, default=1.0)
     p.add_argument('--twist-transient-s', type=float, default=0.1)
+    p.add_argument('--pitch-b-offset', type=int, default=0, help='pitch B target = -A target + offset (shared 92H zero)')
     p.add_argument('--session-guard-rad', type=float, default=0.5,
                    help='max excursion from the SESSION start (cumulative over runs)')
     p.add_argument('--seed', type=int, default=1); p.add_argument('--out', type=Path, required=True)

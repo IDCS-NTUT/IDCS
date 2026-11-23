@@ -156,3 +156,44 @@ def test_smoothed_omega_removes_count_quantization_but_keeps_motion():
 def test_validation_records_the_omega_reference(qualified):
     _r, validation, _rp, _vp = qualified
     assert validation["acceptance"]["omega_reference"] == "smoothed"
+
+
+def _run_rows(axis, seed, dt=0.02):
+    """One continuous run whose steps carry different setting ids, like the real sweeps."""
+    p = TRUE[axis]; rng = np.random.default_rng(seed); rows = []; x, ref = 0.0, 0.0; prev = 0.0; i = 0
+    for setting in range(12):
+        u = float(rng.choice([-1, 1]) * rng.uniform(0.2, 0.9)); n = int(rng.integers(8, 20))
+        for k in range(n + 12):
+            uu = u if k < n else 0.0
+            rows.append(dict(axis=axis, accel_byte=250, profile="step", setting_id=setting, trial=0,
+                             direction=1 if u > 0 else -1, elapsed_s=f"{i * dt:.6f}", cmd_rate_rad_s=f"{uu:.9f}",
+                             cmd_rate_applied_rad_s=f"{uu:.9f}", cmd_rate_encoded_rad_s=f"{uu:.9f}",
+                             angle_rad=f"{x:.9f}", omega_rad_s=f"{(x - prev) / dt:.9f}",
+                             encoder_dt_s="" if i == 0 else f"{dt}", valid_encoder=1, omega_valid=0 if i == 0 else 1,
+                             send_dropped=0, missing_reply=0, limit_blocked=0, pending_query_count=0,
+                             reply_latency_ms=5))
+            prev = x; x, ref, _v = p.step(x, ref, uu, dt); i += 1
+    return rows
+
+
+def test_follower_is_simulated_over_whole_runs_not_per_step(tmp_path):
+    train, valid = tmp_path / "t.csv", tmp_path / "v.csv"
+    for path, seed in ((train, 1), (valid, 2)):
+        with open(path, "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=FIELDS); w.writeheader()
+            for axis in TRUE:
+                w.writerows(_run_rows(axis, seed))
+    samples, counters = fit.load_sweep_samples(train)
+    fits = fit.fit_all_axes(samples, delay_values=[0.0], validation_fraction=0.25, refine=False,
+                            theta_residual_weight=0.5, load_counters=counters, f5_lead_s=0.1)
+    report = fit.build_report(csv_path=train, manifest_path=None, manifest=None, load_counters=counters,
+                              delay_values=[0.0], validation_fraction=0.25, refine=False, quality_filters={}, fits=fits)
+    for axis, truth in TRUE.items():
+        c = next(x for x in report["axes"][axis]["model_comparison"] if x["model"] == MODEL_NAME)["coefficients"]
+        assert c["tau_s"] == pytest.approx(truth.tau_s, rel=0.03)
+    v = validate.build_validation_report(report, fit_report_path=tmp_path / "r.json", validation_csv=valid,
+                                         min_command_abs_rad_s=0.1)
+    for axis in TRUE:
+        # Exact model; the residue (~0.9 mrad) is the run starting one sample late (the loader drops the
+        # first row, which has no velocity yet).
+        assert v["axes"][axis]["metrics"]["theta_rmse"] < 2e-3

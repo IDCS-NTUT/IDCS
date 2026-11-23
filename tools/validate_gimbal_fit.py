@@ -26,6 +26,7 @@ from tools.fit_gimbal_response import (
     _discrete_metrics,
     _metrics,
     _sequences,
+    _sequences_for,
     _simulate_discrete_sequence,
     _simulate_sequence,
     load_sweep_samples,
@@ -70,7 +71,7 @@ def _smoothed_metrics(entry: Mapping[str, Any], axis_samples: Sequence[Any]) -> 
     parameters = entry["parameters"]
     delay_s = float(parameters.get("delay_s", 0.0))
     theta_res, omega_res, dirs, us = [], [], [], []
-    for seq in _sequences(axis_samples):
+    for seq in _sequences_for(axis_samples, str(entry.get("selected_model", ""))):
         if len(seq) < 2:
             continue
         if candidate is not None:

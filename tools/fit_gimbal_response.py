@@ -422,6 +422,22 @@ def split_full_trace_by_active_groups(
     return train, validation, train_keys, val_keys
 
 
+def _runs(samples: Sequence[SweepSample]) -> list[list[SweepSample]]:
+    """Continuous recorded runs in file order: a new run starts at an axis change or a time reset
+    (concatenated sweep files). The F5 follower carries state (the lag behind its reference) from one
+    step into the next, so it must be simulated over whole runs, never restarted per step group."""
+    runs: list[list[SweepSample]] = []
+    for sample in samples:
+        if not runs or sample.axis != runs[-1][-1].axis or sample.t < runs[-1][-1].t:
+            runs.append([])
+        runs[-1].append(sample)
+    return runs
+
+
+def _sequences_for(samples: Sequence[SweepSample], model_name: str) -> list[list[SweepSample]]:
+    return _runs(samples) if model_name == F5_FOLLOWER_MODEL else _sequences(samples)
+
+
 def _sequences(samples: Sequence[SweepSample]) -> list[list[SweepSample]]:
     groups = _group_samples(samples)
     return [groups[key] for key in sorted(groups)]
@@ -819,7 +835,7 @@ def _discrete_residual_arrays(
     theta_res: list[np.ndarray] = []
     omega_res: list[np.ndarray] = []
     directions: list[np.ndarray] = []
-    for seq in _sequences(samples):
+    for seq in _sequences_for(samples, model_name):
         if len(seq) < 2:
             continue
         sim = _simulate_discrete_sequence(seq, coeffs=coeffs, delay_s=delay_s, model_name=model_name)
@@ -886,7 +902,7 @@ def _discrete_residual_metadata_arrays(
     directions: list[np.ndarray] = []
     profiles: list[np.ndarray] = []
     accel_bytes: list[np.ndarray] = []
-    for seq in _sequences(samples):
+    for seq in _sequences_for(samples, model_name):
         if len(seq) < 2:
             continue
         sim = _simulate_discrete_sequence(seq, coeffs=coeffs, delay_s=delay_s, model_name=model_name)
@@ -960,10 +976,10 @@ def _fit_follower_model(
     axis_data = _axis_samples(samples, axis)
     if len(axis_data) < 8:
         return None
-    train, validation, train_groups, validation_groups = split_full_trace_by_active_groups(
-        axis_data, validation_fraction)
-    if not train or not validation:
-        return None
+    # Whole runs only (see _runs): an internal split would cut runs apart. The internal "validation"
+    # is therefore the training fit; qualification comes from the independent validation file.
+    train = validation = list(axis_data)
+    train_groups = validation_groups = sorted({sample.group_key for sample in axis_data})
     dts = np.diff(np.asarray([sample.t for sample in train], dtype=float))
     dt_s = float(np.median(dts[dts > 0])) if np.any(dts > 0) else 0.02
 
@@ -989,6 +1005,7 @@ def _fit_follower_model(
                                  params=_discrete_to_continuous_params(coeffs), load_counters=load_counters)
     if coeffs["speed_scale"] >= 4.99:
         warnings.append("speed cap never binding (speed_scale at its bound)")
+    warnings.append("internal validation = training runs (whole-run model); use the independent validation report")
     return DiscreteModel(name=F5_FOLLOWER_MODEL, coeffs=coeffs, delay_s=0.0, train_metrics=train_metrics,
                          validation_metrics=validation_metrics, warnings=warnings,
                          train_groups=train_groups, validation_groups=validation_groups)

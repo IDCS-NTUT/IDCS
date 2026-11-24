@@ -50,9 +50,13 @@ def serial_status():
 
 
 def profile_digests(config_dir: Path, sources):
-    from common.config import load_config_bundle, resolve_config_paths
+    from common.config import resolve_config_paths
+    from common.live_config import runtime_bundle
     from jetson.control.resident import ResidentControlProfile
-    data = load_config_bundle(resolve_config_paths(str(config_dir))).mutable_copy()
+    # The same source as the coordinator (jetson.resident_operator): files plus the host's live overlay. Files
+    # alone missed a live controller change and every enable failed 'hardware profile outside bench grant'
+    # (bench 2026-11-24, controller.max_travel_rad set live).
+    data = runtime_bundle(resolve_config_paths(str(config_dir), "configs/bench/hil_session.yaml")).mutable_copy()
     clock = {"sim": "pc_monotonic", "camera": "jetson_monotonic"}
     return tuple(ResidentControlProfile.from_config(data, source_clock=clock[s]).digest for s in sources)
 

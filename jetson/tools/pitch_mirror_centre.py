@@ -23,7 +23,7 @@ PA, PB = 2, 3
 
 def main(argv=None, bus=None, clock=time.monotonic, sleep=time.sleep):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=115200)
+    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=256000)
     p.add_argument('--target-a', type=int, required=True, help='A counts (+ = down; 0 = level after 92H)')
     p.add_argument('--pitch-b-offset', type=int, default=0)
     p.add_argument('--rpm', type=int, default=2); p.add_argument('--acc', type=int, default=50)

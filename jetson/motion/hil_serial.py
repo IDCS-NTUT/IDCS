@@ -144,8 +144,19 @@ class HilSerialOwner:
         # Stall status and step counts every round; the encoder (agreement check) on alternate rounds, so rounds
         # are shorter and each axis's position refreshes more often (rehearsal 2026-11-23). Stall status stays
         # every round: it must be <=100 ms old while moving.
-        self._full_round=not getattr(self,'_full_round',False)
-        functions=(('0x3E',1),('0x33',4),('0x31',6)) if self._full_round else (('0x3E',1),('0x33',4))
+        # Step counts every round; stall status and the encoder every Nth round, staggered (user 2026-11-24:
+        # 50 Hz motor writes; at 256000 baud 7 transactions per 20 ms round did not fit, ~5 do).
+        tun=hil_timing.tuning()
+        n=self._round_index=getattr(self,'_round_index',-1)+1
+        # Strict mode keeps the qualified pattern: stall status every round, the encoder every 2nd.
+        stall_every,encoder_every,encoder_phase=((1,2,0) if soft_check.strict() else
+            (max(1,int(tun.stall_read_every)),max(1,int(tun.encoder_read_every)),max(1,int(tun.encoder_read_every))//2))
+        functions=[('0x33',4)]
+        # Until every motor has feedback (after authorize/restart), read everything each round as before.
+        starting=any(address not in self.feedback for address in self.grant.envelope.addresses)
+        if starting or n%stall_every==0:functions.insert(0,('0x3E',1))
+        if starting or n%encoder_every==encoder_phase:functions.append(('0x31',6))
+        self._full_round=('0x31',6) in functions
         for address in self.grant.envelope.addresses:
             for function,length in functions:
                 cmd=SerialCommand(cmd_id=f'hil-pose:{address}:{function}:{self.clock()}',

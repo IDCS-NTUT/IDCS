@@ -51,7 +51,7 @@ def main() -> int:
 
     value = 1 if args.on else 0
     results = {}
-    with RS485Bus(port, baudrate=int(gimbal.get("baudrate", 115200)), timeout=0.12, max_retries=1) as bus:
+    with RS485Bus(port, baudrate=int(gimbal.get("baudrate", 256000)), timeout=0.12, max_retries=1) as bus:
         for addr in motor_addresses(gimbal):
             try:
                 reply = bus.send_command(addr, ENABLE, [value], expected_response_len=1)

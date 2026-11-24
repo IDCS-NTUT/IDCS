@@ -105,8 +105,25 @@ class PortChannel:
         return chunk
 
 
+# Non-standard rates (drivers at 256000 since 2026-11-24) go through Linux termios2/BOTHER, as pyserial does.
+CUSTOM_BAUDS = (256000,)
+_TCGETS2, _TCSETS2, _BOTHER = 0x802C542A, 0x402C542B, 0o010000
+
+
+def _set_custom_baud(fd, baud):
+    import array
+    import fcntl
+    import termios
+    buf = array.array("i", [0] * 64)
+    fcntl.ioctl(fd, _TCGETS2, buf)
+    buf[2] &= ~termios.CBAUD
+    buf[2] |= _BOTHER
+    buf[9] = buf[10] = baud
+    fcntl.ioctl(fd, _TCSETS2, buf)
+
+
 @contextmanager
-def exclusive_port(port, baud=115200, *, probe=port_holders):
+def exclusive_port(port, baud=256000, *, probe=port_holders):
     """Pre-open owner scan, device flock, TIOCEXCL, then close-race owner scan.
 
     No pyserial or RS485Bus startup. TIOCEXCL prevents later ordinary opens;
@@ -117,7 +134,7 @@ def exclusive_port(port, baud=115200, *, probe=port_holders):
     import tty
 
     baud_constant = getattr(termios, "B" + str(baud), None)
-    if baud_constant is None:
+    if baud_constant is None and baud not in CUSTOM_BAUDS:
         raise ValueError("unsupported baud")
     device = Path(port).resolve(strict=True)
     before = device.stat()
@@ -141,8 +158,10 @@ def exclusive_port(port, baud=115200, *, probe=port_holders):
         tty.setraw(fd, termios.TCSANOW)
         settings = termios.tcgetattr(fd)
         settings[2] |= termios.CLOCAL | termios.CREAD
-        settings[4] = settings[5] = baud_constant
+        settings[4] = settings[5] = baud_constant if baud_constant is not None else termios.B38400
         termios.tcsetattr(fd, termios.TCSANOW, settings)
+        if baud_constant is None:
+            _set_custom_baud(fd, baud)
         yield PortChannel(fd)
     finally:
         try:
@@ -271,7 +290,7 @@ def summary(report):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True)
-    parser.add_argument("--baud", type=int, default=115200)
+    parser.add_argument("--baud", type=int, default=256000)
     for role, address in DEFAULT_ADDRESSES.items():
         parser.add_argument("--" + role.replace("_", "-") + "-address", type=int, default=address)
     parser.add_argument("--rounds", type=int, default=3)

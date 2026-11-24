@@ -53,7 +53,7 @@ def summarize(trials: list[tuple[float, bool, float | None]]) -> dict:
 
 def main(argv=None, bus=None, clock=time.monotonic, sleep=time.sleep):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=115200)
+    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=256000)
     p.add_argument('--delays-ms', default='0,1,2,3,4,5,6,8,10,12,15,20')
     p.add_argument('--repeats', type=int, default=20); p.add_argument('--acc', type=int, default=50)
     p.add_argument('--move-limit', type=int, default=20, help='counts; ~0.44 deg')

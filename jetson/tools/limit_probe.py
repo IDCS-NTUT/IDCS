@@ -114,7 +114,7 @@ def move(motor: Motor, level: int, acc: int, *, move_s: float, settle_s: float) 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", default="/dev/ttyCH341USB0")
-    parser.add_argument("--baud", type=int, default=115200)
+    parser.add_argument("--baud", type=int, default=256000)
     parser.add_argument("--addr", type=int, required=True)
     parser.add_argument("--levels", default="1,2,4,6,8,10,12", help="F6 speed levels, ascending")
     parser.add_argument("--accel-bytes", default="10,50,150,255", help="F6 acceleration bytes")

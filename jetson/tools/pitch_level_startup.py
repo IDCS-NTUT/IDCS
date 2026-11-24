@@ -49,7 +49,7 @@ class Mpu9255(_Mpu9255):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=115200)
+    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=256000)
     p.add_argument('--rpm', type=int, default=2); p.add_argument('--acc', type=int, default=50)
     p.add_argument('--imu-bus', type=int, default=7)
     p.add_argument('--settle-s', type=float, default=1.5, help='wait before each IMU averaging window')

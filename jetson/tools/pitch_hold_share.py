@@ -21,7 +21,7 @@ PA = 2
 def main(argv=None, bus=None, sleep=time.sleep):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument('state', choices=('on', 'off'))
-    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=115200)
+    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=256000)
     p.add_argument('--record', type=Path, default=None)
     a = p.parse_args(argv)
     if bus is None:

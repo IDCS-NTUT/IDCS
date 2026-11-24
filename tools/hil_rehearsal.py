@@ -98,7 +98,7 @@ class SimPort:
             self.log.flush()
         if reply is not None:
             with self.lock:
-                self.pending.append((now + len(frame) * 10 / 115200 + REPLY_DELAY_S, reply))
+                self.pending.append((now + len(frame) * 10 / 256000 + REPLY_DELAY_S, reply))
         return len(frame)
 
     def flush(self):
@@ -144,7 +144,7 @@ def serve_sim(log_path, commands="tcp://127.0.0.1:25576"):
     holder = {}
 
     def owner_factory():
-        owner = HilSerialOwner(capable=True, bus_factory=lambda: SimBus("sim", baudrate=115200, timeout=.05, max_retries=5),
+        owner = HilSerialOwner(capable=True, bus_factory=lambda: SimBus("sim", baudrate=256000, timeout=.05, max_retries=5),
                                grant_reader=ConfiguredGrantReader(),
                                boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(), clock=time.monotonic_ns)
         holder["owner"] = owner
@@ -164,7 +164,7 @@ def serve_sim(log_path, commands="tcp://127.0.0.1:25576"):
         elif time.monotonic() - t0 > 0.005:
             print(json.dumps(dict(slow_status_ms=round((time.monotonic() - t0) * 1000, 1), t=round(t0, 4))), flush=True)
 
-    return serve(port="sim", baud=115200, commands=commands, owner_factory=owner_factory, on_rpc=on_rpc)
+    return serve(port="sim", baud=256000, commands=commands, owner_factory=owner_factory, on_rpc=on_rpc)
 
 
 # ---------------------------------------------------------------- scripted panel run

@@ -136,9 +136,9 @@ def test_null_move_then_lead_targets_and_hold(monkeypatch):
         receipt = command_at(f, .3, .3)
         assert receipt.accepted, receipt
     yaw = [x for x in f.bus.f5 if x[0] == 1]
-    # Moving targets are rewritten every 40 ms (two 20 ms ticks; each target leads by 100 ms):
+    # Moving targets are rewritten every 20 ms controller tick (50 Hz, user 2026-11-24; each leads by 100 ms):
     axis = f.grant[0].envelope.axes[0]
-    low, high = f5.rad_to_counts(axis, .3 * .04), f5.rad_to_counts(axis, .3 * .06)  # 40-60 ms between writes
+    low, high = f5.rad_to_counts(axis, .3 * .02), f5.rad_to_counts(axis, .3 * .04)  # 20-40 ms between writes
     assert low - 2 <= yaw[-1][3] - yaw[-2][3] <= high + 2  # integrated reference, not the encoder
     assert yaw[-1][1] == f5.rate_to_rpm(f.grant[0].envelope.axes[0], .3)
 

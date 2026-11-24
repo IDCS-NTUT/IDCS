@@ -10,7 +10,7 @@ def bus(timeout, retries):
     class SimBus(RS485Bus):
         def __post_init__(self):
             self._serial = SimPort(timeout=self.timeout)
-    return SimBus("sim", baudrate=115200, timeout=timeout, max_retries=retries)
+    return SimBus("sim", baudrate=256000, timeout=timeout, max_retries=retries)
 
 
 def test_sim_reproduces_the_bench_yaw_miss_and_the_fix():
@@ -135,7 +135,7 @@ def test_threaded_serial_owner_answers_status_while_the_bus_is_busy():
                                         grant_reader=lambda: g, boot_id="boot", clock=time.monotonic_ns, session="serial")
         return owner_box["o"]
     stop = threading.Event()
-    server = threading.Thread(target=serve, kwargs=dict(port="sim", baud=115200, commands=endpoint,
+    server = threading.Thread(target=serve, kwargs=dict(port="sim", baud=256000, commands=endpoint,
                               owner_factory=factory, stop_event=stop), daemon=True)
     server.start()
     ctx = zmq.Context()
@@ -176,7 +176,7 @@ def test_status_poller_keeps_a_fresh_snapshot_without_blocking_the_caller():
     stop = threading.Event()
     factory = lambda: HilSerialOwner(capable=True, bus_factory=lambda: None, grant_reader=lambda: None,
                                      boot_id="boot", clock=time.monotonic_ns, session="serial-x")
-    server = threading.Thread(target=serve, kwargs=dict(port="sim", baud=115200, commands=endpoint,
+    server = threading.Thread(target=serve, kwargs=dict(port="sim", baud=256000, commands=endpoint,
                               owner_factory=factory, stop_event=stop), daemon=True)
     server.start()
     poller = StatusPoller(endpoint).start()

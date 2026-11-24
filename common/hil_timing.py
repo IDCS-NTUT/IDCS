@@ -47,7 +47,10 @@ class HilTuning:
     refresh_reuse_ms: float = 8.0            # apply's pre-check reuses a status this fresh
     stop_reuse_ms: float = 150.0             # a confirmed stop is reused this long while stopped
     hold_rewrite_ms: float = 100.0           # unchanged hold/null targets rewritten at most this often
-    motion_rewrite_ms: float = 40.0          # moving targets rewritten after this (F5 lead covers the gap)
+    motion_rewrite_ms: float = 20.0          # moving targets rewritten every controller tick (50 Hz, user
+                                             # 2026-11-24; 40 ms re-planned the drivers' moves at 25 Hz)
+    stall_read_every: int = 4                # stall status read every Nth feedback round (was every round)
+    encoder_read_every: int = 4              # encoder (step agreement) read every Nth round (was every 2nd)
     motion_rewrite_rate: float = 0.1         # ... or on a rate change above this (rad/s)
     accel_jitter_ms: float = 20.0            # one controller tick of timing jitter in the speed-up check
     feedback_round_ms: float = 20.0          # serial owner feedback round period
@@ -105,7 +108,7 @@ def limits_dict(value: HilLimits | None = None) -> dict:
     return asdict(value or limits())
 
 
-def check_budget(lim: HilLimits | None = None, tun: HilTuning | None = None, *, bus_ms: float = 3.0,
+def check_budget(lim: HilLimits | None = None, tun: HilTuning | None = None, *, bus_ms: float = 2.3,
                  axes: int = 2, write_ms: float | None = None, overhead_ms: float = 1.5) -> list[dict]:
     """Rows of (check, value, limit, ok). ``bus_ms``: measured RS485 read round trip (3.0 ms, 2026-11-23);
     ``overhead_ms``: serial owner time per transaction beyond the wire (1.5 ms measured in the rehearsal).
@@ -123,7 +126,7 @@ def check_budget(lim: HilLimits | None = None, tun: HilTuning | None = None, *, 
         'margin must cover two renewal intervals and stay under the permit')
     # Feedback age: worst = one feedback round period + reading a full round (3 reads/axis) + motion writes
     # in between + poller age, against the limit.
-    full_round = axes * 3 * bus_ms
+    full_round = axes * bus_ms * (1 + 1 / tun.stall_read_every + 1 / tun.encoder_read_every)
     writes = axes * write_ms * (tun.feedback_round_ms / tun.motion_rewrite_ms + 1)
     worst_feedback = tun.feedback_round_ms + full_round + writes + tun.poller_max_age_ms
     row('worst feedback age (ms)', worst_feedback, lim.feedback_max_age_ms, worst_feedback <= lim.feedback_max_age_ms,

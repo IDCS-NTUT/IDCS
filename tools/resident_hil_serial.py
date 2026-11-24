@@ -72,7 +72,7 @@ def main(argv=None):
     parser.add_argument('--config',default='configs/base')
     parser.add_argument('--commands',type=loopback_endpoint,default='tcp://127.0.0.1:25576')
     parser.add_argument('--port',default='/dev/ttyCH341USB0')
-    parser.add_argument('--baud',type=int,default=115200)
+    parser.add_argument('--baud',type=int,default=256000)
     parser.add_argument('--check',action='store_true')
     args=parser.parse_args(argv)
     config=runtime_bundle(resolve_config_paths(args.config)).mutable_copy()

@@ -47,7 +47,7 @@ def main() -> int:
     frame = 0
     try:
         with RS485Bus(args.port or str(gimbal.get("serial_port", "/dev/ttyCH341USB0")),
-                      int(args.baud or gimbal.get("baudrate", 115200)),
+                      int(args.baud or gimbal.get("baudrate", 256000)),
                       timeout=float(gimbal.get("timeout", 0.01)), max_retries=int(gimbal.get("retries", 1))) as bus:
             yaw = MksServo42Axis(bus, int(gimbal.get("yaw_addr", 1)), counts_per_rev=int(gimbal.get("counts_per_rev", 16384)), gear_ratio=float(gimbal.get("yaw_gear_ratio", 1.0)))
             pitch_a = MksServo42Axis(bus, int(gimbal.get("pitch_motor_a_addr", 2)), counts_per_rev=int(gimbal.get("counts_per_rev", 16384)), gear_ratio=float(gimbal.get("pitch_gear_ratio", 1.0)))

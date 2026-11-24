@@ -152,7 +152,7 @@ def chirp_plan(f0, f1, duration_s, max_rate, max_accel, pos_amp, hz):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--axis', choices=('yaw', 'pitch'), required=True)
-    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=115200)
+    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=256000)
     p.add_argument('--rates', default='0.2,0.5,0.8,1.0'); p.add_argument('--max-rate', type=float, default=1.05)
     p.add_argument('--step-s', type=float, default=0.4); p.add_argument('--settle-s', type=float, default=0.6)
     p.add_argument('--random-steps', type=int, default=6); p.add_argument('--seed', type=int, default=1)

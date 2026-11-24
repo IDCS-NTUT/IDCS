@@ -203,7 +203,7 @@ def run_once(act: Actuator, scenario, *, kp, ki, kd, latency_s, args, trace, ff=
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument('--axis', choices=('yaw', 'pitch'), required=True)
-    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=115200)
+    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=256000)
     p.add_argument('--kps', default='4,8,12,16'); p.add_argument('--ki', type=float, default=0.0)
     p.add_argument('--kd', type=float, default=0.0); p.add_argument('--latencies-ms', default='0,60,120')
     p.add_argument('--repeats', type=int, default=2)

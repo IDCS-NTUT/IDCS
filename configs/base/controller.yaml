@@ -106,7 +106,9 @@ resident_hil:
     refresh_reuse_ms: 8.0
     stop_reuse_ms: 150.0
     hold_rewrite_ms: 100.0
-    motion_rewrite_ms: 40.0
+    motion_rewrite_ms: 20.0           # every controller tick (50 Hz motor writes, user 2026-11-24)
+    stall_read_every: 4
+    encoder_read_every: 4
     motion_rewrite_rate: 0.1
     accel_jitter_ms: 20.0
     feedback_round_ms: 20.0

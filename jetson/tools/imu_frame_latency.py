@@ -99,7 +99,7 @@ class Camera:
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=115200)
+    p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=256000)
     p.add_argument('--moves', type=int, default=20); p.add_argument('--step-deg', type=float, default=4.0)
     p.add_argument('--rpm', type=int, default=10); p.add_argument('--acc', type=int, default=50)
     p.add_argument('--pause-s', type=float, default=0.5)

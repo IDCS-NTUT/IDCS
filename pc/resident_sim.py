@@ -274,7 +274,9 @@ class ResidentSimRenderer:
 
     def current_pose_delay_ns(self):
         real=self.selection is not None and self.selection.backend=='real'
-        return self.hil_pose_delay_ns if real else self.pose_delay_ns
+        # A calculated render pose (every 5 ms, jetson.motion.render_model) needs only the software-SIM delay.
+        modelled=self.last_pose is not None and self.last_pose.modelled
+        return self.hil_pose_delay_ns if real and not modelled else self.pose_delay_ns
 
     def pose_at(self,t_ns):
         """(pan, tilt, pan_rate, tilt_rate) between the two samples around ``t_ns``; None if not bracketed."""

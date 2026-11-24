@@ -972,6 +972,8 @@
   "resident_hil.tuning.feedback_round_ms": {"max": 100, "min": 5, "tier": "restart", "types": ["number"]},
   "resident_hil.tuning.hold_rewrite_ms": {"max": 200, "min": 0, "tier": "restart", "types": ["number"]},
   "resident_hil.tuning.late_completion_grace_ms": {"max": 20, "min": 0, "tier": "restart", "types": ["number"]},
+  "resident_hil.tuning.render_model_horizon_ms": {"max": 100, "min": 20, "tier": "restart", "types": ["number"]},
+  "resident_hil.tuning.render_model_max_error_mrad": {"max": 50, "min": 1, "tier": "restart", "types": ["number"]},
   "resident_hil.tuning.sim_hil_pose_delay_ms": {"max": 100, "min": 0, "tier": "restart", "types": ["number"]},
   "resident_hil.tuning.motion_rewrite_ms": {"max": 90, "min": 0, "tier": "restart", "types": ["number"]},
   "resident_hil.tuning.motion_rewrite_rate": {"max": 0.5, "min": 0, "tier": "restart", "types": ["number"]},

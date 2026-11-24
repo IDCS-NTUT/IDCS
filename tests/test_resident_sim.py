@@ -299,3 +299,13 @@ def test_hil_pose_delay_defaults_to_the_timing_tuning_and_is_bounded():
     assert owner.hil_pose_delay_ns==hil_timing.tuning().ns('sim_hil_pose_delay_ms')
     with pytest.raises(ValueError,match='HIL pose delay'):
         ResidentSimRenderer(owner.camera,owner.scenes,hil_pose_delay_ns=150_000_000)
+
+
+def test_modelled_render_pose_uses_the_software_sim_delay_and_measured_falls_back():
+    owner=ResidentSimRenderer(renderer().camera,renderer().scenes,hil_pose_delay_ns=70_000_000)
+    commit(owner,1);_as_real(owner)
+    assert owner.current_pose_delay_ns()==70_000_000
+    owner.last_pose=type('P',(),{'modelled':True})()
+    assert owner.current_pose_delay_ns()==owner.pose_delay_ns==18_000_000
+    owner.last_pose=type('P',(),{'modelled':False})()
+    assert owner.current_pose_delay_ns()==70_000_000

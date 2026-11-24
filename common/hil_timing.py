@@ -59,6 +59,9 @@ class HilTuning:
     late_completion_grace_ms: float = 10.0   # a write admitted in time may complete this much after validity
     sim_hil_pose_delay_ms: float = 70.0      # SIM HIL: frames show the mount pose this long ago, interpolated
                                              # between motor-feedback samples (software SIM: 18 ms, 5 ms poses)
+                                             # -- the fallback when the render pose model is off
+    render_model_horizon_ms: float = 80.0    # calculated render pose: newest step read at most this old
+    render_model_max_error_mrad: float = 10.0  # model off after 3 consecutive read-vs-prediction errors above
     nice: int = -10                          # session drop-in CPU priority for control-path units
 
     def ns(self, name):
@@ -143,6 +146,9 @@ def check_budget(lim: HilLimits | None = None, tun: HilTuning | None = None, *, 
     # longest interval between samples (one round period + reading a round + writes in between); and the
     # newest sample must still pass the renderer's pose-age check (the feedback limit) when the frame is drawn.
     sample_gap = tun.feedback_round_ms + full_round + writes
+    row('render model horizon vs feedback sample gap', tun.render_model_horizon_ms, sample_gap,
+        sample_gap < tun.render_model_horizon_ms <= lim.feedback_max_age_ms,
+        'the model must bridge the worst gap between step reads, never past the feedback age limit')
     row('SIM HIL render delay vs feedback sample gap', tun.sim_hil_pose_delay_ms, sample_gap,
         sample_gap < tun.sim_hil_pose_delay_ms < lim.feedback_max_age_ms,
         'delay must exceed the worst sample gap and stay under the feedback age limit')

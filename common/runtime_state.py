@@ -95,9 +95,13 @@ class MotionPose(RuntimeModel):
     clock_domain: Literal['jetson_monotonic'] = 'jetson_monotonic'
     state: CamState
     clock_mapping:RuntimeClockMapping | None=None
+    # SIM HIL render stream only (jetson.motion.render_model): calculated from the step reads, not measured.
+    modelled: bool = False
 
     @model_validator(mode='after')
     def qualified(self):
+        if self.modelled and self.token.backend != 'real':
+            raise ValueError('only real-backend render poses can be modelled')
         state = self.state
         if not all(math.isfinite(v) for v in (state.pan, state.tilt, state.pan_rate,
                 state.tilt_rate, state.home_pan, state.home_tilt) if v is not None):

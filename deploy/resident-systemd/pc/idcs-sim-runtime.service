@@ -13,7 +13,7 @@ WorkingDirectory=@RELEASE@
 Environment=PYTHONPATH=@RELEASE@ PYTHONUNBUFFERED=1 IDCS_RUNTIME_TOPOLOGY=resident
 ExecStartPre=@PYTHON@ -m common.pc_host --require-active @PC_HOST_ID@
 ExecStartPre=@PYTHON@ tools/runtime_process_guard.py --module pc.sim_runtime --module pc.streamer
-ExecStart=@PYTHON@ -m pc.sim_runtime --config configs/base --extra-config configs/sim/v2_scene.yaml,configs/sim/renderer.yaml --swarm-config configs/sim/swarm.yaml --fast-config configs/sim/target_fast.yaml --host 192.168.0.5 --port 5000 --headers tcp://192.168.0.5:5555 --pose tcp://192.168.0.5:5558 --feedback tcp://192.168.0.5:25568 --scene-bind tcp://127.0.0.1:25572 --seed-truth-bind tcp://127.0.0.1:25573
+ExecStart=@PYTHON@ -m pc.sim_runtime --config configs/base --extra-config configs/sim/v2_scene.yaml,configs/sim/renderer.yaml --swarm-config configs/sim/swarm.yaml --fast-config configs/sim/target_fast.yaml --host 192.168.0.5 --port 5000 --headers tcp://192.168.0.5:5555 --pose tcp://192.168.0.5:5577 --feedback tcp://192.168.0.5:25568 --scene-bind tcp://127.0.0.1:25572 --seed-truth-bind tcp://127.0.0.1:25573
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=15

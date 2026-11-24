@@ -141,6 +141,7 @@ class ResidentController:
 
     def pose(self, pose: MotionPose, *, now_ns: int):
         if pose.token != self.token: return False
+        if pose.modelled:return False  # measured poses only; the calculated pose is for the SIM renderer
         if self.token.backend=='real' and pose.state.hardware_available is not True:return False
         samples = (pose.state.pan_sample_monotonic_ns, pose.state.tilt_sample_monotonic_ns)
         if (pose.state.state_monotonic_ns > now_ns

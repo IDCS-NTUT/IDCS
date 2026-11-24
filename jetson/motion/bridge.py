@@ -158,6 +158,18 @@ class ResidentMotionBridge:
         self.fault='backend completion failed: '+str(reason)
         return ApplyReceipt(False,self.fault)
 
+    def render_sample(self, state: MotionPose, *, now_ns: int) -> MotionPose:
+        """The SIM renderer's pose: calculated from the step reads in HIL (flagged ``modelled``) when the backend's
+        model is on, else the measured pose itself."""
+        render = getattr(self.backend, 'render_pose', None)
+        value = None if self.backend.kind != 'real' or render is None or self.fault is not None else render(now_ns)
+        if value is None:
+            return state
+        yaw, pitch, yaw_rate, pitch_rate = value
+        return state.model_copy(update={'modelled': True, 'state': state.state.model_copy(update=dict(
+            pan=yaw, tilt=pitch, pan_rate=yaw_rate, tilt_rate=pitch_rate, state_monotonic_ns=now_ns,
+            pan_sample_monotonic_ns=now_ns, tilt_sample_monotonic_ns=now_ns))})
+
     def sample(self, *, now_ns: int) -> MotionPose | None:
         self._time(now_ns)
         permit_expired = (self.backend.kind == 'real' and self.real_permit_until_ns is not None

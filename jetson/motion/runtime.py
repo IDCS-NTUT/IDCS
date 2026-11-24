@@ -136,6 +136,8 @@ def main(argv=None):
         help='PC clock responder for software-only cross-clock pose mapping')
     # The PC renderer interpolates each frame between two pose samples, so its
     # render delay must exceed this period; 5 ms keeps that delay ~12 ms.
+    parser.add_argument('--render-pose-export',type=lambda value:tcp_endpoint(value,bind=True),
+        help='SIM renderer pose PUB: the pose stream, calculated from step reads in HIL (flagged modelled)')
     parser.add_argument('--pose-period-ms',type=float,default=5.,
         help='pose publication period (the controller still ticks at 50 Hz)')
     parser.add_argument('--hil-panel',type=loopback_endpoint,default='tcp://127.0.0.1:25556',
@@ -198,6 +200,10 @@ def main(argv=None):
         commands=socket(zmq.REP,args.commands,True);intents=socket(zmq.SUB,args.intents,False)
         pose=socket(zmq.PUB,args.pose,True)
         if args.pose_export:pose.bind(args.pose_export)
+        render_pose=None
+        if args.render_pose_export:
+            render_pose=socket(zmq.PUB,args.render_pose_export,True)
+        render_stats_s=time.monotonic()
         hil_panel=None
         if hil_capable:
             hil_panel=socket(zmq.SUB,args.hil_panel,False);hil_panel.setsockopt(zmq.RCVHWM,64)
@@ -271,6 +277,12 @@ def main(argv=None):
                             offset_min_ns=bounds.offset_min_ns,offset_max_ns=bounds.offset_max_ns,
                             observed_jetson_ns=bounds.observed_jetson_ns,max_drift_ppm=bounds.max_drift_ppm)})
                 if state is not None:pose.send_string(state.model_dump_json(),flags=zmq.NOBLOCK)
+                if state is not None and render_pose is not None:
+                    render_pose.send_string(owner.bridge.render_sample(state,now_ns=now).model_dump_json(),flags=zmq.NOBLOCK)
+                stats=getattr(owner.bridge.backend,'render_model_stats',None)
+                if stats is not None and time.monotonic()-render_stats_s>=5:
+                    render_stats_s=time.monotonic();value=stats()
+                    if value is not None and value['checks']:print('[render-model] '+json.dumps(value),flush=True)
                 next_tick=advance_deadline(next_tick,time.monotonic_ns(),int(args.pose_period_ms*1e6))
             marks.append(('sample',time.monotonic_ns()))
             if marks[-1][1]-marks[0][1]>SLOW_LOOP_NS and time.monotonic()-slow_log_s>SLOW_LOG_GAP_S:

@@ -86,6 +86,10 @@ class RealMotionBackend:
 
     def prepare(self,token,now_ns):
         if token.backend!='real':raise ValueError('real token required')
+        from jetson.motion.render_model import RenderPoseModel
+        tun=hil_timing.tuning()
+        self.render_model=RenderPoseModel(accel_rad_s2=self.grant.envelope.acceleration_limit,
+            horizon_ns=tun.ns('render_model_horizon_ms'),max_error_rad=tun.render_model_max_error_mrad/1000)
         self.sample(now_ns)  # no pose substitution or unqualified origin
         self.token=token;self.stop_requested=False
 
@@ -321,8 +325,22 @@ class RealMotionBackend:
         if len(pitch)==2 and self._pitch_twist_fault(abs(values[pitch[0].address]-values[pitch[1].address]),now_ns):
             raise ValueError('dual-pitch divergence')
         self._slip_check(now_ns,values,yaw,pitch)
+        model=getattr(self,'render_model',None)
+        if model is not None:
+            commanded=getattr(self,'last_rates',(0.,0.))
+            model.observe('yaw',stamps[yaw.address],values[yaw.address],rates[yaw.address],commanded[0])
+            model.observe('pitch',stamps[pitch[0].address],values[pitch[0].address],rates[pitch[0].address],commanded[1])
         return PoseSample(now_ns,values[yaw.address],values[pitch[0].address],rates[yaw.address],rates[pitch[0].address],True,
             stamps[yaw.address],min(stamps[a.address] for a in pitch))
+
+    def render_pose(self,now_ns):
+        """Calculated (yaw, pitch, yaw_rate, pitch_rate) for the SIM renderer, or None (jetson.motion.render_model)."""
+        model=getattr(self,'render_model',None)
+        return None if model is None else model.pose(now_ns,getattr(self,'last_rates',(0.,0.)))
+
+    def render_model_stats(self):
+        model=getattr(self,'render_model',None)
+        return None if model is None else model.stats()
 
     def _slip_check(self,now_ns,values,yaw,pitch):
         # Warning-only: any failure here is recorded and must never affect motion.

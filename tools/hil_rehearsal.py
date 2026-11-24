@@ -255,6 +255,24 @@ class IntentRecorder(threading.Thread):
             self.out.flush()
 
 
+class ExternalPanel:
+    """The PC panel drives the switches (``pc-run`` on the PC): each change is printed as a PANEL line and
+    applied only after the PC side acknowledges it on stdin. The Pi panel runtime keeps running."""
+    session = None
+
+    def __init__(self):
+        self.halt = threading.Event()
+
+    def start(self):
+        pass
+
+    def set(self, **kw):
+        print("PANEL " + json.dumps(kw), flush=True)
+        reply = sys.stdin.readline().strip()
+        if reply != "ok":
+            raise RuntimeError("PC panel did not acknowledge: " + reply)
+
+
 def operator(command, **kw):
     import zmq
     with zmq.Context() as ctx, ctx.socket(zmq.REQ) as s:
@@ -291,13 +309,16 @@ def run(args):
             time.sleep(0.2)
         raise RuntimeError(f"{label}: {json.dumps(last)[:600]}")
 
-    panel = Panel(args.panel); panel.start()
+    panel = ExternalPanel() if args.external_panel else Panel(args.panel); panel.start()
     recorder = IntentRecorder(str(Path(args.report).with_name("intents.jsonl"))); recorder.start()
     try:
         step("panel", session=panel.session); time.sleep(2.0)
         owner = owner_status()
         step("owner", **{k: owner.get(k) for k in ("real_capable", "hil_state", "panel_session")})
-        if owner.get("panel_session") != panel.session:
+        if args.external_panel:
+            if not owner.get("panel_session"):
+                raise RuntimeError("owner sees no Pi panel session (is idcs-manual on the Pi running?)")
+        elif owner.get("panel_session") != panel.session:
             raise RuntimeError("owner does not see the rehearsal panel (is idcs-manual on the Pi stopped?)")
         out = Path(args.grant_out)
         draft = subprocess.run([sys.executable, "tools/hil_grant_draft.py", "--sources", "camera",
@@ -378,8 +399,74 @@ def main(argv=None):
     r.add_argument("--sim-log", required=True); r.add_argument("--report", required=True)
     r.add_argument("--grant-out", required=True)
     r.add_argument("--calibration", required=True); r.add_argument("--qualification", required=True)
+    r.add_argument("--external-panel", action="store_true", help="switches come from the PC panel (pc-run)")
+    c = sub.add_parser("pc-run", help="on the PC: be the PC panel and drive a Jetson run --external-panel")
+    c.add_argument("--jetson", default="idcs@192.168.0.5")
+    c.add_argument("--ssh-key", default=str(Path.home() / ".ssh/id_ed25519_lan"))
+    c.add_argument("--release", required=True, help="release directory on the Jetson")
+    c.add_argument("--report-dir", required=True, help="directory on the Jetson for this rehearsal")
+    c.add_argument("--keys", default="tcp://192.168.0.3:5583"); c.add_argument("--view", default="tcp://192.168.0.3:5584")
+    c.add_argument("--calibration", required=True); c.add_argument("--qualification", required=True)
+    c.add_argument("--dropout-after", type=int, default=0,
+                   help="silence the PC panel for 1 s right after acknowledging this PANEL step (link-loss test)")
     a = p.parse_args(argv)
-    return serve_sim(a.log) if a.cmd == "serial" else run(a)
+    if a.cmd == "serial":
+        return serve_sim(a.log)
+    if a.cmd == "pc-run":
+        return pc_run(a)
+    return run(a)
+
+
+def pc_run(a):
+    """PC side: send PC panel input at 20 Hz (the real PC-panel path: menu link -> Pi display -> Pi panel
+    runtime merge), take control bumplessly (all off, stick centred), and apply each step the Jetson side asks
+    for. Physical panel at the bench must be E-stop released, manual/FIRE CTRL off."""
+    import shlex
+    import zmq
+    from rpi.display.menu_link import MenuLinkClient
+    from rpi.remote_panel import PanelInput
+    ctx = zmq.Context(); client = MenuLinkClient(ctx, a.keys, a.view)
+    state = dict(control=True, estop=False, manual=False, auto=False, safety=False, fire=False, joystick=(0.0, 0.0))
+    halt = threading.Event(); silent = threading.Event()
+
+    def sender():
+        while not halt.is_set():
+            if not silent.is_set():client.send_panel(PanelInput(**state))
+            time.sleep(0.05)
+    threading.Thread(target=sender, daemon=True).start()
+    time.sleep(1.0)  # the Pi grants control on a bumpless match
+    P = "/home/idcs/Desktop/project"
+    remote = (f"cd {shlex.quote(a.release)} && PYTHONPATH=. timeout 180 {P}/bin/python3 tools/hil_rehearsal.py run "
+              f"--external-panel --sim-log {a.report_dir}/sim-wire.jsonl --report {a.report_dir}/report.json "
+              f"--grant-out {a.report_dir}/grant.json --calibration {a.calibration} --qualification {a.qualification}")
+    proc = subprocess.Popen(["ssh", "-i", a.ssh_key, "-o", "BatchMode=yes", a.jetson, remote],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+    result = 1
+    try:
+        for line in proc.stdout:
+            if line.startswith("PANEL "):
+                kw = json.loads(line[6:])
+                if "emergency" in kw: state["estop"] = kw["emergency"]
+                if "manual" in kw: state["manual"] = kw["manual"]
+                if "auto" in kw: state["auto"] = kw["auto"]
+                yaw = kw.get("yaw", state["joystick"][0]); pitch = kw.get("pitch", state["joystick"][1])
+                state["joystick"] = (float(yaw), float(pitch))  # max rate 1.0 rad/s on the Pi: fraction = rate
+                time.sleep(0.15)  # PC -> Pi display -> Pi runtime -> controller
+                steps_done = locals().get("steps_done", 0) + 1
+                if a.dropout_after and steps_done == a.dropout_after:
+                    time.sleep(0.5)  # let the commanded motion run first
+                    print(json.dumps(dict(pc_dropout_wall=time.time())), flush=True)
+                    silent.set(); time.sleep(1.0); silent.clear()
+                proc.stdin.write("ok\n"); proc.stdin.flush()
+            else:
+                print(line.rstrip(), flush=True)
+                if line.startswith('{"ok": true'): result = 0
+        proc.wait(30)
+    finally:
+        halt.set(); time.sleep(0.1)
+        state.update(control=False, auto=False, manual=False, joystick=(0.0, 0.0))
+        client.send_panel(PanelInput(**state)); time.sleep(0.1); ctx.destroy(0)
+    return result
 
 
 if __name__ == "__main__":

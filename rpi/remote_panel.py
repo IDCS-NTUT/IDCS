@@ -1,4 +1,4 @@
-"""PC operator panel -> the Pi panel runtime, only while no real motors can move.
+"""PC operator panel -> the Pi panel runtime; a peer and backup of the physical panel, real motors included.
 
 The PC UI's panel window sends its whole state (``panel_input_v1``) over the
 menu key link. The Pi display, which holds the coordinator's applied state,
@@ -10,14 +10,15 @@ Rules:
 - The PC E-stop always counts. It latches on the Pi and clears only when a
   fresh connected PC message releases it; silence never clears it.
 - The PC switches and joystick replace the physical ones only while the PC
-  operator has taken control, the PC is fresh, the coordinator's applied
-  backend is not ``real`` and no physical bridge reports live motors.
+  operator has taken control and the PC is fresh (user decision 2026-11-23: the
+  panels back each other up, real motors included; unattended PC-driven bench
+  tests are allowed). A silent PC (STALE_S) gives control back at once.
   Otherwise the physical panel is unchanged.
 - The two panels are separate switches for the same controls, so control
   passes as a handoff, never as a jump:
   - Take: the PC gets control only when its switches equal the Pi's current
     values, FIRE is released and its stick is centred.
-  - Give back (PC control off, PC silent, real backend, live motors): each
+  - Give back (PC control off, PC silent): each
     control keeps the PC's last value until its physical switch is set to
     match. Turning FIRE CTRL, SAFETY or FIRE off counts at once; turning
     one on never does until it was first seen off. FIRE is released and the
@@ -34,7 +35,7 @@ from typing import Any, Mapping
 
 INPUT_TYPE = "panel_input_v1"
 REMOTE_TYPE = "remote_panel_v1"
-STALE_S = 0.35            # PC sends at 10 Hz; three misses drop PC control
+STALE_S = 0.2             # PC sends at 20 Hz; four misses drop PC control (then FIRE CTRL counts as off)
 STATUS_STALE_S = 5.0      # coordinator status is polled every 2 s (status._agent_recent)
 SIMULATED_BACKENDS = ("disabled", "simulated")
 SWITCHES = ("control", "estop", "manual", "auto", "safety", "fire")
@@ -95,10 +96,8 @@ def gate(state: PanelInput | None, received_s: float | None, now_s: float, *,
         reason = "PC control off"
     elif backend is None:
         reason = "coordinator state unknown"
-    elif backend not in SIMULATED_BACKENDS:
-        reason = "real motor backend"
     else:
-        reason = None
+        reason = None  # real motors allowed (user 2026-11-23); the handoff rules below still apply
     sample = state or PanelInput()
     return dict(type=REMOTE_TYPE, mono_ns=time.monotonic_ns(), connected=connected,
                 in_control=reason is None, reason=reason, backend=backend,
@@ -170,8 +169,6 @@ class RemotePanelMerge:
         fresh = latest is not None and 0 <= now_ns - latest["mono_ns"] <= self.stale_ns
         reason = "PC panel not connected" if not fresh else latest["reason"]
         request = fresh and latest["in_control"]
-        if request and hardware_live:
-            request, reason = False, "motor feedback live"
         if self.granted and not request:
             self.granted = False
             self.held = dict(self.pc_last, fire=False)
@@ -197,7 +194,9 @@ class RemotePanelMerge:
                           safety_valid, local["fire"], local_stick, status)
         self.pc_last = {name: latest[name] for name in HANDOFF}
         x, y = latest["joystick"]
-        stick = (x * max_rate_rad_s, y * max_rate_rad_s) if (x or y) else joystick
+        # While the PC holds control only its stick counts: a centred PC stick used to pass the physical stick
+        # through, and the physical stick's rest point drifted overnight to ~0.1 rad/s (bench 2026-11-24).
+        stick = (x * max_rate_rad_s, y * max_rate_rad_s)
         return Merged(latest["manual"], emergency, latest["auto"], True, latest["safety"], True,
                       latest["fire"], stick, status)
 

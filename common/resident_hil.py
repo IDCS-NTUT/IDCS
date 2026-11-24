@@ -208,9 +208,10 @@ class HilPanelSample(RuntimeModel):
     joystick_valid:bool
 
     def content_safe(self):
-        """E-stop released and readable, switches readable, no PC override (no freshness)."""
+        """E-stop released and readable, switches readable (no freshness). pc_override (the PC panel holds
+        control) is allowed since 2026-11-23: the PC and physical panels back each other up."""
         return (self.emergency_valid and self.manual_valid and (not self.manual or self.joystick_valid)
-            and not self.emergency and not self.pc_override)
+            and not self.emergency)
 
     def fresh(self,now_ns):
         from common import hil_timing

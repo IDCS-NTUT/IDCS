@@ -673,10 +673,14 @@ def main() -> int:
                 hil_sequence+=1
                 payload=payload.model_copy(update={'hil':dict(panel_session=hil_panel_session,sequence=hil_sequence,
                     emergency=merged.emergency,emergency_valid=bool(switch_io.ready and switch_io.input_validity.get('emergency',False)),
-                    auto=bool(switch_io.role_states.get('fire_control',False)),
-                    auto_valid=bool(switch_io.input_validity.get('fire_control',False)),
-                    manual=bool(switch_io.role_states.get('control_switch',False)),
-                    manual_valid=bool(switch_io.ready and switch_io.input_validity.get('control_switch',False)),
+                    # FIRE CTRL and manual as merged: the PC panel's while it holds control (user 2026-11-23:
+                    # the PC and physical panels back each other up, real motors included). The physical
+                    # E-stop must stay readable either way; either E-stop stops.
+                    auto=bool(role_states.get('fire_control',False)),
+                    auto_valid=bool(input_validity.get('fire_control',False)),
+                    manual=bool(role_states.get('control_switch',False)),
+                    manual_valid=bool(merged.status['in_control'] or (switch_io.ready
+                        and switch_io.input_validity.get('control_switch',False))),
                     centred=note is None and all(abs(v)<1e-9 for v in sampled_rates),
                     joystick_valid=note is None,pc_override=bool(merged.status['in_control']))})
             try:

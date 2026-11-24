@@ -202,7 +202,7 @@ def test_full_authorize_real_intents_actual_fake_wire_and_explicit_software_resu
     finally:f.transaction.close()
 
 
-@pytest.mark.parametrize('fault',['revoke','estop','panel_loss','pc_override','manual_unreadable','permit',
+@pytest.mark.parametrize('fault',['revoke','estop','panel_loss','manual_unreadable','permit',
     'grant_missing','grant_changed','pose_stale','pitch_divergence','controller','perception','network','serial_restart','bridge_restart'])
 def test_all_faults_fence_stop_latch_and_never_rearm(monkeypatch,fault):
     f=fixture(monkeypatch)
@@ -785,3 +785,16 @@ def test_freshness_is_judged_after_draining_waiting_panel_samples(monkeypatch):
         assert f.bridge.hil_state!='ready' and 'freshness' in f.bridge.hil_reason
     finally:f.transaction.close()
 
+
+
+
+def test_pc_panel_in_control_is_a_valid_panel(monkeypatch):
+    """User 2026-11-23: the PC panel may drive real motors; its samples are as valid as the physical panel's."""
+    f=fixture(monkeypatch)
+    try:
+        enter(f)
+        physical(f,pc_override=True)
+        assert f.bridge.hil_state=='ready',f.bridge.hil_reason
+        physical(f,pc_override=True,emergency=True)   # either E-stop still stops
+        assert f.bridge.hil_state!='ready'
+    finally:f.transaction.close()

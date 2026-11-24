@@ -28,7 +28,7 @@ NAME = "Panel"
 WIDTH, HEIGHT = 680, 620
 HOLD_S = 0.25        # a key press holds fire / a stick direction this long (auto-repeat extends it)
 TOGGLE_DEBOUNCE_S = 0.4
-SEND_PERIOD_S = 0.1
+SEND_PERIOD_S = 0.05  # 20 Hz: the Pi drops PC control after 0.2 s of silence (rpi/remote_panel.STALE_S)
 
 F_KEYS = {65470: "F1", 65471: "F2", 65472: "F3", 65473: "F4", 65481: "F12",
           0x1000030: "F1", 0x1000031: "F2", 0x1000032: "F3", 0x1000033: "F4", 0x100003B: "F12"}

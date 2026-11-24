@@ -33,13 +33,14 @@ def observe(merge, raw_message):
 
 # --- gate (display) ----------------------------------------------------------
 
-def test_pc_counts_only_with_control_on_fresh_pc_and_a_non_real_backend():
+def test_pc_counts_with_control_on_and_fresh_pc_real_backend_included():
+    """User 2026-11-23: the PC panel backs up the physical one, real motors included."""
     assert message()["in_control"] and message()["reason"] is None
     assert message(selection=NS(backend="disabled"))["in_control"]
+    assert message(selection=NS(backend="real"))["in_control"]
     cases = {"PC control off": dict(state=PanelInput(auto=True)),
              "PC panel not connected": dict(received=9.0),
-             "coordinator state unknown": dict(status=1.0),
-             "real motor backend": dict(selection=NS(backend="real"))}
+             "coordinator state unknown": dict(status=1.0)}
     for reason, change in cases.items():
         result = message(**change)
         assert not result["in_control"] and result["reason"] == reason, reason
@@ -96,7 +97,7 @@ def test_pc_takes_control_only_when_its_switches_match_the_panel():
     assert (result.manual, result.auto, result.auto_valid, result.safety, result.fire) == (False, True, True, True, True)
     assert result.joystick == (0.5, -0.25) and result.status["in_control"]
     observe(merge, message(PanelInput(control=True, auto=True, joystick=(0.0, 0.0))))
-    assert merged(merge).joystick == (0.1, 0.2)  # idle PC stick leaves the physical stick
+    assert merged(merge).joystick == (0.0, 0.0)  # PC in control: only the PC stick counts (2026-11-24)
 
 
 def test_given_back_controls_wait_for_their_physical_switch():
@@ -137,13 +138,16 @@ def test_a_link_blip_gives_back_and_the_unchanged_pc_takes_again():
     take(merge)  # the panel kept the PC's values, so they still match
 
 
-def test_live_motor_feedback_or_stale_display_drops_pc_control():
+def test_live_motors_keep_pc_control_but_a_stale_pc_drops_it_and_fire_ctrl_with_it():
     merge = RemotePanelMerge(stale_s=0.05)
-    observe(merge, message())
+    observe(merge, message(TAKE, selection=NS(backend="real")))     # bumpless take with real motors
     result = merged(merge, hardware_live=True)
-    assert not result.status["in_control"] and result.status["reason"] == "motor feedback live"
-    assert result.auto is False
+    assert result.status["in_control"]             # real motors live: the PC still counts
+    observe(merge, message(PanelInput(control=True, manual=True, auto=True), selection=NS(backend="real")))
+    assert merged(merge, hardware_live=True).auto is True
     time.sleep(0.08)
+    result = merged(merge, hardware_live=True)
+    assert not result.status["in_control"] and result.auto is False  # silent PC: FIRE CTRL off at once
     result = merged(merge)
     assert not result.status["in_control"] and result.status["reason"] == "PC panel not connected"
 
@@ -246,14 +250,14 @@ def test_window_follows_the_pi_until_pc_control_is_on():
     assert model.switches["manual"] and model.state(0.0) == PanelInput(control=True, manual=True, safety=True)
 
 
-def test_window_sends_on_change_and_every_100_ms():
+def test_window_sends_on_change_and_every_50_ms():
     model = PanelModel()
     assert model.due(0.0, None)
     sent = model.state(0.0)
-    assert not model.due(0.05, sent)
-    assert model.due(0.11, sent)
-    model.toggle("estop", 0.12)
-    assert model.due(0.13, sent)
+    assert not model.due(0.03, sent)
+    assert model.due(0.06, sent)
+    model.toggle("estop", 0.07)
+    assert model.due(0.075, sent)
 
 
 # --- display end to end -----------------------------------------------------------
@@ -293,8 +297,8 @@ def test_display_forwards_the_gated_panel_to_the_runtime(ctx):
     result = run(ON, lambda m: m["auto"])
     assert merged(merge, manual=False).auto is True
     resident.selection = NS(backend="real")
-    result = run(ON, lambda m: m["reason"] == "real motor backend")
-    assert not result["in_control"] and merged(merge).auto is False
+    result = run(ON, lambda m: m["backend"] == "real")
+    assert result["in_control"] and merged(merge, manual=False).auto is True   # real motors: PC still drives
     run(PanelInput(estop=True), lambda m: m["estop"])
     assert merged(merge).emergency
     display.remote_panel_pub.close(0)

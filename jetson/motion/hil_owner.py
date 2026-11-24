@@ -1,5 +1,5 @@
 """Default-off resident motion owner with latched physical fault recovery (R1)."""
-from common import hil_timing
+from common import hil_timing, soft_check
 import os
 import uuid
 
@@ -119,7 +119,8 @@ class HilMotionOwner(SoftwareMotionOwner):
             return self.hil_state=='disabled'
         self.serial_revoke_ns=self.clock()
         self.hil_reason=reason
-        if self.grant is not None:self.revoked.add(self.grant.grant_id)
+        # Soft mode (user 2026-11-24): a stop does not burn the grant; the operator re-enables from the menu.
+        if self.grant is not None and soft_check.strict():self.revoked.add(self.grant.grant_id)
         try:self.serial.revoke(reason)
         except (OSError,ValueError,RuntimeError,TimeoutError):pass
         try:

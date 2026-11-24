@@ -215,7 +215,9 @@ class RealMotionBackend:
         envelope=self.grant.envelope;feedback=self.status_cache['feedback']
         positions={a.address:float(feedback[str(a.address)][1]) for a in envelope.axes}
         feedback_age=max(now_ns-pose.yaw_sample_ns,now_ns-pose.pitch_sample_ns)/1e9
-        margin=envelope.stop_margin_rad+envelope.rate_limit*feedback_age
+        # Soft mode: the fixed stop margin only (2 deg); rate_limit x feedback age added up to ~6 deg more and held
+        # pitch well above its -10 deg limit on the bench (2026-11-24).
+        margin=envelope.stop_margin_rad+(envelope.rate_limit*feedback_age if soft_check.strict() else 0.)
         limits={'yaw':(envelope.yaw_min+margin,envelope.yaw_max-margin),
                 'pitch':(envelope.pitch_min+margin,envelope.pitch_max-margin)}
         for a in envelope.axes:
@@ -320,7 +322,14 @@ class RealMotionBackend:
         values={};stamps={};rates={}
         for axis in envelope.axes:
             item=feedback.get(str(axis.address))
-            if (not isinstance(item,(list,tuple)) or len(item)!=3 or type(item[0]) is not int
+            stale=(isinstance(item,(list,tuple)) and len(item)==3 and type(item[0]) is int
+                   and all(math.isfinite(v) for v in item[1:]) and not 0<=now_ns-item[0]<=envelope.feedback_max_age_ns)
+            if stale and not soft_check.strict():
+                # Soft mode: continue on the last known position (user 2026-11-24); real motion reached 100 ms
+                # feedback age on the bench and stopped the session.
+                soft_check.check('feedback_age',f'stale motor feedback axis {axis.address}: '
+                                 f'{(now_ns-item[0])/1e6:.0f} ms')
+            elif (not isinstance(item,(list,tuple)) or len(item)!=3 or type(item[0]) is not int
                     or not 0<=now_ns-item[0]<=envelope.feedback_max_age_ns
                     or not all(math.isfinite(v) for v in item[1:])):
                 ages={k:(round((now_ns-v[0])/1e6,1) if isinstance(v,(list,tuple)) and v and type(v[0]) is int else None)

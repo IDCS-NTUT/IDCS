@@ -51,6 +51,9 @@ class HilSerialOwner:
         grant=self._grant()
         if grant.grant_id!=grant_id:raise ValueError('grant ID differs')
         if self.runtime is not None:
+            # Soft mode: re-enabling under the same grant clears the previous stop's fault (the stop proof below
+            # still gates motion); before, only a serial restart did (user 2026-11-24: no agent in the loop).
+            if not soft_check.strict():self.fault=None
             self.runtime.stopped_samples.clear();self.runtime.query_stopped();self.query_feedback()
             return self.status()
         # Sole lazy physical boundary. Tests inject an in-memory fake bus.
@@ -208,7 +211,7 @@ class HilSerialOwner:
         return self.status()
 
     def revoke(self,reason='operator revoked HIL'):
-        if self.grant is not None:self.revoked.add(self.grant.grant_id)
+        if self.grant is not None and soft_check.strict():self.revoked.add(self.grant.grant_id)
         if self.fault is None:self.fault=reason
         return self.stop()
 

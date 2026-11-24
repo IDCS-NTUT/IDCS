@@ -860,3 +860,21 @@ def test_default_configuration_is_soft():
     from common.config import load_config_bundle, resolve_config_paths
     _,tun=hil_timing.from_config(load_config_bundle(resolve_config_paths('configs/base')).mutable_copy())
     assert tun.strict_checks is False
+
+
+def test_soft_mode_reenable_after_a_stop_keeps_the_grant(monkeypatch):
+    """User 2026-11-24: after any stop the operator re-enables from the menu; no new grant, no serial restart."""
+    from dataclasses import replace
+    from common import hil_timing
+    hil_timing._current[1]=replace(hil_timing._current[1],strict_checks=False)
+    f=fixture(monkeypatch)
+    try:
+        enter(f);move(f)
+        f.transaction.revoke('explicit operator revoke')
+        assert f.bridge.inhibited and not f.bus.moving
+        f.now[0]+=500_000_000
+        f.transaction.enable_request();physical(f)
+        state=transition(f)
+        assert state['error'] is None,state
+        assert f.bridge.hil_state=='ready' and not f.bus.moving
+    finally:f.transaction.close()

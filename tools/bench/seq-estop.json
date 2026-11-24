@@ -1,0 +1,1 @@
+[["take control", {}, 2.0], ["ENABLE", "ENABLE", 0.5], ["manual on", {"manual": true}, 1.0], ["fire ctrl on", {"auto": true}, 1.5], ["yaw + (estop)", {"joystick": [0.2, 0.0]}, 0.5], ["E-STOP", {"estop": true, "joystick": [0.0, 0.0]}, 1.0], ["release E-STOP", {"estop": false}, 1.0], ["fire ctrl off", {"auto": false}, 1.0], ["manual off", {"manual": false}, 1.0]]

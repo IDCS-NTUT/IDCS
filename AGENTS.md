@@ -1,5 +1,9 @@
 # Agent instructions
 
+> Current operations (2026-11-24): read `docs/operations_runbook.md` first (it supersedes older sections here
+> where they differ: soft-mode safety model, panel-test grant, release flow). Data for analysis and graphs:
+> `/home/idcs/Desktop/project/DATA/README.md`. Bench tools: `tools/bench/README.md`.
+
 ## Safety and authority
 
 - No motor/HIL commands, real bridge/serial activation, homing, steps or sweeps until

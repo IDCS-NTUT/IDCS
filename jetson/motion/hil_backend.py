@@ -197,7 +197,9 @@ class RealMotionBackend:
         batch=SerialRuntimeBatch(serial_session=self.grant.serial_session,bridge_session=self.bridge_session,
             token=self.token,sequence=self.sequence,issued_ns=now_ns,
             expires_ns=min(command.intent.valid_until_monotonic_ns,self.grant.expires_ns),writes=writes)
+        self._supersede_pending()
         self.pending=SerialMotionApplication(command,batch,addresses=envelope.addresses)
+        self.pending.intent=command.intent
         self.moved_since_proof=getattr(self,'moved_since_proof',False) or any(rates)
         getattr(self.serial,'motion_async',self.serial.motion)(batch)  # non-blocking when available
         self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
@@ -339,7 +341,9 @@ class RealMotionBackend:
         batch=SerialRuntimeBatch(serial_session=self.grant.serial_session,bridge_session=self.bridge_session,
             token=self.token,sequence=self.sequence,issued_ns=now_ns,
             expires_ns=min(command.intent.valid_until_monotonic_ns,self.grant.expires_ns),writes=tuple(writes))
+        self._supersede_pending()
         self.pending=SerialMotionApplication(command,batch,addresses=envelope.addresses)
+        self.pending.intent=command.intent
         self.moved_since_proof=getattr(self,'moved_since_proof',False) or any(rates)
         getattr(self.serial,'motion_async',self.serial.motion)(batch)  # non-blocking when available
         self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
@@ -376,7 +380,36 @@ class RealMotionBackend:
               f'{positions[follower]-positions[next(a for a in pitch if a!=follower)]:+.4f} rad)',flush=True)
         self._last_hold=None  # the next hold write carries A's new reference
 
+    def _supersede_pending(self):
+        """Soft mode: a write replaced before its confirmation arrived is kept (last 3) so its confirmation still
+        counts as evidence of application. At 50 Hz each write was replaced before the serial status snapshot
+        confirmed it, so only ~8 of 50 writes/s were ever marked applied and SIM HIL swarm never held an aim
+        dwell (bench 2026-11-24). Evidence only: the current pending write and its handling are unchanged."""
+        old=self.pending
+        if old is None or soft_check.strict() or old.completed or old.fault:return
+        superseded=getattr(self,'_superseded',None)
+        if superseded is None:superseded=self._superseded=[]
+        superseded.append(old);del superseded[:-3]
+
+    def take_superseded_applied(self):
+        """(intent, wire_completed_ns) of superseded writes confirmed since the last call."""
+        done=getattr(self,'_superseded_done',None) or []
+        self._superseded_done=[]
+        return done
+
     def completion(self,now_ns):
+        superseded=getattr(self,'_superseded',None)
+        if superseded:
+            for raw in self.status_cache['outcomes']:
+                event=SerialRuntimeOutcome.model_validate_json(json.dumps(raw))
+                for old in list(superseded):
+                    try:evidence=old.observe(event,now_ns=now_ns)
+                    except ValueError:evidence=None;old.fault='invalid outcome'
+                    if old.fault or old.dropped:superseded.remove(old);continue
+                    if evidence is not None:
+                        superseded.remove(old)
+                        if not hasattr(self,'_superseded_done'):self._superseded_done=[]
+                        self._superseded_done.append((old.intent,evidence.completed_ns))
         if self.pending is None:return None
         status=self.status_cache
         for raw in status['outcomes']:

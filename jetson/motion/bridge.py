@@ -198,6 +198,8 @@ class ResidentMotionBridge:
         (bench 2026-11-24). Evidence only: never command authority (control_activity)."""
         from common import soft_check
         if soft_check.strict() or self.backend.kind!='real':return False
+        current=self.activity.intent
+        if current is not None and current.sequence>intent.sequence:return True  # never regress to an older intent
         lifetime=intent.valid_until_monotonic_ns-intent.issued_monotonic_ns
         self.activity.mark_applied(intent.model_copy(update={
             'valid_until_monotonic_ns':max(intent.valid_until_monotonic_ns,completed_ns+lifetime)}))

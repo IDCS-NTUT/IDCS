@@ -220,23 +220,7 @@ def main(argv=None):
                 except ValueError:owner.revoke('malformed panel sample',time.monotonic_ns());return
             if batch:owner.on_panels(batch,now_ns=time.monotonic_ns())
         if hil_panel is not None:owner.panel_drain=drain_panel
-        from common.gc_watch import freeze_startup;freeze_startup('motion')
-        deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
-        next_tick=time.monotonic_ns()
-        slow_log_s=0.0
-        SLOW_LOOP_NS=int(float(os.environ.get("IDCS_BRIDGE_SLOW_LOOP_MS","40"))*1e6);SLOW_LOG_GAP_S=0.0 if os.environ.get("IDCS_BRIDGE_SLOW_LOOP_MS") else 1.0
-        # Event-driven: wake on an intent, command or panel sample, or at the next pose tick (5 ms). A fixed
-        # 1 ms commands.poll spun the loop ~1000x/s (py-spy, bench 2026-11-24: most of the bridge's ~60 % CPU on
-        # the 6-core Jetson); every input is still handled the moment it arrives.
-        poller=zmq.Poller()
-        for sock in (intents,commands,hil_panel):
-            if sock is not None:poller.register(sock,zmq.POLLIN)
-        while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
-            marks=[('start',time.monotonic_ns())]
-            watch.tick('settings')
-            from common.gc_watch import maybe_full_collect;maybe_full_collect(owner.bridge.backend.kind!='real')
-            settings.tick(engaged=not owner.inhibited)
-            drain_panel()
+        def drain_intents():
             newest=None
             for _ in range(32):
                 try:payload=intents.recv(zmq.NOBLOCK)
@@ -254,6 +238,24 @@ def main(argv=None):
                 # 2026-11-23) and let the newest expire. HIL applies only the newest of the batch.
                 if newest is None or command.intent.sequence>newest.intent.sequence:newest=command
             if newest is not None:owner.apply(newest,now_ns=time.monotonic_ns())
+        from common.gc_watch import freeze_startup;freeze_startup('motion')
+        deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
+        next_tick=time.monotonic_ns()
+        slow_log_s=0.0
+        SLOW_LOOP_NS=int(float(os.environ.get("IDCS_BRIDGE_SLOW_LOOP_MS","40"))*1e6);SLOW_LOG_GAP_S=0.0 if os.environ.get("IDCS_BRIDGE_SLOW_LOOP_MS") else 1.0
+        # Event-driven: wake on an intent, command or panel sample, or at the next pose tick (5 ms). A fixed
+        # 1 ms commands.poll spun the loop ~1000x/s (py-spy, bench 2026-11-24: most of the bridge's ~60 % CPU on
+        # the 6-core Jetson); every input is still handled the moment it arrives.
+        poller=zmq.Poller()
+        for sock in (intents,commands,hil_panel):
+            if sock is not None:poller.register(sock,zmq.POLLIN)
+        while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
+            marks=[('start',time.monotonic_ns())]
+            watch.tick('settings')
+            from common.gc_watch import maybe_full_collect;maybe_full_collect(owner.bridge.backend.kind!='real')
+            settings.tick(engaged=not owner.inhibited)
+            drain_panel()
+            drain_intents()
             marks.append(('intents',time.monotonic_ns()))
             watch.phase='commands'
             wait_ms=min(20,max(0,-(-(next_tick-time.monotonic_ns())//1_000_000)))
@@ -267,6 +269,10 @@ def main(argv=None):
                 except (ValueError,RuntimeError) as exc:reply=dict(ok=False,error=str(exc))
                 commands.send_json(reply)
                 drain_panel()
+                # A command (permit -> synchronous serial renew) can block for 25-80 ms under load (bench
+                # 2026-11-24); apply any intent that arrived meanwhile BEFORE the watchdog check in owner.poll,
+                # instead of one loop later (the dead-man then held the motors with a valid intent unread).
+                drain_intents()
             marks.append(('commands',time.monotonic_ns()))
             now=time.monotonic_ns()
             owner.poll(now)
@@ -290,6 +296,8 @@ def main(argv=None):
                 if stats is not None and time.monotonic()-render_stats_s>=5:
                     render_stats_s=time.monotonic();value=stats()
                     if value is not None and value['checks']:print('[render-model] '+json.dumps(value),flush=True)
+                    counts=getattr(owner.bridge.activity,'counts',None)
+                    if counts:print('[activity] '+json.dumps(counts),flush=True);counts.clear()
                 next_tick=advance_deadline(next_tick,time.monotonic_ns(),int(args.pose_period_ms*1e6))
             marks.append(('sample',time.monotonic_ns()))
             if marks[-1][1]-marks[0][1]>SLOW_LOOP_NS and time.monotonic()-slow_log_s>SLOW_LOG_GAP_S:

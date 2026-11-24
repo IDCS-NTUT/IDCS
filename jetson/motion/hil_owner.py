@@ -186,6 +186,8 @@ class HilMotionOwner(SoftwareMotionOwner):
                     self.bridge.backend.pause();self.bridge.gate.mark_stopped();self.paused=True
                 self.permit_until_ns=None
             evidence=self.bridge.backend.completion(now_ns)
+            for intent,completed_ns in getattr(self.bridge.backend,'take_superseded_applied',lambda:())():
+                self.bridge._soft_mark_applied(intent,completed_ns)  # soft mode only (see the backend)
             if evidence is not None:
                 receipt=self.bridge.confirm_application(evidence,now_ns=now_ns)
                 if not receipt.applied and receipt.reason!=CONFIRMED_LATE:raise ValueError(receipt.reason)

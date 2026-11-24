@@ -53,11 +53,17 @@ class IntentActivityMonitor:
         self.session = session or uuid.uuid4().hex
         self.sequence = 0
         self.intent: ControlIntent | None = None
+        self.counts: dict[str, int] = {}  # diagnostics: marks, clears and why samples were inactive
+
+    def _count(self, key: str) -> None:
+        self.counts[key] = self.counts.get(key, 0) + 1
 
     def mark_applied(self, intent: ControlIntent) -> None:
+        self._count("mark")
         self.intent = intent
 
     def clear(self) -> None:
+        self._count("clear")
         self.intent = None
 
     def sample(self, *, now_ns: int | None = None, ready: bool = True) -> AppliedControlActivity:
@@ -66,6 +72,9 @@ class IntentActivityMonitor:
         intent = self.intent
         valid = (ready and intent is not None and intent.mode == "live"
                  and intent.issued_monotonic_ns <= now_ns <= intent.valid_until_monotonic_ns)
+        self._count("sample_applied" if valid else "inactive_not_ready" if not ready
+                    else "inactive_no_intent" if intent is None else "inactive_not_live" if intent.mode != "live"
+                    else "inactive_expired" if now_ns > intent.valid_until_monotonic_ns else "inactive_future")
         return AppliedControlActivity(backend=self.backend, session=self.session, sequence=self.sequence,
             created_monotonic_ns=now_ns, intent_sequence=None if intent is None else intent.sequence,
             mode="shadow" if intent is None else intent.mode,

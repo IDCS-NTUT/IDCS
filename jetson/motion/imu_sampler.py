@@ -46,8 +46,10 @@ class Mpu9255:
 
 
 class ImuSampler:
-    def __init__(self, reader_factory=Mpu9255, hz=100.0, max_age_ns=50_000_000, clock=time.monotonic_ns):
+    def __init__(self, reader_factory=Mpu9255, hz=100.0, max_age_ns=50_000_000, clock=time.monotonic_ns, publish=None):
         self.reader_factory, self.period, self.max_age_ns, self.clock = reader_factory, 1.0 / hz, max_age_ns, clock
+        # Optional loopback PUB of every sample (smoothness / hold measurements, bench 2026-11-24).
+        self.publish = publish
         self._latest: ImuSample | None = None
         self.error: str | None = None
         self._stop = threading.Event(); self._thread: threading.Thread | None = None
@@ -68,12 +70,22 @@ class ImuSampler:
 
     def _run(self):
         reader = None
+        pub = None
+        if self.publish:
+            import json as _json
+            import zmq
+            pub = zmq.Context.instance().socket(zmq.PUB); pub.setsockopt(zmq.LINGER, 0); pub.setsockopt(zmq.SNDHWM, 256)
+            pub.bind(self.publish)
         while not self._stop.is_set():
             try:
                 if reader is None:
                     reader = self.reader_factory()
                 acc, gyro = reader.read()
                 self._latest = ImuSample(self.clock(), acc, gyro)
+                if pub is not None:
+                    try:pub.send_string(_json.dumps(dict(t_ns=self._latest.t_ns, acc=acc, gyro=gyro)), flags=1)  # NOBLOCK
+                    except Exception:  # noqa: BLE001 - measurement only
+                        pass
                 if self.error is not None:
                     _LOG.info('IMU sampler recovered'); self.error = None
             except Exception as exc:  # noqa: BLE001 - IMU loss must not affect motion

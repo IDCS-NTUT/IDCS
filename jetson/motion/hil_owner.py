@@ -355,12 +355,24 @@ class HilMotionOwner(SoftwareMotionOwner):
         if phase=='permit' and real:
             self._grant(command.token)
             if not self.permit_allowed or self.hil_state not in ('ready','active'):
-                raise ValueError('revoked HIL cannot be rearmed by a permit')
+                now_panel=self._latest_panel()
+                if (soft_check.strict() or self.panel is None or not self.panel.enable_ready(now_panel)
+                        or self.bridge.backend.kind!='real'):
+                    raise ValueError('revoked HIL cannot be rearmed by a permit')
+                # Soft mode (nothing latches, user 2026-11-24): back to the state a commit leaves -- ready,
+                # disarmed (the arming gesture is required again), drivers re-activated by renew() below.
+                soft_check.check('permit_rearm',f'permit re-arms a revoked session ({self.hil_reason})')
+                self.permit_allowed=True;self.inhibited=True;self.paused=False;self.deliberate=False
+                self.permit_until_ns=None;self.hil_state='ready';self.bridge.fault=None
+                self.bridge.backend.stop_requested=False;self.bridge.backend.activated=False
             if (command.token!=self.bridge.token or not command.issued_ns<=now_ns<command.expires_ns
                     or command.issued_ns<=self.last_permit_ns):
                 raise ValueError('stale, uncommitted or replayed HIL permit')
             self.bridge.backend.renew(now_ns,command.expires_ns)
             self.bridge.real_permit_until_ns=command.expires_ns
+            # Soft mode: a lapsed permit only held the motors; it must not refuse the next one (base owner keeps
+            # 'previous permit lapsed' until a commit -- after a serial restart every permit failed, bench).
+            if not soft_check.strict():self.lapsed_ns=None
         reply=super().handle(command,now_ns=now_ns)
         if phase=='commit' and not real:
             self.hil_state='software';self.grant=None;self.hil_reason=None;self.deliberate=False;self.paused=False

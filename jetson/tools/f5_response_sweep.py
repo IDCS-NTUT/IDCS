@@ -182,6 +182,9 @@ def main(argv=None):
     p.add_argument('--chirp-pos-amp', type=float, default=0.10, help='max angle swing of the chirp (rad)')
     p.add_argument('--track-deg', type=float, default=2.0,
                    help='static reference/encoder allowance (plus |rate| x 0.15 s); the loaded yaw overshoots ~2.3 deg')
+    p.add_argument('--target-mode', choices=('lead', 'limit'), default='lead',
+                   help='limit: like HIL soft mode since 2026-11-24 -- F5 target at the travel limit while >= 1 RPM, '
+                        'written on change + 100 ms keepalive, an unchanged hold written once')
     a = p.parse_args(argv)
     rates = [float(x) for x in a.rates.split(',')]
     assert all(0 < r <= a.max_rate <= 1.2 for r in rates) and 0 <= a.acc <= 255
@@ -227,6 +230,7 @@ def main(argv=None):
     # Integrated reference in A-counts (pitch B mirrors A): never re-anchored to the encoder (see hil_backend).
     ref = float(start[0]); ref_t = time.monotonic(); track = round(a.track_deg / 360 * CPR)
     u = 0.0  # slewed rate actually commanded
+    last_write = None; was_moving = False
     with out.open('x', newline='') as fh:
         w = csv.DictWriter(fh, fieldnames=FIELDS); w.writeheader()
         try:
@@ -270,7 +274,27 @@ def main(argv=None):
                         raise RuntimeError(f'reference/encoder divergence {ref - c[0]:.0f} counts')
                     lead = round(sign * u * a.lead_s / RAD_PER_COUNT)
                     ta = round(ref) + lead
-                    if bonly:
+                    if a.target_mode == 'limit':
+                        assert not dual, 'limit targets: single-motor axes only'
+                        # 1 deg inside the window: driven into the top limit target, pitch overshot it by 16 counts
+                        # (0.35 deg) and tripped the window guard (bench 2026-11-24).
+                        inset = round(1.0 / 360 * CPR)
+                        lo, hi = ((pmin + inset, pmax - inset) if pitch
+                                  else (start[0] - yaw_cap + inset, start[0] + yaw_cap - inset))
+                        moving = abs(u) * 60 / (2 * math.pi) >= 1.0
+                        if moving:
+                            ta = hi if sign * u > 0 else lo
+                        elif was_moving:
+                            ref = float(c[0]); ta = c[0]   # come to rest: hold where the motor is
+                        was_moving = moving
+                        key = (field, ta)
+                        if last_write is not None and last_write[0] == key and (
+                                not moving or time.monotonic() - last_write[1] < 0.1):
+                            payload = b''   # unchanged: not re-sent (HIL soft mode)
+                        else:
+                            last_write = (key, time.monotonic())
+                            payload = bus.f5(3 if bonly else 1, field, a.acc, ta)
+                    elif bonly:
                         ta = min(pmax, max(pmin, ta))
                         payload = bus.f5(3, field, a.acc, ta)
                     elif dual:
@@ -306,7 +330,7 @@ def main(argv=None):
             else: bus.f5(addrs[0], hold, a.acc, round(ref))
         except Exception as e:
             ok = False; stop_all(repr(e))
-    manifest = dict(tool='jetson.tools.f5_response_sweep', actuation='f5_lead', ok=ok, args=vars(a), samples=idx,
+    manifest = dict(tool='jetson.tools.f5_response_sweep', actuation='f5_limit' if a.target_mode == 'limit' else 'f5_lead', ok=ok, args=vars(a), samples=idx,
                     start_counts=start, rad_per_count=RAD_PER_COUNT, sign=sign, plan=plan, events=events,
                     imu_bias=imu_bias)
     out.with_suffix('.json').write_text(json.dumps(manifest, indent=1))

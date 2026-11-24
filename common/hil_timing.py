@@ -63,6 +63,8 @@ class HilTuning:
     render_model_horizon_ms: float = 80.0    # calculated render pose: newest step read at most this old
     render_model_max_error_mrad: float = 10.0  # model off after 3 consecutive read-vs-prediction errors above
     nice: int = -10                          # session drop-in CPU priority for control-path units
+    strict_checks: bool = False              # motion-quality checks stop motion (True) or warn (False, user
+                                             # 2026-11-24: the E-stop is the safety); see common.soft_check
 
     def ns(self, name):
         return int(getattr(self, name) * MS)

@@ -3,7 +3,7 @@
 No serial open, enables, sensor readers or GPIO. The injected sole serial owner
 may be a deterministic fake or the separately authorized serial service.
 """
-from common import hil_timing
+from common import hil_timing, soft_check
 import math
 import json
 import logging
@@ -122,7 +122,9 @@ class RealMotionBackend:
             self.ramp_from_hold=True
         pose=self.sample(now_ns);envelope=self.grant.envelope
         rates=(command.intent.yaw_rate_rad_s,command.intent.pitch_rate_rad_s)
-        if max(map(abs,rates))>envelope.rate_limit:raise ValueError('rate exceeds approved envelope')
+        if max(map(abs,rates))>envelope.rate_limit:
+            soft_check.check('rate','rate exceeds approved envelope')
+            rates=tuple(max(-envelope.rate_limit,min(envelope.rate_limit,r)) for r in rates)
         # Reject an acceleration violation rather than silently changing a demand.
         if self.last_command_ns is not None:
             # dt between the controller's own issue times (same host clock): the rates were ramped against
@@ -130,7 +132,8 @@ class RealMotionBackend:
             # manual ramp look like 8 rad/s^2 (rehearsal 2026-11-23).
             issued=command.intent.issued_monotonic_ns;last_issued=getattr(self,'last_issued_ns',None)
             dt=((issued-last_issued) if last_issued is not None else (now_ns-self.last_command_ns))/1e9
-            if dt<=0:raise ValueError('acceleration exceeds approved envelope')
+            if dt<=0:
+                soft_check.check('accel_dt','acceleration exceeds approved envelope');dt=0.
             # One controller tick (20 ms) of timing jitter: the controller ramps on its own tick clock and a
             # superseded intermediate intent shows up here as one tick of quantisation (0.12 vs 0.10 rad/s,
             # rehearsal 2026-11-23). The drivers' acceleration setting still bounds the physical ramp.
@@ -144,9 +147,9 @@ class RealMotionBackend:
                 return abs(new)-abs(old)>step+1e-9
             if any(too_fast(new,old) for new,old in zip(rates,self.last_rates)):
                 if not getattr(self,'ramp_from_hold',False):
-                    raise ValueError(f'acceleration exceeds approved envelope (rates {tuple(round(r,4) for r in rates)} '
+                    soft_check.check('accel',f'acceleration exceeds approved envelope (rates {tuple(round(r,4) for r in rates)} '
                         f'from {tuple(round(r,4) for r in self.last_rates)} over {dt*1000:.1f} ms; '
-                        f'limit {envelope.acceleration_limit} rad/s^2)')
+                        f'limit {envelope.acceleration_limit} rad/s^2)')  # soft: ramped below instead
                 # The backend itself held the motors (F5 null check) while the controller ramped: ramp up from
                 # the held rates at the envelope limit instead of faulting (rehearsal 2026-11-23). Only here.
                 rates=tuple(max(old-step,min(old+step,new)) for new,old in zip(rates,self.last_rates))
@@ -154,7 +157,9 @@ class RealMotionBackend:
         elif any(rates):
             # The first command gets at most one 20ms controller period.
             if max(map(abs,rates))>envelope.acceleration_limit*.02:
-                raise ValueError('first command exceeds approved acceleration')
+                soft_check.check('first_accel','first command exceeds approved acceleration')
+                cap=envelope.acceleration_limit*.02
+                rates=tuple(max(-cap,min(cap,r)) for r in rates)
         if envelope.actuation=='f5_lead':return self._apply_f5(command,rates,pose,now_ns)
         from common.gimbal.f6_speed import f6_level_for_rate,f6_level_speed_rad_s
         # Reserve the measured quantized pulse, which can be faster than a
@@ -215,15 +220,19 @@ class RealMotionBackend:
                 'pitch':(envelope.pitch_min+margin,envelope.pitch_max-margin)}
         for a in envelope.axes:
             low,high=limits[a.axis]
-            if not low<=positions[a.address]<=high:raise ValueError('axis outside approved travel margin')
+            if not low<=positions[a.address]<=high:
+                soft_check.check('travel_margin','axis outside approved travel margin')  # targets still clamped
         lead_ns=envelope.runtime_ms*1_000_000
         if self.f5_null!='verified':
             if self.f5_null is None:
                 self.f5_null=dict(ref=dict(positions),since=now_ns)
                 self.f5_ref=dict(positions);self.f5_ref_ns=now_ns
             tolerance={a.address:self.F5_NULL_TOLERANCE_COUNTS*abs(f5._scale(a)) for a in envelope.axes}
+            moved={k:round((positions[k]-v)/abs(f5._scale(next(a for a in envelope.axes if a.address==k))),1)
+                   for k,v in self.f5_null['ref'].items()}
             if any(abs(positions[k]-v)>tolerance[k] for k,v in self.f5_null['ref'].items()):
-                raise ValueError('F5 null move: a motor moved, F5 and feedback coordinates differ')
+                soft_check.check('f5_null',f'F5 null move: a motor moved, F5 and feedback coordinates differ '
+                                 f'(counts moved {moved})')
             if now_ns-self.f5_null['since']<self.F5_NULL_CHECK_NS:
                 axis_rates={a.address:0. for a in envelope.axes};rates=(0.,0.)
                 self.ramp_from_hold=True  # the controller's ramp continues meanwhile; see apply()
@@ -244,7 +253,7 @@ class RealMotionBackend:
             rate=axis_rates[a.address];low,high=limits[a.axis]
             ref=min(high,max(low,self.f5_ref[a.address]+rate*dt));self.f5_ref[a.address]=ref
             if abs(ref-positions[a.address])>self.F5_TRACK_RAD+abs(rate)*self.F5_TRACK_LAG_S:
-                raise ValueError('F5 reference/encoder divergence (stall, collision or slip)')
+                soft_check.check('f5_divergence','F5 reference/encoder divergence (stall, collision or slip)')
             target=min(high,max(low,ref+rate*lead_ns/1e9))
             speed=f5.rate_to_rpm(a,rate) or 1  # zero rate: hold at the latched reference
             writes.append(TimedSerialWrite(address=a.address,function=245,lead_ns=lead_ns,
@@ -287,7 +296,7 @@ class RealMotionBackend:
         for raw in status['outcomes']:
             event=SerialRuntimeOutcome.model_validate_json(json.dumps(raw))
             if (event.token==self.pending.batch.token and event.batch_sequence==self.pending.batch.sequence
-                    and event.reply_confirmed is False):raise ValueError('required motor command reply missing')
+                    and event.reply_confirmed is False):soft_check.check('reply','required motor command reply missing')
             evidence=self.pending.observe(event,now_ns=now_ns)
             if self.pending.fault:raise ValueError(self.pending.fault)
             if getattr(self.pending,'dropped',False):self.pending=None;return None  # never written
@@ -323,7 +332,7 @@ class RealMotionBackend:
             rates[axis.address]=item[2]
         yaw=next(a for a in envelope.axes if a.axis=='yaw');pitch=[a for a in envelope.axes if a.axis=='pitch']
         if len(pitch)==2 and self._pitch_twist_fault(abs(values[pitch[0].address]-values[pitch[1].address]),now_ns):
-            raise ValueError('dual-pitch divergence')
+            soft_check.check('dual_pitch','dual-pitch divergence')
         self._slip_check(now_ns,values,yaw,pitch)
         model=getattr(self,'render_model',None)
         if model is not None:

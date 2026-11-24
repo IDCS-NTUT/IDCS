@@ -841,3 +841,22 @@ def test_enable_still_needs_the_estop_released(monkeypatch):
         assert state['error'] is not None and 'E-stop' in str(state['error'])
         assert not f.bus.moving
     finally:f.transaction.close()
+
+
+def test_soft_checks_warn_instead_of_stopping(capsys):
+    """User 2026-11-24: motion-quality checks warn; the E-stop is the safety."""
+    from dataclasses import replace
+    from common import hil_timing, soft_check
+    hil_timing._current[1]=replace(hil_timing._current[1],strict_checks=False)
+    soft_check.check('f5_null','F5 null move: a motor moved')
+    soft_check.check('f5_null','F5 null move: a motor moved')
+    assert soft_check.counts['f5_null']>=2 and '[soft-check] f5_null' in capsys.readouterr().out
+    hil_timing._current[1]=replace(hil_timing._current[1],strict_checks=True)
+    with pytest.raises(ValueError,match='null move'):soft_check.check('f5_null','F5 null move: a motor moved')
+
+
+def test_default_configuration_is_soft():
+    from common import hil_timing
+    from common.config import load_config_bundle, resolve_config_paths
+    _,tun=hil_timing.from_config(load_config_bundle(resolve_config_paths('configs/base')).mutable_copy())
+    assert tun.strict_checks is False

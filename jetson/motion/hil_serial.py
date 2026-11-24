@@ -4,7 +4,7 @@ This module has no implicit startup, enable/init, GPIO, homing or calibration
 writes. Its bus factory is called only by an explicitly scoped authorization.
 All methods execute on the sole serial thread. The service wrapper owns I/O.
 """
-from common import hil_timing
+from common import hil_timing, soft_check
 from collections import deque
 import math
 import uuid
@@ -82,9 +82,9 @@ class HilSerialOwner:
                     or not all(type(v) is int for v in (query_started_ns,wire_completed_ns,reply_completed_ns))
                     or not query_started_ns<=wire_completed_ns<=reply_completed_ns<=self.clock()):
                 self.stall_samples.pop(cmd.addr,None)
-                self.revoke('stall status missing/invalid');return
+                soft_check.check('stall_status','stall status missing/invalid');return
             self.stall_samples[cmd.addr]=(query_started_ns,int(reply[0]))
-            if reply==b'\x01':self.revoke(f'motor stall address {cmd.addr}')
+            if reply==b'\x01':soft_check.check('stall',f'motor stall address {cmd.addr}')
             return
         if func not in (0x31,0x33):return
         if not reply_valid or not query_started_ns<=reply_completed_ns:
@@ -120,7 +120,10 @@ class HilSerialOwner:
             scale=2*math.pi/(axis.counts_per_rev*axis.gear_ratio)*axis.feedback_sign
             encoder=count*scale-axis.zero_rad;position=anchored*scale-axis.zero_rad
             if abs(encoder-position)>self.grant.envelope.agreement_rad:
-                self.fault='encoder/step disagreement';self.revoke(self.fault);return
+                if soft_check.strict():
+                    self.fault='encoder/step disagreement';self.revoke(self.fault);return
+                soft_check.check('encoder_step',f'encoder/step disagreement address {cmd.addr}: '
+                    f'{(encoder-position)*1000:.1f} mrad')
             self._agreed_ns[cmd.addr]=query_started_ns
             # Query start is the conservative age bound, never publication time.
             stamp=min(step[1],query_started_ns)
@@ -150,8 +153,10 @@ class HilSerialOwner:
         if (set(self.stall_samples)!=set(self.grant.envelope.addresses) or any(
                 value!=0 or not 0<=now-stamp<=self.grant.envelope.feedback_max_age_ns
                 for stamp,value in self.stall_samples.values())):
-            self.revoke('stall status missing/stale')
-            raise ValueError(self.fault)
+            if soft_check.strict():
+                self.revoke('stall status missing/stale')
+                raise ValueError(self.fault)
+            soft_check.check('stall_fresh','stall status missing/stale or a motor reports stall')
 
     def activate(self,lease):
         self._grant(lease.token)

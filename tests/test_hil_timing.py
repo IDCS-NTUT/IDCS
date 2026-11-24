@@ -33,6 +33,9 @@ def test_base_config_matches_the_defaults_and_the_registry_bounds():
     for group, value in (("limits", lim), ("tuning", tun)):
         for name, v in hil_timing.asdict(value).items():
             spec = reg[f"resident_hil.{group}.{name}"]
+            if isinstance(v, bool):
+                assert spec["types"] == ["bool"], name
+                continue
             assert spec["min"] <= v <= spec["max"], name
 
 

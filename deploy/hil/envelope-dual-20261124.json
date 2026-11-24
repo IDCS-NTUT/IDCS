@@ -4,8 +4,8 @@
   {
    "address": 1,
    "axis": "yaw",
-   "motor_sign": 1,
-   "feedback_sign": 1,
+   "motor_sign": -1,
+   "feedback_sign": -1,
    "gear_ratio": 1.0,
    "counts_per_rev": 16384,
    "steps_per_rev": 3200,

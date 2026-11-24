@@ -213,7 +213,14 @@ class SerialEpochFence:
         if lease.token.coordinator_session in self.retired:raise ValueError('retired serial coordinator')
         if old is not None:
             if lease.token.coordinator_session==old.token.coordinator_session:
-                if lease.token.backend_epoch<=old.token.backend_epoch:raise ValueError('fresh backend epoch required')
+                if lease.token.backend_epoch<=old.token.backend_epoch:
+                    # Soft mode: the SAME live session (identical token and bridge session) re-activates after
+                    # the bridge held on a stop -- the bridge's retry (user 2026-11-24 'allow retry'). An older
+                    # or foreign epoch is still refused.
+                    if (soft_check.strict() or lease.token!=old.token
+                            or lease.bridge_session!=old.bridge_session):
+                        raise ValueError('fresh backend epoch required')
+                    soft_check.check('epoch_reactivate','same session re-activated after a bridge hold')
             else:
                 if len(self.retired)>=64:raise ValueError('serial coordinator retirement limit')
                 self.retired.add(old.token.coordinator_session)

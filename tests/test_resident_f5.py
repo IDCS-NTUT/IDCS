@@ -460,3 +460,24 @@ def test_soft_mode_new_session_holds_the_last_sent_target_not_the_loaded_positio
             command_at(f, 0., 0.)
         assert {a: t for a, _, _, t in f.bus.f5[-3:]}[3] == held[3], cycle   # no ratchet
     assert abs(f.bus.counts[3] - (held[3] + 20)) <= 1
+
+
+def test_soft_mode_bridge_retries_after_a_stop_instead_of_latching(monkeypatch):
+    """User 2026-11-24 'fix it, allow retry': a stopped real backend is re-armed; no latched bridge fault."""
+    from dataclasses import replace
+    from common import hil_timing
+    hil_timing._current[1] = replace(hil_timing._current[1], strict_checks=False)
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    while f.now[0] - hil.NOW < 300_000_000:
+        assert command_at(f, .3, .3).accepted
+    bridge = f.bridge.bridge
+    bridge.stop(f.now[0])                      # any stop: watchdog, permit gap, late completion
+    assert bridge.backend.stop_requested
+    receipt = command_at(f, .3, .3)
+    assert not receipt.accepted and bridge.fault is None          # holding, nothing latched
+    f.now[0] += bridge.SOFT_RETRY_NS
+    for _ in range(40):                       # re-arm, the next permit re-activates, motion resumes
+        receipt = command_at(f, .3, .3)
+        if receipt.accepted: break
+    assert receipt.accepted and bridge.fault is None, receipt

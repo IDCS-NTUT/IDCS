@@ -256,6 +256,9 @@ class HilMotionOwner(SoftwareMotionOwner):
                 self.revoke(str(exc),now_ns);return ApplyReceipt(False,str(exc))
         try:
             receipt=self.bridge.apply(command,now_ns=now_ns)
+            if (not receipt.accepted and not soft_check.strict()
+                    and str(receipt.reason).startswith(self.bridge.SOFT_RETRY_REASONS)):
+                return receipt  # soft mode: the bridge holds and retries by itself (user 2026-11-24)
             if not receipt.accepted:self.revoke(receipt.reason,now_ns)
             return receipt
         except (OSError,ValueError,RuntimeError,TimeoutError) as exc:

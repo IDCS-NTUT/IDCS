@@ -342,7 +342,7 @@ def test_config_profile_matches_established_defaults_and_rejects_nonfinite():
     config=load_config_bundle(resolve_config_paths('configs/base')).mutable_copy()
     profile=ResidentControlProfile.from_config(config,source_clock='jetson_monotonic')
     assert profile.acceleration_limit==2.0 and profile.coast_s==.5 and profile.idle_return_s==1
-    assert profile.feedforward_scale==1.0 and profile.yaw_kp==2.5
+    assert profile.feedforward_scale==1.0 and profile.yaw_kp==1.2  # bench 2026-11-24 camera lock
     for patch in ({'yaw_kp':float('nan')},{'rate_limit':0},{'predict':2},{'coast_s':-1}):
         with pytest.raises(ValueError):replace(profile,**patch)
 

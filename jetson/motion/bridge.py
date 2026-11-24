@@ -69,8 +69,43 @@ class ResidentMotionBridge:
         self.gate = LiveIntentGate(watchdog_ns=hil_timing.limits().ns('intent_ttl_ms'), future_tolerance_ns=0)
         self.activity = IntentActivityMonitor('gimbal' if backend.kind == 'real' else 'sim')
 
+    SOFT_RETRY_NS = 300_000_000  # soft mode: a stopped real backend is re-armed at most this often
+    # Soft-mode receipts that mean 'holding, the bridge retries by itself': the HIL owner must not revoke on them.
+    SOFT_RETRY_REASONS = ('holding after a stop; retrying', 're-arming after a stop',
+                          'backend application failed', 'backend completion failed')
+
+    def _soft_failure(self, what, exc, now_ns):
+        """Soft mode (nothing latches, user 2026-11-24 'fix it, allow retry'): log the cause, hold, retry."""
+        from common import soft_check
+        soft_check.check('bridge_retry', f'{what}: {exc} -- holding, retrying in {self.SOFT_RETRY_NS // 1_000_000} ms')
+        self._soft_retry_ns = now_ns + self.SOFT_RETRY_NS
+
+    def _soft_rearm(self, now_ns):
+        """Soft mode: a stopped real backend (watchdog, permit gap, late completion, failed apply) is re-armed by
+        the next command after the back-off; the next permit proves the stop and re-activates the drivers (the same
+        path a fresh session takes). Before, stop_requested stayed set, every command failed with 'backend token
+        revoked/differs', and that fault ended the session (bench 2026-11-24, 2 drops in one evening)."""
+        backend = self.backend
+        if backend.kind != 'real': return None
+        if not getattr(backend, 'stop_requested', False):
+            # Re-armed but not yet re-activated by a permit (stop proof + serial lease): hold until it is.
+            if getattr(self, '_soft_retry_ns', None) is not None and not getattr(backend, 'activated', True):
+                return ApplyReceipt(False, 'holding after a stop; retrying')
+            return None
+        if now_ns < getattr(self, '_soft_retry_ns', 0): return ApplyReceipt(False, 'holding after a stop; retrying')
+        backend.stop_requested = False; backend.activated = False
+        self._soft_retry_ns = now_ns + self.SOFT_RETRY_NS
+        print('[bridge] soft retry: re-arming the real backend after a stop', flush=True)
+        return ApplyReceipt(False, 're-arming after a stop')
+
     def apply(self, command: MotionIntent, *, now_ns: int) -> ApplyReceipt:
         self._time(now_ns)
+        from common import soft_check
+        if not soft_check.strict() and self.backend.kind == 'real' and command.token == self.token:
+            if self.fault is not None and self.fault.startswith(('backend application failed', 'backend completion failed')):
+                self.fault = None
+            rearm = self._soft_rearm(now_ns)
+            if rearm is not None: return rearm
         if self.fault is not None: return ApplyReceipt(False, self.fault)
         reason = None
         if command.token != self.token: reason = 'runtime token mismatch'
@@ -109,6 +144,9 @@ class ResidentMotionBridge:
                 raise ValueError('real backend must return a scoped pending submission')
         except Exception as exc:
             self.stop(now_ns)
+            if not soft_check.strict() and self.backend.kind == 'real':
+                self._soft_failure('backend application failed', exc, now_ns)
+                return ApplyReceipt(False, 'backend application failed: '+str(exc))
             self.fault = 'backend application failed: '+str(exc)
             return ApplyReceipt(False, self.fault)
         self.gate.mark_command_sent(command.intent)
@@ -155,6 +193,10 @@ class ResidentMotionBridge:
         if pending is None or pending[1]!=submission:
             return ApplyReceipt(False,'no matching pending application')
         self.stop(now_ns)
+        from common import soft_check
+        if not soft_check.strict() and self.backend.kind == 'real':
+            self._soft_failure('backend completion failed', reason, now_ns)
+            return ApplyReceipt(False,'backend completion failed: '+str(reason))
         self.fault='backend completion failed: '+str(reason)
         return ApplyReceipt(False,self.fault)
 

@@ -240,7 +240,7 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
             assert after["deepstream"].pop("argus_capture_offset_ms") == -23.5
         # Gains/limits tuned for the loaded F5 gimbal (2026-11-23) in the base profile; stacks whose
         # overlays restate their own values keep them.
-        for section, keys in {"controller": {"yaw_kp": (5.9, 2.5), "pitch_kp": (5.9, 2.5),
+        for section, keys in {"controller": {"yaw_kp": (5.9, 1.2), "pitch_kp": (5.9, 1.2),  # 1.2: bench 2026-11-24 camera lock
                                              "rate_limit_rad_s": (0.8, 1.0), "feedforward_scale": (0.5, 1.0),
                                              "feedforward_accel_sigma_rad_s2": (2.0, 8.0)},
                               "gimbal": {"yaw_rate_limit_rad_s": (0.8, 1.0), "pitch_rate_limit_rad_s": (0.8, 1.0)}}.items():

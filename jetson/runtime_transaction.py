@@ -262,8 +262,14 @@ class RuntimeTransaction:
                 # Camera participant. Optional PC loss must not stop same-host
                 # preview/control while all actual active owners remain healthy.
                 if owner=='renderer' and state.selection.source!='sim':continue
-                if reply.get('token')!=state.token.model_dump() or reply.get('fault'):
+                if reply.get('token')!=state.token.model_dump():
                     raise RuntimeError(f'{owner} lost the applied runtime epoch')
+                if reply.get('fault'):
+                    from common import soft_check
+                    if soft_check.strict() or state.token.backend!='real' or owner!='bridge':
+                        raise RuntimeError(f'{owner} lost the applied runtime epoch')
+                    # Soft mode: same epoch, the bridge holds and retries by itself (user 2026-11-24).
+                    soft_check.check('bridge_fault',f"bridge reports a fault, epoch kept: {reply.get('fault')}")
                 if owner=='renderer' and reply.get('render_inhibited'):
                     raise RuntimeError('renderer is inhibited')
                 if owner=='controller' and reply.get('inhibited'):

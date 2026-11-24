@@ -132,7 +132,7 @@ def serve_sim(log_path, commands="tcp://127.0.0.1:25576"):
     from common.config import load_config_bundle, resolve_config_paths
     hil_timing.configure(load_config_bundle(resolve_config_paths("configs/base")).mutable_copy())
     from common.gimbal.mks_servo42_rs485 import RS485Bus
-    from common.resident_hil import GrantReader
+    from common.resident_hil import ConfiguredGrantReader
     from jetson.motion.hil_serial import HilSerialOwner
     from tools.resident_hil_serial import serve
     log = open(log_path, "a")
@@ -145,7 +145,7 @@ def serve_sim(log_path, commands="tcp://127.0.0.1:25576"):
 
     def owner_factory():
         owner = HilSerialOwner(capable=True, bus_factory=lambda: SimBus("sim", baudrate=115200, timeout=.05, max_retries=5),
-                               grant_reader=GrantReader(),
+                               grant_reader=ConfiguredGrantReader(),
                                boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(), clock=time.monotonic_ns)
         holder["owner"] = owner
         print(json.dumps(dict(sim_serial=True, session=owner.session, log=str(log_path))), flush=True)

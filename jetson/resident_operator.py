@@ -142,6 +142,7 @@ class ResidentOperatorAgent(OperatorAgent):
 
     def handle(self,command):
         self.refresh_units()
+        if command.command=='hil_panel_test':return self.runtime.panel_test()
         if command.command in ('hil_enable','hil_revoke'):
             return self.runtime.request_backend('real' if command.command=='hil_enable' else 'disabled',source=command.mode)
         if command.command=='set_mode':
@@ -184,6 +185,14 @@ class ResidentOperatorAgent(OperatorAgent):
         catalog=self.active_catalog()
         if catalog is not None and catalog.catalog.source=='sim':state['sim_hud_session']=catalog.catalog.session
         return state
+
+
+def envelope_file(data):
+    """resident_hil.envelope_file, relative to the source root (the panel-test grant's travel/axes)."""
+    from pathlib import Path
+    value=(data.get('resident_hil') or {}).get('envelope_file') or 'deploy/hil/envelope-yaw-b-20261124-open.json'
+    path=Path(value)
+    return path if path.is_absolute() else Path(__file__).resolve().parents[1]/path
 
 
 def main(argv=None):
@@ -239,16 +248,16 @@ def main(argv=None):
     hardware_sim_profile=None
     if hil_capable:
         import time
-        from common.resident_hil import GrantReader
+        from common.resident_hil import ConfiguredGrantReader
         from common.resident_hil_rpc import HilSerialClient
         from jetson.hil_transaction import HilRuntimeTransaction
-        transaction=HilRuntimeTransaction(call,serial=HilSerialClient(),grant_reader=GrantReader(),
+        transaction=HilRuntimeTransaction(call,serial=HilSerialClient(),grant_reader=ConfiguredGrantReader(),
             boot_id=__import__('pathlib').Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns)
         hardware_sim_profile=ResidentControlProfile.from_config(bundle.data,source_clock='pc_monotonic')
     runtime=RuntimeMenuActions(transaction,hardware_sim_profile=hardware_sim_profile,camera_profile=ResidentControlProfile.from_config(
         bundle.data,source_clock='jetson_monotonic'),sim_profile=ResidentControlProfile.from_config(
         dict(controller=bundle.data['controller']['sim']),source_clock='pc_monotonic'),
-        sim_unavailable=lambda:sim_unavailable(peer))
+        sim_unavailable=lambda:sim_unavailable(peer),envelope_path=envelope_file(bundle.data))
     server=RuntimePcServer(peer,config.pc_bind)
     clock_peer=RuntimePcChannel(allowed_roles={'clock'})
     def expected_peer():return runtime.transaction.owner_sessions.get('renderer') or peer.peer_session

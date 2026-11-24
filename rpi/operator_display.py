@@ -309,13 +309,17 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
         ]
         hil=(status.agent_state.get('runtime') or {}).get('hil') or {}
         if hil.get('capable') is True:
-            enable=(lambda mode:lambda:hil_check(mode)) if hil_check is not None else \
-                (lambda mode:lambda:send(OperatorCommand('hil_enable',mode=mode)))
+            # The guided panel test is the grant until power-down (user 2026-11-24): once it passed, enable directly.
+            if hil.get('panel_test_passed') is True or hil_check is None:
+                enable=lambda mode:lambda:send(OperatorCommand('hil_enable',mode=mode))
+            else:
+                enable=lambda mode:lambda:hil_check(mode)
+            follow='' if hil.get('panel_test_passed') is True or hil_check is None else ' Guided panel check follows.'
             items.append(Action('Enable SIM HIL',enable('sim'),
-                confirm='Enable authorized SIM with real motors? Guided panel check follows.',
+                confirm='Enable SIM with real motors?'+follow,
                 unavailable=pc_sim_unavailable))
             items.append(Action('Enable Camera real',enable('camera'),
-                confirm='Enable authorized Camera with real motors? Guided panel check follows.'))
+                confirm='Enable Camera with real motors?'+follow))
             items.append(Action('Revoke HIL',lambda:send(OperatorCommand('hil_revoke'))))
         if video_recovery().get('state') == 'failed':
             items.append(Action('Reconnect video', video_retry))
@@ -915,6 +919,7 @@ class OperatorDisplay:
         if check.running and not showing:
             check.cancel('check page closed')
         if check.update(self.status.panel_state, self.status.panel.live(now), now):
+            self._send(OperatorCommand('hil_panel_test'))  # passed: the grant until power-down
             self._send(OperatorCommand('hil_enable', mode=check.mode))
         hil = (self.status.agent_state.get('runtime') or {}).get('hil') or {}
         check.note_hil(hil.get('state'), now)

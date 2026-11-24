@@ -41,6 +41,46 @@ class HilRuntimeTransaction(RuntimeTransaction):
             raise ValueError('hardware controller exceeds bench envelope')
         return grant
 
+    def issue_panel_grant(self,profiles,envelope_path,*,record=False,directory=None):
+        """Soft mode: the coordinator issues the grant itself once the guided panel test passed (record=True);
+        later enables in the same power-up re-issue it when a session changed (user 2026-11-24)."""
+        import hashlib,json
+        from pathlib import Path
+        from common import hil_timing
+        from common.resident_hil import (HilGrant,PANEL_GRANT_MAX_NS,mark_panel_test,panel_test_passed,
+                                         write_panel_grant)
+        if record:mark_panel_test(self.boot_id,directory)
+        elif not panel_test_passed(self.boot_id,directory):
+            raise ValueError('run the panel test first (menu: Enable Camera real / SIM HIL)')
+        bridge=self._call('bridge',OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
+        serial=self.serial.status()
+        if not bridge.get('panel_session'):raise ValueError('the motion owner sees no panel')
+        envelope=json.loads(Path(envelope_path).read_text())
+        envelope['timing_limits']=hil_timing.limits_dict()
+        now=self.clock();digest=hashlib.sha256(('panel-test:'+self.boot_id).encode()).hexdigest()
+        grant=HilGrant.model_validate_json(json.dumps(dict(grant_id='panel-'+uuid.uuid4().hex[:12],
+            boot_id=self.boot_id,coordinator_session=self.coordinator.session,bridge_session=bridge['bridge_session'],
+            serial_session=serial['serial_session'],panel_session=bridge['panel_session'],
+            profile_digests=list(dict.fromkeys(p.digest for p in profiles)),calibration_digest=digest,
+            qualification_digest=digest,envelope=envelope,sources=['camera','sim'],issued_ns=now,
+            expires_ns=now+PANEL_GRANT_MAX_NS,wiring_repaired=True,every_motor_answers=True,loaded_stop_qualified=True)))
+        write_panel_grant(grant,directory)
+        return grant
+
+    def ensure_panel_grant(self,profiles,envelope_path,*,directory=None):
+        """The current panel-test grant if it still matches every session, else a re-issued one."""
+        try:
+            grant=self.grant_reader()
+            bridge=self._call('bridge',OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
+            grant.check(boot_id=self.boot_id,coordinator_session=self.coordinator.session,
+                bridge_session=bridge.get('bridge_session'),serial_session=self.serial.status()['serial_session'],
+                now_ns=self.clock())
+            if grant.panel_session!=bridge.get('panel_session') or any(p.digest not in grant.profile_digests for p in profiles):
+                raise ValueError('panel or profile changed')
+            return grant
+        except (ValueError,OSError):
+            return self.issue_panel_grant(profiles,envelope_path,directory=directory)
+
     def enable_request(self):
         # Explicit UI action only. Actual grant, handback and all owner gates
         # are rechecked by transition and independently by bridge/serial.
@@ -112,7 +152,9 @@ class HilRuntimeTransaction(RuntimeTransaction):
         state='UNKNOWN' if current is None else dict(software='SOFTWARE',disabled='DISABLED',
             fault='FAULT / STOP UNCONFIRMED',ready='HIL READY',active='HIL ACTIVE').get(current.get('hil_state'),'UNKNOWN')
         if current is not None and current.get('inhibited') and state=='HIL READY':state='HIL PREPARING'
+        from common.resident_hil import panel_test_passed
         result['hil']=dict(capable=True,revoked=self.revoked.is_set(),grant_id=self.grant_id,
+            panel_test_passed=panel_test_passed(self.boot_id),
             error=self.hil_error,actual_backend=actual,bridge_observed_ns=observed,
             slip_warnings=[] if current is None else list(current.get('slip_warnings') or []),
             state='FAULT / STOP UNCONFIRMED' if self.hil_error and 'STOP UNCONFIRMED' in self.hil_error else state)

@@ -12,7 +12,7 @@ import zmq
 
 from common.config import resolve_config_paths
 from common.live_config import runtime_bundle
-from common.resident_hil import enabled, GrantReader
+from common.resident_hil import enabled, ConfiguredGrantReader
 from common.runtime_ipc import loopback_endpoint
 from common.serial_io.runtime_fence import SerialRuntimeLease,SerialRuntimeBatch
 from common.shutdown import install_signal_handlers
@@ -100,7 +100,7 @@ def serve(*,port,baud,commands='tcp://127.0.0.1:25576',bus_factory=None,on_rpc=N
     else:
         owner=HilSerialOwner(capable=True,bus_factory=bus_factory or (lambda:RS485Bus(port,
             baudrate=baud,timeout=.05,max_retries=5)),  # F1 reads: single tries, re-queued on a miss
-            grant_reader=GrantReader(),boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns)
+            grant_reader=ConfiguredGrantReader(),boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns)
     snapshot=StatusSnapshot(owner)
     plain_tick=owner.tick
     def tick():

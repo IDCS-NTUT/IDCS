@@ -878,3 +878,31 @@ def test_soft_mode_reenable_after_a_stop_keeps_the_grant(monkeypatch):
         assert state['error'] is None,state
         assert f.bridge.hil_state=='ready' and not f.bus.moving
     finally:f.transaction.close()
+
+
+def test_panel_test_grant_issued_by_the_coordinator_and_reissued_after_a_session_change(monkeypatch,tmp_path):
+    """User 2026-11-24: the guided panel test is the grant until power-down; no grant file from the bench."""
+    from dataclasses import replace
+    from pathlib import Path
+    from common import hil_timing
+    from common.resident_hil import PanelTestGrantReader,panel_test_passed
+    hil_timing._current[1]=replace(hil_timing._current[1],strict_checks=False)
+    f=fixture(monkeypatch)
+    try:
+        envelope=Path('deploy/hil/envelope-yaw-b-20261124-open.json')
+        physical(f)
+        with pytest.raises(ValueError,match='panel test'):
+            f.transaction.issue_panel_grant((f.profile,),envelope,directory=tmp_path)  # no test passed yet
+        grant=f.transaction.issue_panel_grant((f.profile,),envelope,record=True,directory=tmp_path)
+        assert panel_test_passed(f.transaction.boot_id,tmp_path)
+        assert PanelTestGrantReader(tmp_path)()==grant
+        assert grant.envelope.yaw_max>30 and grant.envelope.pitch_min==pytest.approx(-0.174533)
+        # Same power-up, test already passed: a later issue needs no new test.
+        again=f.transaction.issue_panel_grant((f.profile,),envelope,directory=tmp_path)
+        assert again.grant_id!=grant.grant_id and PanelTestGrantReader(tmp_path)()==again
+    finally:f.transaction.close()
+
+
+def test_panel_test_grant_reader_refuses_before_the_test(tmp_path):
+    from common.resident_hil import PanelTestGrantReader
+    with pytest.raises(ValueError,match='panel test not passed'):PanelTestGrantReader(tmp_path)()

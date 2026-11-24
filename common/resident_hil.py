@@ -138,8 +138,8 @@ class HilGrant(RuntimeModel):
 
     @model_validator(mode='after')
     def valid(self):
-        if not 0<self.expires_ns-self.issued_ns<=3_600_000_000_000:
-            raise ValueError('bench grant must expire within one hour')
+        if not 0<self.expires_ns-self.issued_ns<=PANEL_GRANT_MAX_NS:
+            raise ValueError('grant must expire within 30 days')
         if (len(set(self.sources))!=len(self.sources) or
                 len(set(self.profile_digests))!=len(self.profile_digests) or
                 any(len(v)!=64 or any(c not in '0123456789abcdef' for c in v) for v in self.profile_digests)):
@@ -155,6 +155,62 @@ class HilGrant(RuntimeModel):
                 or token.profile_digest not in self.profile_digests or token.backend!='real'):
             raise ValueError('bench grant runtime/profile scope differs')
         if source is not None and source not in self.sources:raise ValueError('source outside bench grant')
+
+
+PANEL_GRANT_DIR=Path('/dev/shm/idcs-hil')  # tmpfs: cleared at power-down, untouched by service restarts
+PANEL_GRANT_MAX_NS=30*86400*1_000_000_000
+
+
+class PanelTestGrantReader:
+    """Soft mode (resident_hil.tuning.strict_checks false; user 2026-11-24: 'grant at each startup: we do the
+    panel test, if it passes then it holds until next power up'): the grant the coordinator issued itself when
+    the guided panel test passed."""
+    def __init__(self,directory=None):
+        self.path=Path(directory or PANEL_GRANT_DIR)/'grant.json'
+
+    def __call__(self):
+        try:fd=os.open(self.path,os.O_RDONLY|os.O_NOFOLLOW)
+        except FileNotFoundError:
+            raise ValueError('panel test not passed since power-up (menu: Enable Camera real / SIM HIL runs it)') from None
+        try:
+            meta=os.fstat(fd)
+            if not stat.S_ISREG(meta.st_mode) or meta.st_uid!=os.getuid() or meta.st_size>16384:
+                raise ValueError('panel-test grant must be a small regular file of this service user')
+            data=os.read(fd,16385)
+        finally:os.close(fd)
+        return HilGrant.model_validate_json(data)
+
+
+class ConfiguredGrantReader:
+    """The root-owned bench grant file in strict mode, the panel-test grant otherwise (decided per read)."""
+    def __init__(self,directory=None):
+        self.directory=directory
+
+    def __call__(self):
+        from common import soft_check
+        return (GrantReader() if soft_check.strict() else PanelTestGrantReader(self.directory))()
+
+
+def panel_test_passed(boot_id,directory=None):
+    try:return (Path(directory or PANEL_GRANT_DIR)/'panel-test').read_text().strip()==boot_id
+    except OSError:return False
+
+
+def mark_panel_test(boot_id,directory=None):
+    _write_private(Path(directory or PANEL_GRANT_DIR)/'panel-test',boot_id+'\n')
+
+
+def write_panel_grant(grant,directory=None):
+    _write_private(Path(directory or PANEL_GRANT_DIR)/'grant.json',grant.model_dump_json())
+
+
+def _write_private(path,text):
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    tmp=path.with_name(path.name+'.tmp')
+    fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
+    try:os.write(fd,text.encode())
+    finally:os.close(fd)
+    os.replace(tmp,path)
 
 
 class GrantReader:

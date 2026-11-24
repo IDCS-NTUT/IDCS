@@ -146,7 +146,7 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
         if 'resident_hil' in after:
             hil = after.pop('resident_hil')
             assert hil.pop('enabled') is False  # timing limits/tuning ride along (common/hil_timing.py)
-            assert set(hil) <= {'limits', 'tuning'}
+            assert set(hil) <= {'limits', 'tuning', 'envelope_file'}
         # Resident ROI is the one new DeepStream restart-tier capability flag.
         if "deepstream" in after:
             assert after["deepstream"].pop("seamless_roi") is True

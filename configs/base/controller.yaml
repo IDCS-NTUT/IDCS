@@ -82,6 +82,8 @@ controller:
 # Restart-tier capability only; no bus or bench authority.
 resident_hil:
   enabled: false
+  # Axes and travel for the panel-test grant (soft mode): yaw +-5 turns, pitch -10..45 deg (user 2026-11-22/24).
+  envelope_file: deploy/hil/envelope-yaw-b-20261124-open.json
   # Safety limits: bound into every HIL grant envelope (timing_limits); the motion and serial owners refuse a
   # grant whose limits differ from these. Changing one needs a new grant. (common/hil_timing.py)
   limits:

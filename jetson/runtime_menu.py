@@ -17,8 +17,9 @@ from jetson.control.resident import ResidentControlProfile
 
 class RuntimeMenuActions:
     def __init__(self,transaction,*,camera_profile=None,sim_profile=None,hardware_sim_profile=None,
-                 sim_unavailable=lambda: None):
+                 sim_unavailable=lambda: None,envelope_path=None):
         self.transaction=transaction
+        self.envelope_path=envelope_path
         self.hardware_sim_profile=hardware_sim_profile
         self.sim_unavailable=sim_unavailable
         self.camera_profile=camera_profile or ResidentControlProfile()
@@ -50,8 +51,24 @@ class RuntimeMenuActions:
             state['hil']['state']='HIL PREPARING'
         return state
 
+    def _hil_profiles(self):
+        return (self.camera_profile,self.hardware_sim_profile)
+
+    def panel_test(self):
+        """The guided panel test passed: real motors are authorized until power-down (soft mode)."""
+        if self.hardware_sim_profile is None:return False,'resident HIL capability is OFF'
+        from common import soft_check
+        if soft_check.strict():return False,'strict mode: a bench grant file is required'
+        try:self.transaction.issue_panel_grant(self._hil_profiles(),self.envelope_path,record=True)
+        except (ValueError,RuntimeError,OSError,TimeoutError) as exc:return False,'panel-test grant refused: '+str(exc)
+        return True,'panel test passed: real motors authorized until power-down'
+
     def request_backend(self,backend,source=None):
         if self.hardware_sim_profile is None:return False,'resident HIL capability is OFF'
+        from common import soft_check
+        if backend=='real' and not soft_check.strict():
+            try:self.transaction.ensure_panel_grant(self._hil_profiles(),self.envelope_path)
+            except (ValueError,RuntimeError,OSError,TimeoutError) as exc:return False,str(exc)
         if backend=='disabled':
             self.transaction.revoke()
             with self.lock:self._status.update(self.transaction.status())

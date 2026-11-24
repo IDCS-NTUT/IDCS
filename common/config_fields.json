@@ -955,6 +955,7 @@
   "repair.window_s": {"tier": "restart", "types": ["number"]},
   "resident_hil": {"tier": "restart", "types": ["map"]},
   "resident_hil.enabled": {"tier": "restart", "types": ["bool"]},
+  "resident_hil.envelope_file": {"tier": "restart", "types": ["str"]},
   "resident_hil.limits": {"tier": "restart", "types": ["map"]},
   "resident_hil.limits.dispatch_lease_ms": {"max": 100, "min": 10, "tier": "restart", "types": ["number"]},
   "resident_hil.limits.feedback_max_age_ms": {"max": 250, "min": 30, "tier": "restart", "types": ["number"]},

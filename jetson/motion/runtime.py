@@ -170,7 +170,7 @@ def main(argv=None):
         (sock.bind if bind else sock.connect)(endpoint);sockets.append(sock);return sock
     if hil_capable:
         from pathlib import Path
-        from common.resident_hil import GrantReader
+        from common.resident_hil import ConfiguredGrantReader
         from common.resident_hil_rpc import HilSerialClient,StatusPoller
         from jetson.motion.hil_owner import HilMotionOwner
         from jetson.motion.imu_sampler import ImuSampler
@@ -178,7 +178,7 @@ def main(argv=None):
         # it off (bench diagnostics: its I2C reads run in this process).
         import os as _os
         imu=None if _os.environ.get('IDCS_HIL_NO_IMU') else ImuSampler().start()
-        owner=HilMotionOwner(serial=HilSerialClient(),grant_reader=GrantReader(),
+        owner=HilMotionOwner(serial=HilSerialClient(),grant_reader=ConfiguredGrantReader(),
             boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns,simulated=mount.build,
             imu=imu,status_poller=StatusPoller().start())  # main loop never waits on serial status
     else:owner=SoftwareMotionOwner(simulated=mount.build)

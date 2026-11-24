@@ -45,7 +45,8 @@ def test_enable_camera_runs_check_then_sends_hil_enable(console, display_module,
         for _ in range(4):
             t += HOLD_S / 2
             d._service_panel_check(t)
-    assert [c.command for c in sent] == ['hil_enable'] and sent[0].mode == 'camera'
+    # The passed check is the grant until power-down (user 2026-11-24), then the enable.
+    assert [c.command for c in sent] == ['hil_panel_test', 'hil_enable'] and sent[1].mode == 'camera'
     assert d.panel_check.lamp_wanted(t)
 
 

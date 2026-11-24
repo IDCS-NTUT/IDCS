@@ -258,3 +258,44 @@ def test_uplink_capture_command_only_names_a_new_directory_under_its_root(tmp_pa
     for name in ('../escape','a/b','',' x','x'*81):
         assert not uplink_capture(writer,tmp_path,dict(on=True,name=name))['ok']
     assert uplink_capture(writer,tmp_path,dict(on=False))['summary']==dict(frames=3)
+
+
+def _hil_stream(owner,token,*,gap_ns=40_000_000,frame_ns=24_000_000,span_ns=1_000_000_000):
+    """Motor-feedback poses every ``gap_ns`` (SIM HIL), frames every ``frame_ns``; count rendered frames."""
+    start=2_000_000_000;next_pose=start;rendered=0;t=start
+    while t<start+span_ns:
+        while next_pose<=t:
+            owner.pose(pose(token,next_pose-1_000_000_000,.1+next_pose/1e12),now_ns=next_pose);next_pose+=gap_ns
+        if owner.frame(now_ns=t) is not None:rendered+=1
+        t+=frame_ns
+    return rendered
+
+
+def _as_real(owner):
+    sel=owner.selection
+    owner.selection=sel.model_copy(update=dict(backend='real')) if hasattr(sel,'model_copy') else replace(sel,backend='real')
+
+
+def test_sim_hil_uses_its_own_render_delay_and_keeps_frames_flowing_on_feedback_rate_poses():
+    """Rehearsal 2026-11-24: HIL poses 20-47 ms apart with the 18 ms software-SIM delay held most frames (~3 fps)."""
+    owner=ResidentSimRenderer(renderer().camera,renderer().scenes,hil_pose_delay_ns=70_000_000)
+    token=commit(owner,1)
+    assert owner.current_pose_delay_ns()==owner.pose_delay_ns==18_000_000
+    _as_real(owner)
+    assert owner.current_pose_delay_ns()==70_000_000
+    rendered=_hil_stream(owner,token)
+    assert rendered>=38, rendered  # ~41 frame instants in 1 s, minus the first 70 ms before a bracket exists
+
+
+def test_software_delay_on_feedback_rate_poses_starves_frames():
+    owner=renderer();token=commit(owner,1)
+    owner.hil_pose_delay_ns=owner.pose_delay_ns;_as_real(owner)
+    assert _hil_stream(owner,token)<=25  # the HIL failure: most frame instants unbracketed and held
+
+
+def test_hil_pose_delay_defaults_to_the_timing_tuning_and_is_bounded():
+    from common import hil_timing
+    owner=renderer()
+    assert owner.hil_pose_delay_ns==hil_timing.tuning().ns('sim_hil_pose_delay_ms')
+    with pytest.raises(ValueError,match='HIL pose delay'):
+        ResidentSimRenderer(owner.camera,owner.scenes,hil_pose_delay_ns=150_000_000)

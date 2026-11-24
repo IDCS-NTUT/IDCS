@@ -57,6 +57,8 @@ class HilTuning:
     stop_proof_refresh_ms: float = 100.0     # keep a stop proof younger than this while stopped/paused
     controller_period_ms: float = 20.0       # controller tick (used by the budget check)
     late_completion_grace_ms: float = 10.0   # a write admitted in time may complete this much after validity
+    sim_hil_pose_delay_ms: float = 70.0      # SIM HIL: frames show the mount pose this long ago, interpolated
+                                             # between motor-feedback samples (software SIM: 18 ms, 5 ms poses)
     nice: int = -10                          # session drop-in CPU priority for control-path units
 
     def ns(self, name):
@@ -137,6 +139,13 @@ def check_budget(lim: HilLimits | None = None, tun: HilTuning | None = None, *, 
         tun.poller_max_age_ms <= lim.feedback_max_age_ms / 2)
     row('dispatch lease vs command validity', lim.dispatch_lease_ms, lim.intent_ttl_ms,
         lim.dispatch_lease_ms <= lim.intent_ttl_ms)
+    # SIM HIL render delay: a frame instant needs a feedback sample on each side, so the delay must exceed the
+    # longest interval between samples (one round period + reading a round + writes in between); and the
+    # newest sample must still pass the renderer's pose-age check (the feedback limit) when the frame is drawn.
+    sample_gap = tun.feedback_round_ms + full_round + writes
+    row('SIM HIL render delay vs feedback sample gap', tun.sim_hil_pose_delay_ms, sample_gap,
+        sample_gap < tun.sim_hil_pose_delay_ms < lim.feedback_max_age_ms,
+        'delay must exceed the worst sample gap and stay under the feedback age limit')
     return rows
 
 

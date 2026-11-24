@@ -116,6 +116,7 @@ def main(argv=None):
     if not 0<=args.pose_delay_ms<=50:parser.error('pose delay must be 0..50 ms')
     paths=resolve_config_paths(args.config,args.extra_config)
     bundle=runtime_bundle(paths);config=bundle.mutable_copy()
+    from common import hil_timing;hil_timing.configure(config)  # SIM HIL render delay (tuning)
     swarm=runtime_bundle([*paths,*resolve_config_paths(args.swarm_config)]).mutable_copy()
     fast=runtime_bundle([*paths,*resolve_config_paths(args.fast_config)]).mutable_copy()
     from common.resident_hil import enabled,command_context

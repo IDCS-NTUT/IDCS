@@ -60,7 +60,7 @@ POSE_DELAY_NS=18_000_000
 
 
 class ResidentSimRenderer:
-    def __init__(self,camera,scenes,*,pose_delay_ns=POSE_DELAY_NS,real_capable=False):
+    def __init__(self,camera,scenes,*,pose_delay_ns=POSE_DELAY_NS,real_capable=False,hil_pose_delay_ns=None):
         self.real_capable=real_capable
         if camera.get_plant_model_info()['mode']!='ideal':
             raise ValueError('resident renderer must not own a motion plant')
@@ -79,6 +79,13 @@ class ResidentSimRenderer:
         # (PC-clock sample time, pan, tilt) of the current epoch's poses.
         if not 0<=pose_delay_ns<=50_000_000:raise ValueError('pose delay must be 0..50 ms')
         self.pose_delay_ns=int(pose_delay_ns)
+        # SIM HIL: poses come from motor-feedback rounds (20-47 ms apart, rehearsal 2026-11-24), not the 5 ms
+        # simulated plant, so 18 ms left most frame instants unbracketed and held (~3 fps, capture-age fault).
+        if hil_pose_delay_ns is None:
+            from common import hil_timing
+            hil_pose_delay_ns=hil_timing.tuning().ns('sim_hil_pose_delay_ms')
+        if not 0<=hil_pose_delay_ns<=100_000_000:raise ValueError('HIL pose delay must be 0..100 ms')
+        self.hil_pose_delay_ns=int(hil_pose_delay_ns)
         self.pose_samples=deque(maxlen=256)
         self.last_source_ns=-1
         self.last_rendered_frame=None
@@ -164,7 +171,7 @@ class ResidentSimRenderer:
             prepared=None if self.prepared is None else self.prepared[0].token.model_dump(),
             frames=self.frame_ids.frames_sent,scene_generation=self.camera.scene_generation,
             pose_reason=self.pose_reason,local_plant=False,video_holds=dict(self.video_holds),
-            pose_delay_ns=self.pose_delay_ns,
+            pose_delay_ns=self.current_pose_delay_ns(),
             render_inhibited=self.render_inhibited,
             planner_evidence=getattr(self.camera,"planner_evidence_status",lambda:None)(),
             uplink_encoder=None if self.encoder_status is None else dict(self.encoder_status),
@@ -265,6 +272,10 @@ class ResidentSimRenderer:
         self.pose_reason='qualified'
         return True
 
+    def current_pose_delay_ns(self):
+        real=self.selection is not None and self.selection.backend=='real'
+        return self.hil_pose_delay_ns if real else self.pose_delay_ns
+
     def pose_at(self,t_ns):
         """(pan, tilt, pan_rate, tilt_rate) between the two samples around ``t_ns``; None if not bracketed."""
         samples=self.pose_samples
@@ -283,7 +294,7 @@ class ResidentSimRenderer:
     def frame(self,*,now_ns):
         if self.render_inhibited or self.selection is None or self.selection.source!='sim':return None
         # The frame shows, and is stamped with, an instant pose_delay ago.
-        source_ns=now_ns-self.pose_delay_ns
+        source_ns=now_ns-self.current_pose_delay_ns()
         if self.selection.backend!='disabled':
             if self.last_pose is None:
                 self.video_holds['pose unavailable']+=1

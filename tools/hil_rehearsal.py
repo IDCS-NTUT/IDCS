@@ -255,6 +255,10 @@ class IntentRecorder(threading.Thread):
             self.out.flush()
 
 
+class _Done(Exception):
+    pass
+
+
 class ExternalPanel:
     """The PC panel drives the switches (``pc-run`` on the PC): each change is printed as a PANEL line and
     applied only after the PC side acknowledges it on stdin. The Pi panel runtime keeps running."""
@@ -321,7 +325,7 @@ def run(args):
         elif owner.get("panel_session") != panel.session:
             raise RuntimeError("owner does not see the rehearsal panel (is idcs-manual on the Pi stopped?)")
         out = Path(args.grant_out)
-        draft = subprocess.run([sys.executable, "tools/hil_grant_draft.py", "--sources", "camera",
+        draft = subprocess.run([sys.executable, "tools/hil_grant_draft.py", "--sources", "camera,sim",
             "--calibration-evidence", args.calibration, "--qualification-evidence", args.qualification,
             "--attest-wiring-repaired", "--attest-every-motor-answers", "--attest-loaded-stop-qualified",
             "--minutes", "15", "--out", str(out)], capture_output=True, text=True)
@@ -330,9 +334,22 @@ def run(args):
         subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "idcs", "-m", "0640", str(out),
                         "/run/idcs/resident-hil-grant.json"], check=True)
         step("grant", file=str(out))
-        reply = operator("hil_enable", mode="camera"); step("hil_enable", reply=reply.get("message") or reply.get("ok"))
+        reply = operator("hil_enable", mode=args.source); step("hil_enable", reply=reply.get("message") or reply.get("ok"))
         st = wait_for(lambda s: s["hil"].get("state") in ("HIL READY", "HIL ACTIVE"), 25, "HIL READY")
-        step("ready", hil=st["hil"].get("state"))
+        step("ready", hil=st["hil"].get("state"), scene=(operator("status").get("state") or {}).get("sim_scene"))
+        if args.automatic:
+            time.sleep(args.settle_s)  # SIM: the renderer warms up after the switch (first frame ~3 s)
+            st = hil_status(); step("settled", hil=st["hil"].get("state"), error=st["error"])
+            # Automatic tracking: FIRE CTRL on (the deliberate edge, manual off), let the controller track.
+            panel.set(auto=True); time.sleep(1.0); step("armed", hil=hil_status()["hil"].get("state"))
+            time.sleep(args.track_s)
+            st = hil_status(); step("after tracking", hil=st["hil"].get("state"), error=st["error"])
+            panel.set(auto=False); time.sleep(1.0)
+            st = hil_status(); step("disarmed", hil=st["hil"].get("state"), error=st["error"])
+            report["revoked_during_run"] = bool(st["hil"].get("revoked"))
+            operator("hil_revoke"); time.sleep(1.5)
+            st = hil_status(); step("revoked", hil=st["hil"], error=st["error"])
+            raise _Done()
         panel.set(manual=True); time.sleep(0.5)
         panel.set(auto=True); time.sleep(0.5); step("armed", hil=hil_status()["hil"].get("state"))
         panel.set(yaw=0.3); time.sleep(1.5); panel.set(yaw=0.0); time.sleep(1.0)
@@ -344,6 +361,8 @@ def run(args):
         report["revoked_during_run"] = bool(st["hil"].get("revoked"))
         operator("hil_revoke"); time.sleep(1.5)
         st = hil_status(); step("revoked", hil=st["hil"], error=st["error"])
+    except _Done:
+        pass
     except Exception as exc:  # noqa: BLE001 - recorded in the report
         step("FAILED", error=repr(exc))
         try:
@@ -383,7 +402,8 @@ def run(args):
             command_gap_ms=dict(p50=pct(gaps, .5), p99=pct(gaps, .99), max=pct(gaps, 1), limit=lim.intent_ttl_ms))
     names = [s["step"] for s in report["steps"]]
     report["ok"] = ("FAILED" not in names and not report.get("revoked_during_run")
-                    and all(report["wire"]["distinct_targets"][k] >= 2 for k in ("1", "3"))
+                    and (any(report["wire"]["distinct_targets"][k] >= 2 for k in ("1", "3")) if args.automatic
+                         else all(report["wire"]["distinct_targets"][k] >= 2 for k in ("1", "3")))
                     and not report["wire"]["forbidden"])
     Path(args.report).write_text(json.dumps(report, indent=1))
     print(json.dumps(dict(ok=report["ok"], margins=report.get("margins"), wire=report["wire"], report=args.report)), flush=True)
@@ -400,6 +420,10 @@ def main(argv=None):
     r.add_argument("--grant-out", required=True)
     r.add_argument("--calibration", required=True); r.add_argument("--qualification", required=True)
     r.add_argument("--external-panel", action="store_true", help="switches come from the PC panel (pc-run)")
+    r.add_argument("--source", choices=("camera", "sim"), default="camera")
+    r.add_argument("--automatic", action="store_true", help="arm FIRE CTRL (manual off) and let the controller track")
+    r.add_argument("--track-s", type=float, default=6.0)
+    r.add_argument("--settle-s", type=float, default=5.0)
     c = sub.add_parser("pc-run", help="on the PC: be the PC panel and drive a Jetson run --external-panel")
     c.add_argument("--jetson", default="idcs@192.168.0.5")
     c.add_argument("--ssh-key", default=str(Path.home() / ".ssh/id_ed25519_lan"))
@@ -407,6 +431,8 @@ def main(argv=None):
     c.add_argument("--report-dir", required=True, help="directory on the Jetson for this rehearsal")
     c.add_argument("--keys", default="tcp://192.168.0.3:5583"); c.add_argument("--view", default="tcp://192.168.0.3:5584")
     c.add_argument("--calibration", required=True); c.add_argument("--qualification", required=True)
+    c.add_argument("--script", default="tools/hil_rehearsal.py", help="rehearsal script path on the Jetson")
+    c.add_argument("--run-args", default="", help="extra arguments for the Jetson run (e.g. --source sim --automatic)")
     c.add_argument("--dropout-after", type=int, default=0,
                    help="silence the PC panel for 1 s right after acknowledging this PANEL step (link-loss test)")
     a = p.parse_args(argv)
@@ -436,9 +462,9 @@ def pc_run(a):
     threading.Thread(target=sender, daemon=True).start()
     time.sleep(1.0)  # the Pi grants control on a bumpless match
     P = "/home/idcs/Desktop/project"
-    remote = (f"cd {shlex.quote(a.release)} && PYTHONPATH=. timeout 180 {P}/bin/python3 tools/hil_rehearsal.py run "
+    remote = (f"cd {shlex.quote(a.release)} && PYTHONPATH=. timeout 180 {P}/bin/python3 {a.script} run "
               f"--external-panel --sim-log {a.report_dir}/sim-wire.jsonl --report {a.report_dir}/report.json "
-              f"--grant-out {a.report_dir}/grant.json --calibration {a.calibration} --qualification {a.qualification}")
+              f"--grant-out {a.report_dir}/grant.json --calibration {a.calibration} --qualification {a.qualification} {a.run_args}")
     proc = subprocess.Popen(["ssh", "-i", a.ssh_key, "-o", "BatchMode=yes", a.jetson, remote],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
     result = 1

@@ -101,3 +101,13 @@ def test_session_starts_the_serial_owner_at_every_power_up_without_the_marker(tm
     hs.main(["disable", "--role", "jetson"], host=h, owner=lambda: {})
     assert not h.target_dropin().exists() and not h.dropin("idcs-serial").exists()
     assert ("stop", "idcs-serial") in [c[:2] for c in h.calls]
+
+
+def test_session_dropins_split_cores_between_perception_and_the_hil_stack():
+    """Bench 2026-11-24: perception on cores 0-2, the HIL stack on 3-5 (frame age p95 166 -> 103-153 ms)."""
+    from tools.hil_session import dropin_text
+    line = "/usr/bin/python3 -m x --config configs/base"
+    assert "CPUAffinity=0-2\n" in dropin_text(line, "idcs-perception")
+    for unit in ("idcs-bridge", "idcs-controller", "idcs-serial", "idcs-operator-agent"):
+        assert "CPUAffinity=3-5\n" in dropin_text(line, unit)
+    assert "CPUAffinity" not in dropin_text(line, "idcs-sim-runtime")   # PC/Pi units are not pinned

@@ -65,10 +65,19 @@ def _tuning_nice():
         return HilTuning().nice
 
 
+# Core split on the 6-core Jetson (bench 2026-11-24, user: 'six cores, not enough?'): everything at the same raised
+# priority woke together at every frame/tick and ~17 threads competed for 6 cores, so perception dropped frames
+# (50 fps, frame age p95 166 ms). Perception on cores 0-2, the HIL stack on 3-5: 59 fps, p95 103-153 ms, none over
+# 175 ms; SIM HIL swarm scored again. (Perception 0-3 / stack 4-5 starved the stack.)
+CPU_AFFINITY = {"idcs-perception": "0-2", "idcs-bridge": "3-5", "idcs-controller": "3-5", "idcs-serial": "3-5",
+                "idcs-operator-agent": "3-5"}
+
+
 def dropin_text(exec_line: str, unit: str = "") -> str:
     # Control-path units get CPU priority during the session: 20-60 ms scheduling stalls on the loaded
     # Jetson (perception ~1.2 cores) tripped 50-100 ms safety windows (rehearsal 2026-11-23).
     nice = f"Nice={_tuning_nice()}\n" if unit in PRIORITY_UNITS else ""
+    if unit in CPU_AFFINITY:nice += f"CPUAffinity={CPU_AFFINITY[unit]}\n"
     # The serial owner starts without the real-bus marker (user 2026-11-24: the guided panel test is the grant;
     # the serial owner opens the bus only for that grant). Strict mode still needs the marker: GrantReader.
     unit_section = "[Unit]\nConditionPathExists=\n" if unit == "idcs-serial" else ""

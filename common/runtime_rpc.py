@@ -7,6 +7,9 @@ def owner_rpc_timeout(role,phase):
     # Source commit may wait up to 1s for first decoded input plus two bounded
     # 250ms native barriers. It grants no motion permission. Status/permit and
     # all other roles retain their existing short transport deadline.
+    # Bridge prepare (once per HIL enable) authorizes the serial owner, collects stop proof and first feedback:
+    # ~0.5 s on the real bus with a driver that never reports 'stopped' (bench 2026-11-24). Not a loop window.
+    if role=='bridge' and phase=='prepare':return 1.5
     return 1.5 if role=='perception' and phase=='commit' else .5
 
 

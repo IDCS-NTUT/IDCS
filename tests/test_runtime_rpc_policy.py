@@ -3,9 +3,12 @@ from common.runtime_rpc import owner_rpc_timeout
 
 def test_only_non_actuating_native_source_commit_has_cold_handover_budget():
     assert owner_rpc_timeout('perception','commit')==1.5
+    # Bridge prepare (once per HIL enable; no motion) collects serial authorization, stop proof and first
+    # feedback on the real bus (bench 2026-11-24).
+    assert owner_rpc_timeout('bridge','prepare')==1.5
     for role in ['perception','controller','bridge','renderer']:
         for phase in ['prepare','status','stop','permit','abort','commit']:
-            if (role,phase)!=('perception','commit'):
+            if (role,phase) not in (('perception','commit'),('bridge','prepare')):
                 assert owner_rpc_timeout(role,phase)==.5
 
 

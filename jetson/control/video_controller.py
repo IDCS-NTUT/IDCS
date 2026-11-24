@@ -33,6 +33,8 @@ class VideoControllerPolicy:
     live_intent_ttl_ns: int = field(default_factory=lambda: hil_timing.limits().ns('intent_ttl_ms'))
     max_capture_age_ns: int = 150_000_000
     max_travel_rad: float = 0.15
+    # ((yaw_low, yaw_high), (pitch_low, pitch_high)) absolute, None = unbounded; replaces the radius when set.
+    travel_bounds_rad: tuple | None = None
     source_clock_domain: str = "pc_monotonic"
     # With no target for this long, slew back to the origin (None: hold).
     idle_return_after_ns: int | None = None
@@ -184,9 +186,19 @@ class VideoControllerCore:
         latch the controller. Per axis: yaw at its limit must not freeze pitch
         tracking (it did in HIL, on the fast target's climb at the far yaw end).
         """
-        if self._origin_rad is None or gimbal.yaw_rad is None or gimbal.pitch_rad is None:
+        if gimbal.yaw_rad is None or gimbal.pitch_rad is None:
             return (False, False)
         ttl_s = self.policy.live_intent_ttl_ns / 1e9
+        if self.policy.travel_bounds_rad is not None:
+            held = []
+            for position, rate, (low, high) in zip((gimbal.yaw_rad, gimbal.pitch_rad), rates,
+                                                   self.policy.travel_bounds_rad):
+                projected = position + rate * ttl_s
+                held.append(bool((high is not None and projected > high and projected > position)
+                                 or (low is not None and projected < low and projected < position)))
+            return tuple(held)
+        if self._origin_rad is None:
+            return (False, False)
         return tuple(
             abs(position + rate * ttl_s - origin) > self.policy.max_travel_rad
             and abs(position + rate * ttl_s - origin) > abs(position - origin)

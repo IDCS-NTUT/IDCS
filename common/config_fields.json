@@ -127,6 +127,7 @@
   "controller.manual_accel_limit_rad_s2": {"default": 2.0, "max": 20, "min": 1e-12, "tier": "idle", "types": ["number"]},
   "controller.manual_rate_limit_rad_s": {"default": 0.5, "default_note": "min(0.5, controller.rate_limit_rad_s)", "tier": "idle", "types": ["number"]},
   "controller.max_capture_age_ms": {"integer": true, "max": 250, "min": 1, "tier": "idle", "types": ["number"]},
+  "controller.travel_absolute": {"tier": "restart", "types": ["bool"]},
   "controller.max_travel_rad": {"integer": false, "max": 3.141592653589793, "min": 1e-12, "tier": "idle", "types": ["number"]},
   "controller.mode": {"enum": ["shadow", "live"], "tier": "restart", "types": ["str"]},
   "controller.pitch_kp": {"integer": false, "max": 20, "min": 1, "tier": "live", "types": ["number"]},

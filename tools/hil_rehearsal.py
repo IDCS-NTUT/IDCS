@@ -324,16 +324,23 @@ def run(args):
                 raise RuntimeError("owner sees no Pi panel session (is idcs-manual on the Pi running?)")
         elif owner.get("panel_session") != panel.session:
             raise RuntimeError("owner does not see the rehearsal panel (is idcs-manual on the Pi stopped?)")
+        from common import soft_check
+        if not soft_check.strict():
+            # Soft mode: the passed guided panel test is the grant (the Pi display sends this command).
+            reply = operator("hil_panel_test"); step("grant", panel_test=reply.get("message") or reply.get("ok"))
+            if reply.get("ok") is False:
+                raise RuntimeError("panel-test grant: " + str(reply.get("message")))
         out = Path(args.grant_out)
-        draft = subprocess.run([sys.executable, "tools/hil_grant_draft.py", "--sources", "camera,sim",
+        draft = None if not soft_check.strict() else subprocess.run([sys.executable, "tools/hil_grant_draft.py", "--sources", "camera,sim",
             "--calibration-evidence", args.calibration, "--qualification-evidence", args.qualification,
             "--attest-wiring-repaired", "--attest-every-motor-answers", "--attest-loaded-stop-qualified",
             "--minutes", "15", "--out", str(out)], capture_output=True, text=True)
-        if draft.returncode != 0:
+        if draft is not None and draft.returncode != 0:
             raise RuntimeError("grant draft: " + (draft.stdout + draft.stderr)[-600:])
-        subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "idcs", "-m", "0640", str(out),
-                        "/run/idcs/resident-hil-grant.json"], check=True)
-        step("grant", file=str(out))
+        if draft is not None:
+            subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "idcs", "-m", "0640", str(out),
+                            "/run/idcs/resident-hil-grant.json"], check=True)
+            step("grant", file=str(out))
         reply = operator("hil_enable", mode=args.source); step("hil_enable", reply=reply.get("message") or reply.get("ok"))
         st = wait_for(lambda s: s["hil"].get("state") in ("HIL READY", "HIL ACTIVE"), 25, "HIL READY")
         step("ready", hil=st["hil"].get("state"), scene=(operator("status").get("state") or {}).get("sim_scene"))

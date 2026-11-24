@@ -189,3 +189,22 @@ def test_fire_ctrl_withdrawal_stops_sim_mount_manual_and_auto(manual,enabled,rea
     # mistake its bounded deceleration for newly permitted motion.
     stopped=bridge.sample(now_ns=now+500_000_000).state
     assert abs(stopped.pan_rate)<1e-4 and abs(stopped.tilt_rate)<1e-4
+
+
+def test_absolute_travel_holds_each_axis_at_its_own_bound_and_leaves_yaw_free():
+    """User 2026-11-24: yaw free, pitch -10..45 deg, wherever the session started."""
+    from types import SimpleNamespace
+    from jetson.control.resident import ResidentControlProfile
+    data = dict(controller=dict(yaw_kp=2, pitch_kp=2, rate_limit_rad_s=1., max_travel_rad=.15, travel_absolute=True),
+                gimbal=dict(yaw_min_rad=None, yaw_max_rad=None, pitch_min_rad=-0.174533, pitch_max_rad=0.785398))
+    profile = ResidentControlProfile.from_config(data, source_clock='jetson_monotonic')
+    assert profile.travel_absolute and profile.yaw_max_rad is None and profile.pitch_min_rad == -0.174533
+    core = profile.core(active=True)
+    held = core._travel_held
+    assert held(SimpleNamespace(yaw_rad=25.0, pitch_rad=0.0), (1.0, 0.0)) == (False, False)     # yaw: no bound
+    assert held(SimpleNamespace(yaw_rad=0.0, pitch_rad=0.784), (0.0, 0.5)) == (False, True)     # pitch at 45
+    assert held(SimpleNamespace(yaw_rad=0.0, pitch_rad=0.784), (0.0, -0.5)) == (False, False)   # back is fine
+    assert held(SimpleNamespace(yaw_rad=0.0, pitch_rad=-0.174), (0.0, -0.5)) == (False, True)   # pitch at -10
+    radius = ResidentControlProfile.from_config(dict(controller=dict(data['controller'], travel_absolute=False)),
+                                                source_clock='jetson_monotonic')
+    assert not radius.travel_absolute and radius.core(active=True).policy.travel_bounds_rad is None

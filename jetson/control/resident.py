@@ -23,6 +23,15 @@ from jetson.control.diagnostics import build_diagnostics
 from jetson.control.engagement import EngagementMonitor
 
 
+def _travel_bounds(raw, gimbal):
+    if raw.get('travel_absolute') is not True:
+        return {}
+    def bound(key):
+        value = gimbal.get(key)
+        return None if value is None else float(value)
+    return dict(travel_absolute=True, **{k: bound(k) for k in ('yaw_min_rad', 'yaw_max_rad', 'pitch_min_rad', 'pitch_max_rad')})
+
+
 @dataclass(frozen=True)
 class ResidentControlProfile:
     yaw_kp: float = 2.5
@@ -40,10 +49,17 @@ class ResidentControlProfile:
     idle_return_s: float | None = None
     idle_return_rate: float = .3
     feedforward_accel_sigma: float = .4
+    # Absolute per-axis travel (user 2026-11-24: yaw free, pitch -10..45 deg) instead of the radius about the
+    # start pose; a None bound is unbounded. From gimbal.{yaw,pitch}_{min,max}_rad when controller.travel_absolute.
+    travel_absolute: bool = False
+    yaw_min_rad: float | None = None
+    yaw_max_rad: float | None = None
+    pitch_min_rad: float | None = None
+    pitch_max_rad: float | None = None
 
     def __post_init__(self):
         for name, value in asdict(self).items():
-            if name == 'source_clock' or value is None:
+            if name in ('source_clock', 'travel_absolute') or value is None:
                 continue
             if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
                 raise ValueError(f'{name} must be a finite number')
@@ -60,6 +76,9 @@ class ResidentControlProfile:
         if not (0 < self.manual_rate_limit <= 1 and 0 < self.manual_acceleration_limit <= 20
                 and 0 < self.idle_return_rate <= 1 and 0 < self.feedforward_accel_sigma <= 20):
             raise ValueError('invalid manual/return/estimator limits')
+        for low, high in ((self.yaw_min_rad, self.yaw_max_rad), (self.pitch_min_rad, self.pitch_max_rad)):
+            if low is not None and high is not None and not low < high:
+                raise ValueError('travel bounds must be ordered')
         for name in ('coast_s', 'idle_return_s'):
             value = getattr(self, name)
             if value is not None and not 0 < value <= (2 if name == 'coast_s' else 60):
@@ -77,7 +96,8 @@ class ResidentControlProfile:
             manual_acceleration_limit=float(raw.get('manual_accel_limit_rad_s2',2)),
             coast_s=raw.get('coast_s'),idle_return_s=raw.get('idle_return_s'),
             idle_return_rate=float(raw.get('idle_return_rate_rad_s',.3)),
-            feedforward_accel_sigma=float(raw.get('feedforward_accel_sigma_rad_s2',.4)))
+            feedforward_accel_sigma=float(raw.get('feedforward_accel_sigma_rad_s2',.4)),
+            **_travel_bounds(raw,config.get('gimbal') or {}))
 
     @property
     def digest(self):
@@ -91,6 +111,8 @@ class ResidentControlProfile:
         return VideoControllerCore(BasicPID(yaw, pitch), VideoControllerPolicy(
             feedforward_scale=self.feedforward_scale, predict=self.predict,
             live_authorized=active, max_travel_rad=self.max_travel_rad,
+            travel_bounds_rad=((self.yaw_min_rad, self.yaw_max_rad), (self.pitch_min_rad, self.pitch_max_rad))
+                if self.travel_absolute else None,
             max_capture_age_ns=self.max_capture_age_ms*1_000_000,
             manual_rate_limit_rad_s=min(self.manual_rate_limit,self.rate_limit),
             manual_accel_limit_rad_s2=self.manual_acceleration_limit,

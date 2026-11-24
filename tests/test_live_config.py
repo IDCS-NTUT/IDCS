@@ -147,6 +147,12 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
             hil = after.pop('resident_hil')
             assert hil.pop('enabled') is False  # timing limits/tuning ride along (common/hil_timing.py)
             assert set(hil) <= {'limits', 'tuning', 'envelope_file'}
+        # Per-axis travel (user 2026-11-24): absolute mode and pitch -10..45 deg replace the start-pose radius.
+        if "travel_absolute" in after.get("controller", {}):
+            assert after["controller"].pop("travel_absolute") is True
+        if "gimbal" in after and after["gimbal"].get("pitch_min_rad") == -0.174533:
+            assert after["gimbal"]["pitch_max_rad"] == 0.785398
+            before.setdefault("gimbal", {}).update(pitch_min_rad=-0.174533, pitch_max_rad=0.785398)
         # Resident ROI is the one new DeepStream restart-tier capability flag.
         if "deepstream" in after:
             assert after["deepstream"].pop("seamless_roi") is True

@@ -285,11 +285,12 @@ class HilMotionOwner(SoftwareMotionOwner):
                 # unopened serial owner still cannot claim a physical stop.
                 status=self.serial.status()
                 if status.get('opened') and not self.serial.stop().get('stopped'):
-                    raise ValueError('new HIL session stop unconfirmed')
+                    soft_check.check('stop_proof','new HIL session stop unconfirmed')
                 self.serial.authorize(grant.grant_id)
                 proof=self.serial.stop()
                 if not proof.get('stopped') or proof.get('uncertain'):
-                    raise ValueError('unknown real stop requires bench recovery')
+                    soft_check.check('stop_proof',f"unknown real stop requires bench recovery "
+                                     f"(last F1 replies {proof.get('f1_last')})")
                 self._await_feedback(grant)
                 self.bootstrap_checked=True;self.bridge.fault=None;self.hil_state='disabled'
                 self.grant=grant

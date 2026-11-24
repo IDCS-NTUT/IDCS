@@ -21,11 +21,12 @@ class ResidentSerialQueue:
         self.bus,self.execution,self.clock=bus,execution,clock
         self.fence=SerialEpochFence(execution.service_epoch,addresses=addresses,
             max_firmware_runtime_ns=max_firmware_runtime_ns)
-        self.queue=deque();self.stopped_samples={};self.f1_misses={}
+        self.queue=deque();self.stopped_samples={};self.f1_misses={};self.f1_last={}
 
     def status_result(self,cmd,reply,*,reply_valid,query_started_ns,reply_completed_ns,wire_completed_ns):
         function=_func_to_byte(cmd.func)
         if function==0xF1:
+            self.f1_last[cmd.addr]=reply.hex() if reply_valid and isinstance(reply,(bytes,bytearray)) else 'invalid'
             actual=getattr(self.bus,'last_tx_complete_monotonic_ns',None)
             if (reply_valid and reply==b'\x01' and type(actual) is int
                     and query_started_ns<=actual<=reply_completed_ns):

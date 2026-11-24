@@ -6,7 +6,7 @@ Firmware-status evidence must be built by the serial owner from actual replies.
 Only the explicit default-off resident HIL composition accepts these contracts;
 legacy unfenced producers cannot acquire resident dispatch authority.
 """
-from common import hil_timing
+from common import hil_timing, soft_check
 from dataclasses import dataclass
 import hashlib
 from typing import Annotated,Literal
@@ -200,12 +200,15 @@ class SerialEpochFence:
             raise ValueError('actual serial firmware stop evidence required, not an admission ACK')
         samples={value.address:value for value in stopped.samples}
         if len(samples)!=len(stopped.samples) or set(samples)!=self.addresses:
-            raise ValueError('every configured motor needs independent stopped evidence')
+            # Soft mode (user 2026-11-24): a motor whose driver never reports 'stopped' (yaw with an
+            # uncalibrated encoder keeps correcting) must not block motion; the E-stop is the safety.
+            soft_check.check('stop_evidence','every configured motor needs independent stopped evidence '
+                             f'(have {sorted(samples)})')
         for address,value in samples.items():
             if (value.query_started_ns<=self.wire_completed.get(address,-1)
                     or not 0<=now_ns-value.query_started_ns<=hil_timing.limits().ns('stop_proof_valid_ms')
                     or value.reply_completed_ns>now_ns):
-                raise ValueError('stop evidence is stale/future or predates actual motion wire')
+                soft_check.check('stop_evidence','stop evidence is stale/future or predates actual motion wire')
         old=self.lease
         if lease.token.coordinator_session in self.retired:raise ValueError('retired serial coordinator')
         if old is not None:

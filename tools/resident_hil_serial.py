@@ -18,6 +18,13 @@ from common.serial_io.runtime_fence import SerialRuntimeLease,SerialRuntimeBatch
 from common.shutdown import install_signal_handlers
 
 
+def _proof_wait_s():
+    # Soft mode: a stop proof that never comes (a driver that keeps correcting) must not hold the bridge past
+    # the coordinator's RPC deadline (bench 2026-11-24: 557 ms stall, 'bridge RPC deadline').
+    from common import soft_check
+    return .5 if soft_check.strict() else .15
+
+
 def dispatch(owner,message):
     if not isinstance(message,dict) or set(message)!={'action','body'}:raise ValueError('strict serial request required')
     action,body=message['action'],message['body']
@@ -30,7 +37,7 @@ def dispatch(owner,message):
     elif action=='resume' and body is None:
         # The pause reply no longer waits for the stop proof; resume collects it first (bounded), since
         # resume requires it. Only the deliberate re-arm pays this wait.
-        deadline=time.monotonic()+.5
+        deadline=time.monotonic()+_proof_wait_s()
         if owner.runtime is not None and not owner.status()['stopped']:
             # Proof reads go first, not behind a feedback round (resume took 159 ms, rehearsal 2026-11-23).
             queued=[c for c in owner.runtime.queue if c.func=='F1']
@@ -49,7 +56,7 @@ def dispatch(owner,message):
         # admitted while collecting independent per-address F1 evidence.
         # Until proven or the deadline: missed F1 reads are re-queued (serial_runtime), so a count fixed at the
         # start ended the loop before the proof (rehearsal 2026-11-23).
-        deadline=time.monotonic()+.5
+        deadline=time.monotonic()+_proof_wait_s()
         budget=0 if owner.runtime is None else len(owner.runtime.queue)  # authorize: its finite read budget
         while owner.runtime is not None and owner.runtime.queue and time.monotonic()<deadline:
             if action=='authorize':

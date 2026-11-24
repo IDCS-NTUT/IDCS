@@ -274,5 +274,6 @@ class HilSerialOwner:
             uncertain=runtime is not None and runtime.fence.uncertain_wire,
             stall_samples={str(k):list(v) for k,v in self.stall_samples.items()},
             feedback={str(k):list(v) for k,v in self.feedback.items()},
+            f1_last={} if runtime is None else {str(k):v for k,v in getattr(runtime,'f1_last',{}).items()},
             outcomes=list(self.outcomes),
             grant_id=None if self.grant is None else self.grant.grant_id)

@@ -95,6 +95,11 @@ class StatusSnapshot:
         self.value=self.owner.status()
 
 
+def _soft_strict():
+    from common import soft_check
+    return soft_check.strict()
+
+
 def serve(*,port,baud,commands='tcp://127.0.0.1:25576',bus_factory=None,on_rpc=None,owner_factory=None,stop_event=None):
     """Bus thread (this one) owns the owner object, the RS485 bus and every state change; an RPC thread
     answers 'status' from the latest snapshot and hands every other action to the bus thread, which runs it
@@ -174,6 +179,11 @@ def serve(*,port,baud,commands='tcp://127.0.0.1:25576',bus_factory=None,on_rpc=N
                             and str(exc).endswith('scope/lease/timer invalid: expired')):
                         # Only stale (expired before it got here): refused, never written, no revoke (2026-11-24).
                         reply=dict(ok=False,error=str(exc),stale=True)
+                    elif (message.get('action')=='renew' and isinstance(exc,ValueError)
+                            and 'cannot be renewed' in str(exc) and not _soft_strict()):
+                        # Soft mode: a lapsed lease is refused, nothing is written; the bridge re-activates the
+                        # session next. Revoking here latched a 'serial RPC fault' (candidate48 bench 2026-11-24).
+                        reply=dict(ok=False,error=str(exc))
                     else:
                         if owner.runtime is not None:owner.revoke('serial RPC fault: '+str(exc))
                         reply=dict(ok=False,error=str(exc))

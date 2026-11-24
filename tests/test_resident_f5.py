@@ -497,7 +497,8 @@ def test_soft_mode_lapsed_serial_lease_reactivates_instead_of_refusing_the_permi
     original = backend.serial.renew
     def renew(lease):
         calls.append(1)
-        if len(calls) == 1:raise ValueError('expired/foreign serial permission cannot be renewed')
+        # The real RPC client reports the serial owner's refusal as RuntimeError (candidate48 bench).
+        if len(calls) == 1:raise RuntimeError('serial RPC fault: expired/foreign serial permission cannot be renewed')
         return original(lease)
     monkeypatch.setattr(backend.serial, 'renew', renew)
     backend._serial_lease_until = f.now[0]          # force a renewal on the next permit

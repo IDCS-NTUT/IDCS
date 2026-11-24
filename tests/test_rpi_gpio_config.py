@@ -67,9 +67,12 @@ class RpiGpioConfigTests(unittest.TestCase):
         from rpi.manual_control import map_value_to_rate
 
         args = build_arg_parser().parse_args([])
-        self.assertEqual(args.deadzone, 12)
+        self.assertEqual(args.deadzone, 20)
         self.assertEqual(map_value_to_rate(119, deadzone=args.deadzone, max_rad_s=1.0), 0.0)
         self.assertEqual(map_value_to_rate(118, deadzone=args.deadzone, max_rad_s=1.0), 0.0)
+        # Bench 2026-11-24: the stick rests at raw 112-114 on both axes.
+        self.assertEqual(map_value_to_rate(112, deadzone=args.deadzone, max_rad_s=1.0), 0.0)
+        self.assertNotEqual(map_value_to_rate(100, deadzone=args.deadzone, max_rad_s=1.0), 0.0)
 
     def test_resolve_gpio_config_allows_custom_roles_and_removal(self):
         cfg = resolve_gpio_config(

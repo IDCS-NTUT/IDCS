@@ -256,7 +256,9 @@ class RuntimeTransaction:
                 except Exception as exc:
                     if error is None:error=exc
             self._log_round(round_started,latency,error)
-            if error is not None:raise error
+            if error is not None:
+                if self._soft_health_retry('health round',error):return
+                raise error
             for owner,reply in replies.items():
                 # A confirmed departing renderer is no longer a required
                 # Camera participant. Optional PC loss must not stop same-host
@@ -282,7 +284,7 @@ class RuntimeTransaction:
                 token=state.token,issued_ns=now,expires_ns=now+permit_lease_ns(state.token.backend)))
             if reply.get('inhibited') is not False:
                 raise RuntimeError('bridge did not accept coordinator lease')
-            if state.token.backend=='real':self._real_permit_ns=now
+            if state.token.backend=='real':self._real_permit_ns=now;self._health_ok()
         except (RuntimeError,ValueError,TimeoutError) as exc:
             print(f'[runtime] stopped: {exc}',flush=True)
             self.error=str(exc)
@@ -290,6 +292,22 @@ class RuntimeTransaction:
             self._stop(str(uuid.uuid4()))
 
     SLOW_ROUND_NS=150_000_000  # half the SIM permit lease
+    SOFT_HEALTH_RETRY_NS=3_000_000_000  # soft mode: failing health rounds are retried this long before stopping
+
+    def _soft_health_retry(self,what,exc):
+        """Soft mode, real backend (user 2026-11-24 'allow retry'): a failed health round skips this round's
+        permit renewal (the bridge holds on the lapse and re-arms itself) and is retried; only failures lasting
+        SOFT_HEALTH_RETRY_NS end the session. A 0.5 s controller stall ended it at once (bench 2026-11-24)."""
+        from common import soft_check
+        state=self.coordinator
+        if soft_check.strict() or state.token is None or state.token.backend!='real':return False
+        now=self.clock();since=getattr(self,'_health_fail_since_ns',None)
+        if since is None:since=self._health_fail_since_ns=now
+        if now-since>=self.SOFT_HEALTH_RETRY_NS:return False
+        soft_check.check('health_retry',f'{what}: {exc} -- holding, retrying ({(now-since)/1e6:.0f} ms)')
+        return True
+
+    def _health_ok(self):self._health_fail_since_ns=None
 
     def _log_round(self,started,latency,error):
         """Name the owner behind a slow or failed health round (diagnostics only)."""

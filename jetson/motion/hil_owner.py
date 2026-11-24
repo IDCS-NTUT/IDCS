@@ -170,6 +170,12 @@ class HilMotionOwner(SoftwareMotionOwner):
             if self.hil_state in ('disabled','fault'):return  # a drained sample may have revoked
             if self.panel is None or not self.panel.safe(now_ns):
                 age='none' if self.panel is None else f'{(now_ns-self.panel.received_ns)/1e6:.0f} ms'
+                if self.panel is not None and not self.panel.content_safe():
+                    self.link_only_revoke=False
+                    raise ValueError(f'panel E-stop/safety state (sample age {age})')
+                # Only the link went stale (E-stop itself not pressed): soft mode may resume without a new
+                # arming gesture once the link is fresh again with FIRE CTRL still on (see the permit re-arm).
+                self.link_only_revoke=True
                 raise ValueError(f'panel link/E-stop freshness lost (newest sample age {age})')
             if self.permit_until_ns is not None and now_ns>=self.permit_until_ns:
                 if soft_check.strict():raise ValueError('coordinator permit expired')
@@ -365,7 +371,13 @@ class HilMotionOwner(SoftwareMotionOwner):
                 # Soft mode (nothing latches, user 2026-11-24): back to the state a commit leaves -- ready,
                 # disarmed (the arming gesture is required again), drivers re-activated by renew() below.
                 soft_check.check('permit_rearm',f'permit re-arms a revoked session ({self.hil_reason})')
-                self.permit_allowed=True;self.inhibited=True;self.paused=False;self.deliberate=False
+                # A revoke caused ONLY by a stale panel link resumes armed when FIRE CTRL is still on (user
+                # 2026-11-24: nothing latches; a 0.5 s stall otherwise needed a new gesture). After an E-stop or
+                # any other cause the arming gesture is required again: an E-stop release never restarts motion.
+                link_only=bool(getattr(self,'link_only_revoke',False) and 'freshness lost' in str(self.hil_reason)
+                    and self.panel.auto_valid and self.panel.auto)
+                self.link_only_revoke=False
+                self.permit_allowed=True;self.inhibited=True;self.paused=False;self.deliberate=link_only
                 self.permit_until_ns=None;self.hil_state='ready';self.bridge.fault=None
                 self.bridge.backend.stop_requested=False;self.bridge.backend.activated=False
             if (command.token!=self.bridge.token or not command.issued_ns<=now_ns<command.expires_ns

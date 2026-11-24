@@ -137,6 +137,7 @@ class HilRuntimeTransaction(RuntimeTransaction):
                         self.revoke('HIL controller/source readiness deadline')
                     return
             except (OSError,ValueError,RuntimeError,TimeoutError) as exc:
+                if self._soft_health_retry('HIL controller health',exc):return
                 self.revoke('HIL controller health: '+str(exc));return
         old_error=self.error
         super().maintain()

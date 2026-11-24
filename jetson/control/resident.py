@@ -227,7 +227,14 @@ class ResidentController:
                     # session). The bridge independently refuses motion on stale feedback.
                     # Only a stale physical pose holds (frame timing has its own coasting grace above; clock
                     # loss and other timing faults still latch at once).
-                    if reason!='physical pose unavailable':self.hil_fault=reason
+                    from common import soft_check
+                    if not soft_check.strict():
+                        # Soft mode (nothing latches, user 2026-11-24): hold at zero rate until timing/pose is
+                        # valid again, then resume. A 0.5 s controller stall latched 'capture too old' and ended
+                        # the session (bench 2026-11-24); the SIM HIL clock-staleness latch was the same path.
+                        if self.hil_hold_reason!=reason:soft_check.check('controller_hold',f'HIL hold: {reason}')
+                        self.hil_hold_reason=reason
+                    elif reason!='physical pose unavailable':self.hil_fault=reason
                     else:
                         if self._hil_invalid_since_ns is None:self._hil_invalid_since_ns=now_ns
                         if now_ns-self._hil_invalid_since_ns>self.HIL_HOLD_GRACE_NS:self.hil_fault=reason

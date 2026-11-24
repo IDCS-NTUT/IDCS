@@ -14,8 +14,8 @@ controller:
   # fit at the measured ~50 ms scene->measurement latency, confirmed on hardware (gain sweep, 2 repeats):
   # Kp 2.5 + FF 1.0 / predict 0.5 / sigma 8 -> yaw 9.6 | 48.1 mrad, pitch 7.7 | 39.5 mrad (slow | fast
   # targets), 25-35 % below the previous FF 0.5 / sigma 2 on slow targets. Kp >~4 fails on fast targets.
-  yaw_kp: 2.5
-  pitch_kp: 2.5
+  yaw_kp: 1.2                # bench 2026-11-24 camera ROI lock: Kp 2.5 limit-cycled yaw +-12 deg at 0.45 Hz
+  pitch_kp: 1.2
   rate_limit_rad_s: 1.0      # user: >= 1 rad/s (pitch reaches ~0.95 inside its travel at 2 rad/s^2)
   # Real loaded gimbal (bench 2026-11-23, F5): at 4 rad/s^2 yaw overshot stops by ~5 deg; at 2 it stops
   # within ~1.4 deg. HIL/camera profile only (the software SIM has its own controller.sim section).

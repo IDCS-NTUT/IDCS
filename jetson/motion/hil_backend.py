@@ -29,6 +29,10 @@ HOLD_UNCHANGED=_HoldUnchanged()
 
 class RealMotionBackend:
     kind='real'
+    SENT_TARGET_REUSE_RAD=0.035  # 2 deg: beyond it the axis really moved (by hand, slip) -> measured position
+    def _sent_targets(self):
+        # Kept on the serial client: a new backend is built for every prepared session (hil_owner).
+        return self.serial.__dict__.setdefault('_idcs_sent_f5_targets',{})
     @property
     def HOLD_REWRITE_NS(self):return hil_timing.tuning().ns('hold_rewrite_ms')
     @property
@@ -229,6 +233,14 @@ class RealMotionBackend:
             if self.f5_null is None:
                 self.f5_null=dict(ref=dict(positions),since=now_ns)
                 self.f5_ref=dict(positions);self.f5_ref_ns=now_ns
+                if not soft_check.strict():
+                    # Hold the last target sent, not the measured position, when the motor is still near it: the
+                    # loaded pitch settles ~0.8 deg past its F5 target, so seeding every session from the
+                    # measured position ratcheted pitch up ~1.6 deg per revoke/enable (bench 2026-11-24).
+                    sent=self._sent_targets()
+                    for address,last in sent.items():
+                        if address in self.f5_ref and abs(positions[address]-last)<=self.SENT_TARGET_REUSE_RAD:
+                            self.f5_ref[address]=last
             tolerance={a.address:self.F5_NULL_TOLERANCE_COUNTS*abs(f5._scale(a)) for a in envelope.axes}
             moved={k:round((positions[k]-v)/abs(f5._scale(next(a for a in envelope.axes if a.address==k))),1)
                    for k,v in self.f5_null['ref'].items()}
@@ -279,6 +291,7 @@ class RealMotionBackend:
                 elif previous.get(a.address) and not rate:
                     # Coming to rest from a limit-target move: hold where the motor is, not at the reference.
                     ref=self.f5_ref[a.address]=positions[a.address];target=ref
+            self._sent_targets()[a.address]=target  # survives sessions (see f5_null seeding)
             writes.append(TimedSerialWrite(address=a.address,function=245,lead_ns=lead_ns,
                 payload=f5.encode_payload(speed,envelope.accel_byte,f5.rad_to_counts(a,target))))
         # Every check above ran for this tick. An unchanged hold (zero rate, same targets) written <100 ms ago is

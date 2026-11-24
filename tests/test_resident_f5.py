@@ -434,3 +434,29 @@ def test_soft_mode_limit_targets_keep_the_target_at_travel_and_hold_where_the_mo
     command_at(f, 0., 0.)
     held = [x for x in f.bus.f5 if x[0] == 1][-1]
     assert abs(held[3] - f.bus.counts[1]) < abs(f5.rad_to_counts(axis, .3 * .1))   # hold near where it is
+
+
+def test_soft_mode_new_session_holds_the_last_sent_target_not_the_loaded_position(monkeypatch):
+    """Bench 2026-11-24: seeding each session's hold from the measured position ratcheted loaded pitch up."""
+    from dataclasses import replace
+    from common import hil_timing
+    hil_timing._current[1] = replace(hil_timing._current[1], strict_checks=False)
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    while f.now[0] - hil.NOW < 300_000_000:
+        assert command_at(f, 0., 0.).accepted
+    f.bus.offset = {3: -20}  # pitch B settles 20 counts past its target under load
+    assert command_at(f, 0., 0.).accepted
+    held = {a: t for a, _, _, t in f.bus.f5[-3:]}
+    for cycle in range(3):  # revoke + enable, as the operator (and the bench) does: a new backend session
+        assert f.transaction.revoke()
+        hil.physical(f); assert hil.transition(f, backend='simulated')['error'] is None
+        f.now[0] += 1_000_000_000
+        f.grant[0] = f.grant[0].model_copy(update={'grant_id': f'regrant-{cycle}', 'issued_ns': f.now[0]})
+        f.transaction.enable_request(); hil.physical(f)
+        assert hil.transition(f)['error'] is None
+        assert command_at(f, 0., 0.).accepted
+        for _ in range(5):
+            command_at(f, 0., 0.)
+        assert {a: t for a, _, _, t in f.bus.f5[-3:]}[3] == held[3], cycle   # no ratchet
+    assert abs(f.bus.counts[3] - (held[3] + 20)) <= 1

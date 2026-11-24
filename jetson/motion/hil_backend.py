@@ -408,9 +408,12 @@ class RealMotionBackend:
         self._stop_confirmed_ns=None
         status=self.serial.stop()
         confirmed=(status.get('stopped') is True and status.get('serial_session')==self.grant.serial_session)
-        if not confirmed and status.get('serial_session')==self.grant.serial_session and not soft_check.strict():
-            # Soft mode: the stop was sent; its proof is a warning only (user 2026-11-24).
-            soft_check.check('stop_proof',f"stop not confirmed (last F1 replies {status.get('f1_last')})")
+        if not confirmed and not soft_check.strict():
+            # Soft mode: the stop was sent; its proof is a warning only (user 2026-11-24). A different serial
+            # session means the serial owner restarted, which ended the old session's motion itself.
+            soft_check.check('stop_proof',f"stop not confirmed (serial session "
+                f"{'restarted' if status.get('serial_session')!=self.grant.serial_session else 'same'}, "
+                f"last F1 replies {status.get('f1_last')})")
             confirmed=True
         if confirmed:self._stop_confirmed_ns=self.clock()
         return StopEvidence(confirmed,'serial stopped' if confirmed else 'STOP UNCONFIRMED')

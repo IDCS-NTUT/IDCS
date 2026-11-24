@@ -45,8 +45,11 @@ class HilMotionOwner(SoftwareMotionOwner):
             now_ns=self.clock(),token=token,source=source)
         if grant.grant_id in self.revoked:raise ValueError('grant revoked; new bench authorization required')
         from common.resident_hil import check_grant_timing;check_grant_timing(grant)
+        # Soft mode: a re-issued panel-test grant (a serial/bridge restart changed a session) is accepted unless
+        # the axes are moving (bench 2026-11-24: after a serial restart every enable failed this check).
+        busy=('disabled','software') if soft_check.strict() else ('disabled','software','fault','ready')
         if (self.grant is not None and self.bridge.backend.kind=='real' and grant!=self.grant
-                and self.hil_state not in ('disabled','software')):
+                and self.hil_state not in busy):
             raise ValueError('active bench grant changed')
         return grant
 

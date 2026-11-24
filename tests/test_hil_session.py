@@ -26,6 +26,7 @@ class FakeHost:
         self.base = tmp; self.calls = []; self.act = set(active)
 
     def dropin(self, unit): return self.base / f"{unit}.service.d" / hs.DROPIN
+    def target_dropin(self): return self.base / f"{hs.TARGET}.d" / hs.DROPIN
     def active(self, unit): return unit in self.act
 
     def sc(self, *args, check=True):
@@ -87,3 +88,16 @@ def test_perception_runs_at_raised_priority_in_the_session(tmp_path):
     hs.main(["enable", "--role", "jetson"], host=h, owner=lambda: {})
     assert "Nice=" in h.dropin("idcs-perception").read_text()
     assert "Nice=" in h.dropin("idcs-bridge").read_text()
+
+
+def test_session_starts_the_serial_owner_at_every_power_up_without_the_marker(tmp_path):
+    """User 2026-11-24: after power-up nothing but the panel test is needed; no agent-run serial/marker steps."""
+    h = FakeHost(tmp_path)
+    hs.main(["enable", "--role", "jetson"], host=h, owner=lambda: {})
+    serial = h.dropin("idcs-serial").read_text()
+    assert "[Unit]\nConditionPathExists=\n" in serial
+    assert h.target_dropin().read_text().endswith("Wants=idcs-serial.service\n")
+    assert ("start", "idcs-serial") in [c[:2] for c in h.calls]
+    hs.main(["disable", "--role", "jetson"], host=h, owner=lambda: {})
+    assert not h.target_dropin().exists() and not h.dropin("idcs-serial").exists()
+    assert ("stop", "idcs-serial") in [c[:2] for c in h.calls]

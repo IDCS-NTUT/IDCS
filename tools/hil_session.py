@@ -69,8 +69,16 @@ def dropin_text(exec_line: str, unit: str = "") -> str:
     # Control-path units get CPU priority during the session: 20-60 ms scheduling stalls on the loaded
     # Jetson (perception ~1.2 cores) tripped 50-100 ms safety windows (rehearsal 2026-11-23).
     nice = f"Nice={_tuning_nice()}\n" if unit in PRIORITY_UNITS else ""
-    return ("# tools/hil_session.py: bench HIL session only; `hil_session.py disable` removes this file.\n"
-            "[Service]\n" + nice + "ExecStart=\nExecStart=" + compose_exec(exec_line) + "\n")
+    # The serial owner starts without the real-bus marker (user 2026-11-24: the guided panel test is the grant;
+    # the serial owner opens the bus only for that grant). Strict mode still needs the marker: GrantReader.
+    unit_section = "[Unit]\nConditionPathExists=\n" if unit == "idcs-serial" else ""
+    return ("# tools/hil_session.py: HIL session (persists across power cycles); `hil_session.py disable` removes it.\n"
+            + unit_section + "[Service]\n" + nice + "ExecStart=\nExecStart=" + compose_exec(exec_line) + "\n")
+
+
+TARGET = "idcs-runtime.target"
+TARGET_DROPIN_TEXT = ("# tools/hil_session.py: the serial owner starts with the runtime at every power-up.\n"
+                      "[Unit]\nWants=idcs-serial.service\n")
 
 
 def main_exec_line(unit_cat: str) -> str:
@@ -95,6 +103,9 @@ class Host:
 
     def dropin(self, unit):
         return self.base / f"{unit}.service.d" / DROPIN
+
+    def target_dropin(self):
+        return self.base / f"{TARGET}.d" / DROPIN
 
     def active(self, unit):
         return self.sc("is-active", unit, check=False).stdout.strip() == "active"
@@ -136,11 +147,26 @@ def main(argv=None, host=None, owner=owner_capable):
             try: f.parent.rmdir()
             except OSError: pass
             changed.append(unit)
+    if a.role == "jetson":
+        t = h.target_dropin()
+        if a.action == "enable" and not t.exists():
+            t.parent.mkdir(parents=True, exist_ok=True); t.write_text(TARGET_DROPIN_TEXT); changed.append(TARGET)
+        elif a.action == "disable" and t.exists():
+            t.unlink()
+            try: t.parent.rmdir()
+            except OSError: pass
+            changed.append(TARGET)
     if changed:
         h.sc("daemon-reload")
         for unit in changed:
+            if unit == TARGET:
+                continue
             if h.active(unit) or unit != "idcs-serial":
                 h.sc("try-restart", unit)
+    if a.role == "jetson" and a.action == "enable":
+        h.sc("start", "idcs-serial", check=False)   # every power-up: via the target drop-in
+    if a.role == "jetson" and a.action == "disable" and "idcs-serial" in changed:
+        h.sc("stop", "idcs-serial", check=False)    # sealed state: the serial owner is not running
     report = {u: dict(dropin=h.dropin(u).exists(), active=h.active(u)) for u in units}
     if a.role == "jetson":
         try:

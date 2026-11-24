@@ -819,3 +819,25 @@ def test_repeated_revoke_does_not_recontact_the_serial_owner_within_a_second(mon
         owner.revoke('later fault',f.now[0])
         assert len(calls)==2 and owner.inhibited
     finally:f.transaction.close()
+
+
+def test_enable_after_the_guided_check_does_not_recheck_switches(monkeypatch):
+    """User 2026-11-24: the guided button check confirms the switches; FIRE CTRL unreadable (lamp dark) and
+    an off-centre stick no longer refuse the enable."""
+    f=fixture(monkeypatch)
+    try:
+        physical(f,auto_valid=False,centred=False)
+        state=transition(f)
+        assert state['error'] is None,state
+        assert f.bridge.hil_state=='ready' and not f.bus.moving
+    finally:f.transaction.close()
+
+
+def test_enable_still_needs_the_estop_released(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        physical(f,emergency=True)
+        state=transition(f)
+        assert state['error'] is not None and 'E-stop' in str(state['error'])
+        assert not f.bus.moving
+    finally:f.transaction.close()

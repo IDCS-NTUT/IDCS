@@ -220,6 +220,13 @@ class HilPanelSample(RuntimeModel):
     def safe(self,now_ns):
         return self.fresh(now_ns) and self.content_safe()
 
+    def enable_ready(self,now_ns):
+        """HIL enable/prepare: live safety only (link fresh, E-stop released and readable, MANUAL readable).
+        User 2026-11-24: the guided startup button check confirms the switches work; nothing re-checks them
+        after it (FIRE CTRL's contact is unreadable whenever its shared lamp is dark, which refused every
+        enable after a passed check). Arming still needs the deliberate MANUAL/FIRE CTRL gesture."""
+        return self.safe(now_ns)
+
     def handback(self,now_ns):
         return self.safe(now_ns) and self.joystick_valid and self.auto_valid and not self.auto and not self.manual and self.centred
 

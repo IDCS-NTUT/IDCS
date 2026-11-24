@@ -147,9 +147,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--deadzone",
-        default=12,
+        default=20,
         type=int,
-        help="Ignore joystick deltas smaller than this ADC count (12 covers the observed idle yaw bias)",
+        help="Ignore joystick deltas smaller than this ADC count (20: the stick rests ~14-16 counts off 128, "
+             "bench 2026-11-24; user: a small drift must not block operation)",
     )
     parser.add_argument(
         "--invert-yaw",

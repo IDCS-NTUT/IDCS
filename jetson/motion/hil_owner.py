@@ -274,8 +274,8 @@ class HilMotionOwner(SoftwareMotionOwner):
             if real:
                 grant=self._grant(command.token,command.selection.source)
                 now_ns=self._latest_panel()
-                if self.panel is None or self.panel.panel_session!=grant.panel_session or not self.panel.handback(now_ns):
-                    raise ValueError('fresh physical OFF/centred panel handback required')
+                if self.panel is None or self.panel.panel_session!=grant.panel_session or not self.panel.enable_ready(now_ns):
+                    raise ValueError('fresh panel with E-stop released required')
                 if self.bridge.backend.kind=='real':
                     self.inhibited=True;self.permit_allowed=False;self.deliberate=False;self.paused=False
                     self.bridge.stop(now_ns);self.hil_state='disabled'
@@ -316,7 +316,7 @@ class HilMotionOwner(SoftwareMotionOwner):
             grant=self._grant(command.token,self.prepared.selection.source)
             self.prepared_backend.refresh()
             now_ns=self._latest_panel()
-            if not self.panel.handback(now_ns):raise ValueError('panel changed during preparation')
+            if not self.panel.enable_ready(now_ns):raise ValueError('panel changed during preparation')
             self.bridge.switch(command.token,self.prepared_backend,now_ns=now_ns,
                 real_permit_until_ns=min(now_ns+hil_timing.limits().ns('permit_ms'),grant.expires_ns))
             # Binding measured pose is not motion permission. First serial

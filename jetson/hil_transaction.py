@@ -133,7 +133,9 @@ class HilRuntimeTransaction(RuntimeTransaction):
             try:
                 proof=self._call('controller',OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
                 if proof.get('hil_ready') is False:
-                    if self.clock()-self.preparing_since_ns>=1_000_000_000:
+                    # Soft mode: 3 s (a re-enable after a stop missed 1 s on the real bus, bench 2026-11-24).
+                    from common import soft_check
+                    if self.clock()-self.preparing_since_ns>=(1_000_000_000 if soft_check.strict() else 3_000_000_000):
                         self.revoke('HIL controller/source readiness deadline')
                     return
             except (OSError,ValueError,RuntimeError,TimeoutError) as exc:

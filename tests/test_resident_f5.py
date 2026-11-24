@@ -481,3 +481,26 @@ def test_soft_mode_bridge_retries_after_a_stop_instead_of_latching(monkeypatch):
         receipt = command_at(f, .3, .3)
         if receipt.accepted: break
     assert receipt.accepted and bridge.fault is None, receipt
+
+
+def test_soft_mode_lapsed_serial_lease_reactivates_instead_of_refusing_the_permit(monkeypatch):
+    """Bench 2026-11-24: 'expired/foreign serial permission cannot be renewed' ended a SIM HIL session."""
+    from dataclasses import replace
+    from common import hil_timing
+    hil_timing._current[1] = replace(hil_timing._current[1], strict_checks=False)
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    while f.now[0] - hil.NOW < 300_000_000:
+        assert command_at(f, .3, .3).accepted
+    backend = f.bridge.bridge.backend
+    calls = []
+    original = backend.serial.renew
+    def renew(lease):
+        calls.append(1)
+        if len(calls) == 1:raise ValueError('expired/foreign serial permission cannot be renewed')
+        return original(lease)
+    monkeypatch.setattr(backend.serial, 'renew', renew)
+    backend._serial_lease_until = f.now[0]          # force a renewal on the next permit
+    for _ in range(10):
+        receipt = command_at(f, .3, .3)
+    assert calls and backend.activated and receipt.accepted, receipt

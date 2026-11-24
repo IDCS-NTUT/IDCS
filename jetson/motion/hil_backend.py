@@ -115,7 +115,14 @@ class RealMotionBackend:
             left=getattr(self,'_serial_lease_until',None)
             if left is not None and left-now_ns>self.SERIAL_RENEW_MARGIN_NS:return
             lease=self._lease(self.token,now_ns,min(expires_ns,self.grant.expires_ns))
-            self.serial.renew(lease);self._serial_lease_until=lease.expires_ns
+            try:self.serial.renew(lease)
+            except ValueError as exc:
+                if soft_check.strict() or 'cannot be renewed' not in str(exc):raise
+                # Soft mode: the serial lease lapsed (permits late on a loaded Jetson; it ended a SIM HIL session,
+                # bench 2026-11-24). Re-activate like a fresh session: prove the stop, then a new lease.
+                soft_check.check('lease_reactivate',f'serial lease lapsed, re-activating: {exc}')
+                self.activated=False;return self.renew(now_ns,expires_ns)
+            self._serial_lease_until=lease.expires_ns
 
     def apply(self,command,now_ns):
         if command.token!=self.token or self.stop_requested:raise ValueError('backend token revoked/differs')

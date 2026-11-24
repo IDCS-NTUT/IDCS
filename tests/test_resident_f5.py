@@ -391,3 +391,26 @@ def test_resume_after_a_zero_ramps_instead_of_faulting(monkeypatch):
         assert command_at(f, rate, 0.).accepted
     assert command_at(f, 0., 0.).accepted            # zero interrupts
     assert command_at(f, 0.26, 0.).accepted          # resumes: ramped, not faulted
+
+
+def test_soft_mode_releases_pitch_follower_once_after_motion_comes_to_rest(monkeypatch):
+    """User 2026-11-24: A mirrors B by step count; a brief disable at rest releases the A/B strain."""
+    from dataclasses import replace
+    from common import hil_timing
+    hil_timing._current[1] = replace(hil_timing._current[1], strict_checks=False)
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    released = []
+    backend = f.bridge.bridge.backend
+    monkeypatch.setattr(backend.serial, 'release', lambda address: released.append(address) or {}, raising=False)
+    while f.now[0] - hil.NOW < 400_000_000:            # null check, then pitch moves
+        command_at(f, 0., .3)
+    assert not released
+    start = f.now[0]
+    while f.now[0] - start < 500_000_000:              # at rest
+        command_at(f, 0., 0.)
+    assert released == [2]                             # A (the follower), exactly once
+    start = f.now[0]
+    while f.now[0] - start < 500_000_000:              # still at rest: no repeated release
+        command_at(f, 0., 0.)
+    assert released == [2]

@@ -244,11 +244,15 @@ class RealMotionBackend:
                 # Seeding each motor from its own reading preserved any A/B offset sitting in the
                 # couplings' play, and offsets random-walked ~1.3 deg over a bench session (2026-11-23).
                 pitch=[x for x in envelope.axes if x.axis=='pitch']
-                if len(pitch)==2:
+                if len(pitch)==2 and soft_check.strict():
                     lead=next((x for x in pitch if x.address==PITCH_A_ADDRESS),pitch[0])
                     for x in pitch:self.f5_ref[x.address]=self.f5_ref[lead.address]
+                # Soft mode (user 2026-11-24): B (main) drives; A mirrors B's step-count position with its own
+                # offset (each reference seeded from its own reading, both advanced by the same pitch rate). A's
+                # chain shifts ~2.6 deg against B during motion (2026-11-23), so A is released at rest below.
         if self.f5_null=='verified':
             axis_rates={a.address:rates[a.axis=='pitch'] for a in envelope.axes}
+            self._pitch_follower_release(rates,positions,now_ns)
         dt=max(0.,(now_ns-self.f5_ref_ns)/1e9);self.f5_ref_ns=now_ns
         writes=[]
         for a in envelope.axes:
@@ -291,6 +295,37 @@ class RealMotionBackend:
         getattr(self.serial,'motion_async',self.serial.motion)(batch)  # non-blocking when available
         self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
         return self.pending.submission
+
+    FOLLOWER_REST_NS=300_000_000      # pitch at rest this long after motion -> release the follower (A)
+    FOLLOWER_REANCHOR_NS=150_000_000  # after a release A's reference follows its own reading this long
+
+    def _pitch_follower_release(self,rates,positions,now_ns):
+        """Soft-mode dual pitch: brief disable of the follower (A) at rest releases the strain between A and B
+        (bench 2026-11-23: disable/enable resets stored A/B torque); A then holds where it settled."""
+        envelope=self.grant.envelope
+        pitch=[a.address for a in envelope.axes if a.axis=='pitch']
+        if soft_check.strict() or len(pitch)!=2 or PITCH_A_ADDRESS not in pitch:return
+        follower=PITCH_A_ADDRESS
+        until=getattr(self,'_reanchor_until_ns',None)
+        if until is not None:
+            if now_ns<until:self.f5_ref[follower]=positions[follower];return
+            self._reanchor_until_ns=None;self.f5_ref[follower]=positions[follower]
+        if rates[1]:
+            self._pitch_moved=True;self._pitch_rest_since=None;return
+        if not getattr(self,'_pitch_moved',False):return
+        rest=getattr(self,'_pitch_rest_since',None)
+        if rest is None:self._pitch_rest_since=now_ns;return
+        if now_ns-rest<self.FOLLOWER_REST_NS:return
+        release=getattr(self.serial,'release',None)
+        self._pitch_moved=False;self._pitch_rest_since=None
+        if release is None:return
+        try:release(follower)
+        except (OSError,ValueError,RuntimeError,TimeoutError) as exc:
+            soft_check.check('follower_release',f'pitch follower release failed: {exc}');return
+        self._reanchor_until_ns=self.clock()+self.FOLLOWER_REANCHOR_NS
+        print(f'[pitch-follower] address {follower} released at rest (A-B offset before '
+              f'{positions[follower]-positions[next(a for a in pitch if a!=follower)]:+.4f} rad)',flush=True)
+        self._last_hold=None  # the next hold write carries A's new reference
 
     def completion(self,now_ns):
         if self.pending is None:return None

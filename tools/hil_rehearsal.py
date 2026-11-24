@@ -88,6 +88,18 @@ class SimPort:
 
     def write(self, frame):
         now = time.monotonic(); frame = bytes(frame)
+        if frame[:1] == bytes([0xFC]) and len(frame) == 52:
+            # 0xFC multi-command frame (manual 12.3): five 10-byte slots, executed without replies.
+            for i in range(5):
+                slot = frame[1 + 10 * i:11 + 10 * i]
+                if slot[0]:
+                    self._handle(slot[0], slot[1], slot[2:], now)
+                    if self.log is not None:
+                        d = self.drv.get(slot[0], {})
+                        self.log.write(json.dumps(dict(t=now, addr=slot[0], func=hex(slot[1]), payload=list(slot[2:9]),
+                            answered=False, forbidden=slot[1] != 0xF5, multi=True, pos=d.get("pos"), target=d.get("target"))) + "\n")
+                        self.log.flush()
+            return len(frame)
         addr, func, payload = frame[1], frame[2], frame[3:-1]
         known = func in (0xF5, 0xF7, 0xF1, 0x3E, 0x31, 0x33)
         reply = self._handle(addr, func, payload, now)

@@ -52,6 +52,8 @@ def main(argv=None):
     p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=256000)
     p.add_argument('--rpm', type=int, default=2); p.add_argument('--acc', type=int, default=50)
     p.add_argument('--imu-bus', type=int, default=7)
+    p.add_argument('--null-max', type=int, default=pl.NULL_MAX_COUNTS,
+        help='null-move limit in counts; a frame mismatch moves ~70 (bench 2026-11-22), both pitch motors coupled ~25')
     p.add_argument('--settle-s', type=float, default=1.5, help='wait before each IMU averaging window')
     p.add_argument('--static-gyro', type=float, default=0.005,
                    help='max change of the mean gyro between the halves of the averaging window (rad/s)')
@@ -87,12 +89,13 @@ def main(argv=None):
         if c != (0, 0) and max(map(abs, c)) > 3: stop(f'encoders not zero after 92H: {c}')
 
     def null_move():
-        a0, b0 = bus.counts(PA), bus.counts(PB); dev = 0; t0 = time.monotonic()
+        a0, b0 = bus.counts(PA), bus.counts(PB); dev = 0; t0 = time.monotonic(); trace = []
         while time.monotonic() - t0 < 1.0:
             bus.multi_f5([(PA, 1, a.acc, a0), (PB, 1, a.acc, b0)]); time.sleep(0.02)
             da, db = bus.counts(PA) - a0, bus.counts(PB) - b0; dev = max(dev, abs(da), abs(db))
-            if not pl.null_move_ok(dev): stop(f'null move moved {dev} counts: F5 frame != encoder')
-        step('null_move', max_deviation_counts=dev)
+            trace.append((round(time.monotonic() - t0, 2), da, db))
+            if dev > a.null_max: stop(f'null move moved {dev} counts (A {da}, B {db}; trace {trace[-6:]}): F5 frame != encoder')
+        step('null_move', max_deviation_counts=dev, trace_ab=trace[::5])
 
     def imu_pitch():
         # The stage keeps swaying briefly after streamed hold frames or a move (bench 2026-11-23):

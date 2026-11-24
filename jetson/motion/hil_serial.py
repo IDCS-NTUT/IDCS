@@ -7,6 +7,7 @@ All methods execute on the sole serial thread. The service wrapper owns I/O.
 from common import hil_timing, soft_check
 from collections import deque
 import math
+import time
 import uuid
 
 from common.gimbal.feedback import StepAnchor
@@ -110,8 +111,9 @@ class HilSerialOwner:
             # read (every other round): per-axis feedback reached 100 ms age (rehearsal 2026-11-23). The encoder
             # agreement check still runs on each encoder read; it needs a recent pass to publish from steps.
             agreed=self._agreed_ns.get(cmd.addr)
-            if (anchored is not None and agreed is not None
-                    and 0<=query_started_ns-agreed<=self.AGREEMENT_MAX_AGE_NS):
+            follower=cmd.addr==self._pitch_follower()  # step count only, no encoder agreement (soft dual pitch)
+            if (anchored is not None and (follower or agreed is not None
+                    and 0<=query_started_ns-agreed<=self.AGREEMENT_MAX_AGE_NS)):
                 scale=2*math.pi/(axis.counts_per_rev*axis.gear_ratio)*axis.feedback_sign
                 position=anchored*scale-axis.zero_rad;stamp=query_started_ns
                 previous=self.feedback.get(cmd.addr)
@@ -162,11 +164,17 @@ class HilSerialOwner:
         functions=[('0x33',4)]
         # Until every motor has feedback (after authorize/restart), read everything each round as before.
         starting=any(address not in self.feedback for address in self.grant.envelope.addresses)
+        follower=self._pitch_follower()
         if starting or n%stall_every==0:functions.insert(0,('0x3E',1))
         if starting or n%encoder_every==encoder_phase:functions.append(('0x31',6))
         self._full_round=('0x31',6) in functions
         for address in self.grant.envelope.addresses:
-            for function,length in functions:
+            own=functions
+            if address==follower and not starting:
+                # Soft dual pitch: the follower (A) mirrors B by step count only -- step count every 2nd round,
+                # no stall/encoder reads (bus load slowed yaw with three motors, bench 2026-11-24).
+                own=[('0x33',4)] if n%2==0 else []
+            for function,length in own:
                 cmd=SerialCommand(cmd_id=f'hil-pose:{address}:{function}:{self.clock()}',
                     func=function,addr=address,payload=(),expect_reply=True,expected_len=length,
                     priority='normal',target='gimbal',timeout_ms=10,retry=0)
@@ -200,7 +208,8 @@ class HilSerialOwner:
         self._grant(batch.token)
         if self.fault or self.paused:raise ValueError('serial fault/panel pause inhibits motion')
         self._check_stall_fresh()
-        self.runtime.motion(batch,expect_reply=True)
+        # Soft mode: motion goes out in one reply-less 0xFC frame (serial_runtime._tick_frame).
+        self.runtime.motion(batch,expect_reply=soft_check.strict() or not hil_timing.tuning().motion_multi_frame)
 
     def pause(self,hold_only=False):
         """hold_only: the bridge has sent only hold targets (zero rate) since the last stop proof, so the
@@ -232,6 +241,26 @@ class HilSerialOwner:
                 # 20 ms feedback rounds (~36 ms of reads) keep it busy, so the 200 ms proof from prepare
                 # expired before the first permit ('activation stop unconfirmed', rehearsal 2026-11-23).
                 self.runtime.query_stopped()
+        return self.status()
+
+    def _pitch_follower(self):
+        """Soft-mode dual pitch: the follower motor (A, address 2) when the grant has two pitch motors."""
+        if soft_check.strict():return None
+        pitch=[a.address for a in self.grant.envelope.axes if a.axis=='pitch']
+        return 2 if len(pitch)==2 and 2 in pitch else None
+
+    def release(self,address):
+        """Soft mode only: disable then re-enable one pitch motor (F3H 00 / 01, ~100 ms) to release stored
+        strain against the other pitch motor (bench 2026-11-23); the driver then holds where it settled."""
+        if soft_check.strict():raise ValueError('follower release is soft-mode only')
+        if self.runtime is None:raise ValueError('serial owner not authorized')
+        axes={a.address:a for a in self.grant.envelope.axes}
+        if address not in axes or axes[address].axis!='pitch':raise ValueError('release is for a pitch motor only')
+        bus=self.runtime.bus
+        bus.send_command(address,0xF3,(0x00,),response_expected=True,expected_response_len=1,retries=1)
+        time.sleep(0.1)
+        bus.send_command(address,0xF3,(0x01,),response_expected=True,expected_response_len=1,retries=1)
+        print(f'[serial] pitch follower {address} released (F3 00, 100 ms, F3 01)',flush=True)
         return self.status()
 
     def revoke(self,reason='operator revoked HIL'):

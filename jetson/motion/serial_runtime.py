@@ -122,10 +122,33 @@ class ResidentSerialQueue:
             self.execution.admit(command);self.queue.append(command)
         self.query_stopped()
 
+    def _tick_frame(self,command):
+        """Soft mode: the batch's F5 writes (up to 5 motors) leave as ONE 0xFC multi-command frame (manual 12.3):
+        one transaction instead of one per motor, and every motor starts its move together (A/B pitch sync, bench
+        2026-11-22). Admission, receipts and fence bookkeeping run per command exactly as before."""
+        group=[command]
+        while (self.queue and len(group)<5 and self.queue[0].func=='F5'
+               and getattr(self.queue[0],'runtime_ticket',None) is not None):
+            group.append(self.queue.popleft())
+        proxy=_FrameBus(self.bus)
+        try:
+            for item in group:
+                _process_command(proxy,item,None,execution=self.execution,runtime_fence=self.fence,
+                    on_wire_result=self.status_result)
+            proxy.flush()
+        except Exception:
+            self.fence.revoke(now_ns=self.clock())
+            raise
+        return True
+
     def tick(self):
         self.fence.poll(self.clock())
         if not self.queue:return False
         command=_pop_next_command(self.queue)
+        if (command.func=='F5' and getattr(command,'runtime_ticket',None) is not None
+                and hasattr(self.bus,'send_multi_command_frame')):
+            from common import soft_check
+            if not soft_check.strict() and hil_timing.tuning().motion_multi_frame:return self._tick_frame(command)
         try:
             # Stop-status reads (F1) get their own budget: 50 ms per attempt plus one retry. The default
             # 20 ms budget split over two attempts left 10 ms, and yaw stays silent briefly after an F7
@@ -146,3 +169,26 @@ class ResidentSerialQueue:
             self.fence.revoke(now_ns=self.clock())
             raise
         return True
+
+
+class _FrameBus:
+    """Collects reply-less send_command() calls of one batch and sends them as a single 0xFC frame on flush()."""
+
+    def __init__(self, bus):
+        self.bus = bus
+        self.commands = []
+        self._serial = bus._serial
+        self.last_tx_monotonic_ns = None
+        self.last_tx_complete_monotonic_ns = None
+
+    def send_command(self, addr, func, data=None, *, response_expected=True, expected_response_len=None, retries=None):
+        if response_expected:
+            raise ValueError('multi-command frames carry no replies')
+        self.commands.append((int(addr), int(func), tuple(data or ())))
+        self.last_tx_monotonic_ns = self.last_tx_complete_monotonic_ns = time.monotonic_ns()
+        return b''
+
+    def flush(self):
+        if self.commands:
+            self.bus.send_multi_command_frame(self.commands)
+            self.commands = []

@@ -211,3 +211,24 @@ def test_async_motion_reply_refusal_raises_on_collect():
     with pytest.raises(RuntimeError, match="refused motion"):
         client.collect_async()
     router.close(0); client._dealer.close(0); ctx.term()
+
+
+def test_soft_mode_motion_batch_leaves_as_one_multi_command_frame(monkeypatch):
+    """Bench 2026-11-24: three F5 writes per tick saturated the bus; one 0xFC frame carries them all."""
+    from dataclasses import replace
+    from common import hil_timing
+    from jetson.motion.serial_runtime import _FrameBus
+    hil_timing._current[1] = replace(hil_timing._current[1], strict_checks=False)
+    sent = []
+    class Bus:
+        _serial = type('S', (), {'timeout': .05})()
+        def send_multi_command_frame(self, commands): sent.append(list(commands))
+    proxy = _FrameBus(Bus())
+    for addr in (1, 2, 3):
+        assert proxy.send_command(addr, 0xF5, (0, 3, 50, 0, 0, 1, 0), response_expected=False) == b''
+    assert not sent
+    proxy.flush()
+    assert sent == [[(1, 0xF5, (0, 3, 50, 0, 0, 1, 0)), (2, 0xF5, (0, 3, 50, 0, 0, 1, 0)), (3, 0xF5, (0, 3, 50, 0, 0, 1, 0))]]
+    import pytest
+    with pytest.raises(ValueError, match='no replies'):
+        proxy.send_command(1, 0xF5, (), response_expected=True)

@@ -255,6 +255,15 @@ class RealMotionBackend:
             self._pitch_follower_release(rates,positions,now_ns)
         dt=max(0.,(now_ns-self.f5_ref_ns)/1e9);self.f5_ref_ns=now_ns
         writes=[]
+        # Soft mode, user 2026-11-24: 'the target should be set at travel limit, so that no acceleration can trouble
+        # the actual speed'. At >= 1 RPM the target is the travel limit in the direction of motion and only the
+        # speed changes (a 100 ms lead made the loaded pitch brake for its target every tick: 0.07-0.11 of 0.20
+        # rad/s through the stack vs 0.20 driven directly). Below 1 RPM (the F5 speed resolution) short-lead
+        # targets step the position. NOTE: with limit targets a dead bridge leaves the motor running to the limit;
+        # the declared lead_ns stays the envelope runtime (the fence's number), not the real bound.
+        limit_mode=not soft_check.strict() and hil_timing.tuning().f5_limit_targets
+        previous=getattr(self,'_limit_axis_moving',{})
+        moving_now={}
         for a in envelope.axes:
             rate=axis_rates[a.address];low,high=limits[a.axis]
             ref=min(high,max(low,self.f5_ref[a.address]+rate*dt));self.f5_ref[a.address]=ref
@@ -262,12 +271,29 @@ class RealMotionBackend:
                 soft_check.check('f5_divergence','F5 reference/encoder divergence (stall, collision or slip)')
             target=min(high,max(low,ref+rate*lead_ns/1e9))
             speed=f5.rate_to_rpm(a,rate) or 1  # zero rate: hold at the latched reference
+            if limit_mode:
+                rpm_exact=abs(rate)*a.gear_ratio*60/(2*math.pi)
+                moving_now[a.address]=rpm_exact>=1.0
+                if moving_now[a.address]:
+                    target=high if rate>0 else low
+                elif previous.get(a.address) and not rate:
+                    # Coming to rest from a limit-target move: hold where the motor is, not at the reference.
+                    ref=self.f5_ref[a.address]=positions[a.address];target=ref
             writes.append(TimedSerialWrite(address=a.address,function=245,lead_ns=lead_ns,
                 payload=f5.encode_payload(speed,envelope.accel_byte,f5.rad_to_counts(a,target))))
         # Every check above ran for this tick. An unchanged hold (zero rate, same targets) written <100 ms ago is
         # not rewritten: the drivers hold their last target, and 50 Hz hold writes left room for only 2-3
         # feedback reads per tick (per-axis feedback 65-78 ms apart, rehearsal 2026-11-23).
         payloads=tuple((w.address,tuple(w.payload)) for w in writes)
+        if limit_mode:
+            self._limit_axis_moving=moving_now
+            last=getattr(self,'_last_limit_write',None)
+            if (any(rates) and self.pending is None and last is not None and last[0]==payloads
+                    and 0<=now_ns-last[1]<100_000_000):
+                # Same speed, same limit targets: nothing to rewrite (keepalive every 100 ms).
+                self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
+                return HOLD_UNCHANGED
+            self._last_limit_write=(payloads,now_ns) if any(rates) else None
         last_hold=getattr(self,'_last_hold',None)
         # Also during the null check: its encoder comparison runs every tick above; resending the same null
         # target each tick only starved feedback after a re-arm.

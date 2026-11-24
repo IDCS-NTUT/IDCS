@@ -926,3 +926,25 @@ def test_soft_mode_intent_watchdog_holds_without_revoking_and_the_next_command_r
         assert receipt.accepted,receipt
         assert not f.bridge.paused
     finally:f.transaction.close()
+
+
+def test_soft_mode_disables_the_unused_pitch_motor_when_the_bus_opens():
+    """User 2026-11-24: pitch A powered and coupled all day fought B; A is disabled (shaft free) at bus open."""
+    from dataclasses import replace
+    from types import SimpleNamespace as NS
+    from common import hil_timing
+    from jetson.motion.hil_serial import HilSerialOwner
+    hil_timing._current[1]=replace(hil_timing._current[1],strict_checks=False)
+    sent=[]
+    class Bus:
+        def send_command(self,addr,func,data=None,**kw):sent.append((addr,func,tuple(data or ())));return b'\x01'
+    owner=HilSerialOwner.__new__(HilSerialOwner)
+    owner.grant=NS(envelope=NS(addresses=(1,3)))
+    owner._free_unused_pitch_motors(Bus())
+    assert sent==[(2,0xF3,(0,))]
+    owner.grant=NS(envelope=NS(addresses=(1,2,3)))   # dual envelope: A is in use, leave it
+    sent.clear();owner._free_unused_pitch_motors(Bus())
+    assert sent==[]
+    hil_timing._current[1]=replace(hil_timing._current[1],strict_checks=True)
+    owner.grant=NS(envelope=NS(addresses=(1,3)));owner._free_unused_pitch_motors(Bus())
+    assert sent==[]

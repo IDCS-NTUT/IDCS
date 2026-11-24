@@ -84,8 +84,25 @@ class HilSerialOwner:
             self._feedback_result(cmd,reply,**times)
         self.runtime.status_result=result
         self.grant=grant
+        self._free_unused_pitch_motors(bus)
         self.runtime.query_stopped();self.query_feedback()
         return self.status()
+
+    UNUSED_PITCH_ADDRESSES=(2,)  # pitch A; B (3) carries pitch alone (user 2026-11-24)
+
+    def _free_unused_pitch_motors(self,bus):
+        """Soft mode: disable (F3H 00, shaft free) every pitch motor that is not in the grant. Pitch A stayed powered
+        and coupled from a 11-23 hold-share 'on', holding its own position against B through every HIL run on 11-24
+        (pitch 0.07 of 0.20 rad/s, 14.6 deg hold wobble); free, B alone reached 0.18-0.22 rad/s."""
+        if soft_check.strict():return
+        used=set(self.grant.envelope.addresses)
+        for address in self.UNUSED_PITCH_ADDRESSES:
+            if address in used:continue
+            try:
+                reply=bus.send_command(address,0xF3,(0x00,),response_expected=True,expected_response_len=1,retries=2)
+                print(f'[serial] unused pitch motor {address} disabled (shaft free), status {reply.hex()}',flush=True)
+            except Exception as exc:  # noqa: BLE001 - a missing/unanswering motor must not block the session
+                soft_check.check('free_pitch',f'could not disable unused pitch motor {address}: {exc!r}')
 
     def _feedback_result(self,cmd,reply,*,reply_valid,query_started_ns,reply_completed_ns,wire_completed_ns):
         func=_func_to_byte(cmd.func)

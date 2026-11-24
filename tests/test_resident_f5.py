@@ -414,3 +414,23 @@ def test_soft_mode_releases_pitch_follower_once_after_motion_comes_to_rest(monke
     while f.now[0] - start < 500_000_000:              # still at rest: no repeated release
         command_at(f, 0., 0.)
     assert released == [2]
+
+
+def test_soft_mode_limit_targets_keep_the_target_at_travel_and_hold_where_the_motor_stops(monkeypatch):
+    """User 2026-11-24: target at the travel limit while moving so acceleration cannot cost speed."""
+    from dataclasses import replace
+    from common import hil_timing
+    hil_timing._current[1] = replace(hil_timing._current[1], strict_checks=False, f5_limit_targets=True)
+    f = f5_fixture(monkeypatch)
+    hil.enter(f)
+    while f.now[0] - hil.NOW < 400_000_000:
+        command_at(f, .3, 0.)
+    yaw = [x for x in f.bus.f5 if x[0] == 1]
+    axis = f.grant[0].envelope.axes[0]
+    far = f5.rad_to_counts(axis, f.grant[0].envelope.yaw_max) - 2 * abs(f5.rad_to_counts(axis, .3 * .1))
+    assert yaw[-1][3] >= far                                     # at (near) the yaw travel limit, not 100 ms ahead
+    assert len({x[3] for x in yaw[-3:]}) == 1                    # constant target while the speed is unchanged
+    assert yaw[-1][1] == f5.rate_to_rpm(axis, .3)
+    command_at(f, 0., 0.)
+    held = [x for x in f.bus.f5 if x[0] == 1][-1]
+    assert abs(held[3] - f.bus.counts[1]) < abs(f5.rad_to_counts(axis, .3 * .1))   # hold near where it is

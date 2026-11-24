@@ -66,6 +66,7 @@ class HilTuning:
     render_model_horizon_ms: float = 80.0    # calculated render pose: newest step read at most this old
     render_model_max_error_mrad: float = 10.0  # model off after 3 consecutive read-vs-prediction errors above
     nice: int = -10                          # session drop-in CPU priority for control-path units
+    f5_limit_targets: bool = True            # soft mode: F5 target at the travel limit, speed only (>= 1 RPM)
     motion_multi_frame: bool = False         # one 0xFC frame per motion batch; OFF: on the bench (2026-11-24)
                                              # it made pitch oscillate 20-30 deg p-p at ~2.8 Hz and yaw slow
     strict_checks: bool = False              # motion-quality checks stop motion (True) or warn (False, user

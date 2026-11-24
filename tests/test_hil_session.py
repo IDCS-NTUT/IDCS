@@ -79,3 +79,11 @@ def test_disable_restarts_when_the_motion_owner_does_not_answer(tmp_path):
     assert hs.main(["disable", "--role", "jetson"], host=h, owner=wedged) == 0
     assert not h.dropin("idcs-bridge").exists()
     assert "idcs-bridge" in [c[1] for c in h.calls if c[0] == "try-restart"]
+
+
+def test_perception_runs_at_raised_priority_in_the_session(tmp_path):
+    """User 2026-11-24: 'allow higher priority' -- perception joins the control units."""
+    h = FakeHost(tmp_path)
+    hs.main(["enable", "--role", "jetson"], host=h, owner=lambda: {})
+    assert "Nice=" in h.dropin("idcs-perception").read_text()
+    assert "Nice=" in h.dropin("idcs-bridge").read_text()

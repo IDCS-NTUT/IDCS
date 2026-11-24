@@ -46,7 +46,9 @@ def compose_exec(exec_line: str, overlay: str = OVERLAY) -> str:
     return shlex.join(args + ["--config-extra", overlay])
 
 
-PRIORITY_UNITS = ("idcs-bridge", "idcs-controller", "idcs-serial", "idcs-operator-agent")
+# Perception added 2026-11-24 (user: "allow higher priority"): SIM HIL frames reached the controller ~44 ms
+# older than in software SIM while the other control units ran at raised priority and perception did not.
+PRIORITY_UNITS = ("idcs-bridge", "idcs-controller", "idcs-serial", "idcs-operator-agent", "idcs-perception")
 
 
 def _tuning_nice():

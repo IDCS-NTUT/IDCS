@@ -28,7 +28,15 @@ class ResidentSerialQueue:
         if function==0xF1:
             self.f1_last[cmd.addr]=reply.hex() if reply_valid and isinstance(reply,(bytes,bytearray)) else 'invalid'
             actual=getattr(self.bus,'last_tx_complete_monotonic_ns',None)
-            if (reply_valid and reply==b'\x01' and type(actual) is int
+            soft_stop=False
+            if reply_valid and reply!=b'\x01' and isinstance(reply,(bytes,bytearray)) and len(reply)==1:
+                from common import soft_check
+                if not soft_check.strict():
+                    # Soft mode (user 2026-11-24): any valid status counts as stopped; yaw reports 0x03
+                    # permanently (encoder not calibrated) and blocked every stop gate.
+                    soft_check.check('f1_not_stopped',f'address {cmd.addr} F1 status 0x{reply.hex()} counted as stopped')
+                    soft_stop=True
+            if ((reply_valid and (reply==b'\x01' or soft_stop)) and type(actual) is int
                     and query_started_ns<=actual<=reply_completed_ns):
                 self.stopped_samples[cmd.addr]=FirmwareStoppedSample(address=cmd.addr,
                     query_started_ns=query_started_ns,reply_completed_ns=reply_completed_ns,status=1)

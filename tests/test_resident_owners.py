@@ -12,7 +12,7 @@ import pytest
 import zmq
 from common.config import load_config_bundle,resolve_config_paths
 from common.control import ControlConfig
-from common.runtime_ipc import OwnerCommand,loopback_endpoint
+from common.runtime_ipc import OwnerCommand,loopback_endpoint,permit_lease_ns
 from common.runtime_state import MotionPose,RuntimeSelection,RuntimeToken
 from common.runtime_telemetry import RuntimeControlTelemetry
 from common.schemas import ManualControlState
@@ -92,7 +92,8 @@ def test_two_real_processes_keep_owners_across_profile_transition(tmp_path):
             except zmq.Again:pass
             finally:sock.close(0)
         raise AssertionError('owner RPC deadline '+endpoint)
-    def status(endpoint):return rpc(endpoint,OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
+    def status(endpoint,seconds=3):
+        return rpc(endpoint,OwnerCommand(request_id=str(uuid.uuid4()),phase='status'),seconds)
     try:
         specifications=[('jetson.motion.runtime',['--commands',bridge_rpc,'--intents',intents,'--pose',pose_endpoint]),
             ('jetson.control.resident_runtime',['--commands',controller_rpc,'--intents',intents,'--pose',pose_endpoint,
@@ -100,9 +101,12 @@ def test_two_real_processes_keep_owners_across_profile_transition(tmp_path):
                 '--telemetry-bind',telemetry_endpoint,'--record-bind',record_endpoint])]
         for index,(module,args) in enumerate(specifications):
             log=(tmp_path/f'owner-{index}.log').open('w',encoding='utf-8');logs.append(log)
-            children.append(subprocess.Popen([sys.executable,'-m',module,*args,'--duration-s','9'],
+            # 60 s is only a cap; the test terminates both owners when it is done. A fixed 9 s let the owners exit
+            # mid-test on a loaded machine ('owner RPC deadline').
+            children.append(subprocess.Popen([sys.executable,'-m',module,*args,'--duration-s','60'],
                 cwd=root,stdout=log,stderr=subprocess.STDOUT))
-        before=[status(bridge_rpc),status(controller_rpc)]
+        # First contact waits for process start-up (imports take > 3 s on a loaded machine); not under test.
+        before=[status(bridge_rpc,20),status(controller_rpc,20)]
         source=context.socket(zmq.PUB);source.setsockopt(zmq.LINGER,0);source.bind(source_endpoint);sockets.append(source)
         panel=context.socket(zmq.PUSH);panel.setsockopt(zmq.LINGER,0);panel.connect(panel_endpoint);sockets.append(panel)
         pose=context.socket(zmq.SUB);pose.setsockopt(zmq.LINGER,0);pose.setsockopt(zmq.SUBSCRIBE,b'')
@@ -127,8 +131,10 @@ def test_two_real_processes_keep_owners_across_profile_transition(tmp_path):
             frame_id=0
             while time.monotonic()<end:
                 now=time.monotonic_ns();frame_id+=1
+                # The production lease for a simulated backend (300 ms); a hard-coded 100 ms lapsed whenever one
+                # loop iteration took longer on a loaded machine.
                 rpc(bridge_rpc,OwnerCommand(request_id=str(uuid.uuid4()),phase='permit',
-                    token=token,issued_ns=now,expires_ns=now+100_000_000))
+                    token=token,issued_ns=now,expires_ns=now+permit_lease_ns('simulated')))
                 now=time.monotonic_ns()
                 message=dict(type='PerceptionSnapshot',version=2,sequence=frame_id,
                     frame=dict(tracker_session='camera',frame_id=frame_id,source_time_ns=now-10_000_000,
@@ -167,6 +173,8 @@ def test_two_real_processes_keep_owners_across_profile_transition(tmp_path):
     finally:
         for sock in sockets:sock.close(0)
         context.term()
+        for child in children:
+            if child.poll() is None:child.terminate()  # SIGTERM: the owners' clean shutdown path
         for child in children:
             try:child.wait(timeout=12)
             except subprocess.TimeoutExpired:child.kill();child.wait(timeout=5)

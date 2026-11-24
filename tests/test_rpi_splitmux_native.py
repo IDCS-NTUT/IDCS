@@ -144,7 +144,12 @@ def test_storage_error_stops_only_recording_branch(tmp_path):
         pump(pipeline, recorder, 1)
         assert displayed(pipeline) >= before + 20
         assert recorder.finish_close(time.monotonic())
-        assert recorder.last_files == []
+        # The failed fragment is never reported as recorded. Under load the next 1 s fragment can finish
+        # before the error is handled; a complete later fragment may be listed (a real file), never a missing one.
+        failed = str(tmp_path / (b['prefix'] + '00000-return.mkv'))
+        assert failed not in recorder.last_files
+        assert all(Path(f).is_file() and not Path(f).is_symlink() and Path(f).stat().st_size
+                   for f in recorder.last_files)
         recorder.set_recording(True)
         assert not recorder.recording  # fault latched until request is cleared
         recorder.set_recording(False)

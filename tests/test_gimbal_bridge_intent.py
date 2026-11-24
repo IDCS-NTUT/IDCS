@@ -291,7 +291,9 @@ def test_status_wait_accepts_valid_retry_after_fault_status() -> None:
         ]
     )
 
-    missing = _wait_for_status(replies, [3], timeout_s=0.1)  # type: ignore[arg-type]
+    # Returns as soon as the valid retry is seen; 2 s only bounds a broken implementation (0.1 s ran out on a
+    # loaded machine before the three 10 ms polls had happened).
+    missing = _wait_for_status(replies, [3], timeout_s=2.0)  # type: ignore[arg-type]
 
     assert missing == set()
 

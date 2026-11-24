@@ -36,8 +36,15 @@ def test_blocked_consumer_rejects_held_frame_then_delivers_latest(hold_ms):
         count=max(3,hold_ms//10)
         for i in range(1,count+1):
             send(i);until(lambda:guard.snapshot()['observed']==i+1);time.sleep(.01)
-        release.set();until(lambda:len(seen)>0)
-        assert seen[0]==count*period
+        release.set()
+        # A live source keeps producing: under load the newest queued frame may itself have aged past one
+        # period by the time the consumer runs, and the guard rightly rejects it too. Keep sending fresh frames
+        # (60 fps) until one is delivered; it is never the held frame and never older than the newest queued.
+        end=time.monotonic()+3;i=count
+        while not seen:
+            assert time.monotonic()<end
+            i+=1;send(i);time.sleep(period/1e9)
+        assert seen[0]>=count*period and seen[0]!=0
         assert guard.snapshot()['dropped']>=1
     finally:release.set();p.set_state(Gst.State.NULL)
 

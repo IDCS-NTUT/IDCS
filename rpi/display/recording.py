@@ -298,6 +298,9 @@ class ReturnRecorder:
                             # its header. Remove this owned placeholder after NULL.
                             if path.is_file() and not path.is_symlink():
                                 path.unlink()
+                            # Its fragment-closed receipt may have arrived first (async finalize writes a
+                            # header-only file): never report a deleted placeholder as a finished recording.
+                            self.last_files = [f for f in self.last_files if Path(f) != path]
                         except OSError as exc:
                             self.last_error = f'empty recording cleanup: {exc}'
                 self._closing.remove(b)

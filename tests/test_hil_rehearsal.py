@@ -120,8 +120,14 @@ def test_threaded_serial_owner_answers_status_while_the_bus_is_busy():
     with pysocket.socket() as probe:
         probe.bind(("127.0.0.1", 0)); endpoint = f"tcp://127.0.0.1:{probe.getsockname()[1]}"
 
+    gate = dict(armed=False, entered=threading.Event(), release=threading.Event())
+
     class SlowPort(SimPort):
         def write(self, frame):  # every transaction costs ~8 ms of bus time
+            if gate["armed"] and not gate["entered"].is_set():
+                # Hold the bus thread INSIDE a transaction until the test has polled status: proves status never
+                # waits for the bus, independent of machine load (a 10 ms latency bound flaked under load).
+                gate["entered"].set(); gate["release"].wait(5)
             time.sleep(0.008); return super().write(frame)
 
     class SimBus(RS485Bus):
@@ -152,16 +158,18 @@ def test_threaded_serial_owner_answers_status_while_the_bus_is_busy():
         poller = ctx.socket(zmq.REQ); poller.setsockopt(zmq.LINGER, 0); poller.connect(endpoint)
         poller.send_json(dict(action="status", body=None)); assert poller.poll(3000); poller.recv_json()  # connected
         result = {}
+        gate["armed"] = True
         stopper = threading.Thread(target=lambda: result.update(stop=call("stop")), daemon=True)
         stopper.start()
-        lat = []
-        while stopper.is_alive():
-            t = time.monotonic(); poller.send_json(dict(action="status", body=None))
-            assert poller.poll(3000); r = poller.recv_json(); lat.append((time.monotonic() - t) * 1000)
-            assert r["ok"]
-        stopper.join(); poller.close()
+        assert gate["entered"].wait(3)          # the bus thread is now blocked inside a stop-proof transaction
+        for _ in range(5):                      # status keeps answering while the bus is held
+            poller.send_json(dict(action="status", body=None))
+            assert poller.poll(2000), "status waited for the busy bus"
+            assert poller.recv_json()["ok"]
+        assert not gate["release"].is_set() and stopper.is_alive()
+        gate["release"].set()
+        stopper.join(5); poller.close()
         assert result["stop"]["state"]["stopped"]
-        assert len(lat) >= 5 and max(lat) < 10, lat
     finally:
         stop.set(); server.join(2); ctx.term()
 

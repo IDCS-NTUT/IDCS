@@ -177,10 +177,18 @@ class HilMotionOwner(SoftwareMotionOwner):
             # previous intent's expiry (rehearsal 2026-11-23).
             if check_watchdog and self.bridge.gate.watchdog_stop_required(now_ns=now_ns):
                 g=self.bridge.gate;permit=self.bridge.real_permit_until_ns
-                raise ValueError('controller intent watchdog expired (last intent received '
+                message=('controller intent watchdog expired (last intent received '
                     f'{(now_ns-(g._last_received_ns or now_ns))/1e6:.1f} ms ago, valid until '
                     f'{((g._last_valid_until_ns or now_ns)-now_ns)/1e6:.1f} ms, permit until '
                     f'{None if permit is None else round((permit-now_ns)/1e6,1)} ms)')
+                if soft_check.strict():raise ValueError(message)
+                # Soft mode (user 2026-11-24: one dead-man -- commands stop, motors stop): hold like a panel
+                # pause but keep the session and the arming; the next motion command resumes. A late command
+                # (bus busier at 50 Hz writes) revoked the whole session mid-drive (bench, candidate42).
+                if not self.paused and not self.bridge.gate.stopped:
+                    soft_check.check('intent_watchdog',message+' -> motors held')
+                    self.bridge.activity.clear();self.bridge.pending_application=None
+                    self.bridge.backend.pause();self.bridge.gate.mark_stopped();self.paused=True
         except (OSError,ValueError,RuntimeError,TimeoutError) as exc:self.revoke(str(exc),now_ns)
 
     def apply(self,command,*,now_ns):

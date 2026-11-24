@@ -906,3 +906,23 @@ def test_panel_test_grant_issued_by_the_coordinator_and_reissued_after_a_session
 def test_panel_test_grant_reader_refuses_before_the_test(tmp_path):
     from common.resident_hil import PanelTestGrantReader
     with pytest.raises(ValueError,match='panel test not passed'):PanelTestGrantReader(tmp_path)()
+
+
+def test_soft_mode_intent_watchdog_holds_without_revoking_and_the_next_command_resumes(monkeypatch):
+    """User 2026-11-24: one dead-man -- commands stop, motors stop; the session and the arming stay."""
+    from dataclasses import replace
+    from common import hil_timing
+    hil_timing._current[1]=replace(hil_timing._current[1],strict_checks=False)
+    f=fixture(monkeypatch)
+    try:
+        enter(f);move(f)
+        f.now[0]+=200_000_000                      # no command for 200 ms (TTL 50 ms)
+        physical(f,auto=True)                      # panel still fresh and armed
+        f.bridge.poll(f.now[0])
+        assert f.bridge.paused and not f.bridge.inhibited and f.bridge.hil_state!='disabled'
+        assert not f.transaction.revoked.is_set()
+        value=command(f.bridge.bridge.token,now=f.now[0],sequence=50,yaw_rate_rad_s=.1,pitch_rate_rad_s=0.)
+        receipt=f.bridge.apply(value,now_ns=f.now[0])
+        assert receipt.accepted,receipt
+        assert not f.bridge.paused
+    finally:f.transaction.close()

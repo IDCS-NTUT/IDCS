@@ -298,7 +298,10 @@ class RealMotionBackend:
         # Also during the null check: its encoder comparison runs every tick above; resending the same null
         # target each tick only starved feedback after a re-arm.
         if (not any(rates) and self.pending is None and last_hold is not None
-                and last_hold[0]==payloads and 0<=now_ns-last_hold[1]<self.HOLD_REWRITE_NS):
+                and last_hold[0]==payloads and (0<=now_ns-last_hold[1]<self.HOLD_REWRITE_NS
+                    # Soft mode: an unchanged hold is never re-sent -- each 100 ms resend made the loaded pitch
+                    # driver hunt toward its target (7.5 Hz shake at rest, 3-6x the revoked level; bench 2026-11-24).
+                    or not soft_check.strict())):
             self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
             return HOLD_UNCHANGED
         # While moving, each F5 target already leads by runtime_ms (100 ms): rewrite after 40 ms, on a rate

@@ -966,3 +966,20 @@ def test_panel_test_grant_reader_caches_until_the_file_is_replaced(tmp_path,monk
     assert reader().grant_id=='replaced-grant' and len(calls)==2
     (tmp_path/'grant.json').unlink()
     with pytest.raises(ValueError,match='panel test not passed'):reader()
+
+
+def test_soft_mode_power_up_software_source_resumes_with_the_bus_never_opened(monkeypatch):
+    """Scripted full-workflow run 2026-11-24: after power-up every software source was refused ('software resume:
+    STOP UNCONFIRMED') until a HIL enable opened the bus. Strict mode keeps the refusal (test above)."""
+    from dataclasses import replace
+    from common import hil_timing
+    hil_timing._current[1]=replace(hil_timing._current[1],strict_checks=False)
+    f=fixture(monkeypatch)
+    try:
+        status=f.bridge.handle(OwnerCommand(request_id='boot-status',phase='status'),now_ns=f.now[0])
+        assert status['hil_state']=='fault' and f.serial.runtime is None
+        software=transition(f,backend='simulated')
+        assert software['error'] is None,software
+        assert f.bridge.bridge.backend.kind=='simulated' and f.bridge.bridge.fault is None
+        assert not f.bus.calls                      # nothing was written to the motors
+    finally:f.transaction.close()

@@ -332,7 +332,14 @@ class HilMotionOwner(SoftwareMotionOwner):
                 # Explicit software resume must prove stop again, never clear
                 # uncertainty just because a new source was requested.
                 proof=self.serial.stop()
-                if (not proof.get('stopped') or self.grant is not None
+                never_opened=proof.get('opened') is False and not proof.get('uncertain')
+                if not proof.get('stopped') and never_opened and not soft_check.strict():
+                    # Soft mode, power-up (scripted full-workflow run 2026-11-24): the serial owner has not opened
+                    # the bus since it started, so it commanded no motion in this boot (a service stop ends with its
+                    # own revoke + stop; a power-up had the drivers unpowered). Refusing here blocked every software
+                    # source and the restore-after-restart until a HIL enable opened the bus.
+                    soft_check.check('resume_unopened','software resume with the serial bus never opened in this boot')
+                elif (not proof.get('stopped') or self.grant is not None
                         and proof.get('serial_session')!=self.grant.serial_session):
                     raise ValueError('software resume: STOP UNCONFIRMED')
                 if self.bridge.fault:

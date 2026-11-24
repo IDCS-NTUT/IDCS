@@ -138,7 +138,10 @@ class ResidentMotionBridge:
                         or submission.intent_sequence!=command.intent.sequence):
                     raise ValueError('backend submission scope differs')
                 self.pending_application=(command,submission)
-                self.activity.clear()
+                if soft_check.strict():self.activity.clear()
+                # Soft mode: keep the last CONFIRMED application visible (it still lapses at that intent's own
+                # valid_until, ~50 ms). Clearing on every queue made the render pose read 'inactive' most of the
+                # time at 50 Hz, so SIM HIL swarm never scored an aim dwell (bench 2026-11-24: 0 of 9 eliminated).
                 return ApplyReceipt(True,'queued; awaiting actual backend completion')
             if submission is not None or self.backend.kind=='real':
                 raise ValueError('real backend must return a scoped pending submission')
@@ -173,6 +176,7 @@ class ResidentMotionBridge:
             # it revoked healthy sessions, rehearsal 2026-11-23). Not counted as current application, but no
             # stop/fault: the next intent carries on and the watchdog still covers missing intents.
             self.pending_application=None
+            self._soft_mark_applied(command.intent,evidence.completed_ns)
             return ApplyReceipt(False,CONFIRMED_LATE)
         problems=[name for name,bad in (('fault',self.fault is not None),('no permit',self.real_permit_until_ns is None),
             ('late',self.real_permit_until_ns is not None
@@ -184,8 +188,20 @@ class ResidentMotionBridge:
             return ApplyReceipt(False,'application late/future/inhibited: '+', '.join(problems))
         self.pending_application=None
         self.gate.mark_command_sent(command.intent)
-        self.activity.mark_applied(command.intent)
+        if not self._soft_mark_applied(command.intent,evidence.completed_ns):self.activity.mark_applied(command.intent)
         return ApplyReceipt(True,'actual backend completion',True)
+
+    def _soft_mark_applied(self,intent,completed_ns):
+        """Soft mode: applied activity is timed from the actual wire completion and lasts one intent lifetime from
+        there. Timed from issue, the window had mostly passed before the serial completion arrived, so the render
+        pose read 'inactive' ~75 % of the time while tracking and SIM HIL swarm never scored an aim dwell
+        (bench 2026-11-24). Evidence only: never command authority (control_activity)."""
+        from common import soft_check
+        if soft_check.strict() or self.backend.kind!='real':return False
+        lifetime=intent.valid_until_monotonic_ns-intent.issued_monotonic_ns
+        self.activity.mark_applied(intent.model_copy(update={
+            'valid_until_monotonic_ns':max(intent.valid_until_monotonic_ns,completed_ns+lifetime)}))
+        return True
 
     def reject_application(self,submission:MotionSubmission,reason:str,*,now_ns:int)->ApplyReceipt:
         self._time(now_ns)

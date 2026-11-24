@@ -68,3 +68,14 @@ def test_sim_runtime_extra_config_spelling_and_every_capability_reader_covered()
     # Every service whose module reads resident_hil.enabled (bench 2026-11-23: perception was missed).
     assert {"idcs-perception", "idcs-sim-runtime", "idcs-pc-mode-agent", "idcs-bridge", "idcs-controller",
             "idcs-operator-agent", "idcs-serial", "idcs-manual"} <= units
+
+
+def test_disable_restarts_when_the_motion_owner_does_not_answer(tmp_path):
+    """Rehearsal 2026-11-24: a wedged bridge made the documented recovery restart abort."""
+    h = FakeHost(tmp_path)
+    hs.main(["enable", "--role", "jetson"], host=h, owner=lambda: {})
+    def wedged():
+        raise TimeoutError("Resource temporarily unavailable")
+    assert hs.main(["disable", "--role", "jetson"], host=h, owner=wedged) == 0
+    assert not h.dropin("idcs-bridge").exists()
+    assert "idcs-bridge" in [c[1] for c in h.calls if c[0] == "try-restart"]

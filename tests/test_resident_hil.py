@@ -798,3 +798,24 @@ def test_pc_panel_in_control_is_a_valid_panel(monkeypatch):
         physical(f,pc_override=True,emergency=True)   # either E-stop still stops
         assert f.bridge.hil_state!='ready'
     finally:f.transaction.close()
+
+
+def test_repeated_revoke_does_not_recontact_the_serial_owner_within_a_second(monkeypatch):
+    """Rehearsal 2026-11-24: each fault event after a revoke re-sent it; with the serial owner gone every call
+    waited 750 ms and the bridge stopped answering."""
+    f=fixture(monkeypatch)
+    try:
+        enter(f);move(f)
+        owner=f.bridge;calls=[]
+        original=owner.serial.revoke
+        def counted(reason='x'):
+            calls.append(reason);return original(reason)
+        owner.serial.revoke=counted
+        owner.revoke('first fault',f.now[0])
+        state=owner.hil_state;assert len(calls)==1 and owner.inhibited and not f.bus.moving
+        owner.revoke('pose/stop fault',f.now[0]);owner.revoke('panel replay/identity fault',f.now[0])
+        assert len(calls)==1 and owner.hil_state==state and owner.hil_reason=='first fault'
+        f.now[0]+=1_100_000_000
+        owner.revoke('later fault',f.now[0])
+        assert len(calls)==2 and owner.inhibited
+    finally:f.transaction.close()

@@ -12,6 +12,9 @@ from jetson.motion.runtime import SoftwareMotionOwner
 from jetson.motion.bridge import ApplyReceipt,CONFIRMED_LATE
 
 
+REPEAT_REVOKE_NS=1_000_000_000  # a repeated revoke re-contacts the serial owner at most this often
+
+
 class HilMotionOwner(SoftwareMotionOwner):
     def __init__(self,*,serial,grant_reader,boot_id,clock,simulated,session=None,imu=None,status_poller=None):
         super().__init__(simulated)
@@ -28,6 +31,7 @@ class HilMotionOwner(SoftwareMotionOwner):
         self.status_poller=status_poller
         self.panel_drain=None  # runtime callback: read queued panel samples right before a freshness check
         self.last_slip_warnings=[]
+        self.serial_revoke_ns=None  # when the last revoke reached for the serial owner (repeat throttle)
 
     def _grant(self,token=None,source=None,serial_session=None):
         grant=self.grant_reader()
@@ -102,9 +106,18 @@ class HilMotionOwner(SoftwareMotionOwner):
 
     def revoke(self,reason,now_ns):
         # Admission is withdrawn before a possibly slow stop request.
+        repeat=(self.inhibited and self.hil_state in ('disabled','fault') and self.serial_revoke_ns is not None
+                and 0<=self.clock()-self.serial_revoke_ns<REPEAT_REVOKE_NS)
         self.inhibited=True;self.permit_allowed=False;self.permit_until_ns=None;self.deliberate=False
         self.prepared=None;self.prepared_backend=None
         self.bridge.activity.clear();self.bridge.pending_application=None
+        if repeat:
+            # Already revoked and the serial owner already asked: every further fault event re-sent the revoke
+            # (750 ms timeout each when the serial owner is gone) and stalled this loop 1.5 s at a time, so the
+            # bridge stopped answering and the session restart could not run (rehearsal 2026-11-24). Admission
+            # stays withdrawn; the serial owner stops on its own when its permit lapses; retried after 1 s.
+            return self.hil_state=='disabled'
+        self.serial_revoke_ns=self.clock()
         self.hil_reason=reason
         if self.grant is not None:self.revoked.add(self.grant.grant_id)
         try:self.serial.revoke(reason)

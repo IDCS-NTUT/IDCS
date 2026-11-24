@@ -112,7 +112,13 @@ def main(argv=None, host=None, owner=owner_capable):
     h = host or Host(a.role)
     units = UNITS[a.role]
     if a.action == "disable" and a.role == "jetson":
-        st = owner()
+        try:
+            st = owner()
+        except Exception as exc:  # noqa: BLE001 - an unanswering motion owner is what this restart recovers
+            # Rehearsal 2026-11-24: a wedged bridge made the documented recovery (this restart) abort. The
+            # restart is fail-safe: the serial owner stops the motors itself when the bridge's permit lapses.
+            print(f"motion owner not answering ({exc!r}); restarting the session units", file=sys.stderr)
+            st = {}
         if st.get("hil_state") in ("ready", "active"):
             raise SystemExit(f"refused: HIL session {st.get('hil_state')}; revoke first")
         # A latched fault (stop unconfirmed) is cleared by exactly this restart: the documented recovery.

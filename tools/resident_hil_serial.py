@@ -118,6 +118,14 @@ def serve(*,port,baud,commands='tcp://127.0.0.1:25576',bus_factory=None,on_rpc=N
     requests=queue.Queue()
 
     replies=queue.Queue()  # (route, message, reply, started) from the bus thread
+    # The bus thread writes one byte here after queuing a reply: the RPC thread sleeps in poll() on the socket
+    # and this pipe instead of waking every 1 ms to check the queue (~28 % of the serial owner's samples,
+    # py-spy bench 2026-11-24).
+    import os
+    wake_r,wake_w=os.pipe();os.set_blocking(wake_r,False);os.set_blocking(wake_w,False)
+    def wake():
+        try:os.write(wake_w,b'.')
+        except BlockingIOError:pass  # pipe full: the RPC thread is already due to wake
 
     def rpc_thread():
         # ROUTER: requests are answered out of order, so status never waits behind an action that the
@@ -130,11 +138,16 @@ def serve(*,port,baud,commands='tcp://127.0.0.1:25576',bus_factory=None,on_rpc=N
                 def send(route,message,reply,started):
                     socket.send_multipart(route+[json.dumps(reply).encode()])
                     if on_rpc is not None:on_rpc(message,reply,started)
+                poller=zmq.Poller();poller.register(socket,zmq.POLLIN);poller.register(wake_r,zmq.POLLIN)
                 while not stop.is_set():
                     while True:
                         try:send(*replies.get_nowait())
                         except queue.Empty:break
-                    if not socket.poll(1):continue
+                    events=dict(poller.poll(50))
+                    if wake_r in events:
+                        try:os.read(wake_r,4096)
+                        except BlockingIOError:pass
+                    if socket not in events:continue
                     frames=socket.recv_multipart();started=time.monotonic()
                     route,payload=frames[:-1],frames[-1]
                     try:message=json.loads(payload)
@@ -164,7 +177,7 @@ def serve(*,port,baud,commands='tcp://127.0.0.1:25576',bus_factory=None,on_rpc=N
                     else:
                         if owner.runtime is not None:owner.revoke('serial RPC fault: '+str(exc))
                         reply=dict(ok=False,error=str(exc))
-                snapshot.publish();replies.put((route,message,reply,started))
+                snapshot.publish();replies.put((route,message,reply,started));wake()
             owner.tick()
             from common.gc_watch import maybe_full_collect
             maybe_full_collect(owner.runtime is None or owner.runtime.fence.lease is None)
@@ -172,7 +185,8 @@ def serve(*,port,baud,commands='tcp://127.0.0.1:25576',bus_factory=None,on_rpc=N
         if owner.runtime is not None:
             dispatch(owner,dict(action='revoke',body='serial shutdown'))
             owner.runtime.bus.close()
-        stop.set();worker.join(1)
+        stop.set();wake();worker.join(1)
+        os.close(wake_r);os.close(wake_w)
     return 0
 
 

@@ -159,6 +159,11 @@ class HilGrant(RuntimeModel):
 
 PANEL_GRANT_DIR=Path('/dev/shm/idcs-hil')  # tmpfs: cleared at power-down, untouched by service restarts
 PANEL_GRANT_MAX_NS=30*86400*1_000_000_000
+# Parsed panel-test grants by path, keyed on the file's identity (dev, inode, mtime, size). The serial owner
+# and the bridge read the grant on every tick; parsing it each time was ~30 % / ~15 % of their Python time
+# (py-spy, bench 2026-11-24). The open+fstat check still runs on every call, so a new grant (a replacing write
+# changes the inode/mtime) or a removed one is seen at once. HilGrant is frozen: sharing it is safe.
+_PANEL_GRANT_CACHE={}
 
 
 class PanelTestGrantReader:
@@ -176,9 +181,14 @@ class PanelTestGrantReader:
             meta=os.fstat(fd)
             if not stat.S_ISREG(meta.st_mode) or meta.st_uid!=os.getuid() or meta.st_size>16384:
                 raise ValueError('panel-test grant must be a small regular file of this service user')
+            key=(meta.st_dev,meta.st_ino,meta.st_mtime_ns,meta.st_size)
+            cached=_PANEL_GRANT_CACHE.get(self.path)
+            if cached is not None and cached[0]==key:return cached[1]
             data=os.read(fd,16385)
         finally:os.close(fd)
-        return HilGrant.model_validate_json(data)
+        grant=HilGrant.model_validate_json(data)
+        _PANEL_GRANT_CACHE[self.path]=(key,grant)
+        return grant
 
 
 class ConfiguredGrantReader:

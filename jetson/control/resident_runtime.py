@@ -204,11 +204,18 @@ def main(argv=None):
         from common.gc_watch import freeze_startup;freeze_startup('controller')
         deadline=None if args.duration_s is None else time.monotonic()+args.duration_s
         next_tick=time.monotonic_ns()
+        # Event-driven: wake on any input or at the next 20 ms tick. A fixed 1 ms commands.poll spun the loop
+        # ~1000x/s and cost most of the controller's ~30 % CPU on the 6-core Jetson (py-spy, bench 2026-11-24);
+        # inputs are still handled the moment they arrive.
+        poller=zmq.Poller()
+        for sock in (commands,snapshots,pose,panel):poller.register(sock,zmq.POLLIN)
+        from common.gc_watch import maybe_full_collect
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
             settings.tick(engaged=owner.session is not None and not owner.inhibited)
-            from common.gc_watch import maybe_full_collect
             maybe_full_collect(owner.session is None or owner.session.token.backend!='real')
-            if commands.poll(1):
+            wait_ms=min(50,max(0,-(-(next_tick-time.monotonic_ns())//1_000_000)))
+            events=dict(poller.poll(wait_ms))
+            if commands in events:
                 try:reply=owner.handle(OwnerCommand.model_validate_json(commands.recv(),context=command_context(hil_capable)),now_ns=time.monotonic_ns())
                 except (ValueError,RuntimeError,TypeError) as exc:reply=dict(ok=False,error=str(exc))
                 commands.send_json(reply)

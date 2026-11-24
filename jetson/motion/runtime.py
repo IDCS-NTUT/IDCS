@@ -225,6 +225,12 @@ def main(argv=None):
         next_tick=time.monotonic_ns()
         slow_log_s=0.0
         SLOW_LOOP_NS=int(float(os.environ.get("IDCS_BRIDGE_SLOW_LOOP_MS","40"))*1e6);SLOW_LOG_GAP_S=0.0 if os.environ.get("IDCS_BRIDGE_SLOW_LOOP_MS") else 1.0
+        # Event-driven: wake on an intent, command or panel sample, or at the next pose tick (5 ms). A fixed
+        # 1 ms commands.poll spun the loop ~1000x/s (py-spy, bench 2026-11-24: most of the bridge's ~60 % CPU on
+        # the 6-core Jetson); every input is still handled the moment it arrives.
+        poller=zmq.Poller()
+        for sock in (intents,commands,hil_panel):
+            if sock is not None:poller.register(sock,zmq.POLLIN)
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
             marks=[('start',time.monotonic_ns())]
             watch.tick('settings')
@@ -250,7 +256,8 @@ def main(argv=None):
             if newest is not None:owner.apply(newest,now_ns=time.monotonic_ns())
             marks.append(('intents',time.monotonic_ns()))
             watch.phase='commands'
-            if commands.poll(1):
+            wait_ms=min(20,max(0,-(-(next_tick-time.monotonic_ns())//1_000_000)))
+            if commands in dict(poller.poll(wait_ms)) or commands.poll(0):
                 try:
                     payload=commands.recv()
                     if hil_capable and json.loads(payload).get('type')=='ResidentHilRevoke':

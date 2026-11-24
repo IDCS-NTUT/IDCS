@@ -948,3 +948,21 @@ def test_soft_mode_disables_the_unused_pitch_motor_when_the_bus_opens():
     hil_timing._current[1]=replace(hil_timing._current[1],strict_checks=True)
     owner.grant=NS(envelope=NS(addresses=(1,3)));owner._free_unused_pitch_motors(Bus())
     assert sent==[]
+
+
+def test_panel_test_grant_reader_caches_until_the_file_is_replaced(tmp_path,monkeypatch):
+    """Bench 2026-11-24: parsing the grant on every serial/bridge tick cost ~30 %/15 % of their Python time."""
+    from common import resident_hil as rh
+    from jetson.control.resident import ResidentControlProfile
+    first=grant(ResidentControlProfile(),now=NOW)
+    rh._write_private(tmp_path/'grant.json',first.model_dump_json())
+    calls=[]
+    original=rh.HilGrant.model_validate_json
+    monkeypatch.setattr(rh.HilGrant,'model_validate_json',classmethod(lambda cls,data:calls.append(1) or original(data)))
+    reader=rh.PanelTestGrantReader(tmp_path)
+    assert reader()==first and reader()==first and len(calls)==1      # parsed once
+    second=first.model_copy(update={'grant_id':'replaced-grant'})
+    rh._write_private(tmp_path/'grant.json',second.model_dump_json())  # atomic replace: new inode
+    assert reader().grant_id=='replaced-grant' and len(calls)==2
+    (tmp_path/'grant.json').unlink()
+    with pytest.raises(ValueError,match='panel test not passed'):reader()

@@ -112,8 +112,10 @@ class HilSerialOwner:
                 self.feedback[cmd.addr]=(stamp,position,rate)
         else:
             # Anchoring is numeric only; never writes a motor reference.
+            # Soft mode: anchor without the F1 stop proof; yaw's driver reports 0x03 permanently (encoder not
+            # calibrated, bench 2026-11-24) and never got an anchor, so no yaw feedback and no enable.
             if (self.runtime.fence.inhibited and cmd.addr not in self.feedback
-                    and cmd.addr in self.runtime.stopped_samples):
+                    and (cmd.addr in self.runtime.stopped_samples or not soft_check.strict())):
                 self.anchor.observe_encoder(cmd.addr,count)
             step=self.steps.get(cmd.addr)
             if step is None:return

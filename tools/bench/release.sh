@@ -7,6 +7,16 @@ $D/teardown.sh $PREL >/dev/null
 mkdir -p $H/$NDIR && sed -e "s#$PDIR/stage$PN#$NDIR/stage$N#g; s#$PREL#$REL#g; s#candidate$PN-tracked.patch#candidate$N-tracked.patch#g; s#candidate$PN-source.tar.gz#candidate$N-source.tar.gz#g; s#$PSTAGE_TAG-stage$PN-source#$NSTAGE_TAG-stage$N-source#g" $PSTAGE > $H/$NDIR/stage_candidate$N.py
 cd $P && timeout 900 venv/bin/python3 $H/$NDIR/stage_candidate$N.py 2>&1 | grep -E "SEALED|Error|Traceback|capture 1|stage 1" | cut -c1-120
 R=$P/IDCS-releases/$REL; PLAN=$P/deployments/managed/$REL-sealed/four-host-plan.json; L=$H/$NDIR/activate.log
+if [ ! -f "$PLAN" ]; then
+  # Staging failed (2026-11-24: a pruned baseline release): put the previous release's HIL sessions back so the
+  # running system is whole again, and stop. Never continue into activation without a sealed plan.
+  echo "STAGING FAILED: no sealed plan $PLAN; restoring HIL sessions of $PREL"
+  PR=$P/IDCS-releases/$PREL
+  ssh -i ~/.ssh/id_ed25519_lan -o BatchMode=yes idcs@192.168.0.3 "cd $PR && PYTHONPATH=. timeout 120 $P/bin/python3 tools/hil_session.py enable --role pi >/dev/null 2>&1" < /dev/null
+  (cd $PR && PYTHONPATH=. timeout 120 $P/venv/bin/python3 tools/hil_session.py enable --role pc >/dev/null 2>&1)
+  ssh -i ~/.ssh/id_ed25519_lan -o BatchMode=yes idcs@192.168.0.5 "cd $PR && sudo -n env PYTHONPATH=. timeout 300 $P/bin/python3 tools/hil_session.py enable --role jetson >/dev/null 2>&1" < /dev/null
+  systemctl --user start idcs-ui; exit 1
+fi
 cd $R && PYTHONPATH=. timeout 600 $P/venv/bin/python3 tools/pc_host_cutover.py --plan $PLAN --action check 2>&1 | tail -1 | cut -c1-100
 systemd-run --user --unit=idcs-candidate$N-activate --working-directory=$R --setenv=PYTHONPATH=$R -p StandardOutput=file:$L -p StandardError=file:$L.err $P/venv/bin/python3 tools/pc_host_cutover.py --plan $PLAN --action activate >/dev/null 2>&1
 until ! systemctl --user is-active -q idcs-candidate$N-activate; do sleep 5; done

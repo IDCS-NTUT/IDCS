@@ -52,7 +52,7 @@ class HilRuntimeTransaction(RuntimeTransaction):
         if record:mark_panel_test(self.boot_id,directory)
         elif not panel_test_passed(self.boot_id,directory):
             raise ValueError('run the panel test first (menu: Enable Camera real / SIM HIL)')
-        bridge=self._call('bridge',OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
+        bridge=self._checked_call('bridge',OwnerCommand(request_id=str(uuid.uuid4()),phase='status'),check_identity=False)
         serial=self.serial.status()
         if not bridge.get('panel_session'):raise ValueError('the motion owner sees no panel')
         envelope=json.loads(Path(envelope_path).read_text())
@@ -76,6 +76,11 @@ class HilRuntimeTransaction(RuntimeTransaction):
         # Explicit UI action only. Actual grant, handback and all owner gates
         # are rechecked by transition and independently by bridge/serial.
         self.revoked.clear();self.hil_error=None;self.error=None
+        from common import soft_check
+        if not soft_check.strict():
+            # Soft mode (user 2026-11-24): bind to the owners running now; a restarted bridge/controller latched
+            # 'restarted during resident operation' and refused every enable.
+            self.owners.clear();self.owner_sessions.clear()
         self.coordinator.inhibited=True
 
     def revoke(self,reason='explicit operator revoke'):
@@ -112,7 +117,9 @@ class HilRuntimeTransaction(RuntimeTransaction):
         for owner in ('controller','bridge'):
             reply=self._call(owner,OwnerCommand(request_id=request_id,phase='stop'))
             if reply.get('inhibited') is not True or owner=='bridge' and reply.get('stopped') is not True:
-                raise UnconfirmedSoftwareStop('explicit software recovery: STOP UNCONFIRMED')
+                from common import soft_check
+                if soft_check.strict():raise UnconfirmedSoftwareStop('explicit software recovery: STOP UNCONFIRMED')
+                soft_check.check('recovery_stop',f'{owner} stop not confirmed during recovery ({reply.get("fault")})')
             receipts[owner]=reply
         self.recovery=dict(software_only=True,request_id=request_id,observed_ns=self.clock(),
             stopped_owners={name:v['pid'] for name,v in receipts.items()})

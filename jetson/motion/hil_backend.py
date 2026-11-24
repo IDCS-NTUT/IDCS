@@ -315,7 +315,9 @@ class RealMotionBackend:
             # no longer depends on how long the bridge's last loop iteration took (rehearsal 2026-11-23).
             value=self.status_poller.latest(self.POLLER_MAX_AGE_NS,now_ns=now_ns)
             if value is not None:status=self.status_cache=value
-        if status.get('fault'):raise ValueError('serial fault: '+str(status['fault']))
+        if status.get('fault'):
+            if soft_check.strict():raise ValueError('serial fault: '+str(status['fault']))
+            soft_check.check('serial_fault',f"serial fault text present: {status['fault']}")
         if status['serial_session']!=self.grant.serial_session or status.get('uncertain'):
             raise ValueError('serial identity/physical state unknown')
         feedback=status['feedback'];envelope=self.grant.envelope

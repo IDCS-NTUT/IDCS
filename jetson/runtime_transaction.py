@@ -126,7 +126,11 @@ class RuntimeTransaction:
                 if reply.get('inhibited') is not True:
                     raise RuntimeError('stop did not inhibit owner')
                 if owner=='bridge' and (reply.get('stopped') is not True or reply.get('fault')):
-                    raise RuntimeError('bridge stop was not confirmed')
+                    from common import soft_check
+                    if soft_check.strict() or not getattr(reply,'get',None) or reply.get('real_capable') is False:
+                        raise RuntimeError('bridge stop was not confirmed')
+                    # Soft mode (user 2026-11-24): the stop was sent; a leftover bridge fault or missing proof warns.
+                    soft_check.check('transaction_stop',f"bridge stop not confirmed ({reply.get('fault')})")
             except (RuntimeError,ValueError,TimeoutError) as exc:errors.append(str(exc))
         return errors
 

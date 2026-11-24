@@ -112,7 +112,10 @@ class HilMotionOwner(SoftwareMotionOwner):
         repeat=(self.inhibited and self.hil_state in ('disabled','fault') and self.serial_revoke_ns is not None
                 and 0<=self.clock()-self.serial_revoke_ns<REPEAT_REVOKE_NS)
         self.inhibited=True;self.permit_allowed=False;self.permit_until_ns=None;self.deliberate=False
-        self.prepared=None;self.prepared_backend=None
+        # Soft mode keeps a pending preparation: a stale fault arriving between prepare and commit cleared it and
+        # the commit failed 'matching HIL preparation required' (bench 2026-11-24, after a serial restart). The
+        # commit re-checks the panel (E-stop) before anything moves.
+        if soft_check.strict():self.prepared=None;self.prepared_backend=None
         self.bridge.activity.clear();self.bridge.pending_application=None
         if repeat:
             # Already revoked and the serial owner already asked: every further fault event re-sent the revoke
@@ -168,7 +171,14 @@ class HilMotionOwner(SoftwareMotionOwner):
             if self.panel is None or not self.panel.safe(now_ns):
                 age='none' if self.panel is None else f'{(now_ns-self.panel.received_ns)/1e6:.0f} ms'
                 raise ValueError(f'panel link/E-stop freshness lost (newest sample age {age})')
-            if self.permit_until_ns is not None and now_ns>=self.permit_until_ns:raise ValueError('coordinator permit expired')
+            if self.permit_until_ns is not None and now_ns>=self.permit_until_ns:
+                if soft_check.strict():raise ValueError('coordinator permit expired')
+                # Soft mode: hold like the intent watchdog; the next permit/command continues (bench 2026-11-24).
+                if not self.paused and not self.bridge.gate.stopped:
+                    soft_check.check('permit_expired','coordinator permit expired -> motors held')
+                    self.bridge.activity.clear();self.bridge.pending_application=None
+                    self.bridge.backend.pause();self.bridge.gate.mark_stopped();self.paused=True
+                self.permit_until_ns=None
             evidence=self.bridge.backend.completion(now_ns)
             if evidence is not None:
                 receipt=self.bridge.confirm_application(evidence,now_ns=now_ns)

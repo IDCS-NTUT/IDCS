@@ -67,6 +67,8 @@ class RuntimeMenuActions:
         if self.hardware_sim_profile is None:return False,'resident HIL capability is OFF'
         from common import soft_check
         if backend=='real' and not soft_check.strict():
+            # Bind to the owners running now (a restarted bridge/controller is not a refusal in soft mode).
+            self.transaction.owners.clear();self.transaction.owner_sessions.clear()
             try:self.transaction.ensure_panel_grant(self._hil_profiles(),self.envelope_path)
             except (ValueError,RuntimeError,OSError,TimeoutError) as exc:return False,str(exc)
         if backend=='disabled':
@@ -76,6 +78,13 @@ class RuntimeMenuActions:
         if backend!='real':return False,'unknown HIL action'
         state=self.status();selection=state['selection']
         if state['busy'] is not None:return False,'runtime transition in progress'
+        if not soft_check.strict():
+            # Judge 'already applied' on the bridge's state now, not a cached one (bench 2026-11-24).
+            try:
+                self.transaction._call('bridge',OwnerCommand(request_id=str(uuid.uuid4()),phase='status'),check_identity=False)
+            except (OSError,ValueError,RuntimeError,TimeoutError):pass
+            with self.lock:self._status.update(self.transaction.status())
+            state=self.status();selection=state['selection']
         hil=state.get('hil') or {}
         if (not soft_check.strict() and selection.get('backend')=='real'
                 and hil.get('state') not in ('HIL READY','HIL ACTIVE','HIL PREPARING')):
@@ -114,9 +123,12 @@ class RuntimeMenuActions:
                 scene=scene or (old.scene if mode=='sim' else 'single'),processing=processing,
                 backend='real' if backend=='real' else 'simulated' if mode=='sim' else 'disabled',
                 execution='active' if backend=='real' or mode=='sim' else 'shadow')
+            from common import soft_check
             live=(self._status.get('hil') or {}).get('state') in ('HIL READY','HIL ACTIVE','HIL PREPARING')
+            # Soft mode: a real-motor enable always starts a fresh transition (new token: clears every latched
+            # owner state); 'already applied' left a dead session in place (bench 2026-11-24).
             if (selection==old and self._status['revision']>0 and self._status['error'] is None
-                    and (backend!='real' or live)):
+                    and (backend!='real' or (live and soft_check.strict()))):
                 return True,'runtime preset already applied'
             # Simulator gains are explicit and independent of bench settings.
             profile=(self.hardware_sim_profile if backend=='real' and mode=='sim' else

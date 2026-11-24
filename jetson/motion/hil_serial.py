@@ -184,6 +184,9 @@ class HilSerialOwner:
 
     def activate(self,lease):
         self._grant(lease.token)
+        if self.fault and self.runtime is not None and not soft_check.strict():
+            # Soft mode: a fresh permit activation clears a previous stop's fault text (nothing latches).
+            soft_check.check('serial_fault_cleared',f'activation clears serial fault: {self.fault}');self.fault=None
         if self.runtime is None or self.fault:raise ValueError('serial owner is unavailable/faulted')
         if lease.bridge_session!=self.grant.bridge_session:raise ValueError('bridge identity differs')
         self._check_stall_fresh()
@@ -242,7 +245,10 @@ class HilSerialOwner:
             if self.stop_requested_ns is None:self._grant()
             fence=self.runtime.fence
             if fence.lease is not None and self.clock()>=fence.lease.expires_ns and self.stop_requested_ns is None:
-                raise ValueError('serial permit expired')
+                if soft_check.strict():raise ValueError('serial permit expired')
+                # Soft mode: an expired permit (disarmed, no renewals) holds the motors; the next permit
+                # re-activates. Revoking dropped the whole session at every disarm (bench 2026-11-24).
+                soft_check.check('permit_expired','serial permit expired -> motors held');self.stop()
         except (OSError,ValueError) as exc:self.revoke(str(exc))
         # Stall freshness gates motion; while paused (manual/FIRE CTRL change) motion() refuses anyway and
         # re-checks it, so a pause's F7 bus block must not revoke the session (rehearsal 2026-11-23).

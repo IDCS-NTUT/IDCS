@@ -76,6 +76,14 @@ class RuntimeMenuActions:
         if backend!='real':return False,'unknown HIL action'
         state=self.status();selection=state['selection']
         if state['busy'] is not None:return False,'runtime transition in progress'
+        hil=state.get('hil') or {}
+        if (not soft_check.strict() and selection.get('backend')=='real'
+                and hil.get('state') not in ('HIL READY','HIL ACTIVE','HIL PREPARING')):
+            # The session dropped (e.g. 'serial permit expired' while idle) but the real preset still counts as
+            # applied, so a plain enable answered 'already applied' and never recovered (bench 2026-11-24).
+            self.transaction.revoke('re-enable after the HIL session dropped')
+            with self.lock:self._status.update(self.transaction.status())
+            state=self.status();selection=state['selection']
         mode=source or selection['source']
         if mode not in ('camera','sim'):return False,'choose Camera real or SIM HIL explicitly'
         if mode=='sim' and (reason:=self.sim_unavailable()) is not None:
@@ -106,7 +114,9 @@ class RuntimeMenuActions:
                 scene=scene or (old.scene if mode=='sim' else 'single'),processing=processing,
                 backend='real' if backend=='real' else 'simulated' if mode=='sim' else 'disabled',
                 execution='active' if backend=='real' or mode=='sim' else 'shadow')
-            if selection==old and self._status['revision']>0 and self._status['error'] is None:
+            live=(self._status.get('hil') or {}).get('state') in ('HIL READY','HIL ACTIVE','HIL PREPARING')
+            if (selection==old and self._status['revision']>0 and self._status['error'] is None
+                    and (backend!='real' or live)):
                 return True,'runtime preset already applied'
             # Simulator gains are explicit and independent of bench settings.
             profile=(self.hardware_sim_profile if backend=='real' and mode=='sim' else

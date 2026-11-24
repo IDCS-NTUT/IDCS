@@ -35,6 +35,14 @@ from tools.resident_host_server import review_config, previous_stability
 
 HOSTS = ('jetson', 'desktop', 'laptop', 'pi')
 ABSENT_APPROVALS = ('user:codex-pc-absent-20261118', 'user:claude-f5-baud-20261122')
+# User 2026-11-24: "more flexibility, allow any host on a priority and not fixed setting" -- interim step: the
+# desktop may be the active PC host while the offline laptop is deferred (priority desktop, then laptop).
+DESKTOP_ACTIVE_APPROVAL = 'user:claude-pc-desktop-20261124'
+
+
+def desktop_active_deferred(value):
+    return (value.get('deferred_pc') == 'laptop' and value['selection']['active_pc_host'] == 'desktop'
+            and value['approval_ref'] == DESKTOP_ACTIVE_APPROVAL)
 ABSENT_APPROVAL = ABSENT_APPROVALS[0]
 PRESENT_HOSTS = ('jetson', 'desktop', 'pi')
 
@@ -49,7 +57,9 @@ def checked_plan(value):
     checked_selection(value['selection'])
     approval = value['approval_ref']
     deferred = 'deferred_pc' in value
-    if deferred:
+    if deferred and desktop_active_deferred(value):
+        pass
+    elif deferred:
         if (value['deferred_pc'] != 'laptop' or approval not in ABSENT_APPROVALS
                 or value['selection']['active_pc_host'] != 'laptop'
                 or value['selection']['operation'] != 'pi-laptop-20261118-candidate6-sealed'):
@@ -260,11 +270,19 @@ def node_main(plan,name,action):
 def verify_deferred_pc(plan, path):
     from tools.resident_readiness import operator_request
 
+    state = operator_request('tcp://192.168.0.5:5590')['state']
+    if desktop_active_deferred(plan):
+        # The desktop's PC lanes may be online; the laptop stays absent. Motion state checks still apply.
+        runtime = state.get('runtime') or {}
+        selection = runtime.get('selection') or {}
+        if (selection.get('backend') not in ('disabled', None) or runtime.get('busy') is not None
+                or state.get('motors_live') is not False):
+            raise RuntimeError('desktop-active cutover requires Standby with motors not live')
+        return state
     previous_path = path.parent.parent / plan['selection']['operation'] / 'four-host-plan.json'
     previous = checked_plan(json.loads(previous_path.read_text()))
     if previous['selection'] != plan['selection']:
         raise RuntimeError('sealed PC selection differs from installed candidate6')
-    state = operator_request('tcp://192.168.0.5:5590')['state']
     runtime = state.get('runtime') or {}
     selection = runtime.get('selection') or {}
     if (state.get('pc_connected', state.get('pc_online')) is not False

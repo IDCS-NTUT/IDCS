@@ -193,6 +193,7 @@ def build_validation_report(
     max_theta_rmse_rad: float = DEFAULT_MAX_THETA_RMSE_RAD,
     max_direction_bias_rad_s: float = DEFAULT_MAX_DIRECTION_BIAS_RAD_S,
     omega_reference: str = DEFAULT_OMEGA_REFERENCE,
+    axes_to_score: Sequence[str] = ("yaw", "pitch"),
 ) -> dict[str, Any]:
     samples, quality_filter = load_sweep_samples(validation_csv)
     if omega_reference not in ("smoothed", "measured"):
@@ -206,7 +207,7 @@ def build_validation_report(
     independent_validation = bool(fit_csv) and _resolved(Path(str(fit_csv))) != _resolved(validation_csv)
     axes: dict[str, Any] = {}
     failures: list[str] = []
-    for axis in ("yaw", "pitch"):
+    for axis in axes_to_score:
         entry = axes_raw.get(axis)
         if not isinstance(entry, Mapping) or not isinstance(entry.get("parameters"), Mapping):
             raise ValueError(f"fit report has no usable {axis} parameters")
@@ -280,6 +281,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--fit-report", required=True, type=Path)
     parser.add_argument("--validation-csv", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--axes", default="yaw,pitch",
+                        help="axes to score; a single-axis sweep (pitch on B alone, 2026-11-24) names its axis explicitly")
     parser.add_argument("--min-samples-per-axis", type=int, default=DEFAULT_MIN_SAMPLES_PER_AXIS)
     parser.add_argument("--min-command-abs-rad-s", type=float, default=DEFAULT_MIN_COMMAND_ABS_RAD_S)
     parser.add_argument("--max-omega-rmse-rad-s", type=float, default=DEFAULT_MAX_OMEGA_RMSE_RAD_S)
@@ -301,6 +304,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         max_theta_rmse_rad=args.max_theta_rmse_rad,
         max_direction_bias_rad_s=args.max_direction_bias_rad_s,
         omega_reference=args.omega_reference,
+        axes_to_score=tuple(a for a in args.axes.split(",") if a in ("yaw", "pitch")),
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")

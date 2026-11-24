@@ -374,10 +374,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     deviation = None
     if args.accept_deviation is not None:
         plants, failures = load_plants_accepting_deviation(args.fit_report, args.validation_report,
-                                                           reason=args.accept_deviation)
+                                                           reason=args.accept_deviation,
+                                                           axes=tuple(a for a in args.axes.split(",") if a))
         deviation = {"reason": args.accept_deviation, "validation_failures": failures}
     else:
-        plants = load_qualified_plants(args.fit_report, args.validation_report)
+        plants = load_qualified_plants(args.fit_report, args.validation_report,
+                                       axes=tuple(a for a in args.axes.split(",") if a))
     kp_grid = np.geomspace(0.25, 40.0, 48)
     compare = dict(item.split(":") for item in args.compare.split(",") if item)
     report = {

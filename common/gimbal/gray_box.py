@@ -173,6 +173,7 @@ def load_plants_accepting_deviation(
     validation_path: Path | str,
     *,
     reason: str,
+    axes: tuple[str, ...] = ("yaw", "pitch"),
 ) -> tuple[dict[str, Plant], list[str]]:
     """Offline tuning only (never the motion SIM mount): load a fit whose independent validation
     ran but did not qualify, as a recorded user deviation. Every other check still applies.
@@ -181,18 +182,23 @@ def load_plants_accepting_deviation(
         raise ValueError("a deviation needs a recorded reason")
     validation = json.loads(Path(validation_path).expanduser().read_text(encoding="utf-8"))
     failures = list((validation.get("qualification") or {}).get("failures") or [])
-    return _load_plants(fit_path, validation_path, require_qualified=False), failures
+    return _load_plants(fit_path, validation_path, require_qualified=False, axes=axes), failures
 
 
 def load_qualified_plants(
     fit_path: Path | str,
     validation_path: Path | str,
+    axes: tuple[str, ...] = ("yaw", "pitch"),
 ) -> dict[str, AxisPlant]:
     """Load a fit only when its independent validation explicitly qualifies it."""
-    return _load_plants(fit_path, validation_path, require_qualified=True)
+    return _load_plants(fit_path, validation_path, require_qualified=True, axes=axes)
 
 
-def _load_plants(fit_path, validation_path, *, require_qualified: bool) -> dict[str, Plant]:
+def _load_plants(fit_path, validation_path, *, require_qualified: bool,
+                 axes: tuple[str, ...] = ("yaw", "pitch")) -> dict[str, Plant]:
+    # `axes`: the axes the caller simulates (a single-axis sweep, e.g. pitch on B alone 2026-11-24); every listed
+    # axis is still fully checked. The default keeps requiring both.
+    wanted = tuple(axes)
     fit_path = Path(fit_path).expanduser().resolve()
     validation_path = Path(validation_path).expanduser().resolve()
     validation = json.loads(validation_path.read_text(encoding="utf-8"))
@@ -220,7 +226,7 @@ def _load_plants(fit_path, validation_path, *, require_qualified: bool) -> dict[
         raise ValueError("plant validation report has no axes mapping")
 
     plants: dict[str, Plant] = {}
-    for axis in ("yaw", "pitch"):
+    for axis in wanted:
         entry = axes.get(axis)
         validation_entry = validation_axes.get(axis)
         if not isinstance(entry, Mapping):

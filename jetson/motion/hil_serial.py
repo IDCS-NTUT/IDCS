@@ -33,13 +33,21 @@ class HilSerialOwner:
             bridge_session=grant.bridge_session,serial_session=self.session,now_ns=self.clock(),token=token)
         if grant.grant_id in self.revoked:raise ValueError('bench grant was revoked')
         from common.resident_hil import check_grant_timing;check_grant_timing(grant)
-        if self.grant is not None and grant!=self.grant:raise ValueError('bench grant changed during serial session')
+        if self.grant is not None and grant!=self.grant:
+            # Soft mode (user 2026-11-24): the panel test is the only authorization until power-down; every
+            # enable issues a fresh internal grant, adopted here instead of refused.
+            if soft_check.strict():raise ValueError('bench grant changed during serial session')
+            self.grant=grant
         return grant
 
     def authorize(self,grant_id):
         if self.runtime is not None:
             candidate=self.grant_reader()
-            if candidate!=self.grant:
+            if candidate!=self.grant and not soft_check.strict():
+                candidate.check(boot_id=self.boot_id,coordinator_session=candidate.coordinator_session,
+                    bridge_session=candidate.bridge_session,serial_session=self.session,now_ns=self.clock())
+                self.grant=candidate;self.fault=None
+            elif candidate!=self.grant:
                 old=self.grant
                 candidate.check(boot_id=self.boot_id,coordinator_session=candidate.coordinator_session,
                     bridge_session=candidate.bridge_session,serial_session=self.session,now_ns=self.clock())

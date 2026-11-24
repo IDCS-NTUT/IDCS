@@ -68,18 +68,9 @@ class HilRuntimeTransaction(RuntimeTransaction):
         return grant
 
     def ensure_panel_grant(self,profiles,envelope_path,*,directory=None):
-        """The current panel-test grant if it still matches every session, else a re-issued one."""
-        try:
-            grant=self.grant_reader()
-            bridge=self._call('bridge',OwnerCommand(request_id=str(uuid.uuid4()),phase='status'))
-            grant.check(boot_id=self.boot_id,coordinator_session=self.coordinator.session,
-                bridge_session=bridge.get('bridge_session'),serial_session=self.serial.status()['serial_session'],
-                now_ns=self.clock())
-            if grant.panel_session!=bridge.get('panel_session') or any(p.digest not in grant.profile_digests for p in profiles):
-                raise ValueError('panel or profile changed')
-            return grant
-        except (ValueError,OSError):
-            return self.issue_panel_grant(profiles,envelope_path,directory=directory)
+        """A fresh panel-test grant for this enable (sessions as they are now); the panel test passed this
+        power-up is the only authorization (user 2026-11-24). Reusing a stale grant after a restart refused."""
+        return self.issue_panel_grant(profiles,envelope_path,directory=directory)
 
     def enable_request(self):
         # Explicit UI action only. Actual grant, handback and all owner gates

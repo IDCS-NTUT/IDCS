@@ -36,6 +36,7 @@ class YawBacklash:
         self._last_ns = None; self._bias = 0.0; self._rest_s = 0.0
         self._move = None       # dict(dir, motor0, stage_int, reversal)
         self._last_dir = 0; self.measurements = []
+        self.diag = dict(samples=0, no_imu=0, bad_dt=0, moves=0, finished=0, error=None, last_reject=None)
 
     @property
     def enabled(self) -> bool:
@@ -77,12 +78,17 @@ class YawBacklash:
         """Feed one sample: motor yaw (rad), the commanded yaw rate (rad/s; segments the moves) and the IMU
         stage yaw rate (rad/s, any sign)."""
         try:
+            self.diag['samples'] += 1
             last = self._last_ns; self._last_ns = now_ns
             if stage_rate is None or last is None:
+                self.diag['no_imu'] += stage_rate is None
                 return
             dt = (now_ns - last) / 1e9
             if not 0 < dt < 0.2:
+                self.diag['bad_dt'] += 1
                 return
+            self.diag['max_cmd'] = round(max(self.diag.get('max_cmd', 0.0), abs(motor_rate)), 4)
+            self.diag['max_stage'] = round(max(self.diag.get('max_stage', 0.0), abs(stage_rate)), 4)
             moving = abs(motor_rate) > self.MOVE_RATE_RAD_S
             d = (1 if motor_rate > 0 else -1) if moving else 0
             if not moving:
@@ -95,15 +101,19 @@ class YawBacklash:
             if self._move is not None and d != self._move['dir']:
                 self._finish(motor)                                     # reversal without a rest
             if self._move is None:
+                self.diag['moves'] += 1
                 self._move = dict(dir=d, motor0=motor, stage_int=0.0, reversal=self._last_dir == -d)
             self._move['stage_int'] += (stage_rate - self._bias) * dt
-        except Exception:                                               # never affects motion
-            self._move = None
+        except Exception as exc:                                        # never affects motion
+            self._move = None; self.diag['error'] = repr(exc)[:120]
 
     def _finish(self, motor: float) -> None:
         move, self._move = self._move, None
         self._last_dir = move['dir']
         motor_travel = abs(motor - move['motor0']); stage_travel = abs(move['stage_int'])
+        self.diag['finished'] += 1
+        self.diag['last_reject'] = dict(rev=move['reversal'], motor_mrad=round(1000 * motor_travel, 1),
+                                        stage_mrad=round(1000 * stage_travel, 1))
         if not (move['reversal'] and motor_travel >= self.MIN_MOTOR_TRAVEL_RAD
                 and stage_travel >= self.MIN_STAGE_TRAVEL_RAD):
             return
@@ -116,4 +126,4 @@ class YawBacklash:
 
     def stats(self) -> dict:
         return dict(width_mrad=round(1000 * self.width, 1), adapt=self.adapt,
-                    measurements_mrad=[round(1000 * m, 1) for m in self.measurements[-8:]])
+                    measurements_mrad=[round(1000 * m, 1) for m in self.measurements[-8:]], diag=dict(self.diag))

@@ -62,9 +62,17 @@ class RealMotionBackend:
         self.imu=imu;self.imu_mount=ImuMount()
         from jetson.motion.backlash import YawBacklash
         tun=hil_timing.tuning()
-        self.yaw_backlash=YawBacklash(0.0 if soft_check.strict() else tun.yaw_backlash_mrad/1000,
-            max_width_rad=tun.yaw_backlash_max_mrad/1000,takeup_rate_rad_s=tun.yaw_backlash_takeup_rad_s,
-            adapt=tun.yaw_backlash_adapt)
+        # Kept on the serial owner like the sent F5 targets: the gap's side and the learned width are physical
+        # and outlive a session (a new backend per enable reset the estimate, bench 2026-11-25).
+        def fresh(width):
+            return YawBacklash(width,max_width_rad=tun.yaw_backlash_max_mrad/1000,
+                takeup_rate_rad_s=tun.yaw_backlash_takeup_rad_s,adapt=tun.yaw_backlash_adapt)
+        if soft_check.strict():
+            self.yaw_backlash=fresh(0.0)  # strict mode: no compensation
+        else:
+            store=self.serial.__dict__
+            self.yaw_backlash=store.get('_idcs_yaw_backlash') or fresh(tun.yaw_backlash_mrad/1000)
+            store['_idcs_yaw_backlash']=self.yaw_backlash
         self._imu_yaw_rate=None;self.last_controller_rates=(0.,0.)
         self.pitch_slip=PitchSlipMonitor();self.yaw_slip=YawSlipMonitor()
         self.slip_warnings=[];self.slip_error=None

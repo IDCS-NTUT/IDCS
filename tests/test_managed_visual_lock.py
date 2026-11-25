@@ -391,6 +391,21 @@ def test_receiver_loss_releases_roi_and_clears_freshness_without_closing_menu(di
     display.menu._close.assert_not_called()
 
 
+def test_menu_release_roi_drops_lock_and_closes_selection(display_module):
+    # Bench 2026-11-25: Release ROI left the editor open, so the joystick kept moving the box.
+    from rpi.display.status import SystemStatus
+    display=display_module.OperatorDisplay.__new__(display_module.OperatorDisplay)
+    display.status=SystemStatus();display.status.show_notice=Mock()
+    display.roi_workflow=RoiPanelWorkflow(active=True,state='tracking',request_id='old')
+    display.roi_editor=NS(active=True)
+    display._release_roi=Mock()
+    display._menu_release_roi()
+    display._release_roi.assert_called_once_with('old')
+    assert not display.roi_workflow.active and display.roi_workflow.state=='camera'
+    assert not display.roi_editor.active
+    display.status.show_notice.assert_called_once()
+
+
 def test_receiver_retry_menu_only_after_failure_and_never_sends_source_command(display_module):
     from rpi.display.status import SystemStatus
     status=SystemStatus();state={'state':'live'}

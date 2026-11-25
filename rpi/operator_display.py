@@ -635,9 +635,13 @@ class OperatorDisplay:
                 pass
 
     def _menu_release_roi(self) -> None:
+        # Menu Release ROI ends the selection too (bench 2026-11-25): only dropping the lock left the editor open,
+        # so the joystick kept moving the box instead of the gimbal. Select ROI opens it again.
         request = self.roi_workflow.disarm()
         self._release_roi(request)
-        self.status.show_notice('ROI released; fire-control OFF selects again',time.monotonic())
+        self.roi_workflow.close()
+        self.roi_editor.active = False
+        self.status.show_notice('ROI released; Select ROI to choose again',time.monotonic())
 
     def _video_lost(self, reason: str) -> None:
         """Receiver faults withdraw ROI immediately, independently of its lease."""

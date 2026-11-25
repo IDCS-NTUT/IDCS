@@ -11,6 +11,9 @@ StartLimitBurst=5
 Type=simple
 WorkingDirectory=@RELEASE@
 Environment=PYTHONPATH=@RELEASE@ PYTHONUNBUFFERED=1 IDCS_RUNTIME_TOPOLOGY=resident
+# One thread per numeric pool (laptop A/B 2026-11-25): ~100 renderer threads spun in futex waits; with one thread
+# each, 39 threads, CPU 221 % -> 38 %, renderer still 60 fps.
+Environment=OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENCV_FOR_THREADS_NUM=1
 ExecStartPre=@PYTHON@ -m common.pc_host --require-active @PC_HOST_ID@
 ExecStartPre=@PYTHON@ tools/runtime_process_guard.py --module pc.sim_runtime --module pc.streamer
 ExecStart=@PYTHON@ -m pc.sim_runtime --config configs/base --extra-config configs/sim/v2_scene.yaml,configs/sim/renderer.yaml --swarm-config configs/sim/swarm.yaml --fast-config configs/sim/target_fast.yaml --host 192.168.0.5 --port 5000 --headers tcp://192.168.0.5:5555 --pose tcp://192.168.0.5:5577 --feedback tcp://192.168.0.5:25568 --scene-bind tcp://127.0.0.1:25572 --seed-truth-bind tcp://127.0.0.1:25573

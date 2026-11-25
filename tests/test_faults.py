@@ -315,6 +315,18 @@ def test_silent_links_and_expected_video(tmp_path):
     assert "reconnect" in calls
 
 
+def test_quarantined_input_uses_the_source_stalled_ladder_ending_in_perception_restart(tmp_path):
+    # Bench 2026-11-25: after the SIM renderer moved to another PC the Jetson SIM input stayed quarantined until
+    # idcs-perception was restarted by hand; the generic runtime_error fault had no repair step.
+    monitor = monitor_at(tmp_path, Calls())
+    state = agent_state()
+    state["runtime"]["error"] = "HIL transition failed: input branch quarantined: sim"
+    monitor.evaluate(live_status(20, state), 20, 0)
+    monitor.evaluate(live_status(26, state), 26, 0)
+    assert "source_stalled" in monitor.board.ids() and "runtime_error" not in monitor.board.ids()
+    assert ("restart", "jetson", "idcs-perception.service") in monitor.ladder("source_stalled")
+
+
 def test_agent_reported_faults(tmp_path):
     monitor = monitor_at(tmp_path, Calls())
     state = agent_state(pc_online=False,

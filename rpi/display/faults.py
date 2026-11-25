@@ -68,6 +68,11 @@ LADDERS: dict[str, list[tuple]] = {
 HELPER_HOSTS = ("jetson", "pc")
 
 
+
+def _source_stalled(text: str) -> bool:
+    """A selected input that delivers no frames: stalled, or quarantined after its sender restarted."""
+    return "not progressing" in text or "quarantined" in text
+
 def _short(text: Any) -> str:
     text = " ".join(str(text).split())
     return text if len(text) <= TEXT_MAX else text[:TEXT_MAX - 3] + "..."
@@ -448,7 +453,9 @@ class FaultMonitor:
                                    processing=requested.get("processing"),
                                    backend=requested.get("backend")) if retryable else None
         error = runtime.get("error")
-        stalled = bool(error) and "not progressing" in str(error)
+        # A quarantined input (e.g. the SIM decoder after the renderer restarted or moved to another PC) needs the
+        # same ladder as a stalled one, ending in a Jetson perception restart (bench 2026-11-25).
+        stalled = bool(error) and _source_stalled(str(error))
         self.board.condition("source_stalled", stalled and not settling, "INCOMING SOURCE NOT PROGRESSING",
                              now_s=now_s, wall_s=wall_s, host="jetson",
                              hint="the SIM renderer on the PC, the camera, or Jetson perception")
@@ -490,7 +497,7 @@ class FaultMonitor:
         message = state.get("message")
         if isinstance(message, str) and message != self._message:
             if self._message is not None and " failed" in message:
-                if "not progressing" in message:
+                if _source_stalled(message):
                     self.board.event("source_stalled:mode", _short(message.upper()), now_s=now_s,
                                      wall_s=wall_s, host="jetson", hint="the SIM renderer on the PC, or the camera")
                 else:

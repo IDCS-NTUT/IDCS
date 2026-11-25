@@ -18,6 +18,10 @@ class Op:
             time.sleep(0.05)
     def set(self, **kw):
         with self.lock: self.state.update(kw)
+    def take_over(self, timeout_s=8.0):
+        """Take PC panel control: mirror the physical switches until the Pi grants it (see pc_takeover)."""
+        from tools.bench.pc_takeover import take_over
+        return take_over(self.view, self.state, timeout_s)
     def wait(self, s):
         end = time.time() + s
         while time.time() < end: time.sleep(0.05)

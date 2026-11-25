@@ -36,10 +36,13 @@ net = load_config_bundle(resolve_config_paths('configs/base')).data['net']
 ctx = zmq.Context()
 link = MenuLinkClient(ctx, 'tcp://192.168.0.3:5583', 'tcp://192.168.0.3:5584')
 tel = ctx.socket(zmq.SUB); tel.setsockopt_string(zmq.SUBSCRIBE, ''); tel.connect('tcp://192.168.0.5:5565')
-state = dict(control=True, manual=False, auto=False, joystick=(0.0, 0.0)); stop = threading.Event()
+state = dict(control=True, manual=False, auto=False, safety=False, fire=False, joystick=(0.0, 0.0)); stop = threading.Event()
+views = [None]
 pose = dict(yaw=None, pitch=None, t=0.0); last_tel = [None]; pose_log = []
 def sender():
-    while not stop.is_set(): link.send_panel(PanelInput(**state)); time.sleep(0.05)
+    while not stop.is_set():
+        link.send_panel(PanelInput(**state)); now = time.monotonic(); link.poll(now); views[0] = link.visible(now)
+        time.sleep(0.05)
 def reader():
     while not stop.is_set():
         if tel.poll(50):
@@ -51,6 +54,8 @@ def reader():
                     pose_log.append((o['created_monotonic_ns'] - round(g['sample_age_ms'] * 1e6), g['yaw_rad'],
                                      g['pitch_rad'], o.get('source_time_ns')))
 threading.Thread(target=sender, daemon=True).start(); threading.Thread(target=reader, daemon=True).start()
+from tools.bench.pc_takeover import take_over
+take_over(lambda: views[0], state)  # the Pi grants control only with matching switches (see pc_takeover)
 streams = Streams(ctx, net, 'tcp://127.0.0.1:25999')   # no seed truth on the camera
 
 def pump(s):

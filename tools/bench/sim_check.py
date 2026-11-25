@@ -31,12 +31,16 @@ ctx = zmq.Context(); agent = Agent(ctx, net['zmq_operator_command'])
 # Automatic following needs FIRE CTRL on in automatic in SIM too (controller safety_allowed), so the PC panel
 # is armed in both modes.
 link = MenuLinkClient(ctx, 'tcp://192.168.0.3:5583', 'tcp://192.168.0.3:5584')
-state = dict(control=True, manual=False, auto=False, joystick=(0.0, 0.0)); stop = threading.Event()
+state = dict(control=True, manual=False, auto=False, safety=False, fire=False, joystick=(0.0, 0.0)); stop = threading.Event()
+views = [None]
 def sender():
     while not stop.is_set():
-        if link is not None: link.send_panel(PanelInput(**state))
+        if link is not None:
+            link.send_panel(PanelInput(**state)); now = time.monotonic(); link.poll(now); views[0] = link.visible(now)
         time.sleep(0.05)
 threading.Thread(target=sender, daemon=True).start()
+from tools.bench.pc_takeover import take_over
+take_over(lambda: views[0], state)  # the Pi grants control only with matching switches (see pc_takeover)
 
 def collect(seconds):
     """Telemetry reasons/frame age and operator status for `seconds`."""

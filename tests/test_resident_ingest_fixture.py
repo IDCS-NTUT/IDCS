@@ -27,7 +27,8 @@ def test_textured_roi_fixture_seed_is_inside_the_exact_moving_patch():
     assert len(positions)>100
 
 
-def test_sim_decoder_outputs_without_dpb_hold():
+def test_sim_decoder_outputs_without_dpb_hold(monkeypatch):
+    monkeypatch.delenv('IDCS_PC_HOST_SELECTION', raising=False)  # PC shells export it; the fixture has no selection file
     # 2026-11-25: the laptop's VA H.264 (High, max_dec_frame_buffering=2) was held two frames by
     # nvv4l2decoder (34 ms vs 7.5 ms with disable-dpb); PC encoders send no B-frames.
     from jetson.deepstream.resident_ingest import resident_source_description

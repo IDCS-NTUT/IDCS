@@ -158,5 +158,8 @@ class HilRuntimeTransaction(RuntimeTransaction):
             panel_test_passed=panel_test_passed(self.boot_id),
             error=self.hil_error,actual_backend=actual,bridge_observed_ns=observed,
             slip_warnings=[] if current is None else list(current.get('slip_warnings') or []),
+            # Bridge arming (the deliberate MANUAL/FIRE CTRL edge): the panel switches alone said ARMED while the
+            # bridge had withdrawn it and refused every command (bench 2026-11-25). None = unknown.
+            armed=None if current is None or 'deliberate' not in current else bool(current['deliberate']),
             state='FAULT / STOP UNCONFIRMED' if self.hil_error and 'STOP UNCONFIRMED' in self.hil_error else state)
         return result

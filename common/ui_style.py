@@ -22,7 +22,7 @@ PANEL_ALPHA = .82
 PANEL_RGBA = tuple(c / 255 for c in PANEL) + (PANEL_ALPHA,)
 ALERT_RGBA = tuple(c / 255 for c in RED) + (.92,)
 HIGHLIGHT_RGBA = tuple(c / 255 for c in BLUE) + (.95,)
-MODE_RGB = {'SAFE': (64, 153, 77), 'ARMED': AMBER, 'MANUAL': BLUE,
+MODE_RGB = {'SAFE': (64, 153, 77), 'ARMED': AMBER, 'RE-ARM': AMBER, 'MANUAL': BLUE,
             'E-STOP': RED, 'NO PANEL': GRAY}
 TEXT_PX = 13
 SMALL_TEXT_PX = 11

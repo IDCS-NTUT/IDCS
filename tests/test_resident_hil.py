@@ -999,6 +999,25 @@ def test_active_envelope_2026_11_25_pitch_b_reversed_and_yaw_within_half_turn():
     assert [a['address'] for a in e['axes']] == [1, 3]
 
 
+def test_operator_hil_status_reports_bridge_arming(monkeypatch):
+    # The Pi shows RE-ARM instead of ARMED when the bridge has withdrawn the deliberate edge (bench 2026-11-25).
+    # Soft mode (production): a renewal gap holds the motors without revoking (strict would revoke).
+    from dataclasses import replace
+    from common import hil_timing
+    hil_timing._current[1] = replace(hil_timing._current[1], strict_checks=False)
+    f=fixture(monkeypatch)
+    try:
+        def renew():  # the operator renews (and re-reads the bridge) every 50 ms; the fixture clock stands still
+            f.now[0]+=60_000_000;physical(f,auto=f.bridge.panel.auto,manual=f.bridge.panel.manual);f.transaction.maintain()
+        enter(f);renew()
+        assert f.transaction.status()['hil']['armed'] is False  # enabled, no FIRE CTRL edge yet
+        move(f);renew()
+        assert f.transaction.status()['hil']['armed'] is True
+        assert f.transaction.revoke();renew()
+        assert f.transaction.status()['hil']['armed'] in (False, None)
+    finally:f.transaction.close()
+
+
 def test_rs485_port_resolves_to_present_adapter_and_detects_replug(tmp_path, monkeypatch):
     # Bench 2026-11-25: replugged with the old port open, the adapter came back as ttyCH341USB1 and the owner
     # timed out forever on the dead handle until both services were restarted by hand.

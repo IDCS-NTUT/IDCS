@@ -190,9 +190,14 @@ class SystemStatus:
         if (not panel.get("control_cmd_enabled")
                 or (panel.get('inputs_valid') or {}).get('fire_control') is False):
             return "SAFE"
-        if panel.get("manual_active"):
-            return "MANUAL"
-        return "ARMED"
+        mode = "MANUAL" if panel.get("manual_active") else "ARMED"
+        # Real motors: the bridge decides arming (deliberate FIRE CTRL OFF->ON edge). When it has withdrawn it, the
+        # switches still read ARMED/MANUAL but every command is refused: say so (bench 2026-11-25).
+        hil = ((self.agent_state or {}).get('runtime') or {}).get('hil') or {}
+        if (self._agent_recent(now_s) and hil.get('state') in ('HIL READY', 'HIL ACTIVE')
+                and hil.get('armed') is False):
+            return "RE-ARM"
+        return mode
 
     def fire_text(self, now_s: float) -> str:
         """GPIO16 enables a screen-only fire-button indication."""

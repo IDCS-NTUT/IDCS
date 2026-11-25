@@ -173,6 +173,25 @@ def test_keyboard_event_decoding():
     assert key_events(data) == [NavEvent.UP, NavEvent.SELECT]
 
 
+def test_bridge_disarmed_shows_rearm_instead_of_armed():
+    # Bench 2026-11-25: switches read ARMED while the bridge had withdrawn arming and refused every command.
+    status = SystemStatus()
+    status.on_panel({"manual_active": False, "control_cmd_enabled": True}, 10.0)
+    def agent(state, armed):
+        status.on_agent(dict(mode="camera", runtime=dict(hil=dict(capable=True, state=state, armed=armed))), 10.0)
+    agent("HIL READY", False)
+    assert status.panel_mode(10.1) == "RE-ARM"
+    agent("HIL ACTIVE", True)
+    assert status.panel_mode(10.1) == "ARMED"
+    agent("HIL ACTIVE", None)  # bridge status unknown: unchanged behaviour
+    assert status.panel_mode(10.1) == "ARMED"
+    agent("DISABLED", False)  # no HIL session: the switches decide as before
+    assert status.panel_mode(10.1) == "ARMED"
+    status.on_panel({"manual_active": True, "control_cmd_enabled": True}, 10.0)
+    agent("HIL READY", False)
+    assert status.panel_mode(10.1) == "RE-ARM"  # manual moves need the deliberate edge too
+
+
 def test_status_modes_alerts_and_links():
     status = SystemStatus()
     assert status.panel_mode(10.0) == "NO PANEL"

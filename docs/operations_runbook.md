@@ -63,13 +63,16 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
 | Swarm/SIM tracks nothing, HUD "VISUAL LOCK" | Tracking mode still ROI from a camera session | Targets -> Tracking mode -> YOLO |
 | ROI "seed lacks texture" / "insufficient feature spread" | dark or plain scene | lights on, Large box, aim at printed/edged objects |
 | HIL dropped / motors hold unexpectedly | stall, late permit, link glitch | Enable again (soft mode re-arms); check logs (section 5) |
+| Status bar mode **RE-ARM** (switches say ARMED/MANUAL, nothing moves) | the bridge withdrew arming (FIRE CTRL unreadable/changed, MANUAL toggled, restart) | MANUAL off, joystick centred, FIRE CTRL OFF then ON (candidate54) |
+| HIL revoked: "yaw stage not following the motor" | yaw coupling slipping or stage blocked: the motor turns, the stage (IMU) does not | stop; check coupling/obstruction; Enable to retry only after fixing (candidate54) |
+| Restarted one control unit, now UI ARMED but no motion (before candidate54) | partial restart: the bridge kept the old coordinator session | revoke, then restart idcs-serial, idcs-bridge, idcs-controller, idcs-operator-agent TOGETHER (candidate54 units restart together by themselves) |
 | Frame age high (> 175 ms p95), perception < 55 fps | CPU contention or long perception uptime | check core split (section 5); restart idcs-perception |
 | Yaw swings past targets / oscillates | yaw lost motion (hardware) | keep yaw Kp 1.2 until fixed; re-run yaw sysid after |
 | Pitch drifts up on every enable (old) | fixed 2026-11-24 (hold reuses last target) | - |
 | ROI lock drops to SAFE at MANUAL off (FIRE CTRL on) | FIRE CTRL contact is powered by its lamp; lamp was only requested in Manual | fixed on the Pi dev tree (3ceb8626), goes into candidate54 |
 | Camera ROI oscillates (pitch ~0.55 Hz +-15 deg, yaw drifts) | pitch Kp 7 (SIM-tuned) too high for the real stage; feedforward reads own motion as target rate | camera gains open: test pitch Kp 3/5 and feedforward_scale <1 (both live keys); SIM keeps its own |
 | Motors move pose but nothing turns | driver disabled (F3) | re-enable: `motor_enable.py <addr> on`, check 3A |
-| RS485 timeouts on all drivers, 'failed to set dtr/rts' in dmesg | CH340 USB adapter fault | replug the adapter, restart idcs-serial; keep a spare |
+| RS485 timeouts on all drivers, 'failed to set dtr/rts' in dmesg | CH340 USB adapter fault | replug the adapter; candidate54: Enable again (the serial owner reopens the present adapter); before: stop idcs-bridge idcs-serial, rebind/replug so it is ttyCH341USB0 again, start serial then bridge; keep a spare |
 | Pi video 0 fps, idcs-perception failed, nvgpu 'ACR bootstrap failed' | Jetson GPU boot failure after a hard reset | cold power cycle of the Jetson |
 | Joystick creeps (pitch drifts at rest) | joystick rest offset at the deadzone edge (20 counts) | re-centre joystick or raise the deadzone |
 

@@ -1059,6 +1059,23 @@ def test_stage_not_following_revokes_hil_with_the_reason(monkeypatch):
     finally:f.transaction.close()
 
 
+def test_stage_not_following_is_only_a_warning_in_sim_hil(monkeypatch):
+    # SIM HIL renders from the motor encoder: a yaw stage that does not follow cannot make it run away (user 2026-11-25).
+    from dataclasses import replace
+    from common import hil_timing
+    hil_timing._current[1] = replace(hil_timing._current[1], strict_checks=False)
+    f=fixture(monkeypatch)
+    try:
+        enter(f)
+        f.bridge.active_source='sim'
+        move(f)
+        f.bridge.bridge.backend.stage_lost='yaw_stage_not_following: 12.0 deg > 10.0 deg (suspect yaw)'
+        f.bridge.poll(f.now[0])
+        assert f.bridge.hil_state not in ('disabled','fault') and not f.bridge.inhibited
+        assert f.bridge.bridge.backend.stage_lost is None
+    finally:f.transaction.close()
+
+
 def test_rs485_port_resolves_to_present_adapter_and_detects_replug(tmp_path, monkeypatch):
     # Bench 2026-11-25: replugged with the old port open, the adapter came back as ttyCH341USB1 and the owner
     # timed out forever on the dead handle until both services were restarted by hand.

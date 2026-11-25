@@ -177,10 +177,13 @@ class HilMotionOwner(SoftwareMotionOwner):
             self.bridge.backend.refresh(reuse=reuse_status)
             lost=getattr(self.bridge.backend,'stage_lost',None)
             if lost:
-                # The yaw stage stopped following the motor (loose coupling/blocked stage, bench 2026-11-25): the
-                # controller would keep winding the motor (28 deg .. 2.1 rad). Stop; one Enable retries.
+                # The yaw stage stopped following the motor (loose coupling/blocked stage, bench 2026-11-25): with the
+                # CAMERA closing the loop the controller would keep winding the motor (28 deg .. 2.1 rad). Stop; one
+                # Enable retries. SIM HIL renders from the motor encoder, so it cannot run away: warning only there.
                 self.bridge.backend.stage_lost=None
-                raise ValueError('yaw stage not following the motor -- motors stopped; check the coupling ('+lost+')')
+                if getattr(self,'active_source',None)=='camera':
+                    raise ValueError('yaw stage not following the motor -- motors stopped; check the coupling ('+lost+')')
+                soft_check.check('stage_not_following','yaw stage not following the motor (SIM HIL: warning only): '+lost)
             self._grant(self.bridge.token,serial_session=self.bridge.backend.status_cache['serial_session'])
             now_ns=self._latest_panel()
             if self.hil_state in ('disabled','fault'):return  # a drained sample may have revoked
@@ -371,6 +374,7 @@ class HilMotionOwner(SoftwareMotionOwner):
                     or self.prepared.token!=command.token or self.prepared_backend is None):
                 raise ValueError('matching HIL preparation required')
             grant=self._grant(command.token,self.prepared.selection.source)
+            self.active_source=self.prepared.selection.source  # the stage-not-following stop is camera-only
             self.prepared_backend.refresh()
             now_ns=self._latest_panel()
             if not self.panel.enable_ready(now_ns):raise ValueError('panel changed during preparation')

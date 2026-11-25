@@ -32,12 +32,20 @@ def _travel_bounds(raw, gimbal):
     return dict(travel_absolute=True, **{k: bound(k) for k in ('yaw_min_rad', 'yaw_max_rad', 'pitch_min_rad', 'pitch_max_rad')})
 
 
+def _optional(value):
+    return None if value is None else float(value)
+
+
 @dataclass(frozen=True)
 class ResidentControlProfile:
     yaw_kp: float = 2.5
     pitch_kp: float = 2.5
     rate_limit: float = .8
     acceleration_limit: float = 4.
+    # Per-axis overrides of acceleration_limit (bench 2026-11-25: yaw stalls/loses steps above ~1 rad/s^2, while
+    # pitch at 1 rad/s^2 over-runs its stops and limit-cycles). None = the shared acceleration_limit.
+    yaw_acceleration_limit: float | None = None
+    pitch_acceleration_limit: float | None = None
     feedforward_scale: float = 0.
     predict: float = 0.
     max_travel_rad: float = 3.
@@ -69,6 +77,9 @@ class ResidentControlProfile:
             raise ValueError('PID gains must be in [0,20]')
         if not (0 < self.rate_limit <= 1 and 0 < self.acceleration_limit <= 20):
             raise ValueError('invalid rate/acceleration envelope')
+        for value in (self.yaw_acceleration_limit, self.pitch_acceleration_limit):
+            if value is not None and not 0 < value <= 20:
+                raise ValueError('invalid per-axis acceleration limit')
         if not (0 <= self.feedforward_scale <= 1 and 0 <= self.predict <= 1):
             raise ValueError('feedforward/prediction scales must be in [0,1]')
         if not (0 < self.max_travel_rad <= math.pi and 0 < self.max_capture_age_ms <= 250):
@@ -89,6 +100,8 @@ class ResidentControlProfile:
         raw=config['controller']
         return cls(yaw_kp=float(raw['yaw_kp']),pitch_kp=float(raw['pitch_kp']),
             rate_limit=float(raw['rate_limit_rad_s']),acceleration_limit=float(raw.get('accel_limit_rad_s2',3.5)),
+            yaw_acceleration_limit=_optional(raw.get('yaw_accel_limit_rad_s2')),
+            pitch_acceleration_limit=_optional(raw.get('pitch_accel_limit_rad_s2')),
             feedforward_scale=float(raw.get('feedforward_scale',0)),predict=float(raw.get('predict',0)),
             max_travel_rad=float(raw['max_travel_rad']),source_clock=source_clock,
             max_capture_age_ms=int(raw.get('max_capture_age_ms',150)),
@@ -112,8 +125,10 @@ class ResidentControlProfile:
         return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()
 
     def core(self, *, active: bool):
-        yaw = AxisPIDConfig(self.yaw_kp, 0., 0., 0., self.rate_limit, self.acceleration_limit)
-        pitch = AxisPIDConfig(self.pitch_kp, 0., 0., 0., self.rate_limit, self.acceleration_limit)
+        yaw = AxisPIDConfig(self.yaw_kp, 0., 0., 0., self.rate_limit,
+                            self.acceleration_limit if self.yaw_acceleration_limit is None else self.yaw_acceleration_limit)
+        pitch = AxisPIDConfig(self.pitch_kp, 0., 0., 0., self.rate_limit,
+                              self.acceleration_limit if self.pitch_acceleration_limit is None else self.pitch_acceleration_limit)
         if self.source_clock not in ('jetson_monotonic', 'pc_monotonic'):
             raise ValueError('unsupported source clock')
         return VideoControllerCore(BasicPID(yaw, pitch), VideoControllerPolicy(

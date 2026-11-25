@@ -42,6 +42,30 @@ def test_camera_keys_are_registered_and_range_checked():
         validate_fields({'controller': {'camera': {'rate_limit_rad_s': 0.5}}}, overlay=True)
 
 
+def test_per_axis_acceleration_defaults_to_shared_and_reaches_each_axis_pid(monkeypatch):
+    # Bench 2026-11-25: yaw stalls above ~1 rad/s^2, pitch at 1 rad/s^2 limit-cycles: separate limits per axis.
+    from dataclasses import asdict
+    import jetson.control.resident as resident
+    seen = []
+    real = resident.BasicPID
+    monkeypatch.setattr(resident, 'BasicPID', lambda yaw, pitch: seen.append((yaw, pitch)) or real(yaw, pitch))
+    data = _base()
+    shared = ResidentControlProfile.from_config(data, source_clock='jetson_monotonic')
+    assert shared.yaw_acceleration_limit is None and shared.pitch_acceleration_limit is None
+    shared.core(active=False)
+    assert [a.acceleration_limit_rad_s2 for a in seen[-1]] == [shared.acceleration_limit] * 2
+    data['controller'].update(yaw_accel_limit_rad_s2=1.0, pitch_accel_limit_rad_s2=2.0)
+    split = ResidentControlProfile.from_config(data, source_clock='jetson_monotonic')
+    split.core(active=False)
+    assert [a.acceleration_limit_rad_s2 for a in seen[-1]] == [1.0, 2.0]
+    assert split.digest != shared.digest
+    assert ResidentControlProfile(**asdict(split)) == split  # the controller rebuilds it from the dict form
+    with pytest.raises(ValueError):
+        ResidentControlProfile(pitch_acceleration_limit=0.0)
+    validate_fields({'controller': {'yaw_accel_limit_rad_s2': 1.0, 'pitch_accel_limit_rad_s2': 2.0,
+                                    'camera': {'pitch_accel_limit_rad_s2': 2.5}}}, overlay=True)
+
+
 def test_resident_operator_builds_the_camera_profile_from_the_camera_section():
     source = Path('jetson/resident_operator.py').read_text()
     assert 'camera_profile=ResidentControlProfile.camera_from_config(' in source

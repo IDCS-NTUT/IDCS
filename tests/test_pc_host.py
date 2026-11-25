@@ -150,3 +150,25 @@ def test_only_the_explicit_unchanged_laptop_selection_allows_deferred_cutover(tm
     del full['deferred_pc']
     with pytest.raises(ValueError, match='participants'):
         check(full)
+
+
+def test_stale_manifest_archive_from_earlier_staging_is_refused_before_mutation(tmp_path, monkeypatch):
+    # candidate50 (2026-11-24): a re-staged cohort reused an archive holding the earlier package hash and every
+    # publish failed late with 'foreign/stale host verification'. compose must refuse it up front.
+    import pytest
+    import tools.pc_host_cutover as m
+    source = tmp_path/'IDCS-releases'/'rel'; source.mkdir(parents=True)
+    archive = tmp_path/'deployments'/'resident-manifest-archives'/'op'/'jetson'; archive.mkdir(parents=True)
+    class Stale:
+        def __init__(self, path):
+            self.grant = dict(cohort_id='op', kind='software-only-maintenance-and-fake-unit-activation',
+                approval_ref='a', packages={'pc': '0'*64, 'jetson': '1'*64, 'pi': '0'*64})
+    for name in ('SnapshotSource', 'ServiceLifecycle', 'ConfigProbe', 'HostHealth'):
+        monkeypatch.setattr(m, name, lambda *a, **k: object())
+    monkeypatch.setattr(m, 'ManifestPublisher', Stale)
+    plan = dict(operation='op', approval_ref='a', baseline_commit='0'*40, selection=dict(active_pc_host='desktop'),
+        nodes=dict(jetson=dict(package=dict(release_path=str(source), host='jetson', package_sha256='2'*64),
+            config_dir=str(tmp_path/'cfg'), artifact=str(tmp_path/'art'), unit_dir='', overlay_after=[], boot_links=[],
+            unit_owner=[0, 0], manifest_owner=[0, 0], enabled=True)))
+    with pytest.raises(ValueError, match='earlier staging'):
+        m.compose(plan, 'jetson', maintenance=None)

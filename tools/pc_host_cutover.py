@@ -219,6 +219,11 @@ def compose(plan, name, maintenance):
     archive.parent.mkdir(parents=True,exist_ok=True)
     publisher=ManifestPublisher(archive) if archive.exists() else ManifestPublisher.prepare(archive,
         source.parent.parent/'deployments/managed',logical,grant,owner=tuple(n['manifest_owner']))
+    # A re-staged release keeps its cohort name but gets new package hashes; an archive left by an earlier
+    # attempt then refused every publish ('foreign/stale host verification', candidate50 2026-11-24). Refuse it
+    # here, before any mutation, with the cause (clean_failed_release.sh moves archives aside).
+    if publisher.grant!=grant:
+        raise ValueError('manifest archive '+str(archive)+' belongs to an earlier staging of this cohort; move it aside')
     config=ConfigProbe(source,logical,Path(n['config_dir']),
         deferred_pc=name=='jetson' and plan.get('deferred_pc')=='laptop')
     health=HostHealth(life,config,'tcp://127.0.0.1:5590' if logical=='jetson' else 'tcp://192.168.0.5:5590',

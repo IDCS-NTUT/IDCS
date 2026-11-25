@@ -603,3 +603,12 @@ def test_queued_frame_log_surfaces_writer_failure_and_acknowledges_close(tmp_pat
     with pytest.raises(OSError,match='injected disk failure'):log.write('next\n')
     with pytest.raises(OSError,match='injected disk failure'):log.close()
     assert not log._thread.is_alive() and log.stream.closed
+
+
+def test_render_error_skips_the_frame_and_keeps_the_display_loop(display_module):
+    # Bench 2026-11-25: a render exception escaped tick() and froze menu, PC panel link and status for good.
+    display=display_module.OperatorDisplay.__new__(display_module.OperatorDisplay)
+    def boom(now):raise RuntimeError('render failed')
+    display._draw=boom
+    display._safe_draw(1.0)   # logged and skipped, not raised
+    display._safe_draw(2.0)

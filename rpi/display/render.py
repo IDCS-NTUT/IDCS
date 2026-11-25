@@ -194,6 +194,17 @@ def _notice(text: str, frame_w: int, frame_h: int, scale: float) -> OverlayImage
     _, probe = _surface(1, 1)
     probe.select_font_face(SANS)
     probe.set_font_size(font)
+    # Fit the frame (bench 2026-11-25: a notice carrying a long diagnostics dict exceeded cairo's surface size
+    # and the exception stopped the display loop). First line only, shortened with an ellipsis.
+    text = str(text).splitlines()[0] if str(text) else ""
+    limit = max(1.0, frame_w - 4 * pad)
+    if _text_width(probe, text) > limit:
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if _text_width(probe, text[:mid] + "…") <= limit: lo = mid
+            else: hi = mid - 1
+        text = text[:lo] + "…"
     width = _text_width(probe, text) + 2 * pad
     height = font + 2 * pad
     surface, cr = _surface(width, height)

@@ -657,6 +657,16 @@ class OperatorDisplay:
         self.status.show_notice('Return video lost; receiver recovering', time.monotonic())
         log.warning('ROI/video authority invalidated: %s', reason)
 
+    def _safe_draw(self, now: float) -> None:
+        """One bad frame must not stop the display loop (bench 2026-11-25: a render exception escaped tick()
+        and froze menu, PC panel link and status for good while the process stayed alive)."""
+        try:
+            self._draw(now)
+        except Exception:  # noqa: BLE001 - skip this frame, keep serving the panel and the PC link
+            if now >= getattr(self, '_draw_error_log_s', 0.0):
+                self._draw_error_log_s = now + 10.0
+                log.exception('display frame skipped after a render error')
+
     def tick(self) -> bool:
         now = time.monotonic()
         if getattr(self,'live_settings',None) is not None:self.live_settings.tick(engaged=False)
@@ -733,7 +743,7 @@ class OperatorDisplay:
             # Last known agent state: a briefly silent agent does not cut footage.
             from common.recording import apply_confirmed_recording
             apply_confirmed_recording(self.video.recorder,self.status.agent_state.get('recording'))
-        self._draw(now)
+        self._safe_draw(now)
         if now >= self._next_log_s:
             self._next_log_s = now + 10.0
             log.info("video %.1f fps, perception %.1f Hz, panel %s, hud %s, FF %s",

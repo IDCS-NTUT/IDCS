@@ -173,6 +173,14 @@ def test_keyboard_event_decoding():
     assert key_events(data) == [NavEvent.UP, NavEvent.SELECT]
 
 
+def test_long_notice_fits_the_frame():
+    # Bench 2026-11-25: a notice with a long diagnostics dict exceeded cairo's surface size and stopped the display.
+    pytest.importorskip("cairo")
+    from rpi.display.render import _notice
+    image = _notice("SIM refused: incoming resident source not progressing; " + "{'x': 1} " * 4000, 1280, 720, 1.0)
+    assert image.width <= 1280
+
+
 def test_bridge_disarmed_shows_rearm_instead_of_armed():
     # Bench 2026-11-25: switches read ARMED while the bridge had withdrawn arming and refused every command.
     status = SystemStatus()

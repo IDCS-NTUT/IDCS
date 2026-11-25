@@ -111,3 +111,19 @@ class RoiPanelWorkflow:
         # display builds its separate SIM-only lease from all fresh gates.
         return {"type": "roi_sim_lease_v1", "enabled": False,
                 "request_id": None}
+
+
+def roi_lamp_available(*, editor_active: bool, workflow: "RoiPanelWorkflow", source_ok: bool, video_live: bool,
+                       panel_live: bool, panel: Mapping) -> bool:
+    """Should the Pi power the FIRE CTRL lamp (which powers its contact) for ROI? Lamp only, grants nothing.
+
+    Selecting needs Manual. An explicit lock (pending/tracking with a request) may follow outside Manual
+    (RoiPanelWorkflow allow_auto), so it keeps the contact readable without Manual: requiring Manual dropped
+    the lamp at Manual OFF and the unreadable contact released every lock (bench 2026-11-25). FIRE CTRL must
+    still read ON; reading OFF releases the lock; the E-stop drops the request at once.
+    """
+    if not (editor_active and source_ok and video_live and panel_live and panel.get("emergency") is False):
+        return False
+    selecting = panel.get("manual_active") is True
+    locked = workflow.state in ("pending", "tracking") and workflow.request_id is not None
+    return selecting or locked

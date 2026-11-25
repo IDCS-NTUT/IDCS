@@ -103,3 +103,21 @@ def test_direct_joystick_moves_box_in_two_axes_without_resizing():
     assert editor.view() is None
     editor.move_joystick(1.0, -1.0, 100.0)
     assert editor.x - original[0] < 100  # a stalled panel cannot cause a large jump
+
+
+def test_roi_lamp_stays_available_for_an_explicit_lock_outside_manual():
+    # Bench 2026-11-25: the lamp (which powers the FIRE CTRL contact) was only requested in Manual, so Manual OFF
+    # made the contact unreadable and every lock released -> SAFE. A lock may follow outside Manual.
+    from rpi.display.roi_panel import RoiPanelWorkflow, roi_lamp_available
+    live = dict(editor_active=True, source_ok=True, video_live=True, panel_live=True)
+    w = RoiPanelWorkflow(); w.open()
+    selecting = dict(manual_active=True, emergency=False)
+    auto = dict(manual_active=False, emergency=False)
+    assert roi_lamp_available(workflow=w, panel=selecting, **live)             # selecting needs Manual
+    assert not roi_lamp_available(workflow=w, panel=auto, **live)              # no lock: no lamp outside Manual
+    w.state, w.request_id = 'tracking', 'req-1'
+    assert roi_lamp_available(workflow=w, panel=auto, **live)                  # lock follows outside Manual
+    assert not roi_lamp_available(workflow=w, panel=dict(auto, emergency=True), **live)   # E-stop drops it
+    assert not roi_lamp_available(workflow=w, panel=auto, **dict(live, video_live=False))  # stale video drops it
+    w.close()
+    assert not roi_lamp_available(workflow=w, panel=auto, **dict(live, editor_active=False))

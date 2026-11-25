@@ -51,7 +51,7 @@ from rpi.display import maintenance as install_lock  # noqa: E402
 from rpi.display import hints as input_hints  # noqa: E402
 from rpi.remote_panel import gate as remote_panel_gate  # noqa: E402
 from rpi.display.roi_editor import RoiEditor, ROI_SETTINGS  # noqa: E402
-from rpi.display.roi_panel import RoiPanelWorkflow  # noqa: E402
+from rpi.display.roi_panel import RoiPanelWorkflow, roi_lamp_available  # noqa: E402
 from rpi.display.render import FaultLine, StatusBar, TargetBox, lamp_lit, render  # noqa: E402
 from rpi.display.status import SystemStatus  # noqa: E402
 from rpi.display.return_identity import ReturnIdentityReceiver  # noqa: E402
@@ -670,11 +670,10 @@ class OperatorDisplay:
             self.status.show_notice('ROI closed: source mode changed or stale',now)
         if self.roi_lamp_pub is not None:
             panel = self.status.panel_state
-            available = (self.roi_editor.active and self._sim_roi_source_available(now)
-                         and self.status.video.live(now)
-                         and self.status.panel.live(now)
-                         and panel.get('manual_active') is True
-                         and panel.get('emergency') is False)
+            available = roi_lamp_available(editor_active=self.roi_editor.active, workflow=self.roi_workflow,
+                                           source_ok=self._sim_roi_source_available(now),
+                                           video_live=self.status.video.live(now),
+                                           panel_live=self.status.panel.live(now), panel=panel)
             # Guided HIL check: keep the lamp-powered FIRE CTRL contact readable (lamp only, grants nothing).
             available = available or (self.panel_check is not None and self.panel_check.lamp_wanted(now))
             try:

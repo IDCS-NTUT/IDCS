@@ -182,6 +182,8 @@ def main(argv=None):
     p.add_argument('--chirp-pos-amp', type=float, default=0.10, help='max angle swing of the chirp (rad)')
     p.add_argument('--track-deg', type=float, default=2.0,
                    help='static reference/encoder allowance (plus |rate| x 0.15 s); the loaded yaw overshoots ~2.3 deg')
+    p.add_argument('--pitch-b-sign', type=int, choices=(1, -1), default=1,
+                   help='B counts per +angle (up): +1 before the 2026-11-25 rework, -1 after (envelope pitch B signs)')
     p.add_argument('--target-mode', choices=('lead', 'limit'), default='lead',
                    help='limit: like HIL soft mode since 2026-11-24 -- F5 target at the travel limit while >= 1 RPM, '
                         'written on change + 100 ms keepalive, an unchanged hold written once')
@@ -195,8 +197,11 @@ def main(argv=None):
     bonly = pitch and a.pitch_motor == 'b'
     dual = pitch and not bonly
     addrs = (3,) if bonly else (2, 3) if pitch else (1,)
-    sign = 1 if bonly else -1 if pitch else 1   # counts per +angle (up): A +counts = down, B +counts = up
-    pmin, pmax = ((-a.pitch_max_a, -a.pitch_min_a) if bonly else (a.pitch_min_a, a.pitch_max_a)) if pitch else (None, None)
+    # counts per +angle (up): A +counts = down; B +counts = up until the 2026-11-25 rework, DOWN since (envelope
+    # pitch B signs -1): --pitch-b-sign -1 gives B A's sign and A's count window.
+    b_up = a.pitch_b_sign == 1
+    sign = (1 if b_up else -1) if bonly else -1 if pitch else 1
+    pmin, pmax = ((-a.pitch_max_a, -a.pitch_min_a) if bonly and b_up else (a.pitch_min_a, a.pitch_max_a)) if pitch else (None, None)
     bus = Bus(a.port, a.baud)
     imu, imu_bias = open_imu() if a.imu else (None, None)
     rng = random.Random(a.seed)

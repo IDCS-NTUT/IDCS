@@ -997,3 +997,54 @@ def test_active_envelope_2026_11_25_pitch_b_reversed_and_yaw_within_half_turn():
     assert (b['motor_sign'], b['feedback_sign']) == (-1, -1)
     assert e['yaw_min'] == pytest.approx(-math.pi, abs=1e-5) and e['yaw_max'] == pytest.approx(math.pi, abs=1e-5)
     assert [a['address'] for a in e['axes']] == [1, 3]
+
+
+def test_rs485_port_resolves_to_present_adapter_and_detects_replug(tmp_path, monkeypatch):
+    # Bench 2026-11-25: replugged with the old port open, the adapter came back as ttyCH341USB1 and the owner
+    # timed out forever on the dead handle until both services were restarted by hand.
+    import os
+    from types import SimpleNamespace as NS
+    from jetson.motion import hil_serial
+    m0, s0 = os.openpty(); m1, s1 = os.openpty()
+    try:
+        usb0, usb1 = tmp_path / 'ttyCH341USB0', tmp_path / 'ttyCH341USB1'
+        usb0.symlink_to(os.ttyname(s0))
+        monkeypatch.setattr(hil_serial, 'RS485_GLOB', str(tmp_path / 'ttyCH341USB*'))
+        assert hil_serial.resolve_rs485_port(str(usb0)) == str(usb0)
+        bus = NS(_serial=NS(port=str(usb0), fileno=lambda: s0))
+        assert not hil_serial.bus_replaced(bus)
+        usb0.unlink(); usb1.symlink_to(os.ttyname(s1))  # replug: old node gone, adapter is USB1 now
+        assert hil_serial.resolve_rs485_port(str(usb0)) == str(usb1)
+        assert hil_serial.bus_replaced(bus)
+        usb1.unlink()  # unplugged
+        assert hil_serial.bus_replaced(bus)
+        assert not hil_serial.bus_replaced(NS())  # simulated/in-memory buses are never 'replugged'
+    finally:
+        for fd in (m0, s0, m1, s1): os.close(fd)
+
+
+def test_replugged_adapter_drops_the_dead_port_and_enable_reopens_it(monkeypatch):
+    from jetson.motion import hil_serial
+    f=fixture(monkeypatch)
+    opened=[];factory=f.serial.bus_factory
+    def counting():
+        opened.append(1);return factory()
+    f.serial.bus_factory=counting
+    try:
+        enter(f);assert len(opened)==1
+        monkeypatch.setattr(hil_serial,'bus_replaced',lambda bus:True)
+        f.now[0]+=hil_serial.REPLUG_CHECK_NS
+        f.serial.tick()
+        status=f.serial.status()
+        assert not status['opened'] and status['fault'].startswith('RS485 adapter replugged')
+        monkeypatch.setattr(hil_serial,'bus_replaced',lambda bus:False)
+        f.transaction.revoke()
+        physical(f);assert transition(f,backend='simulated')['error'] is None
+        f.now[0]+=1_000_000_000
+        f.grant[0]=f.grant[0].model_copy(update={'grant_id':'after-replug','issued_ns':f.now[0]})
+        f.transaction.enable_request();physical(f)
+        state=transition(f)
+        assert state['error'] is None,state
+        assert len(opened)==2 and f.serial.status()['opened'] and f.serial.status()['fault'] is None
+        assert f.bridge.hil_state=='ready' and not f.bus.moving
+    finally:f.transaction.close()

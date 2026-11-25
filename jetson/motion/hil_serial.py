@@ -6,9 +6,36 @@ All methods execute on the sole serial thread. The service wrapper owns I/O.
 """
 from common import hil_timing, soft_check
 from collections import deque
+import glob
 import math
+import os
 import time
 import uuid
+
+RS485_GLOB = '/dev/ttyCH341USB*'
+REPLUG_CHECK_NS = 250_000_000
+
+
+def resolve_rs485_port(configured):
+    """The configured port if present, else the present CH340 adapter. A replug while the old port is still
+    open gives the adapter the next number (ttyCH341USB1; bench 2026-11-25), so a fixed name went stale."""
+    if os.path.exists(configured):return configured
+    present=sorted(glob.glob(RS485_GLOB))
+    return present[0] if present else configured
+
+
+def bus_replaced(bus):
+    """True when the device behind the open port is gone (unplugged/replugged): its node no longer exists
+    under the configured name or any CH340 name."""
+    ser=getattr(bus,'_serial',None);port=getattr(ser,'port',None)
+    if ser is None or port is None:return False  # in-memory/simulated buses
+    try:held=os.fstat(ser.fileno()).st_rdev
+    except (OSError,ValueError,AttributeError):return True
+    present=set()
+    for path in {port,*glob.glob(RS485_GLOB)}:
+        try:present.add(os.stat(path).st_rdev)
+        except OSError:pass
+    return held not in present
 
 from common.gimbal.feedback import StepAnchor
 from common.serial_io.runtime_fence import SerialRuntimeOutcome
@@ -27,6 +54,20 @@ class HilSerialOwner:
         self.stall_samples={}
         self.last_feedback_round=-1
         self.paused=False;self.pause_started_ns=None
+        self._bus=None;self._replug_checked_ns=0
+
+    def _drop_bus(self,reason):
+        """Close a port whose adapter was unplugged/replugged and forget everything learned through it; the next
+        authorize (operator Enable) opens the present adapter like a first enable (stop proof, feedback)."""
+        bus,self._bus=self._bus,None
+        try:
+            if bus is not None and hasattr(bus,'close'):bus.close()
+        except (OSError,ValueError):pass
+        self.runtime=None;self.feedback={};self.steps={};self.stall_samples={};self._agreed_ns={}
+        self.anchor=StepAnchor();self.last_feedback_round=-1;self.paused=False;self.pause_started_ns=None
+        self.stop_requested_ns=None
+        self.fault=reason
+        print(f'[serial] {reason}',flush=True)
 
     def _grant(self,token=None):
         grant=self.grant_reader()
@@ -42,6 +83,8 @@ class HilSerialOwner:
         return grant
 
     def authorize(self,grant_id):
+        if self.runtime is not None and bus_replaced(self._bus):
+            self._drop_bus('RS485 adapter replugged/lost: reopening on enable')
         if self.runtime is not None:
             candidate=self.grant_reader()
             if candidate!=self.grant and not soft_check.strict():
@@ -67,6 +110,8 @@ class HilSerialOwner:
             return self.status()
         # Sole lazy physical boundary. Tests inject an in-memory fake bus.
         bus=self.bus_factory()
+        self._bus=bus
+        if self.fault and self.fault.startswith('RS485 adapter replugged'):self.fault=None  # only our own
         owner=self
         class Outcomes:
             def send_string(self,payload,**kwargs):
@@ -287,6 +332,12 @@ class HilSerialOwner:
 
     def tick(self):
         if self.runtime is None:return
+        now=self.clock()
+        if now-self._replug_checked_ns>=REPLUG_CHECK_NS:
+            self._replug_checked_ns=now
+            if bus_replaced(self._bus):
+                # Writing into a dead handle only timed out forever (bench 2026-11-25); hold with a clear reason.
+                self._drop_bus('RS485 adapter replugged/lost: Enable again to reopen');return
         try:
             if self.stop_requested_ns is None:self._grant()
             fence=self.runtime.fence

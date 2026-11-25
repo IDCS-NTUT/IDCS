@@ -106,12 +106,12 @@ def serve(*,port,baud,commands='tcp://127.0.0.1:25576',bus_factory=None,on_rpc=N
     between bus steps. Before (rehearsal 2026-11-23) one thread did both, so a status call waited for the
     current bus transaction (up to 73 ms) and the bridge's 50-100 ms safety windows tripped."""
     import queue,threading
-    from jetson.motion.hil_serial import HilSerialOwner
+    from jetson.motion.hil_serial import HilSerialOwner,resolve_rs485_port
     from common.gimbal.mks_servo42_rs485 import RS485Bus
     # Marker/grant are read only, never created. Bus construction is lazy.
     if owner_factory is not None:owner=owner_factory()
     else:
-        owner=HilSerialOwner(capable=True,bus_factory=bus_factory or (lambda:RS485Bus(port,
+        owner=HilSerialOwner(capable=True,bus_factory=bus_factory or (lambda:RS485Bus(resolve_rs485_port(port),
             baudrate=baud,timeout=.05,max_retries=5)),  # F1 reads: single tries, re-queued on a miss
             grant_reader=ConfiguredGrantReader(),boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns)
     snapshot=StatusSnapshot(owner)

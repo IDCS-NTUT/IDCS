@@ -95,11 +95,21 @@ class HilMotionOwner(SoftwareMotionOwner):
             elif old is not None:
                 authority_changed=(sample.manual!=old.manual or old.auto
                     and (not sample.auto_valid or not sample.auto))
+                # Soft mode (bench 2026-11-25): FIRE CTRL that only became UNREADABLE (its lamp went dark) while ON, MANUAL
+                # unchanged, holds the motors but keeps the arming: nobody can have disarmed without it then reading OFF
+                # (checked below), and OFF->ON inside the gap is an arming gesture anyway. Reading OFF disarms.
+                unreadable_only=(not soft_check.strict() and old.auto and old.auto_valid and not sample.auto_valid
+                                 and sample.manual==old.manual)
+                if getattr(self,'unreadable_hold',False) and sample.auto_valid:
+                    self.unreadable_hold=False
+                    if not sample.auto:self.deliberate=False
                 if authority_changed and not self.bridge.gate.stopped:
                     try:
                         self.bridge.activity.clear();self.bridge.pending_application=None
                         self.bridge.backend.pause();self.bridge.gate.mark_stopped();self.paused=True
-                        self.deliberate=False;self.hil_state='ready'
+                        if unreadable_only and self.deliberate:self.unreadable_hold=True
+                        else:self.deliberate=False
+                        self.hil_state='ready'
                     except (OSError,ValueError,RuntimeError,TimeoutError):self.revoke('panel stop unconfirmed',now_ns)
                 if (sample.auto_valid and sample.auto
                         and ((sample.manual and not old.manual)

@@ -999,6 +999,34 @@ def test_active_envelope_2026_11_25_pitch_b_reversed_and_yaw_within_half_turn():
     assert [a['address'] for a in e['axes']] == [1, 3]
 
 
+def test_soft_mode_unreadable_fire_ctrl_holds_but_keeps_arming_until_it_reads_off(monkeypatch):
+    # Bench 2026-11-25: the FIRE CTRL lamp went dark, the contact became unreadable and the bridge withdrew the
+    # arming; the switch, still ON, then never re-armed.
+    from dataclasses import replace
+    from common import hil_timing
+    hil_timing._current[1] = replace(hil_timing._current[1], strict_checks=False)
+    f=fixture(monkeypatch)
+    try:
+        enter(f);move(f);assert f.bridge.deliberate
+        physical(f,auto=True,auto_valid=False)               # lamp dark: unreadable, switch untouched
+        assert f.bridge.paused and f.bridge.deliberate and f.bridge.unreadable_hold
+        physical(f,auto=True)                                  # readable again, still ON
+        value=command(f.bridge.bridge.token,now=f.now[0],sequence=99,yaw_rate_rad_s=.3,pitch_rate_rad_s=.3)
+        assert f.bridge.apply(value,now_ns=f.now[0]).accepted     # continues without a new OFF->ON edge
+        physical(f,auto=True,auto_valid=False);physical(f,auto=False)   # unreadable, then reads OFF
+        assert not f.bridge.deliberate
+    finally:f.transaction.close()
+
+
+def test_strict_mode_unreadable_fire_ctrl_still_withdraws_arming(monkeypatch):
+    f=fixture(monkeypatch)
+    try:
+        enter(f);move(f);assert f.bridge.deliberate
+        physical(f,auto=True,auto_valid=False)
+        assert not f.bridge.deliberate
+    finally:f.transaction.close()
+
+
 def test_operator_hil_status_reports_bridge_arming(monkeypatch):
     # The Pi shows RE-ARM instead of ARMED when the bridge has withdrawn the deliberate edge (bench 2026-11-25).
     # Soft mode (production): a renewal gap holds the motors without revoking (strict would revoke).

@@ -171,6 +171,11 @@ def test_stale_manifest_archive_from_earlier_staging_is_refused_before_mutation(
     for name in ('SnapshotSource', 'ServiceLifecycle', 'ConfigProbe', 'HostHealth'):
         monkeypatch.setattr(m, name, lambda *a, **k: object())
     monkeypatch.setattr(m, 'ManifestPublisher', Stale)
+    # compose sets IDCS_LIVE_CONFIG / IDCS_PC_HOST_SELECTION (and may chdir) process-wide: register them so they are
+    # restored. Leaked, they broke ~220 later tests in a full run (shared config, readiness, transactions; 2026-11-25).
+    for name in ('IDCS_LIVE_CONFIG', 'IDCS_PC_HOST_SELECTION'):
+        monkeypatch.setenv(name, 'placeholder')  # records the original (absent) value for teardown
+    monkeypatch.chdir(tmp_path)
     plan = dict(operation='op', approval_ref='a', baseline_commit='0'*40, selection=dict(active_pc_host='desktop'),
         nodes=dict(jetson=dict(package=dict(release_path=str(source), host='jetson', package_sha256='2'*64),
             config_dir=str(tmp_path/'cfg'), artifact=str(tmp_path/'art'), unit_dir='', overlay_after=[], boot_links=[],

@@ -99,6 +99,14 @@ class ResidentControlProfile:
             feedforward_accel_sigma=float(raw.get('feedforward_accel_sigma_rad_s2',.4)),
             **_travel_bounds(raw,config.get('gimbal') or {}))
 
+    @classmethod
+    def camera_from_config(cls, config):
+        """Camera-source profile: controller.camera overrides the shared real-gimbal gains (bench 2026-11-25:
+        pitch Kp 7, best in SIM HIL, oscillates on the camera loop, where stage slack is in the measurement)."""
+        raw = dict(config['controller'])
+        raw.update(raw.pop('camera', None) or {})
+        return cls.from_config(dict(config, controller=raw), source_clock='jetson_monotonic')
+
     @property
     def digest(self):
         return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()

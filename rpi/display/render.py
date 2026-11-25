@@ -285,7 +285,7 @@ def _status_bar(bar: StatusBar, frame_w: int, frame_h: int, scale: float) -> Ove
     cr.fill()
     if chip_w:
         _rounded(cr, 0, 0, chip_w, height, 6 * scale)
-        cr.set_source_rgb(*MODE_COLOURS.get(bar.mode, MODE_COLOURS["NO PANEL"]))
+        cr.set_source_rgb(*MODE_COLOURS.get(str(bar.mode).split(" ·")[0], MODE_COLOURS["NO PANEL"]))
         cr.fill()
     baseline = pad + font * 0.82
     cr.select_font_face(SANS, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)

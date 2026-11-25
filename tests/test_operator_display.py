@@ -189,7 +189,7 @@ def test_bridge_disarmed_shows_rearm_instead_of_armed():
     assert status.panel_mode(10.1) == "ARMED"
     status.on_panel({"manual_active": True, "control_cmd_enabled": True}, 10.0)
     agent("HIL READY", False)
-    assert status.panel_mode(10.1) == "RE-ARM"  # manual moves need the deliberate edge too
+    assert status.panel_mode(10.1) == "RE-ARM · MANUAL"  # manual moves need the deliberate edge too
 
 
 def test_status_modes_alerts_and_links():
@@ -197,11 +197,11 @@ def test_status_modes_alerts_and_links():
     assert status.panel_mode(10.0) == "NO PANEL"
     assert status.alerts(10.0) == ["NO VIDEO"]
     status.on_panel({"manual_active": False, "control_cmd_enabled": False, "fire_arm": True}, 10.0)
-    assert status.panel_mode(10.2) == "SAFE"
+    assert status.panel_mode(10.2) == "SAFE · MENU"  # MANUAL off: the joystick navigates the menu
     assert status.fire_text(10.2) == "fire ready"
     status.on_panel({"fire_arm": False, "manual_active": True, "control_cmd_enabled": False}, 10.0)
-    # FIRE CTRL master permission gates manual movement too.
-    assert status.panel_mode(10.2) == "SAFE"
+    # FIRE CTRL master permission gates manual movement too; the label still shows MANUAL (joystick not on the menu).
+    assert status.panel_mode(10.2) == "SAFE · MANUAL"
     status.on_panel({"fire_arm": False, "manual_active": True, "control_cmd_enabled": True}, 10.0)
     assert status.panel_mode(10.2) == "MANUAL"
     assert status.fire_text(10.2) == "fire off"

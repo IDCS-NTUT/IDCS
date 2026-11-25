@@ -237,7 +237,7 @@ def test_panel_message_and_ui_distinguish_unpowered_contact_from_off_switch(fake
     lines = status.panel_lines(0)
     assert any("fire_control" in line and "unreadable" in line for line in lines)
     assert any("safety " in line and "off" in line for line in lines)
-    assert status.panel_mode(0) == "SAFE"
+    assert status.panel_mode(0).startswith("SAFE")
 
 
 @pytest.mark.parametrize("pitch,event_name", [(-0.8, "UP"), (0.8, "DOWN")])

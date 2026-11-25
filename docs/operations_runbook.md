@@ -1,25 +1,32 @@
 # IDCS operations runbook (operator + agent)
 
-Status at writing: release `f5-simhil-20261124-candidate49` (+ dev-tree fixes, to be sealed as candidate50).
-Verified 2026-11-24 end to end with scripted panel controls from power-up: guided check, Camera real manual,
-SIM HIL Swarm automatic (17 eliminated / 1 breached in 60 s), SIM manual. Camera ROI lock needs light (open).
+Status 2026-11-25 night: release `f5-laptop-20261125-candidate53`, **laptop is the active PC host** (desktop PC units
+inactive). Pi display runs a dev tree (ROI lamp fix 3ceb8626, see section 6). Verified 2026-11-25 with the laptop:
+SIM / SIM HIL / Camera manual, Camera ROI lock (lit room), pitch direction after the rework (IMU). Open: camera-loop
+gains (section 4), yaw lost motion 2.4-4 deg, ROI menu exit (section 3). Rollback: candidate52 / candidate50 (desktop).
 History and evidence: `docs/journal.md` on branch `claude/system1-threat`. Data: `/home/idcs/Desktop/project/DATA/README.md`.
 
 ## 1. System map
 | Host | Address | Units | Role |
 |---|---|---|---|
-| PC (desktop, active now) | 192.168.0.1 | user: idcs-ui, idcs-pc-mode-agent, idcs-sim-runtime, idcs-hud-relay, idcs-pc-recorder, idcs-repair | UI + PC panel window, SIM renderer, recording |
-| PC (laptop) | 192.168.0.4 | same | second PC host (deferred in current plans) |
+| PC (desktop, inactive since candidate51) | 192.168.0.1 | user: idcs-ui, idcs-pc-mode-agent, idcs-sim-runtime, idcs-hud-relay, idcs-pc-recorder, idcs-repair | UI + PC panel window, SIM renderer, recording |
+| PC (laptop, ACTIVE) | 192.168.0.4 | same (user tankman, ~/Desktop/project) | active PC host since candidate51; start: IDCS Start icon |
 | Jetson Orin | 192.168.0.5 | system: idcs-perception, idcs-controller, idcs-bridge, idcs-serial, idcs-operator-agent, idcs-recorder, idcs-repair | perception, control, motion, RS485 |
 | Pi | 192.168.0.3 | user: idcs-manual (panel), idcs-operator-display (menu/HUD) | physical panel + display |
 All under `idcs-runtime.target`. ssh: `ssh -i ~/.ssh/id_ed25519_lan idcs@<host>`; Jetson has passwordless sudo.
 Releases: `/home/idcs/Desktop/project/IDCS-releases/<release>` on every host (Jetson/Pi keep installed + rollback only).
 
 Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mode):
-- yaw = address 1 (57D). Envelope yaw sign -1 (motor +counts turn the camera left). Yaw has ~4 deg lost motion at
-  every reversal (hardware, pending adjustment) -> yaw Kp kept at 1.2.
-- pitch = address 3 (B) drives alone; address 2 (A) is disabled (shaft free) automatically by the serial owner.
-  Pitch travel -10..45 deg; yaw free. Pitch Kp 7.0 (tuned 2026-11-24).
+- yaw = address 1 (57D). Envelope yaw sign -1. Yaw lost motion 2.4-4 deg per reversal after the 2026-11-25 rework
+  (IMU), springy/stick-slip; backlash compensation ships OFF (resident_hil.tuning.yaw_backlash_mrad, ~55-70 mrad).
+  **Yaw travel +-pi (+-180 deg)** in the envelope AND gimbal.yaw_{min,max}_rad (live): Jetson Ethernet is now a direct
+  cable (slip ring failed). Zero = pose at driver power-up.
+- pitch = address 3 (B) drives alone; address 2 (A) must be disabled: the serial owner disables it at bus open, but A
+  powers up ENABLED after a driver power cycle. Pitch B signs -1 since 2026-11-25 (stage reversed by the rework;
+  envelope-yaw-b-20261125.json). Pitch travel -10..45 deg from the power-up zero (~2.7 deg off level now; 92H at level
+  on request). Pitch Kp 7.0 is a SIM-tuned value: too high for the camera loop (section 4).
+- Nothing re-enables a driver automatically: after a manual F3 disable, re-enable with
+  `tools/bench/motor_enable.py <addr> on` (serial owner stopped) and verify 3A=01.
 - Never: firmware homing (91H), raising motor current, acceleration byte 0 on pitch. 92H re-zero only on request.
 
 ## 2. Safety model (user decisions 2026-11-24, "soft mode")
@@ -42,7 +49,8 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
    target. With no target it returns to the pose where the session started (can be a large swing).
 6. Camera ROI: Targets -> Tracking mode (toggles YOLO <-> ROI), Box size (Large helps), Select ROI. MANUAL on,
    FIRE CTRL off = selecting (joystick moves the box) -> FIRE CTRL on = lock -> MANUAL off with FIRE CTRL on =
-   automatic follow. Release ROI ends it. Needs light and texture (>= 8 features in the box).
+   automatic follow. **Release ROI only drops the lock and stays in selection (joystick still moves the box). To leave
+   ROI: Targets -> Tracking mode -> YOLO** (or pick a source again). Needs light and texture (>= 8 features).
 7. Stop: FIRE CTRL off (motors hold), E-stop, or Menu -> Operations -> Revoke HIL.
 
 ## 4. Situations and fixes
@@ -58,6 +66,12 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
 | Frame age high (> 175 ms p95), perception < 55 fps | CPU contention or long perception uptime | check core split (section 5); restart idcs-perception |
 | Yaw swings past targets / oscillates | yaw lost motion (hardware) | keep yaw Kp 1.2 until fixed; re-run yaw sysid after |
 | Pitch drifts up on every enable (old) | fixed 2026-11-24 (hold reuses last target) | - |
+| ROI lock drops to SAFE at MANUAL off (FIRE CTRL on) | FIRE CTRL contact is powered by its lamp; lamp was only requested in Manual | fixed on the Pi dev tree (3ceb8626), goes into candidate54 |
+| Camera ROI oscillates (pitch ~0.55 Hz +-15 deg, yaw drifts) | pitch Kp 7 (SIM-tuned) too high for the real stage; feedforward reads own motion as target rate | camera gains open: test pitch Kp 3/5 and feedforward_scale <1 (both live keys); SIM keeps its own |
+| Motors move pose but nothing turns | driver disabled (F3) | re-enable: `motor_enable.py <addr> on`, check 3A |
+| RS485 timeouts on all drivers, 'failed to set dtr/rts' in dmesg | CH340 USB adapter fault | replug the adapter, restart idcs-serial; keep a spare |
+| Pi video 0 fps, idcs-perception failed, nvgpu 'ACR bootstrap failed' | Jetson GPU boot failure after a hard reset | cold power cycle of the Jetson |
+| Joystick creeps (pitch drifts at rest) | joystick rest offset at the deadzone edge (20 counts) | re-centre joystick or raise the deadzone |
 
 ## 5. Agent checks (read-only unless stated)
 - Status: Jetson `bin/python3 /home/idcs/gate1/bench-tools/hilop.py status` or PC `tools/bench/opcmd.py status`.
@@ -81,11 +95,13 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
   the installed release and one rollback target; the PC keeps all.
 - Dev tree (Jetson, fast iteration): `tools/bench/devsync.sh <REL> <units>`; `devoff.sh` / `teardown.sh` remove it.
 
-## 7. Laptop (second PC host) — returning 2026-11-25
-- Current sealed plans have `deferred_pc: laptop` (desktop active since candidate28). Bringing the laptop back
-  needs a full four-host plan with both PCs (the stage script with the laptop present) and the selection of the
-  active PC; the Pi accepts the PC panel/UI only from the selected active host.
-- On the laptop after install: `tools/hil_session.py enable --role pc` (SIM HIL needs it), then restart
-  idcs-perception on the Jetson once (renderer restart quarantine).
-- The laptop's Claude session does not share this PC's memory: CLAUDE.md in the repo and this runbook are the
-  hand-over; data stays on the desktop (`/home/idcs/Desktop/project/DATA`, reachable over ssh).
+## 7. Laptop as active PC host (since candidate51, 2026-11-25)
+- Laptop start after a reboot: log in, click IDCS Start (shortcuts renewed per release with tools/install_laptop_app.py).
+- Releases with the laptop as host (run on the desktop): do NOT run teardown.sh (it starts idcs-ui on the inactive
+  desktop -> 'baseline owner changed'); turn the laptop PC HIL session off locally instead. Keep the desktop
+  ~/.config/idcs/live.yaml equal to the laptop's (the stage script gives the laptop the desktop overlay). Shared live
+  keys (e.g. gimbal.yaw_*) make the cutover re-reconcile race the Jetson verify: unset them for the install, re-apply
+  after (HIL off). clean_failed_release.sh now covers the laptop and the Jetson's root-owned manifest archives.
+- After install: HIL sessions Pi -> laptop PC -> Jetson; install_laptop_app.py; laptop_app status must say Ready.
+- Moving the host back to the desktop = a new four-host release with active_pc_host desktop (not done).
+- The laptop Claude session keeps its own notes; this runbook, CLAUDE.md and the journal are the hand-over.

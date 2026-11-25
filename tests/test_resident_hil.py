@@ -1018,6 +1018,19 @@ def test_operator_hil_status_reports_bridge_arming(monkeypatch):
     finally:f.transaction.close()
 
 
+def test_stage_not_following_revokes_hil_with_the_reason(monkeypatch):
+    # Bench 2026-11-25: the controller wound the yaw motor 28 deg .. 2.1 rad while the stage did not follow.
+    f=fixture(monkeypatch)
+    try:
+        enter(f);move(f)
+        f.bridge.bridge.backend.stage_lost='yaw_stage_not_following: 12.0 deg > 10.0 deg (suspect yaw)'
+        f.bridge.poll(f.now[0])
+        assert f.bridge.hil_state in ('disabled','fault') and f.bridge.inhibited
+        assert 'yaw stage not following' in str(f.bridge.hil_reason)
+        assert f.bridge.bridge.backend.stage_lost is None and not f.bus.moving
+    finally:f.transaction.close()
+
+
 def test_rs485_port_resolves_to_present_adapter_and_detects_replug(tmp_path, monkeypatch):
     # Bench 2026-11-25: replugged with the old port open, the adapter came back as ttyCH341USB1 and the owner
     # timed out forever on the dead handle until both services were restarted by hand.

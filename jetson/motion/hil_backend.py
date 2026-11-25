@@ -76,6 +76,7 @@ class RealMotionBackend:
         self._imu_yaw_rate=None;self.last_controller_rates=(0.,0.)
         self.pitch_slip=PitchSlipMonitor();self.yaw_slip=YawSlipMonitor()
         self.slip_warnings=[];self.slip_error=None
+        self.stage_lost=None  # hard slip (stage not following the motor): the motion owner revokes (bench 2026-11-25)
         self.refresh()
 
     @property
@@ -541,6 +542,7 @@ class RealMotionBackend:
                 warnings+=self.pitch_slip.update(t,ups[0],ups[1])
             for w in warnings:
                 self.slip_warnings.append(w.message());_LOG.warning('SLIP %s',w.message())
+                if getattr(w,'hard',False):self.stage_lost=w.message()
             del self.slip_warnings[:-8]
         except Exception as exc:  # noqa: BLE001
             if self.slip_error is None:_LOG.warning('slip monitor disabled: %r',exc)

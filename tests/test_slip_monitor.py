@@ -82,7 +82,42 @@ def test_yaw_matching_rates_no_warning_with_bias_learned():
 def test_yaw_slip_warns_once():
     mon = YawSlipMonitor(gyro_sign=1.0)
     w = yaw_run(mon, 0.5, 0.3, seconds=5)   # encoder turns faster than the load
-    assert len(w) == 1 and w[0].kind == 'yaw_gyro_disagree'
+    soft = [x for x in w if not x.hard]; hard = [x for x in w if x.hard]
+    assert len(soft) == 1 and soft[0].kind == 'yaw_gyro_disagree'
+    # 40 % of 0.5 rad/s lost for 5 s diverges > 10 deg: the stage is not following, motion must stop
+    assert len(hard) == 1 and hard[0].kind == 'yaw_stage_not_following'
+
+
+def test_yaw_dead_stage_is_hard_even_before_the_gyro_sign_is_known():
+    # Bench 2026-11-25: the yaw motor turned while the stage stayed put (gyro and image unchanged).
+    mon = YawSlipMonitor()
+    w = yaw_run(mon, 0.1, 0.0, seconds=3.5)
+    assert [x.hard for x in w] == [True] and w[0].kind == 'yaw_stage_not_following'
+
+
+def test_yaw_backlash_reversals_are_not_hard():
+    # 35 mrad of play (bench 2026-11-25: 27-37 mrad), reversing every 0.4 s at 0.3 rad/s for 20 s.
+    mon = YawSlipMonitor(gyro_sign=1.0); enc = stage = 0.0; play = 0.035; out = []; dt = 0.01
+    for i in range(2000):
+        t = i * dt; rate = 0.3 if (i // 40) % 2 == 0 else -0.3
+        new_enc = enc + rate * dt
+        lo, hi = new_enc - play / 2, new_enc + play / 2
+        new_stage = min(max(stage, lo), hi)
+        out += mon.update(t, enc, (new_stage - stage) / dt if i else 0.0)
+        enc, stage = new_enc, new_stage
+    assert not [x for x in out if x.hard]
+
+
+def test_yaw_hard_warning_rearms_only_after_rest():
+    mon = YawSlipMonitor()
+    first = yaw_run(mon, 0.1, 0.0, seconds=6)
+    assert len([x for x in first if x.hard]) == 1
+    enc = 0.6; out = []
+    for i in range(300):  # 3 s at rest
+        out += mon.update(6 + i * 0.01, enc, 0.0)
+    for i in range(400):  # dead again
+        out += mon.update(9 + i * 0.01, enc, 0.0); enc += 0.1 * 0.01
+    assert len([x for x in out if x.hard]) == 1
 
 
 def test_yaw_small_moves_not_judged():
@@ -115,12 +150,16 @@ def test_yaw_sign_learned_then_judged():
     enc = 3 * 0.5; w = []
     for i in range(300):
         w += mon.update(3 + i * 0.01, enc, -0.25); enc += 0.5 * 0.01
-    assert [x.kind for x in w] == ['yaw_gyro_disagree']
+    assert [x.kind for x in w if not x.hard] == ['yaw_gyro_disagree']
+    assert [x.kind for x in w if x.hard] == ['yaw_stage_not_following']  # half the motion lost: stop
 
 
 def test_yaw_sign_not_learned_from_inconsistent_window():
     mon = YawSlipMonitor()
-    assert yaw_run(mon, 0.5, 0.1, seconds=3) == [] and mon.gyro_sign is None
+    w = yaw_run(mon, 0.5, 0.1, seconds=3)
+    assert mon.gyro_sign is None
+    # The stage turns 20 % of the motor: the sign cannot be learned, but the dead-stage rule stops it anyway.
+    assert [(x.kind, x.hard) for x in w] == [('yaw_stage_not_following', True)]
 
 
 def test_status_bar_shows_latest_slip():

@@ -50,6 +50,7 @@ class SlipWarning:
     value_rad: float
     limit_rad: float
     t_s: float
+    hard: bool = False  # the stage is not following the motor: motion must stop (bench 2026-11-25)
 
     def message(self) -> str:
         return (f'{self.kind}: {math.degrees(self.value_rad):.2f} deg > {math.degrees(self.limit_rad):.2f} deg'
@@ -138,6 +139,18 @@ class YawSlipMonitor:
     # Gyro-to-encoder sign; None = learn from the first judged window whose ratio is within 30 % of +-1
     # (not yet measured on the rig). Windows are not judged until the sign is known.
     gyro_sign: float | None = None
+    # Hard detection (bench 2026-11-25: the yaw motor turned 28 deg .. 2.1 rad while the stage stayed put; the
+    # controller kept winding it). Dead stage, sign-free: `dead_windows` consecutive judged windows in which the
+    # stage turns less than `dead_ratio` of the motor's >= min_move. Divergence, once the sign is known: within
+    # one motion episode (reset after `still_reset_s` at rest) motor and stage drift apart by > hard_limit_rad.
+    dead_ratio: float = 0.3
+    dead_windows: int = 2
+    hard_limit_rad: float = math.radians(10.0)
+    still_reset_s: float = 2.0
+    _dead: int = 0
+    _diverge: float = 0.0
+    _still_since: float | None = None
+    _hard: bool = False
     _prev: tuple[float, float] | None = None
     _win_t0: float | None = None
     _enc0: float = 0.0
@@ -155,10 +168,29 @@ class YawSlipMonitor:
         if abs(enc_rate) < self.still_rate_rad_s:
             k = min(1.0, dt / self.bias_tau_s)
             self.bias_rad_s += k * (gyro_yaw_rad_s - self.bias_rad_s)
-        self._gyro_int += (gyro_yaw_rad_s - self.bias_rad_s) * dt
+            self._still_since = t_s if self._still_since is None else self._still_since
+            if t_s - self._still_since >= self.still_reset_s:
+                self._diverge = 0.0; self._hard = False
+        else:
+            self._still_since = None
+        stage_rate = gyro_yaw_rad_s - self.bias_rad_s
+        self._gyro_int += stage_rate * dt
+        if self.gyro_sign is not None:
+            self._diverge += (yaw_enc_rad - pe) - self.gyro_sign * stage_rate * dt
+            if abs(self._diverge) > self.hard_limit_rad and not self._hard:
+                self._hard = True
+                out.append(SlipWarning('yaw_stage_not_following', 'yaw', abs(self._diverge), self.hard_limit_rad, t_s, True))
         self._prev = (t_s, yaw_enc_rad)
         if t_s - self._win_t0 >= self.window_s:
             enc_move = yaw_enc_rad - self._enc0
+            if abs(enc_move) >= self.min_move_rad:
+                self._dead = self._dead + 1 if abs(self._gyro_int) < self.dead_ratio * abs(enc_move) else 0
+                if self._dead >= self.dead_windows and not self._hard:
+                    self._hard = True
+                    out.append(SlipWarning('yaw_stage_not_following', 'yaw', abs(enc_move) - abs(self._gyro_int),
+                                           self.dead_ratio * abs(enc_move), t_s, True))
+            elif abs(enc_move) < self.still_rate_rad_s * self.window_s:
+                self._dead = 0
             if abs(enc_move) >= self.min_move_rad and self.gyro_sign is None:
                 ratio = self._gyro_int / enc_move
                 if abs(abs(ratio) - 1.0) <= 0.3:

@@ -165,6 +165,12 @@ class HilMotionOwner(SoftwareMotionOwner):
             collect=getattr(self.serial,'collect_async',None)
             if collect is not None:collect()  # replies to non-blocking motion sends; a refusal raises here
             self.bridge.backend.refresh(reuse=reuse_status)
+            lost=getattr(self.bridge.backend,'stage_lost',None)
+            if lost:
+                # The yaw stage stopped following the motor (loose coupling/blocked stage, bench 2026-11-25): the
+                # controller would keep winding the motor (28 deg .. 2.1 rad). Stop; one Enable retries.
+                self.bridge.backend.stage_lost=None
+                raise ValueError('yaw stage not following the motor -- motors stopped; check the coupling ('+lost+')')
             self._grant(self.bridge.token,serial_session=self.bridge.backend.status_cache['serial_session'])
             now_ns=self._latest_panel()
             if self.hil_state in ('disabled','fault'):return  # a drained sample may have revoked

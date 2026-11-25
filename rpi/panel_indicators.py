@@ -223,6 +223,7 @@ class PanelIndicators:
         self._retired_hardware_sessions: set[str] = set()
         self._hardware_available = False
         self._fire_by_manual = False  # lamp currently held on only by the manual exception
+        self._real_backend_rx: float | None = None  # newest resident pose from the real (HIL) backend
 
     def on_perception(self, payload: bytes | str, now_s: float) -> bool:
         snapshot = perception_snapshot_from_json(payload)
@@ -242,7 +243,11 @@ class PanelIndicators:
     def on_resident_hardware(self,payload,now_s):
         from common.runtime_state import MotionPose
         pose=MotionPose.model_validate_json(payload)
-        return self.on_hardware(pose.state.model_dump_json(),now_s)
+        accepted=self.on_hardware(pose.state.model_dump_json(),now_s)
+        if accepted:
+            # Real motors under a HIL session: keep the lamp-powered FIRE CTRL contact readable (see state()).
+            self._real_backend_rx=now_s if pose.token.backend=='real' else None
+        return accepted
 
     def on_hardware(self, payload: bytes | str, now_s: float) -> bool:
         state = CamState.model_validate_json(payload)
@@ -282,7 +287,13 @@ class PanelIndicators:
         elif self._snapshot is not None:
             seen = {t.track_id for t in self._snapshot.tracks if t.missed_frames == 0 and t.confidence > 0}
             self.fire.update(bool(seen or any(d.confidence > 0 for d in self._snapshot.detections)), now_s)
-        if roi_available and not emergency:
+        # HIL exception (user 2026-11-25): while the real motors are under a HIL session the lamp stays on, so the
+        # lamp-powered FIRE CTRL contact stays readable. Lit only from detections, the lamp flickered in automatic
+        # YOLO; each dark moment made FIRE CTRL unreadable, the bridge withdrew the arming and a switch left ON
+        # never re-armed ("UI armed, no movement"). Lamp only: FIRE CTRL must still read ON, OFF/E-stop stop.
+        hil_live = (self._real_backend_rx is not None
+                    and 0 <= now_s - self._real_backend_rx < self.hardware_stale_s)
+        if (roi_available or hil_live) and not emergency:
             self.fire.update(True, now_s)
         elif not fresh:
             # ROI lamp availability is a separate short lease. Its expiry
@@ -292,7 +303,7 @@ class PanelIndicators:
         if fresh and self._snapshot is not None:
             target_lit = target_lit or any(t.missed_frames == 0 and t.confidence > 0 for t in self._snapshot.tracks) \
                 or any(d.confidence > 0 for d in self._snapshot.detections)
-        target_lit = target_lit or (roi_available and not emergency)
+        target_lit = target_lit or ((roi_available or hil_live) and not emergency)
         if manual_active and not emergency:
             # Manual exception: keep the lamp-powered FIRE CTRL contact readable in manual.
             self.fire.update(True, now_s)

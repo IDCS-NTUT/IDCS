@@ -426,3 +426,44 @@ def test_manual_exception_does_not_change_target_lamp_or_depend_on_the_contacts(
     assert lamps.state(.1, roi_available=True, manual_active=True).fire_control_lamp
     assert not lamps.state(.2, manual_active=False).fire_control_lamp  # ROI lease gone: existing immediate-off rule
 
+
+
+def resident_pose(stamp, backend="real"):
+    from common.runtime_state import MotionPose, RuntimeToken
+    token = RuntimeToken(coordinator_session="c", source_session="s", source_generation=1, tracking_revision=0,
+                         backend_epoch=1, backend=backend, profile_digest="0" * 64)
+    state = CamState(frame_id=stamp, src_ts_ms=stamp, state_monotonic_ns=stamp, pan_sample_monotonic_ns=stamp,
+                     tilt_sample_monotonic_ns=stamp, pan=0, tilt=0, hardware_available=backend == "real")
+    return MotionPose(token=token, state=state).model_dump_json(exclude_none=True)
+
+
+def test_hil_session_keeps_fire_control_lamp_without_detections_and_estop_drops_it():
+    # Bench 2026-11-25: lit only from detections, the lamp flickered in automatic YOLO; every dark moment made
+    # FIRE CTRL unreadable, the bridge withdrew the arming and a switch left ON never re-armed.
+    lamps = PanelIndicators()
+    lamps.on_perception(snapshot(seen=False, selected=False), 0)
+    assert lamps.on_resident_hardware(resident_pose(1), 0.0)
+    assert lamps.state(0.0).fire_control_lamp
+    for i in range(2, 30):  # 1.4 s with no target in view, real motors under HIL
+        lamps.on_perception(snapshot(i, seen=False, selected=False), i * .05)
+        lamps.on_resident_hardware(resident_pose(i), i * .05)
+        assert lamps.state(i * .05).fire_control_lamp
+    # E-stop: the HIL exception stops holding the lamp (dark after the ordinary off-delay; lamp grants nothing).
+    lamps.on_resident_hardware(resident_pose(30), 1.5)
+    lamps.state(1.5, emergency=True)
+    lamps.on_perception(snapshot(31, seen=False, selected=False), 2.6)
+    lamps.on_resident_hardware(resident_pose(31), 2.6)
+    assert not lamps.state(2.6, emergency=True).fire_control_lamp
+
+
+def test_software_backend_or_stale_pose_does_not_hold_the_lamp():
+    lamps = PanelIndicators()
+    lamps.on_perception(snapshot(seen=False, selected=False), 0)
+    lamps.on_resident_hardware(resident_pose(1, backend="simulated"), 0.0)
+    assert not lamps.state(0.0).fire_control_lamp
+    lamps.on_resident_hardware(resident_pose(2), 0.1)
+    assert lamps.state(0.1).fire_control_lamp
+    lamps.on_perception(snapshot(3, seen=False, selected=False), 0.7)
+    assert lamps.state(0.7).fire_control_lamp  # off-delay only
+    lamps.on_perception(snapshot(4, seen=False, selected=False), 1.7)
+    assert not lamps.state(1.7).fire_control_lamp  # pose 1.6 s old: no HIL hold, off-delay expired

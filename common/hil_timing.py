@@ -67,6 +67,11 @@ class HilTuning:
     render_model_max_error_mrad: float = 10.0  # model off after 3 consecutive read-vs-prediction errors above
     nice: int = -10                          # session drop-in CPU priority for control-path units
     f5_limit_targets: bool = True            # soft mode: F5 target at the travel limit, speed only (>= 1 RPM)
+    yaw_backlash_mrad: float = 105.0         # soft mode: yaw lost motion compensated (0 = off); 4.8-6.5 deg per
+                                             # reversal, IMU sweep 2026-11-25; jetson.motion.backlash
+    yaw_backlash_max_mrad: float = 175.0     # upper bound of the IMU width estimate
+    yaw_backlash_takeup_rad_s: float = 0.4   # fastest gap take-up rate
+    yaw_backlash_adapt: bool = True          # IMU estimate updates the width
     motion_multi_frame: bool = False         # one 0xFC frame per motion batch; OFF: on the bench (2026-11-24)
                                              # it made pitch oscillate 20-30 deg p-p at ~2.8 Hz and yaw slow
     strict_checks: bool = False              # motion-quality checks stop motion (True) or warn (False, user

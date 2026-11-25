@@ -60,6 +60,12 @@ class RealMotionBackend:
         # Coupling-slip warnings (never faults): encoders vs each other and vs the pitch-stage IMU.
         # imu: optional provider with latest(now_ns) -> ImuSample|None (jetson.motion.imu_sampler).
         self.imu=imu;self.imu_mount=ImuMount()
+        from jetson.motion.backlash import YawBacklash
+        tun=hil_timing.tuning()
+        self.yaw_backlash=YawBacklash(0.0 if soft_check.strict() else tun.yaw_backlash_mrad/1000,
+            max_width_rad=tun.yaw_backlash_max_mrad/1000,takeup_rate_rad_s=tun.yaw_backlash_takeup_rad_s,
+            adapt=tun.yaw_backlash_adapt)
+        self._imu_yaw_rate=None;self.last_controller_rates=(0.,0.)
         self.pitch_slip=PitchSlipMonitor();self.yaw_slip=YawSlipMonitor()
         self.slip_warnings=[];self.slip_error=None
         self.refresh()
@@ -140,7 +146,7 @@ class RealMotionBackend:
             # where it was, so resumed motion ramps up from zero at the envelope limit instead of faulting
             # (rehearsal 2026-11-23). A jump between two moving speeds without a zero still faults.
             self.ramp_from_hold=True
-        pose=self.sample(now_ns);envelope=self.grant.envelope
+        pose=self._samples(now_ns)[0];envelope=self.grant.envelope  # motor space for the F5 logic
         rates=(command.intent.yaw_rate_rad_s,command.intent.pitch_rate_rad_s)
         if max(map(abs,rates))>envelope.rate_limit:
             soft_check.check('rate','rate exceeds approved envelope')
@@ -180,6 +186,10 @@ class RealMotionBackend:
                 soft_check.check('first_accel','first command exceeds approved acceleration')
                 cap=envelope.acceleration_limit*.02
                 rates=tuple(max(-cap,min(cap,r)) for r in rates)
+        # Yaw lost motion: cross the gap quickly when the demand points against it (jetson.motion.backlash);
+        # the controller's own rate is kept for the next acceleration check and the render model.
+        self.last_controller_rates=rates
+        rates=(self.yaw_backlash.rate(rates[0],pose.yaw,envelope.rate_limit),rates[1])
         if envelope.actuation=='f5_lead':return self._apply_f5(command,rates,pose,now_ns)
         from common.gimbal.f6_speed import f6_level_for_rate,f6_level_speed_rad_s
         # Reserve the measured quantized pulse, which can be faster than a
@@ -433,6 +443,10 @@ class RealMotionBackend:
         return None
 
     def sample(self,now_ns):
+        """Published pose: yaw is the camera-stage estimate (motor minus lost motion, jetson.motion.backlash)."""
+        return self._samples(now_ns)[1]
+
+    def _samples(self,now_ns):
         # The owner refreshes before taking publication/decision time. A
         # synchronous status RPC here could acquire samples AFTER that time.
         status=self.status_cache
@@ -471,22 +485,33 @@ class RealMotionBackend:
         if len(pitch)==2 and self._pitch_twist_fault(abs(values[pitch[0].address]-values[pitch[1].address]),now_ns):
             soft_check.check('dual_pitch','dual-pitch divergence')
         self._slip_check(now_ns,values,yaw,pitch)
+        motor_yaw=values[yaw.address];motor_yaw_rate=rates[yaw.address];bl=self.yaw_backlash
+        bl.observe(now_ns,motor_yaw,motor_yaw_rate,self._imu_yaw_rate)
+        stage_yaw=bl.stage(motor_yaw)
+        d=(1 if motor_yaw_rate>0 else -1) if motor_yaw_rate else 0
+        stage_yaw_rate=0.0 if (bl.enabled and bl.remaining(d,motor_yaw)>1e-4) else motor_yaw_rate
         model=getattr(self,'render_model',None)
         if model is not None:
-            commanded=getattr(self,'last_rates',(0.,0.))
-            model.observe('yaw',stamps[yaw.address],values[yaw.address],rates[yaw.address],commanded[0])
+            commanded=getattr(self,'last_controller_rates',(0.,0.))
+            model.observe('yaw',stamps[yaw.address],stage_yaw,stage_yaw_rate,commanded[0])
             model.observe('pitch',stamps[pitch[0].address],values[pitch[0].address],rates[pitch[0].address],commanded[1])
-        return PoseSample(now_ns,values[yaw.address],values[pitch[0].address],rates[yaw.address],rates[pitch[0].address],True,
-            stamps[yaw.address],min(stamps[a.address] for a in pitch))
+        pitch_stamp=min(stamps[a.address] for a in pitch)
+        motor=PoseSample(now_ns,motor_yaw,values[pitch[0].address],motor_yaw_rate,rates[pitch[0].address],True,
+            stamps[yaw.address],pitch_stamp)
+        stage=PoseSample(now_ns,stage_yaw,values[pitch[0].address],stage_yaw_rate,rates[pitch[0].address],True,
+            stamps[yaw.address],pitch_stamp)
+        return motor,stage
 
     def render_pose(self,now_ns):
         """Calculated (yaw, pitch, yaw_rate, pitch_rate) for the SIM renderer, or None (jetson.motion.render_model)."""
         model=getattr(self,'render_model',None)
-        return None if model is None else model.pose(now_ns,getattr(self,'last_rates',(0.,0.)))
+        return None if model is None else model.pose(now_ns,getattr(self,'last_controller_rates',(0.,0.)))
 
     def render_model_stats(self):
         model=getattr(self,'render_model',None)
-        return None if model is None else model.stats()
+        value=None if model is None else model.stats()
+        if value is not None and self.yaw_backlash.enabled:value=dict(value,yaw_backlash=self.yaw_backlash.stats())
+        return value
 
     def _slip_check(self,now_ns,values,yaw,pitch):
         # Warning-only: any failure here is recorded and must never affect motion.
@@ -500,7 +525,8 @@ class RealMotionBackend:
                 warnings+=self.pitch_slip.update(t,ups[0],ups[-1],imu_pitch_up_rad(ax,ay,az,self.imu_mount),
                     math.sqrt(gx*gx+gy*gy+gz*gz))
                 pitch_up=sum(ups)/len(ups)
-                warnings+=self.yaw_slip.update(t,values[yaw.address],imu_yaw_rate(gx,gz,pitch_up,self.imu_mount))
+                self._imu_yaw_rate=imu_yaw_rate(gx,gz,pitch_up,self.imu_mount)
+                warnings+=self.yaw_slip.update(t,values[yaw.address],self._imu_yaw_rate)
             elif len(pitch)==2:
                 warnings+=self.pitch_slip.update(t,ups[0],ups[1])
             for w in warnings:

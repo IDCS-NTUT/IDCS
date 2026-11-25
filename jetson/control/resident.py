@@ -46,6 +46,9 @@ class ResidentControlProfile:
     # pitch at 1 rad/s^2 over-runs its stops and limit-cycles). None = the shared acceleration_limit.
     yaw_acceleration_limit: float | None = None
     pitch_acceleration_limit: float | None = None
+    # Soft error deadbands per axis (see AxisPIDConfig.deadband_rad); 0 = none.
+    yaw_deadband_rad: float = 0.
+    pitch_deadband_rad: float = 0.
     feedforward_scale: float = 0.
     predict: float = 0.
     max_travel_rad: float = 3.
@@ -80,6 +83,8 @@ class ResidentControlProfile:
         for value in (self.yaw_acceleration_limit, self.pitch_acceleration_limit):
             if value is not None and not 0 < value <= 20:
                 raise ValueError('invalid per-axis acceleration limit')
+        if not (0 <= self.yaw_deadband_rad <= .1 and 0 <= self.pitch_deadband_rad <= .1):
+            raise ValueError('deadband must be in [0, 0.1] rad')
         if not (0 <= self.feedforward_scale <= 1 and 0 <= self.predict <= 1):
             raise ValueError('feedforward/prediction scales must be in [0,1]')
         if not (0 < self.max_travel_rad <= math.pi and 0 < self.max_capture_age_ms <= 250):
@@ -102,6 +107,7 @@ class ResidentControlProfile:
             rate_limit=float(raw['rate_limit_rad_s']),acceleration_limit=float(raw.get('accel_limit_rad_s2',3.5)),
             yaw_acceleration_limit=_optional(raw.get('yaw_accel_limit_rad_s2')),
             pitch_acceleration_limit=_optional(raw.get('pitch_accel_limit_rad_s2')),
+            yaw_deadband_rad=float(raw.get('yaw_deadband_rad',0.)),pitch_deadband_rad=float(raw.get('pitch_deadband_rad',0.)),
             feedforward_scale=float(raw.get('feedforward_scale',0)),predict=float(raw.get('predict',0)),
             max_travel_rad=float(raw['max_travel_rad']),source_clock=source_clock,
             max_capture_age_ms=int(raw.get('max_capture_age_ms',150)),
@@ -126,9 +132,11 @@ class ResidentControlProfile:
 
     def core(self, *, active: bool):
         yaw = AxisPIDConfig(self.yaw_kp, 0., 0., 0., self.rate_limit,
-                            self.acceleration_limit if self.yaw_acceleration_limit is None else self.yaw_acceleration_limit)
+                            self.acceleration_limit if self.yaw_acceleration_limit is None else self.yaw_acceleration_limit,
+                            self.yaw_deadband_rad)
         pitch = AxisPIDConfig(self.pitch_kp, 0., 0., 0., self.rate_limit,
-                              self.acceleration_limit if self.pitch_acceleration_limit is None else self.pitch_acceleration_limit)
+                              self.acceleration_limit if self.pitch_acceleration_limit is None else self.pitch_acceleration_limit,
+                              self.pitch_deadband_rad)
         if self.source_clock not in ('jetson_monotonic', 'pc_monotonic'):
             raise ValueError('unsupported source clock')
         return VideoControllerCore(BasicPID(yaw, pitch), VideoControllerPolicy(

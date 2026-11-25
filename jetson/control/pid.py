@@ -21,16 +21,19 @@ class AxisPIDConfig:
     integral_limit_rad_s: float
     rate_limit_rad_s: float
     acceleration_limit_rad_s2: float
+    # Soft error deadband for P and I (bench 2026-11-25): errors inside it give no feedback rate (hold), outside the
+    # rate grows from 0 (no jump). Real drives step on tiny sub-RPM commands; detector noise is ~10 mrad.
+    deadband_rad: float = 0.0
 
     def __post_init__(self) -> None:
         values = (
             self.kp, self.ki, self.kd, self.integral_limit_rad_s,
-            self.rate_limit_rad_s, self.acceleration_limit_rad_s2,
+            self.rate_limit_rad_s, self.acceleration_limit_rad_s2, self.deadband_rad,
         )
         if not all(math.isfinite(value) for value in values):
             raise ValueError("PID parameters must be finite")
-        if min(self.kp, self.ki, self.kd, self.integral_limit_rad_s) < 0:
-            raise ValueError("PID gains and integral limit must be nonnegative")
+        if min(self.kp, self.ki, self.kd, self.integral_limit_rad_s, self.deadband_rad) < 0:
+            raise ValueError("PID gains, integral limit and deadband must be nonnegative")
         if self.rate_limit_rad_s <= 0 or self.acceleration_limit_rad_s2 <= 0:
             raise ValueError("rate and acceleration limits must be positive")
 
@@ -96,6 +99,8 @@ class BasicPID:
     def _axis(self, axis: int, error: float, measured_rate: float,
               feedforward: float, dt_s: float) -> AxisPIDDecision:
         config = self._config[axis]
+        if config.deadband_rad:
+            error = math.copysign(max(0.0, abs(error) - config.deadband_rad), error)
         proportional = config.kp * error
         derivative = -config.kd * measured_rate
         trial_integral = max(

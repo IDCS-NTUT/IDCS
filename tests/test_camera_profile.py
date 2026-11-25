@@ -50,6 +50,8 @@ def test_per_axis_acceleration_defaults_to_shared_and_reaches_each_axis_pid(monk
     real = resident.BasicPID
     monkeypatch.setattr(resident, 'BasicPID', lambda yaw, pitch: seen.append((yaw, pitch)) or real(yaw, pitch))
     data = _base()
+    for key in ('yaw_accel_limit_rad_s2', 'pitch_accel_limit_rad_s2'):  # base sets them since 2026-11-25
+        data['controller'].pop(key, None)
     shared = ResidentControlProfile.from_config(data, source_clock='jetson_monotonic')
     assert shared.yaw_acceleration_limit is None and shared.pitch_acceleration_limit is None
     shared.core(active=False)
@@ -64,6 +66,27 @@ def test_per_axis_acceleration_defaults_to_shared_and_reaches_each_axis_pid(monk
         ResidentControlProfile(pitch_acceleration_limit=0.0)
     validate_fields({'controller': {'yaw_accel_limit_rad_s2': 1.0, 'pitch_accel_limit_rad_s2': 2.0,
                                     'camera': {'pitch_accel_limit_rad_s2': 2.5}}}, overlay=True)
+
+
+def test_soft_deadband_holds_inside_and_grows_from_zero_outside(monkeypatch):
+    # Bench 2026-11-25: real drives step on tiny sub-RPM commands; detector noise ~10 mrad.
+    from jetson.control.pid import AxisPIDConfig, BasicPID
+    cfg = AxisPIDConfig(5.0, 1.0, 0.0, 1.0, 1.0, 100.0, deadband_rad=0.01)
+    pid = BasicPID(cfg, cfg)
+    inside = pid._axis(0, 0.008, 0.0, 0.0, 0.02)
+    assert inside.proportional_rad_s == 0.0 and inside.integral_rad_s == 0.0
+    outside = pid._axis(1, -0.03, 0.0, 0.0, 0.02)
+    assert outside.proportional_rad_s == pytest.approx(5.0 * -0.02)  # Kp x (|e| - deadband), sign kept
+    with pytest.raises(ValueError):
+        AxisPIDConfig(5.0, 0.0, 0.0, 0.0, 1.0, 1.0, deadband_rad=-0.01)
+    import jetson.control.resident as resident
+    seen = []
+    real = resident.BasicPID
+    monkeypatch.setattr(resident, 'BasicPID', lambda yaw, pitch: seen.append((yaw, pitch)) or real(yaw, pitch))
+    data = _base(); data['controller'].update(yaw_deadband_rad=0.01, pitch_deadband_rad=0.015)
+    ResidentControlProfile.from_config(data, source_clock='jetson_monotonic').core(active=False)
+    assert [a.deadband_rad for a in seen[-1]] == [0.01, 0.015]
+    validate_fields({'controller': {'yaw_deadband_rad': 0.01, 'camera': {'pitch_deadband_rad': 0.01}}}, overlay=True)
 
 
 def test_resident_operator_builds_the_camera_profile_from_the_camera_section():

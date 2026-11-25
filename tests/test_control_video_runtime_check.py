@@ -71,7 +71,7 @@ def test_sim_hil_overlay_is_live_and_aims_with_the_shared_camera_model(tmp_path:
     assert cfg["snapshot_endpoint"] == "tcp://192.168.0.1:5574"
     assert startup["camera_fov_x_deg"] is None  # no override: shared 135x73 deg model
     assert startup["aim_fov_deg"] == pytest.approx([135.0, 73.0])
-    assert (cfg["yaw_kp"], cfg["feedforward_scale"], cfg["predict"]) == (1.2, 1.0, 0.5)  # Kp 1.2: bench 2026-11-24 camera lock
+    assert (cfg["yaw_kp"], cfg["feedforward_scale"], cfg["predict"]) == (1.2, 0.5, 0.5)  # Kp 1.2: bench 2026-11-24 camera lock; FF 0.5: 2026-11-25
 
 
 def test_runtime_rejects_invalid_config_values(tmp_path: Path) -> None:

@@ -153,6 +153,12 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
         if "gimbal" in after and after["gimbal"].get("pitch_min_rad") == -0.174533:
             assert after["gimbal"]["pitch_max_rad"] == 0.785398
             before.setdefault("gimbal", {}).update(pitch_min_rad=-0.174533, pitch_max_rad=0.785398)
+        # Per-axis acceleration and soft error deadbands (bench 2026-11-25): new keys only.
+        if "controller" in after:
+            for key, value in (("yaw_accel_limit_rad_s2", 1.0), ("pitch_accel_limit_rad_s2", 2.0),
+                               ("yaw_deadband_rad", 0.01), ("pitch_deadband_rad", 0.01)):
+                if key in after["controller"]:
+                    assert after["controller"].pop(key) == value
         # Yaw +-180 deg (user 2026-11-25, direct Ethernet cable after the slip ring failed).
         if "gimbal" in after and after["gimbal"].get("yaw_min_rad") == -3.141593:
             assert after["gimbal"]["yaw_max_rad"] == 3.141593

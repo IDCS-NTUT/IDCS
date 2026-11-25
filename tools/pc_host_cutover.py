@@ -38,6 +38,10 @@ ABSENT_APPROVALS = ('user:codex-pc-absent-20261118', 'user:claude-f5-baud-202611
 # User 2026-11-24: "more flexibility, allow any host on a priority and not fixed setting" -- interim step: the
 # desktop may be the active PC host while the offline laptop is deferred (priority desktop, then laptop).
 DESKTOP_ACTIVE_APPROVAL = 'user:claude-pc-desktop-20261124'
+# Full four-host (both PCs) cutovers. 2026-11-25: user asked for the laptop as active PC host
+# ("test the entire suite of operations using the laptop as host").
+FOUR_HOST_APPROVALS = ('user:codex-two-pc-hosts-20261117', 'user:codex-pi-laptop-20261118',
+                       'user:claude-pc-laptop-20261125')
 
 
 def desktop_active_deferred(value):
@@ -64,7 +68,7 @@ def checked_plan(value):
                 or value['selection']['active_pc_host'] != 'laptop'
                 or value['selection']['operation'] != 'pi-laptop-20261118-candidate6-sealed'):
             raise ValueError('deferred laptop requires the approved, unchanged candidate6 selection')
-    elif approval not in ('user:codex-two-pc-hosts-20261117', 'user:codex-pi-laptop-20261118'):
+    elif approval not in FOUR_HOST_APPROVALS:
         raise ValueError('software-only handoff scope required')
     if value.get('version') != 1 or set(value.get('nodes', {})) != set(participants(value)):
         raise ValueError('exact explicit physical participants required')

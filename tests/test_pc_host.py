@@ -150,6 +150,11 @@ def test_only_the_explicit_unchanged_laptop_selection_allows_deferred_cutover(tm
     del full['deferred_pc']
     with pytest.raises(ValueError, match='participants'):
         check(full)
+    for approval in ('user:claude-pc-laptop-20261125', 'user:codex-pi-laptop-20261118'):
+        with pytest.raises(ValueError, match='participants'):  # approved scope; fails only on the 3-node fixture
+            check(dict(full, approval_ref=approval))
+    with pytest.raises(ValueError, match='software-only handoff scope'):
+        check(dict(full, approval_ref='user:unknown'))
 
 
 def test_stale_manifest_archive_from_earlier_staging_is_refused_before_mutation(tmp_path, monkeypatch):

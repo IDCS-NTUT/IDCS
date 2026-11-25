@@ -74,7 +74,8 @@ class YawBacklash:
 
     # -- IMU width estimate -------------------------------------------------------------------------------
     def observe(self, now_ns: int, motor: float, motor_rate: float, stage_rate: float | None) -> None:
-        """Feed one sample: motor yaw/rate (rad, rad/s) and the IMU stage yaw rate (rad/s, any sign)."""
+        """Feed one sample: motor yaw (rad), the commanded yaw rate (rad/s; segments the moves) and the IMU
+        stage yaw rate (rad/s, any sign)."""
         try:
             last = self._last_ns; self._last_ns = now_ns
             if stage_rate is None or last is None:

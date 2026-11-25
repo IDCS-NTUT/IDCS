@@ -486,7 +486,9 @@ class RealMotionBackend:
             soft_check.check('dual_pitch','dual-pitch divergence')
         self._slip_check(now_ns,values,yaw,pitch)
         motor_yaw=values[yaw.address];motor_yaw_rate=rates[yaw.address];bl=self.yaw_backlash
-        bl.observe(now_ns,motor_yaw,motor_yaw_rate,self._imu_yaw_rate)
+        # Moves are segmented on the controller's commanded yaw rate: the step-count rate is a 20 ms finite
+        # difference that flickers around zero at rest and split moves (no width measurement, bench 2026-11-25).
+        bl.observe(now_ns,motor_yaw,getattr(self,'last_controller_rates',(0.,0.))[0],self._imu_yaw_rate)
         stage_yaw=bl.stage(motor_yaw)
         d=(1 if motor_yaw_rate>0 else -1) if motor_yaw_rate else 0
         stage_yaw_rate=0.0 if (bl.enabled and bl.remaining(d,motor_yaw)>1e-4) else motor_yaw_rate

@@ -32,8 +32,8 @@
   implementation/acceptance: `docs/resident_runtime_implementation.md`.
   A software cutover never grants physical activation authority.
 - Verification: read `docs/verification_strategy.md`; record results in
-  `docs/journal.md` (newest entries at the end). The closed
-  `docs/deepstream_migration_journal.md` holds entries up to 2026-10-19.
+  `/home/idcs/Desktop/project/JOURNAL/journal.md` (single journal, newest entries at the end). The closed
+  `/home/idcs/Desktop/project/JOURNAL/deepstream_migration_journal.md` holds entries up to 2026-10-19.
 - ROI/VPI tools: `docs/visual_lock.md`. Preserved pre-cleanup handover:
   `docs/archive/agents-20261007-before-consolidation.md`; this archive is
   historical, not authority for current paths or commands.

@@ -6,7 +6,7 @@ the operator from the panel, without an AI agent.
 
 **Read before acting:** `docs/operations_runbook.md` (system map, safety model, panel workflow, situations and
 fixes, releases, laptop). Data for analysis/graphs: `/home/idcs/Desktop/project/DATA/README.md` (+ catalog.json).
-History/decisions/evidence: `docs/journal.md` on branch `claude/system1-threat` (worktree IDCS-wt-system1);
+History/decisions/evidence: `/home/idcs/Desktop/project/JOURNAL/journal.md` (the single journal, outside git; see its README);
 grep it for any topic. Bench tools: `tools/bench/README.md`. AGENTS.md is the older Codex guide.
 
 ## Working rules (user decisions; follow them)
@@ -17,7 +17,7 @@ grep it for any topic. Bench tools: `tools/bench/README.md`. AGENTS.md is the ol
 - Never: firmware homing (91H); raise motor working/hold current without the user; acceleration byte 0 on pitch;
   push to git; send the user's email anywhere; print 802.1X values. Passwords only via temporary askpass files.
 - Keep all hardware test data (archive incl. aborted runs, with a manifest). Never delete bench data.
-- Journal: append to docs/journal.md (branch claude/system1-threat) at every milestone, same turn.
+- Journal: append to /home/idcs/Desktop/project/JOURNAL/journal.md at every milestone, same turn (never to a docs/journal.md copy).
 - Commits end with `Co-Authored-By: Claude <noreply@anthropic.com>`-style trailer as instructed by the harness.
 - Releases/installs are authorized (announce them). Rehearse end to end (scripted) before calling the user to
   the panel; unit tests are not readiness. Long jobs: `systemd-run --user`, not nohup.

@@ -4,7 +4,7 @@ Status 2026-11-25 night: release `f5-laptop-20261125-candidate53`, **laptop is t
 inactive). Pi display runs a dev tree (ROI lamp fix 3ceb8626, see section 6). Verified 2026-11-25 with the laptop:
 SIM / SIM HIL / Camera manual, Camera ROI lock (lit room), pitch direction after the rework (IMU). Open: camera-loop
 gains (section 4), yaw lost motion 2.4-4 deg, ROI menu exit (section 3). Rollback: candidate52 / candidate50 (desktop).
-History and evidence: `docs/journal.md` on branch `claude/system1-threat`. Data: `/home/idcs/Desktop/project/DATA/README.md`.
+History and evidence: `/home/idcs/Desktop/project/JOURNAL/journal.md` (single journal). Data: `/home/idcs/Desktop/project/DATA/README.md`.
 
 ## 1. System map
 | Host | Address | Units | Role |

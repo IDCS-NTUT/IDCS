@@ -86,7 +86,7 @@ controller:
 resident_hil:
   enabled: false
   # Axes and travel for the panel-test grant (soft mode): yaw +-5 turns, pitch -10..45 deg (user 2026-11-22/24).
-  envelope_file: deploy/hil/envelope-yaw-b-20261124-open.json  # pitch on B alone; A disabled at bus open (2026-11-24)
+  envelope_file: deploy/hil/envelope-yaw-b-20261125.json  # pitch B signs -1 (stage reversed after the 2026-11-25 rework, IMU-checked); yaw +-pi (direct Ethernet cable, user)
   # Safety limits: bound into every HIL grant envelope (timing_limits); the motion and serial owners refuse a
   # grant whose limits differ from these. Changing one needs a new grant. (common/hil_timing.py)
   limits:
@@ -121,7 +121,7 @@ resident_hil:
     render_model_horizon_ms: 80.0    # SIM HIL calculated render pose: newest step read at most this old
     render_model_max_error_mrad: 10.0  # model off after 3 consecutive read-vs-prediction errors above this
     f5_limit_targets: true           # F5 target at the travel limit while moving >= 1 RPM (user 2026-11-24)
-    yaw_backlash_mrad: 105.0         # yaw lost motion 4.8-6.5 deg per reversal (IMU sweep 2026-11-25); 0 = off
+    yaw_backlash_mrad: 0.0           # off until re-tested on the reworked yaw (2.4-4.0 deg per reversal, 2026-11-25); 0 = off
     yaw_backlash_max_mrad: 175.0
     yaw_backlash_takeup_rad_s: 0.4
     yaw_backlash_adapt: true         # IMU-integrated stage travel updates the width (user 2026-11-25)

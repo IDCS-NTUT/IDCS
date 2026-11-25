@@ -983,3 +983,17 @@ def test_soft_mode_power_up_software_source_resumes_with_the_bus_never_opened(mo
         assert f.bridge.bridge.backend.kind=='simulated' and f.bridge.bridge.fault is None
         assert not f.bus.calls                      # nothing was written to the motors
     finally:f.transaction.close()
+
+
+def test_active_envelope_2026_11_25_pitch_b_reversed_and_yaw_within_half_turn():
+    # Stage reversed after the 2026-11-25 rework (IMU-checked); direct Ethernet cable -> yaw +-pi (user).
+    import json, math, yaml
+    from pathlib import Path
+    cfg = yaml.safe_load(Path('configs/base/controller.yaml').read_text())
+    path = cfg['resident_hil']['envelope_file'] if 'resident_hil' in cfg else None
+    assert path == 'deploy/hil/envelope-yaw-b-20261125.json'
+    e = json.loads(Path(path).read_text())
+    b = next(a for a in e['axes'] if a['address'] == 3)
+    assert (b['motor_sign'], b['feedback_sign']) == (-1, -1)
+    assert e['yaw_min'] == pytest.approx(-math.pi, abs=1e-5) and e['yaw_max'] == pytest.approx(math.pi, abs=1e-5)
+    assert [a['address'] for a in e['axes']] == [1, 3]

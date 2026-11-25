@@ -18,3 +18,10 @@ hour, so it is assembled at the bench at activation (docs/resident_hil_mode.md: 
 | agreement_rad | 0.04 | encoder vs step count under load: stops up to ~1.4 deg |
 | pitch_divergence_rad | 0.5 deg | unused with one pitch axis (schema requires it) |
 | stop_margin_rad | 0.035 | loaded stop overshoot up to ~1.4 deg at 2 rad/s^2 |
+
+## 2026-11-25: `envelope-yaw-b-20261125.json` (active)
+
+Same as `envelope-yaw-b-20261124-open.json` except: pitch B (address 3) `motor_sign`/`feedback_sign` -1 -- after the
+yaw/pitch mechanical rework the pitch stage turned opposite to B's counts (IMU: pose -9.25 deg while the stage tilted
++11.9 deg; no driver setting can cause this: MKS 86H Dir is pulse-interface only); yaw travel +-pi (the Ethernet slip
+ring failed, Jetson cabled directly; user limit +-180 deg). Selected by `controller.envelope_file`.

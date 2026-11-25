@@ -464,7 +464,8 @@ def _pipeline_description(
     elif rtp_input_port is not None:
         source = (
             uplink_receiver_head(rtp_input_port,feedback_host=uplink_feedback_host) + "h264parse ! "
-            "nvv4l2decoder name=decoder enable-max-performance=1 ! "
+            # disable-dpb: PC encoders send no B-frames; see resident_ingest.py (laptop VA stream).
+            "nvv4l2decoder name=decoder enable-max-performance=1 disable-dpb=1 ! "
             "queue name=source_queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! mux.sink_0 "
         )
         mux = "nvstreammux name=mux batch-size=1 width=1280 height=720 live-source=true batched-push-timeout=16666 ! "

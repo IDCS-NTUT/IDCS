@@ -54,7 +54,10 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
         # Let the native parser repeat its cached SPS/PPS at the next IDR;
         # neither frame timestamps nor RTP identity are changed.
         'h264parse name=sim_parse ' + ('config-interval=-1 ' if sim_repeat_headers else '') +
-        '! nvv4l2decoder name=decoder enable-max-performance=1 '
+        # disable-dpb: output each frame as decoded. Both PC encoders send no B-frames; the laptop's VA
+        # High-profile stream signals max_dec_frame_buffering=2, which otherwise held two frames
+        # (decoder 34 -> 7.5 ms p50; laptop-host frame age +30 ms vs desktop, 2026-11-25).
+        '! nvv4l2decoder name=decoder enable-max-performance=1 disable-dpb=1 '
         # Decoder allocation reserve is distinct from the depth-one pending
         # decoded handoff. The playout pacer can hold one executing raw frame.
         'num-extra-surfaces=4 ! '

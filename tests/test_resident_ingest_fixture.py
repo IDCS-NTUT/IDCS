@@ -25,3 +25,13 @@ def test_textured_roi_fixture_seed_is_inside_the_exact_moving_patch():
         assert w>=12 and h>=12
         positions.add(left)
     assert len(positions)>100
+
+
+def test_sim_decoder_outputs_without_dpb_hold():
+    # 2026-11-25: the laptop's VA H.264 (High, max_dec_frame_buffering=2) was held two frames by
+    # nvv4l2decoder (34 ms vs 7.5 ms with disable-dpb); PC encoders send no B-frames.
+    from jetson.deepstream.resident_ingest import resident_source_description
+    text = resident_source_description('nvarguscamerasrc ! queue ! mux.sink_0 ', width=1280, height=720, port=5000)
+    sim = text[text.index('name=sim_ingest'):]
+    decoder = sim[sim.index('nvv4l2decoder'):sim.index('!', sim.index('nvv4l2decoder'))]
+    assert 'disable-dpb=1' in decoder

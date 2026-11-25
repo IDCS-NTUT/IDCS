@@ -36,7 +36,7 @@ from common.config import (  # noqa: E402
     resolve_config_paths,
 )
 from common.schemas import ManualControlState  # noqa: E402
-from rpi.manual_control import ManualSwitchIO, map_value_to_rate, read_adc, resolve_gpio_config  # noqa: E402
+from rpi.manual_control import JoystickCentre, ManualSwitchIO, map_value_to_rate, read_adc, resolve_gpio_config  # noqa: E402
 from rpi.panel_indicators import (FaultLamp, PanelIndicators, RoiLampLease, RoiManualCapture,
                                   RoiAutoBlock)  # noqa: E402
 from rpi.remote_panel import RemotePanelMerge  # noqa: E402
@@ -151,6 +151,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=int,
         help="Ignore joystick deltas smaller than this ADC count (20: the stick rests ~14-16 counts off 128, "
              "bench 2026-11-24; user: a small drift must not block operation)",
+    )
+    parser.add_argument(
+        "--joystick-auto-centre",
+        default=True,
+        action=argparse.BooleanOptionalAction,
+        help="Adopt the stick's still rest point as centre while it cannot command motion (MANUAL off or PC "
+             "control); bench 2026-11-25: the rest point wanders past the deadzone",
     )
     parser.add_argument(
         "--invert-yaw",
@@ -558,6 +565,8 @@ def main() -> int:
         last_effective_manual_active = False
         last_effective_control_on = False
         last_emergency = False
+        stick_centre = JoystickCentre()
+        physical_stick_in_use = True  # until the first merge says otherwise: never adopt mid-motion at start
 
         while not stop_event.is_set():
             # Receipt describes the original GPIO/ADC snapshot. No hot keys are
@@ -592,11 +601,15 @@ def main() -> int:
 
             joy_x, joy_y, note = adc_reader.snapshot(max_age_s=.1) if hil_capable else adc_reader.snapshot()
 
+            if args.joystick_auto_centre and stick_centre.update(
+                    (joy_x, joy_y), time.monotonic(), adapt=note is None and not physical_stick_in_use):
+                log.info("joystick centre -> (%.1f,%.1f) (rest point adopted; nominal 128)",
+                         stick_centre.x, stick_centre.y)
             yaw_rate = map_value_to_rate(
-                joy_x, deadzone=args.deadzone, max_rad_s=args.max_rate_rad_s
+                joy_x, deadzone=args.deadzone, max_rad_s=args.max_rate_rad_s, center=stick_centre.x
             )
             pitch_rate = map_value_to_rate(
-                joy_y, deadzone=args.deadzone, max_rad_s=args.max_rate_rad_s
+                joy_y, deadzone=args.deadzone, max_rad_s=args.max_rate_rad_s, center=stick_centre.y
             )
             if invert_yaw:
                 yaw_rate *= -1.0
@@ -617,6 +630,8 @@ def main() -> int:
                 hardware_live=bool(switch_io.indicators.yellow_light),
             )
             merged_manual, merged_emergency = merged.manual, merged.emergency
+            # The physical stick commands motion only in MANUAL while the PC does not hold control.
+            physical_stick_in_use = bool(merged.manual and not merged.status["in_control"])
             yaw_rate, pitch_rate = merged.joystick
             sampled_rates = (float(yaw_rate), float(pitch_rate))
             manual_active = merged.manual

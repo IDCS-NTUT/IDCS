@@ -562,10 +562,47 @@ def read_adc(bus: smbus.SMBus, ch: int) -> int:
     return bus.read_byte(ADC_ADDR)
 
 
-def map_value_to_rate(value: int, *, deadzone: int, max_rad_s: float) -> float:
-    """Convert 8-bit ADC value into signed rad/s with a deadzone."""
+class JoystickCentre:
+    """The stick's rest point, captured on the fly (bench 2026-11-25).
 
-    center = 128
+    The rest point wanders (106..128 counts seen with nobody touching the stick; 22 counts off 128 crept yaw at
+    ~0.17 rad/s in MANUAL and kept the hand-back "centre joystick" from completing). The rest point is adopted only
+    while the stick cannot command motion (``adapt``: MANUAL off, or the PC panel holds control), only when it has
+    been still (spread <= ``still_counts`` for ``still_s``) and only within ``max_offset`` of the nominal centre.
+    Menu navigation needs >= 0.6 of full scale (~77 counts), so a menu push is never adopted. Operator recipe:
+    MANUAL off, let go of the stick for a second, MANUAL on.
+    """
+
+    def __init__(self, *, nominal: int = 128, max_offset: int = 32, still_s: float = 1.0, still_counts: int = 3):
+        self.nominal, self.max_offset, self.still_s, self.still_counts = nominal, max_offset, still_s, still_counts
+        self.x = self.y = float(nominal)
+        self._window: list[tuple[float, int, int]] = []
+
+    def update(self, raw: tuple[int, int], now_s: float, *, adapt: bool) -> bool:
+        """Feed one ADC sample; returns True when the adopted centre moved by >= 1 count."""
+        if not adapt:
+            self._window.clear()
+            return False
+        self._window.append((now_s, int(raw[0]), int(raw[1])))
+        while now_s - self._window[0][0] > self.still_s:
+            self._window.pop(0)
+        if now_s - self._window[0][0] < 0.9 * self.still_s:
+            return False
+        xs = [w[1] for w in self._window]; ys = [w[2] for w in self._window]
+        if max(xs) - min(xs) > self.still_counts or max(ys) - min(ys) > self.still_counts:
+            return False
+        cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
+        if abs(cx - self.nominal) > self.max_offset or abs(cy - self.nominal) > self.max_offset:
+            return False
+        moved = abs(cx - self.x) >= 1.0 or abs(cy - self.y) >= 1.0
+        if moved:
+            self.x, self.y = cx, cy
+        return moved
+
+
+def map_value_to_rate(value: int, *, deadzone: int, max_rad_s: float, center: float = 128) -> float:
+    """Convert 8-bit ADC value into signed rad/s with a deadzone around ``center`` (see JoystickCentre)."""
+
     diff = value - center
     if abs(diff) < deadzone:
         return 0.0

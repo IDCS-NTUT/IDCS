@@ -74,6 +74,38 @@ def atomic_write(path: Path, text: str) -> None:
             os.unlink(temporary)
 
 
+_WARNED_UNKNOWN: set = set()
+
+
+def _without_unknown_overlay_keys(live: Mapping) -> Mapping:
+    """Host-overlay keys this release does not know are ignored here, with a warning.
+
+    The overlay is shared by every unit on the host; a key added by a newer release (or a dev tree) made every unit
+    still on the older code refuse its whole configuration at the next restart (bench 2026-11-25). Typos cannot get
+    in this way: the config agent validates every key against its registry when it is written. Known keys with a
+    bad type/range still fail below. Release (authored) files stay strict.
+    """
+    from common.config_schema import FIELDS
+    unknown = []
+    for key in flatten(live):
+        parts = key.split(".")
+        known = any(".".join(parts[:i]) in FIELDS and FIELDS[".".join(parts[:i])].get("types") != ["map"]
+                    for i in range(1, len(parts))) or key in FIELDS
+        if not known:
+            unknown.append(key)
+    if not unknown:
+        return live
+    import copy
+    import logging
+    cleaned = copy.deepcopy(dict(live))
+    for key in unknown:
+        remove(cleaned, key)
+        if key not in _WARNED_UNKNOWN:
+            _WARNED_UNKNOWN.add(key)
+            logging.getLogger(__name__).warning("live overlay key %s is unknown to this release: ignored", key)
+    return cleaned
+
+
 def runtime_bundle(paths: Sequence[Path | str], *, required_sections=(), overlay=None, base_bundle=None) -> ConfigBundle:
     """Load release stack, then host overlay, then materialize fixed policy."""
     path = live_path()
@@ -88,6 +120,7 @@ def runtime_bundle(paths: Sequence[Path | str], *, required_sections=(), overlay
         live_sources = live_bundle.sources
     else:
         live = {} if overlay is None else overlay
+    live = _without_unknown_overlay_keys(live)
     validate_fields(live, overlay=True)
     merged = merge_config_layers(authored, live)
     validate_config(merged, bridge_limits=authored.get("gimbal"))

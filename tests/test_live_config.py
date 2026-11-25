@@ -110,6 +110,16 @@ def test_unknown_paths_fail_at_startup_and_update(config, path, tmp_path):
         runtime_bundle([file], overlay={})
 
 
+def test_unknown_live_overlay_keys_are_ignored_but_bad_known_values_still_fail():
+    # Bench 2026-11-25: a key added by a newer release/dev tree made units on older code refuse their whole config.
+    paths = resolve_config_paths("configs/base")
+    bundle = runtime_bundle(paths, overlay={"controller": {"pitch_kp": 4.0, "future_key_from_newer_release": 1.0}})
+    assert bundle.data["controller"]["pitch_kp"] == 4.0
+    assert "future_key_from_newer_release" not in bundle.data["controller"]
+    with pytest.raises(ConfigError):
+        runtime_bundle(paths, overlay={"controller": {"pitch_kp": "fast"}})
+
+
 @pytest.mark.parametrize("key", FIXED_VALUES)
 def test_fixed_keys_cannot_be_reintroduced(key):
     from common.live_config import put

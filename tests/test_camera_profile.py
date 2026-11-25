@@ -16,8 +16,11 @@ def test_without_camera_section_camera_profile_equals_shared_real_profile():
     data = _base()
     assert 'camera' not in data['controller']
     camera = ResidentControlProfile.camera_from_config(data)
-    shared = ResidentControlProfile.from_config(data, source_clock='jetson_monotonic')
+    shared = ResidentControlProfile.real_from_config(data, source_clock='jetson_monotonic')
     assert camera == shared
+    # the real-motor speed limit applies to camera real / SIM HIL only (user 2026-11-25: 0.5 rad/s)
+    assert camera.rate_limit == data['controller']['hil_rate_limit_rad_s'] == 0.5
+    assert ResidentControlProfile.from_config(data, source_clock='pc_monotonic').rate_limit == data['controller']['rate_limit_rad_s']
 
 
 def test_camera_section_changes_camera_profile_only():

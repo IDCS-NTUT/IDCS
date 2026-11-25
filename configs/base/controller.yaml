@@ -15,8 +15,10 @@ controller:
   # Kp 2.5 + FF 1.0 / predict 0.5 / sigma 8 -> yaw 9.6 | 48.1 mrad, pitch 7.7 | 39.5 mrad (slow | fast
   # targets), 25-35 % below the previous FF 0.5 / sigma 2 on slow targets. Kp >~4 fails on fast targets.
   yaw_kp: 1.2                # bench 2026-11-24 camera ROI lock: Kp 2.5 limit-cycled yaw +-12 deg at 0.45 Hz
-  pitch_kp: 7.0                # bench 2026-11-24: model sweep 6.4-8.8 at 90 ms; SIM HIL best p95 at 7 (Fast 43.7, Single 29.9 mrad)
-  rate_limit_rad_s: 1.0      # user: >= 1 rad/s (pitch reaches ~0.95 inside its travel at 2 rad/s^2)
+  pitch_kp: 5.0                # 2026-11-25: 7 oscillated on the camera loop (0.25-0.3 rad at ~0.45 Hz), 5 held; SIM HIL with 5 + per-axis accel: Single pitch p95 17-23 mrad
+  rate_limit_rad_s: 1.0      # user: >= 1 rad/s (pitch reaches ~0.95 inside its travel at 2 rad/s^2); also caps the SIM mount
+  hil_rate_limit_rad_s: 0.5  # user 2026-11-25: automatic max speed on the REAL motors (camera real, SIM HIL); the
+                             # software SIM mount keeps rate_limit_rad_s
   # Real loaded gimbal (bench 2026-11-23, F5): at 4 rad/s^2 yaw overshot stops by ~5 deg; at 2 it stops
   # within ~1.4 deg. HIL/camera profile only (the software SIM has its own controller.sim section).
   accel_limit_rad_s2: 2.0
@@ -26,8 +28,8 @@ controller:
   pitch_accel_limit_rad_s2: 2.0
   # Soft error deadband (bench 2026-11-25): hold inside ~detector noise instead of stepping the drives on tiny
   # sub-RPM commands (SIM HIL/camera shake); outside it the rate grows from 0.
-  yaw_deadband_rad: 0.01
-  pitch_deadband_rad: 0.01
+  yaw_deadband_rad: 0.0       # off: SIM test 2026-11-25 -- doubled the error, did not calm (the bridge command deadband does)
+  pitch_deadband_rad: 0.0
   # 1.0 -> 0.5 (user 2026-11-25, as the software SIM profile): FF at 1.0 turned stage lag into yaw runaways and
   # carried 0.27-0.70 rad/s of high-frequency jitter on the 11-24 camera recording.
   feedforward_scale: 0.5
@@ -134,6 +136,8 @@ resident_hil:
     late_completion_grace_ms: 10.0
     render_model_horizon_ms: 80.0    # SIM HIL calculated render pose: newest step read at most this old
     render_model_max_error_mrad: 10.0  # model off after 3 consecutive read-vs-prediction errors above this
+    command_deadband_mrad: 9.0       # sub-RPM targets within 9 mrad of the last one are not sent (SIM HIL 2026-11-25: pitch
+                                     # shake -16 %, Single pitch p95 23 -> 17 mrad)
     f5_limit_targets: true           # F5 target at the travel limit while moving >= 1 RPM (user 2026-11-24)
     yaw_backlash_mrad: 0.0           # off until re-tested on the reworked yaw (2.4-4.0 deg per reversal, 2026-11-25); 0 = off
     yaw_backlash_max_mrad: 175.0

@@ -72,7 +72,7 @@ class HilTuning:
     yaw_backlash_max_mrad: float = 175.0     # upper bound of the IMU width estimate
     yaw_backlash_takeup_rad_s: float = 0.4   # fastest gap take-up rate
     yaw_backlash_adapt: bool = True          # IMU estimate updates the width
-    command_deadband_mrad: float = 0.0       # soft mode: a sub-RPM F5 target within this of the last sent target is not
+    command_deadband_mrad: float = 9.0       # soft mode: a sub-RPM F5 target within this of the last sent target is not
                                              # sent (the driver keeps holding); 0 = off. Bench 2026-11-25: 49-69 % of
                                              # SIM commands are sub-RPM and each became a short drive step (shake).
     motion_multi_frame: bool = False         # one 0xFC frame per motion batch; OFF: on the bench (2026-11-24)

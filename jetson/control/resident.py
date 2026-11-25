@@ -119,12 +119,22 @@ class ResidentControlProfile:
             **_travel_bounds(raw,config.get('gimbal') or {}))
 
     @classmethod
+    def real_from_config(cls, config, *, source_clock):
+        """Profile for the REAL motors (camera real, SIM HIL): controller.hil_rate_limit_rad_s, when set, replaces
+        rate_limit_rad_s (user 2026-11-25: automatic max 0.5 rad/s on the gimbal), which keeps capping the software
+        SIM mount."""
+        raw = dict(config['controller'])
+        if raw.get('hil_rate_limit_rad_s') is not None:
+            raw['rate_limit_rad_s'] = raw['hil_rate_limit_rad_s']
+        return cls.from_config(dict(config, controller=raw), source_clock=source_clock)
+
+    @classmethod
     def camera_from_config(cls, config):
         """Camera-source profile: controller.camera overrides the shared real-gimbal gains (bench 2026-11-25:
         pitch Kp 7, best in SIM HIL, oscillates on the camera loop, where stage slack is in the measurement)."""
         raw = dict(config['controller'])
         raw.update(raw.pop('camera', None) or {})
-        return cls.from_config(dict(config, controller=raw), source_clock='jetson_monotonic')
+        return cls.real_from_config(dict(config, controller=raw), source_clock='jetson_monotonic')
 
     @property
     def digest(self):

@@ -253,7 +253,7 @@ def main(argv=None):
         from jetson.hil_transaction import HilRuntimeTransaction
         transaction=HilRuntimeTransaction(call,serial=HilSerialClient(),grant_reader=ConfiguredGrantReader(),
             boot_id=__import__('pathlib').Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns)
-        hardware_sim_profile=ResidentControlProfile.from_config(bundle.data,source_clock='pc_monotonic')
+        hardware_sim_profile=ResidentControlProfile.real_from_config(bundle.data,source_clock='pc_monotonic')
     runtime=RuntimeMenuActions(transaction,hardware_sim_profile=hardware_sim_profile,camera_profile=ResidentControlProfile.camera_from_config(
         bundle.data),sim_profile=ResidentControlProfile.from_config(
         dict(controller=bundle.data['controller']['sim']),source_clock='pc_monotonic'),

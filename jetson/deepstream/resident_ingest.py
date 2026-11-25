@@ -80,6 +80,54 @@ def resident_source_description(camera_source,*,width,height,port,camera_enabled
     return shared + idle + sim
 
 
+
+# --- SIM input self-recovery (bench 2026-11-25) -------------------------------------------------------------
+# An input branch that errored or wedged cannot be restarted inside the live pipeline (setting a linked bin NULL
+# can deadlock it), so recovery has always been a perception restart -- by hand, three times on 2026-11-25 after
+# the SIM renderer restarted or moved to another PC. When a SIM selection is refused while H.264 access units are
+# still being parsed (a renderer IS streaming) but nothing decodes, perception now restarts itself through its
+# orderly shutdown (systemd Restart=on-failure), at most once per SELF_RESTART_MIN_S.
+SELF_RESTART_GUARD = '/dev/shm/idcs-perception-self-restart'
+SELF_RESTART_MIN_S = 600.0
+restart_reason = None  # read by pipeline.run after teardown: a non-zero exit makes systemd restart perception
+
+
+def sim_wedged(native, now_ns):
+    """A renderer is streaming (parsed AUs within 1 s) but the SIM input decodes nothing (> 2 s) or is quarantined."""
+    stages = getattr(native, 'input_stages', {}) or {}
+    parsed = (stages.get('sim_parsed') or {}).get('last_ns')
+    if parsed is None or not 0 <= now_ns - parsed <= 1_000_000_000:
+        return False
+    if (getattr(native, 'input_faults', {}) or {}).get('sim'):
+        return True
+    decoded = (getattr(native, 'seen', {}) or {}).get('sim')
+    return decoded is None or now_ns - decoded > 2_000_000_000
+
+
+def request_self_restart(reason, *, wall=None, kill=None, guard=SELF_RESTART_GUARD):
+    """Orderly self-restart of perception (SIGTERM to itself), rate-limited by a /dev/shm guard."""
+    import os, signal, threading, time as _time
+    global restart_reason
+    now = _time.time() if wall is None else wall
+    try:
+        last = float(open(guard).read().strip())
+    except (OSError, ValueError):
+        last = 0.0
+    if now - last < SELF_RESTART_MIN_S:
+        print('[deepstream.ingest] SIM input wedged; self-restart already used within %.0f s' % SELF_RESTART_MIN_S,
+              flush=True)
+        return False
+    try:
+        with open(guard, 'w') as f:
+            f.write(str(now))
+    except OSError:
+        pass
+    restart_reason = reason
+    print('[deepstream.ingest] ' + reason + ' -> perception restarts itself', flush=True)
+    send = kill or (lambda: os.kill(os.getpid(), signal.SIGTERM))
+    threading.Timer(0.5, send).start()  # after the refusal reply has gone out
+    return True
+
 class ResidentIngestOwner:
     def __init__(self,native,stats,*,selector=None,clock=time.monotonic_ns,return_routes=None,available_sources=('camera','sim'),real_capable=False):
         self.real_capable=real_capable
@@ -102,6 +150,9 @@ class ResidentIngestOwner:
         if selection.source=='camera' and 'camera' not in self.available_sources:
             raise ValueError('camera source unavailable: resident camera branch is disabled')
         if selection.source!='none' and getattr(self.native,'input_faults',{}).get(selection.source):
+            if (selection.source=='sim' and sim_wedged(self.native,getattr(self.native,'clock',time.monotonic_ns)())
+                    and request_self_restart('SIM input quarantined while a renderer streams')):
+                raise ValueError('input branch quarantined: sim; perception restarting to recover it (retry in ~15 s)')
             raise ValueError('input branch quarantined: '+selection.source)
         roi=self.stats.roi_pipeline
         if selection.processing=='roi' and (roi is None or not roi.roi.capable):
@@ -166,6 +217,10 @@ class ResidentIngestOwner:
                     message='incoming resident source not progressing; '+str(
                         {} if diagnostic is None else diagnostic())
                     print('[deepstream.ingest] '+selection.source+' refused: '+message,flush=True)
+                    if (selection.source=='sim' and sim_wedged(self.native,getattr(self.native,'clock',time.monotonic_ns)())
+                            and request_self_restart('SIM input wedged (renderer streaming, nothing decoded)')):
+                        raise TimeoutError('incoming resident source not progressing; SIM input wedged, '
+                                           'perception restarting to recover it (retry in ~15 s)')
                     raise TimeoutError(message)
                 if self.stop_event.wait(.005):raise RuntimeError('resident ingest stopping')
         except Exception:

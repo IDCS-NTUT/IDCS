@@ -1984,6 +1984,10 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    from jetson.deepstream import resident_ingest as _resident_ingest
+    if _resident_ingest.restart_reason:
+        # Orderly self-restart (SIM input wedged): non-zero exit -> systemd Restart=on-failure.
+        raise RuntimeError("perception self-restart: " + _resident_ingest.restart_reason)
     # A pipeline that ends on its own without a frame is broken (camera or
     # stream never delivered); one stopped on request before any video
     # arrived (e.g. no PC stream yet) is a clean stop.

@@ -436,6 +436,30 @@ def test_soft_mode_limit_targets_keep_the_target_at_travel_and_hold_where_the_mo
     assert abs(held[3] - f.bus.counts[1]) < abs(f5.rad_to_counts(axis, .3 * .1))   # hold near where it is
 
 
+def test_soft_mode_command_deadband_suppresses_tiny_sub_rpm_steps(monkeypatch):
+    """Bench 2026-11-25: 49-69 % of SIM commands were sub-RPM; each became a short drive step (shake)."""
+    from dataclasses import replace
+    from common import hil_timing
+    def run(db_mrad):
+        hil_timing._current[1] = replace(hil_timing._current[1], strict_checks=False, f5_limit_targets=True,
+                                         command_deadband_mrad=db_mrad)
+        f = f5_fixture(monkeypatch)
+        hil.enter(f)
+        n0 = len([x for x in f.bus.f5 if x[0] == 1])
+        start = f.now[0]
+        while f.now[0] - start < 1_000_000_000:
+            command_at(f, .03, 0.)   # 0.03 rad/s: below 1 RPM
+        return f, [x for x in f.bus.f5 if x[0] == 1][n0:]
+    f, plain = run(0.0)
+    f, held = run(9.0)
+    axis = f.grant[0].envelope.axes[0]
+    db_counts = abs(f5.rad_to_counts(axis, 0.009))
+    assert len(held) < len(plain) / 2                             # far fewer drive writes
+    targets = [x[3] for x in held]
+    assert all(abs(b - a) >= db_counts for a, b in zip(targets, targets[1:]) if a != b)
+    hil_timing._current[1] = replace(hil_timing._current[1], command_deadband_mrad=0.0)
+
+
 def test_soft_mode_new_session_holds_the_last_sent_target_not_the_loaded_position(monkeypatch):
     """Bench 2026-11-24: seeding each session's hold from the measured position ratcheted loaded pitch up."""
     from dataclasses import replace

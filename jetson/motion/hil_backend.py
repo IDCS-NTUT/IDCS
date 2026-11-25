@@ -312,6 +312,7 @@ class RealMotionBackend:
         # the declared lead_ns stays the envelope runtime (the fence's number), not the real bound.
         limit_mode=not soft_check.strict() and hil_timing.tuning().f5_limit_targets
         previous=getattr(self,'_limit_axis_moving',{})
+        held_axes=set()  # axes whose sub-RPM target the command deadband kept
         moving_now={}
         for a in envelope.axes:
             rate=axis_rates[a.address];low,high=limits[a.axis]
@@ -328,6 +329,12 @@ class RealMotionBackend:
                 elif previous.get(a.address) and not rate:
                     # Coming to rest from a limit-target move: hold where the motor is, not at the reference.
                     ref=self.f5_ref[a.address]=positions[a.address];target=ref
+                elif rate and not previous.get(a.address):
+                    # Sub-RPM: a short-lead target within the command deadband of the last sent one is not sent.
+                    db=hil_timing.tuning().command_deadband_mrad/1000.0
+                    last_target=self._sent_targets().get(a.address)
+                    if db>0 and last_target is not None and abs(target-last_target)<db:
+                        target=last_target;held_axes.add(a.address)
             self._sent_targets()[a.address]=target  # survives sessions (see f5_null seeding)
             writes.append(TimedSerialWrite(address=a.address,function=245,lead_ns=lead_ns,
                 payload=f5.encode_payload(speed,envelope.accel_byte,f5.rad_to_counts(a,target))))
@@ -338,8 +345,10 @@ class RealMotionBackend:
         if limit_mode:
             self._limit_axis_moving=moving_now
             last=getattr(self,'_last_limit_write',None)
+            deadband_held=bool(held_axes) and all(not r or x.address in held_axes for r,x in
+                                                    zip((axis_rates[x.address] for x in envelope.axes),envelope.axes))
             if (any(rates) and self.pending is None and last is not None and last[0]==payloads
-                    and 0<=now_ns-last[1]<100_000_000):
+                    and (0<=now_ns-last[1]<100_000_000 or deadband_held)):
                 # Same speed, same limit targets: nothing to rewrite (keepalive every 100 ms).
                 self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
                 return HOLD_UNCHANGED

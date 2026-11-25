@@ -63,3 +63,12 @@ def test_estimate_ignores_moves_that_never_crossed_the_gap_and_respects_adapt_of
 def test_observe_never_raises():
     b = YawBacklash(0.1)
     b.observe(0, 0.0, 0.0, None); b.observe(10, float('nan'), 0.2, 0.1); b.observe(20, 0.1, 0.2, 'bad')
+
+
+def test_a_reversal_after_a_partial_gap_crossing_is_not_measured():
+    # Closed-loop dithers stop inside the gap; the next reversal would under-measure it (bench 2026-11-25).
+    b = YawBacklash(0.11, adapt=True)
+    simulate(b, 0.11, [-0.16, 0.05, -0.20])          # +0.05 never engages: the -0.20 move is not measured
+    assert all(m == pytest.approx(0.11, abs=0.01) for m in b.measurements)
+    simulate(b, 0.11, [0.30, -0.30])                 # full crossings measure normally again
+    assert b.measurements and b.width == pytest.approx(0.11, abs=0.015)

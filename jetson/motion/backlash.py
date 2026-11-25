@@ -35,7 +35,7 @@ class YawBacklash:
         # IMU estimator state
         self._last_ns = None; self._bias = 0.0; self._rest_s = 0.0
         self._move = None       # dict(dir, motor0, stage_int, reversal)
-        self._last_dir = 0; self.measurements = []
+        self._last_dir = 0; self._last_engaged = False; self.measurements = []
         self.diag = dict(samples=0, no_imu=0, bad_dt=0, moves=0, finished=0, error=None, last_reject=None)
 
     @property
@@ -102,7 +102,7 @@ class YawBacklash:
                 self._finish(motor)                                     # reversal without a rest
             if self._move is None:
                 self.diag['moves'] += 1
-                self._move = dict(dir=d, motor0=motor, stage_int=0.0, reversal=self._last_dir == -d)
+                self._move = dict(dir=d, motor0=motor, stage_int=0.0, reversal=self._last_dir == -d and self._last_engaged)
             self._move['stage_int'] += (stage_rate - self._bias) * dt
         except Exception as exc:                                        # never affects motion
             self._move = None; self.diag['error'] = repr(exc)[:120]
@@ -111,6 +111,9 @@ class YawBacklash:
         move, self._move = self._move, None
         self._last_dir = move['dir']
         motor_travel = abs(motor - move['motor0']); stage_travel = abs(move['stage_int'])
+        # Only a move that engaged the stage leaves the gap fully on its side; after a partial crossing
+        # (closed-loop dithers in ROI tracking) the next reversal measured 51-60 instead of 87-90 mrad.
+        self._last_engaged = stage_travel >= self.MIN_STAGE_TRAVEL_RAD
         self.diag['finished'] += 1
         self.diag['last_reject'] = dict(rev=move['reversal'], motor_mrad=round(1000 * motor_travel, 1),
                                         stage_mrad=round(1000 * stage_travel, 1))

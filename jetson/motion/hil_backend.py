@@ -5,6 +5,7 @@ may be a deterministic fake or the separately authorized serial service.
 """
 from common import hil_timing, soft_check
 import math
+import time
 import json
 import logging
 
@@ -28,6 +29,7 @@ HOLD_UNCHANGED=_HoldUnchanged()
 
 
 class RealMotionBackend:
+    ACTIVATION_STOP_WAIT_NS=150_000_000  # soft mode: wait this long for the stop proof before refusing
     kind='real'
     SENT_TARGET_REUSE_RAD=0.035  # 2 deg: beyond it the axis really moved (by hand, slip) -> measured position
     def _sent_targets(self):
@@ -99,9 +101,16 @@ class RealMotionBackend:
 
     def renew(self,now_ns,expires_ns):
         if not self.activated:
-            t0=self.clock()
-            if not self.serial.stop().get('stopped'):raise ValueError('activation stop unconfirmed')
-            t1=self.clock();expires=min(expires_ns,self.grant.expires_ns)
+            t0=self.clock();expires=min(expires_ns,self.grant.expires_ns)
+            # A fresh stop request is confirmed only by the next F1 reads, so the first reply after an idle
+            # lapse is usually 'not yet' and a single check refused the re-activation until a new Enable
+            # (interruption test idle-rearm, 2026-11-25). Soft mode waits for the proof, bounded by the permit;
+            # activation still requires a confirmed stop. Strict mode keeps the single check.
+            wait_until=min(t0+self.ACTIVATION_STOP_WAIT_NS,expires)
+            while not self.serial.stop().get('stopped'):
+                if soft_check.strict() or self.clock()>=wait_until:raise ValueError('activation stop unconfirmed')
+                time.sleep(0.01)
+            t1=self.clock()
             if t1>=expires:
                 raise ValueError(f'permit window elapsed before activation: arrived {(t0-now_ns)/1e6:.1f} ms '
                     f'after handling began, stop check {(t1-t0)/1e6:.1f} ms, {(t1-expires)/1e6:.1f} ms past expiry '

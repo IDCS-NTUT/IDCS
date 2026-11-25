@@ -11,11 +11,13 @@ import argparse, importlib.util, json, math, sys, time
 p = argparse.ArgumentParser(); p.add_argument('out'); p.add_argument('--steps', type=int, default=5)
 p.add_argument('--step-deg', type=float, default=6.0); p.add_argument('--pause-s', type=float, default=2.5)
 p.add_argument('--port', default='/dev/ttyCH341USB0'); p.add_argument('--baud', type=int, default=256000)
+p.add_argument('--rpm', type=int, default=1); p.add_argument('--arrive-s', type=float, default=20.0)
 p.add_argument('--sweep-tool', default='/home/idcs/gate1/bench-tools/f5_response_sweep_c54.py')
 a = p.parse_args()
 assert 1 <= a.steps <= 8 and 1 <= a.step_deg <= 10
 spec = importlib.util.spec_from_file_location('sweep', a.sweep_tool); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
-CPR = 16384; YAW = 1; RPM = 1; ACC = 50
+CPR = 16384; YAW = 1; RPM = a.rpm; ACC = 50
+assert 1 <= RPM <= 6
 bus = sw.Bus(a.port, a.baud); imu, bias = sw.open_imu()
 out = open(a.out, 'w')
 def log(**kw):
@@ -33,7 +35,7 @@ def move(target, settle_s, tag):
     t0 = time.monotonic()
     while True:  # wait to arrive (within 8 counts), then hold still for settle_s
         c = sample()
-        if abs(c - target) <= 8 or time.monotonic() - t0 > 20: break
+        if abs(c - target) <= 8 or time.monotonic() - t0 > a.arrive_s: break
         time.sleep(0.01)
     log(event='arrived', tag=tag, counts=c)
     p0 = time.time(); log(event='pause_start', tag=tag)

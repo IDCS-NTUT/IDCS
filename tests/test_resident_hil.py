@@ -1037,14 +1037,11 @@ def test_replugged_adapter_drops_the_dead_port_and_enable_reopens_it(monkeypatch
         f.serial.tick()
         status=f.serial.status()
         assert not status['opened'] and status['fault'].startswith('RS485 adapter replugged')
+        assert f.serial.runtime is None  # nothing can be admitted on the dead port
+        # The operator's Enable reaches the owner as authorize: it opens the present adapter like a first enable.
         monkeypatch.setattr(hil_serial,'bus_replaced',lambda bus:False)
-        f.transaction.revoke()
-        physical(f);assert transition(f,backend='simulated')['error'] is None
-        f.now[0]+=1_000_000_000
-        f.grant[0]=f.grant[0].model_copy(update={'grant_id':'after-replug','issued_ns':f.now[0]})
-        f.transaction.enable_request();physical(f)
-        state=transition(f)
-        assert state['error'] is None,state
-        assert len(opened)==2 and f.serial.status()['opened'] and f.serial.status()['fault'] is None
-        assert f.bridge.hil_state=='ready' and not f.bus.moving
+        status=f.serial.authorize(f.grant[0].grant_id)
+        assert len(opened)==2 and status['opened'] and status['fault'] is None
+        assert f.serial.runtime.queue  # stop proof and feedback reads queued on the new port
+        assert not f.bus.moving
     finally:f.transaction.close()

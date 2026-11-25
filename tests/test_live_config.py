@@ -153,6 +153,10 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
         if "gimbal" in after and after["gimbal"].get("pitch_min_rad") == -0.174533:
             assert after["gimbal"]["pitch_max_rad"] == 0.785398
             before.setdefault("gimbal", {}).update(pitch_min_rad=-0.174533, pitch_max_rad=0.785398)
+        # Yaw +-180 deg (user 2026-11-25, direct Ethernet cable after the slip ring failed).
+        if "gimbal" in after and after["gimbal"].get("yaw_min_rad") == -3.141593:
+            assert after["gimbal"]["yaw_max_rad"] == 3.141593
+            before.setdefault("gimbal", {}).update(yaw_min_rad=-3.141593, yaw_max_rad=3.141593)
         # Resident ROI is the one new DeepStream restart-tier capability flag.
         if "deepstream" in after:
             assert after["deepstream"].pop("seamless_roi") is True

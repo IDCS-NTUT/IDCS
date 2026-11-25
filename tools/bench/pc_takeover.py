@@ -18,9 +18,23 @@ def take_over(view, state, timeout_s=8.0):
         if panel:
             remote = panel.get('remote') or {}
             if remote.get('in_control'):
-                return panel
+                return _held(view, panel)
             state.update(control=True, manual=bool(panel.get('manual')), auto=bool(panel.get('auto')),
                          safety=bool(panel.get('safety')), fire=False, joystick=(0.0, 0.0))
             reason = remote.get('reason') or reason
         time.sleep(0.1)
     raise RuntimeError(f'PC panel takeover not granted: {reason}')
+
+
+def _held(view, panel, hold_s=1.0):
+    """The grant must hold: another PC panel sender (the PC UI's panel window) makes it flicker (bench 2026-11-25:
+    SIM HIL rehearsal ran with idcs-ui up -- control dropped ~8x/s, nothing armed, results meaningless)."""
+    end = time.monotonic() + hold_s
+    while time.monotonic() < end:
+        v = view(); p = None if v is None else getattr(v, 'panel', None)
+        if p and not (p.get('remote') or {}).get('in_control'):
+            raise RuntimeError('PC panel control does not hold: another PC panel sender is active -- stop the PC UI '
+                               '(systemctl --user stop idcs-ui) or swap it (tools/bench/ui_rec.sh start)')
+        panel = p or panel
+        time.sleep(0.05)
+    return panel

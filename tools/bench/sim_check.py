@@ -33,10 +33,19 @@ ctx = zmq.Context(); agent = Agent(ctx, net['zmq_operator_command'])
 link = MenuLinkClient(ctx, 'tcp://192.168.0.3:5583', 'tcp://192.168.0.3:5584')
 state = dict(control=True, manual=False, auto=False, safety=False, fire=False, joystick=(0.0, 0.0)); stop = threading.Event()
 views = [None]
+remote_seen = [None]
 def sender():
     while not stop.is_set():
         if link is not None:
             link.send_panel(PanelInput(**state)); now = time.monotonic(); link.poll(now); views[0] = link.visible(now)
+            # Record every change of the Pi's PC-control grant (bench 2026-11-25: control dropped silently mid-run).
+            panel = getattr(views[0], 'panel', None) or {}
+            r = panel.get('remote') or {}
+            key = (r.get('in_control'), r.get('reason'), bool(panel.get('auto')), bool(panel.get('manual')))
+            if key != remote_seen[0]:
+                remote_seen[0] = key
+                log(event='remote', in_control=key[0], reason=key[1], pi_auto=key[2], pi_manual=key[3],
+                    pc=dict(state))
         time.sleep(0.05)
 threading.Thread(target=sender, daemon=True).start()
 from tools.bench.pc_takeover import take_over

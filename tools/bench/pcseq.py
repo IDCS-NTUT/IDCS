@@ -1,6 +1,8 @@
 """PC-panel step sequence on the real gimbal with yaw telemetry (bench 2026-11-24).
-argv: out.jsonl steps.json -- steps: [name, {state changes} | "ENABLE" | "DROP", hold_s]."""
-import json, sys, threading, time, subprocess
+argv: out.jsonl steps.json -- steps: [name, {state changes} | "ENABLE" | "DROP", hold_s].
+AXIS=pitch (env) records pitch instead of yaw (interrupts.sh moves the step files' joystick x to y); keys stay
+yaw_from/yaw_to for the checker. Bench 2026-11-25: the loose yaw coupling trips the camera stage stop."""
+import json, os, sys, threading, time, subprocess
 import zmq
 sys.path.insert(0, '.')
 from rpi.display.menu_link import MenuLinkClient
@@ -18,7 +20,8 @@ def reader():
     while not stop.is_set():
         if tel.poll(50):
             m = json.loads(tel.recv()); g = (m.get('observation') or {}).get('gimbal') or {}
-            if g.get('yaw_rad') is not None: yaw.append((round(time.time() - t0, 2), g['yaw_rad'], (m.get('intent') or {}).get('reason')))
+            key = 'pitch_rad' if os.environ.get('AXIS') == 'pitch' else 'yaw_rad'
+            if g.get(key) is not None: yaw.append((round(time.time() - t0, 2), g[key], (m.get('intent') or {}).get('reason')))
 threading.Thread(target=sender, daemon=True).start(); threading.Thread(target=reader, daemon=True).start()
 def log(**kw): out.write(json.dumps(dict(t=round(time.time() - t0, 2), **kw)) + '\n'); out.flush()
 try:

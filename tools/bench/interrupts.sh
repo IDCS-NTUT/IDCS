@@ -8,7 +8,13 @@ ends=[r for r in rows if 'step_end' in r and r['step_end'].startswith('yaw')]
 moved=[round(abs(r['yaw_to']-r['yaw_from']),3) for r in ends]
 en=[r['enable'].split(chr(10))[0][:120] for r in rows if 'enable' in r]
 print('$1', 'MOVED' if moved and max(moved)>0.1 else 'NO MOTION', moved, '|', en[-1].replace(chr(10),' ') if en else '')"; }
-run() { PYTHONPATH=. timeout 90 $P/venv/bin/python3 $D/pcseq.py $D/int-$1.jsonl $D/$2 >/dev/null 2>&1; check $1; }
+# AXIS=pitch: same sequences with the joystick on pitch (step names keep 'yaw' so check() is unchanged).
+seq() { if [ "$AXIS" = pitch ]; then $P/venv/bin/python3 -c "
+import json; s=json.load(open('$D/$1'))
+for st in s:
+    if isinstance(st[1],dict) and 'joystick' in st[1]: x,y=st[1]['joystick']; st[1]['joystick']=[y,x]
+json.dump(s,open('$D/pitch-$1','w'))"; echo $D/pitch-$1; else echo $D/$1; fi; }
+run() { PYTHONPATH=. AXIS=$AXIS timeout 90 $P/venv/bin/python3 $D/pcseq.py $D/int-$1.jsonl $(seq $2) >/dev/null 2>&1; check $1; }
 run baseline seq-small.json
 $K "sudo -n systemctl restart idcs-serial" < /dev/null; sleep 6; run after-serial-restart seq-small.json
 $K "sudo -n systemctl restart idcs-bridge" < /dev/null; sleep 8; run after-bridge-restart seq-small.json

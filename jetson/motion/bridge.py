@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from common.control_activity import IntentActivityMonitor
 from common.runtime_state import MotionIntent, MotionPose, RuntimeToken
 from common.schemas import CamState
-from jetson.motion.backends import DisabledBackend, MotionBackend,MotionSubmission,MotionApplication
+from jetson.motion.backends import DisabledBackend, MotionBackend,MotionSubmission,MotionApplication,NoRetryFault
 from jetson.motion.gate import LiveIntentGate
 
 
@@ -147,7 +147,7 @@ class ResidentMotionBridge:
                 raise ValueError('real backend must return a scoped pending submission')
         except Exception as exc:
             self.stop(now_ns)
-            if not soft_check.strict() and self.backend.kind == 'real':
+            if not soft_check.strict() and self.backend.kind == 'real' and not isinstance(exc, NoRetryFault):
                 self._soft_failure('backend application failed', exc, now_ns)
                 return ApplyReceipt(False, 'backend application failed: '+str(exc))
             self.fault = 'backend application failed: '+str(exc)

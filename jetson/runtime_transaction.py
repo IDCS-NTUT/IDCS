@@ -270,6 +270,8 @@ class RuntimeTransaction:
                     from common import soft_check
                     if soft_check.strict() or state.token.backend!='real' or owner!='bridge':
                         raise RuntimeError(f'{owner} lost the applied runtime epoch')
+                    from jetson.motion.backends import is_no_retry
+                    if is_no_retry(reply.get('fault')):raise RuntimeError(str(reply.get('fault')))
                     # Soft mode: same epoch, the bridge holds and retries by itself (user 2026-11-24).
                     soft_check.check('bridge_fault',f"bridge reports a fault, epoch kept: {reply.get('fault')}")
                 if owner=='renderer' and reply.get('render_inhibited'):

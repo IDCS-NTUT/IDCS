@@ -7,6 +7,22 @@ from typing import Protocol
 from common.runtime_state import MotionIntent, RuntimeToken
 
 
+NO_RETRY_TAG = '(operator fix required)'
+
+
+class NoRetryFault(ValueError):
+    """A real-backend fault that a retry cannot fix (operator action required, e.g. Yaw home). Soft mode latches it
+    like strict mode instead of holding and re-arming every 300 ms; the next Enable after the fix recovers. The
+    message carries NO_RETRY_TAG so owners that only see the fault text (the coordinator) can tell."""
+
+    def __init__(self, message):
+        super().__init__(f'{message} {NO_RETRY_TAG}')
+
+
+def is_no_retry(fault) -> bool:
+    return NO_RETRY_TAG in str(fault or '')
+
+
 @dataclass(frozen=True)
 class StopEvidence:
     confirmed: bool

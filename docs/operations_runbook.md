@@ -74,7 +74,9 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
 | Motors move pose but nothing turns | driver disabled (F3) | re-enable: `motor_enable.py <addr> on`, check 3A |
 | RS485 timeouts on all drivers, 'failed to set dtr/rts' in dmesg | CH340 USB adapter fault | replug the adapter; candidate54: Enable again (the serial owner reopens the present adapter); before: stop idcs-bridge idcs-serial, rebind/replug so it is ttyCH341USB0 again, start serial then bridge; keep a spare |
 | Pi video 0 fps, idcs-perception failed, nvgpu 'ACR bootstrap failed' | Jetson GPU boot failure after a hard reset | cold power cycle of the Jetson |
-| Joystick creeps (pitch drifts at rest) | joystick rest offset at the deadzone edge (20 counts) | re-centre joystick or raise the deadzone |
+| Joystick creeps (pitch drifts at rest) | joystick rest offset at the deadzone edge (20 counts) | candidate56: MANUAL off, let go ~1 s, MANUAL on (the rest point is adopted as centre) |
+| HIL stops: "F5 position frame differs from the encoder (yaw ... counts on hold) ... fix: Operations > Yaw home" | yaw driver's position frame apart from its encoder (shaft turned while de-energized, coupling repair, stall); HIL would drive yaw away | Operations > Yaw home > 1. Release yaw, turn the camera by hand to home (cable-neutral), > 2. Set yaw home here; then Enable (candidate58) |
+| After a yaw coupling repair | the old home no longer matches the stage | Operations > Yaw home (both steps), then Enable (candidate58) |
 
 ## 5. Agent checks (read-only unless stated)
 - Status: Jetson `bin/python3 /home/idcs/gate1/bench-tools/hilop.py status` or PC `tools/bench/opcmd.py status`.

@@ -321,6 +321,19 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
             items.append(Action('Enable Camera real',enable('camera'),
                 confirm='Enable Camera with real motors?'+follow))
             items.append(Action('Revoke HIL',lambda:send(OperatorCommand('hil_revoke'))))
+            # Yaw home (user 2026-11-26: "it should be an easy operation"): after a coupling repair, a stall, or
+            # a yaw that drives off on Enable ("F5 position frame differs").
+            items.append(Page('Yaw home',items=(
+                Action('1. Release yaw (turn by hand)',lambda:send(OperatorCommand('yaw_home',mode='release')),
+                    confirm='De-energize yaw? HIL is revoked first; the camera then turns freely by hand.'),
+                Action('2. Set yaw home here',lambda:send(OperatorCommand('yaw_home',mode='set_home')),
+                    confirm='Set the current camera direction as yaw home? Travel limits count from here.'),
+                Page('How',lines=lambda:['Use after a coupling repair, a stall, or when',
+                    'Enable reports "F5 position frame differs".','',
+                    '1. Release yaw: the camera turns freely.',
+                    '   Turn it by hand to home (cable-neutral).',
+                    '2. Set yaw home here: zero + energize.',
+                    'Then Enable HIL as usual. Pitch is untouched.']))))
         if video_recovery().get('state') == 'failed':
             items.append(Action('Reconnect video', video_retry))
         state = status.agent_state

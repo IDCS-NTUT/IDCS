@@ -43,6 +43,11 @@ from jetson.motion.serial_runtime import ResidentSerialQueue
 from tools.serial_io_service import SerialExecutionPublisher, ExecutionFeedbackConfig, SerialCommand, _func_to_byte
 
 
+YAW_ADDRESS = 1  # gimbal.yaw_addr (configs/base/gimbal.yaml); the grant's envelope is used when one is present
+YAW_HOME_STEPS = ('release', 'set_home')
+YAW_REZERO_TOLERANCE_COUNTS = 8
+
+
 class HilSerialOwner:
     def __init__(self, *, capable, bus_factory, grant_reader, boot_id, clock, session=None):
         if capable is not True:raise ValueError('resident HIL capability is disabled')
@@ -55,6 +60,9 @@ class HilSerialOwner:
         self.last_feedback_round=-1
         self.paused=False;self.pause_started_ns=None
         self._bus=None;self._replug_checked_ns=0
+        self.yaw_released=False  # yaw home step 1 done: enable refused until step 2 (set home)
+        from common.resident_hil import panel_test_passed
+        self.panel_test_passed=lambda:panel_test_passed(self.boot_id)
 
     def _drop_bus(self,reason):
         """Close a port whose adapter was unplugged/replugged and forget everything learned through it; the next
@@ -83,6 +91,8 @@ class HilSerialOwner:
         return grant
 
     def authorize(self,grant_id):
+        if self.yaw_released:
+            raise ValueError('yaw is released for homing: Operations > Yaw home > Set yaw home here first')
         if self.runtime is not None and bus_replaced(self._bus):
             self._drop_bus('RS485 adapter replugged/lost: reopening on enable')
         if self.runtime is not None:
@@ -325,6 +335,60 @@ class HilSerialOwner:
         print(f'[serial] pitch follower {address} released (F3 00, 100 ms, F3 01)',flush=True)
         return self.status()
 
+    def yaw_home(self,step):
+        """Operator yaw home from the panel (user 2026-11-26: "it should be an easy operation").
+
+        release:  F3 00 on yaw only -> the camera turns freely by hand (pitch untouched). Enable is refused
+                  until set_home.
+        set_home: 92H on yaw at the current pose (yaw home; travel limits count from here), F3 01, and the
+                  encoder must read ~0. 92H also re-aligns the driver's F5 position frame with its encoder; a
+                  shaft turned while de-energized (or a stall) leaves them apart (bench 2026-11-26: ~66 deg motor,
+                  HIL drove yaw away on a hold). The serial session then forgets its learned positions and the
+                  next Enable opens the bus like a first enable (stop proof, F5 null check).
+        Soft mode only, after the guided panel check this boot, never while HIL motion is admitted. No motion.
+        """
+        if step not in YAW_HOME_STEPS:raise ValueError('yaw home step must be release or set_home')
+        if soft_check.strict():raise ValueError('yaw home is a soft-mode (panel check) operation')
+        if not self.panel_test_passed():raise ValueError('run the guided panel check first')
+        runtime=self.runtime
+        if runtime is not None and runtime.fence.lease is not None and not runtime.fence.inhibited:
+            raise ValueError('HIL motion is admitted: revoke HIL first')
+        address=YAW_ADDRESS
+        if self.grant is not None:
+            yaw=[a.address for a in self.grant.envelope.axes if a.axis=='yaw']
+            if len(yaw)!=1:raise ValueError('the grant has no single yaw motor')
+            address=yaw[0]
+        temporary=runtime is None
+        bus=self.bus_factory() if temporary else runtime.bus
+        def ack(func,payload,what):
+            reply=bus.send_command(address,func,payload,response_expected=True,expected_response_len=1,retries=2)
+            if bytes(reply)!=b'\x01':raise ValueError(f'yaw {what} not acknowledged ({bytes(reply).hex()})')
+        try:
+            if step=='release':
+                ack(0xF3,(0x00,),'de-energize')
+                self.yaw_released=True
+                print(f'[serial] yaw {address} released (F3 00): turn the camera to home by hand',flush=True)
+            else:
+                ack(0x92,(),'set zero (92H)')
+                time.sleep(0.2)
+                ack(0xF3,(0x01,),'energize')
+                raw=bus.send_command(address,0x31,(),response_expected=True,expected_response_len=6,retries=2)
+                counts=int.from_bytes(bytes(raw),'big',signed=True)
+                if abs(counts)>YAW_REZERO_TOLERANCE_COUNTS:
+                    raise ValueError(f'yaw encoder reads {counts} counts after 92H (expected ~0)')
+                self.yaw_released=False
+                print(f'[serial] yaw {address} home set here (92H, F3 01, encoder {counts})',flush=True)
+        finally:
+            if temporary:
+                try:
+                    if hasattr(bus,'close'):bus.close()
+                except (OSError,ValueError):pass
+        if step=='set_home' and not temporary:
+            # Every learned yaw position/anchor is in the old frame: drop the session's bus state (no fault);
+            # the next Enable reopens it like a first enable.
+            self._drop_bus('yaw home set: the next Enable starts fresh');self.fault=None
+        return self.status()
+
     def revoke(self,reason='operator revoked HIL'):
         if self.grant is not None and soft_check.strict():self.revoked.add(self.grant.grant_id)
         if self.fault is None:self.fault=reason
@@ -393,6 +457,7 @@ class HilSerialOwner:
                     for a,s in samples.items()))
         return dict(serial_session=self.session,boot_id=self.boot_id,real_capable=True,
             opened=runtime is not None,inhibited=runtime is None or runtime.fence.inhibited,
+            yaw_released=self.yaw_released,
             paused=self.paused,
             fault=self.fault,stopped=stopped,stop_requested_ns=self.stop_requested_ns,
             uncertain=runtime is not None and runtime.fence.uncertain_wire,

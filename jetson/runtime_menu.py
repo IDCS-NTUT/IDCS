@@ -63,6 +63,21 @@ class RuntimeMenuActions:
         except (ValueError,RuntimeError,OSError,TimeoutError) as exc:return False,'panel-test grant refused: '+str(exc)
         return True,'panel test passed: real motors authorized until power-down'
 
+    def yaw_home(self,step):
+        """Operations > Yaw home (see HilSerialOwner.yaw_home). HIL is revoked first (motors stopped)."""
+        if self.hardware_sim_profile is None:return False,'resident HIL capability is OFF'
+        state=self.status()
+        if state['busy'] is not None:return False,'runtime transition in progress'
+        hil=state.get('hil') or {}
+        if state['selection'].get('backend')=='real' or hil.get('state') in ('HIL READY','HIL ACTIVE','HIL PREPARING'):
+            self.request_backend('disabled')
+        try:self.transaction.serial.yaw_home(step)
+        except (OSError,ValueError,RuntimeError,TimeoutError) as exc:return False,'yaw home refused: '+str(exc)
+        print(f'[resident-operator] yaw_home {step} ok',flush=True)
+        if step=='release':
+            return True,'Yaw released: turn the camera to home by hand, then Yaw home > Set yaw home here'
+        return True,'Yaw home set here (travel counts from this direction); Enable HIL when ready'
+
     def request_backend(self,backend,source=None):
         if self.hardware_sim_profile is None:return False,'resident HIL capability is OFF'
         from common import soft_check

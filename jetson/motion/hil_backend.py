@@ -10,7 +10,7 @@ import json
 import logging
 
 from common.serial_io.runtime_fence import SerialRuntimeBatch,SerialRuntimeLease,TimedSerialWrite,SerialRuntimeOutcome
-from jetson.motion.backends import PoseSample,StopEvidence
+from jetson.motion.backends import NoRetryFault,PoseSample,StopEvidence
 from jetson.motion.serial_application import SerialMotionApplication
 from common.gimbal.slip_monitor import ImuMount,PitchSlipMonitor,YawSlipMonitor,imu_pitch_up_rad,imu_yaw_rate
 
@@ -235,6 +235,10 @@ class RealMotionBackend:
 
     F5_NULL_CHECK_NS=150_000_000
     F5_NULL_TOLERANCE_COUNTS=10
+    # Soft mode stops HIL beyond this: an F5 frame apart from the encoder defeats the travel limits (bench
+    # 2026-11-26: yaw moved 1331 counts on a hold after the coupling repair, HIL stayed READY). Normal settling
+    # stays well below (loaded pitch ~35 counts).
+    F5_NULL_HARD_COUNTS=100
     F5_TRACK_RAD=0.035  # ~2 deg static allowance: loaded standing error was <= ~0.7 deg on the bench
     F5_TRACK_LAG_S=0.15  # plus |rate| x this: pitch starts ~35-60 ms late (bench 2026-11-22)
 
@@ -284,6 +288,13 @@ class RealMotionBackend:
             if any(abs(positions[k]-v)>tolerance[k] for k,v in self.f5_null['ref'].items()):
                 soft_check.check('f5_null',f'F5 null move: a motor moved, F5 and feedback coordinates differ '
                                  f'(counts moved {moved})')
+            far={k:m for k,m in moved.items() if abs(m)>self.F5_NULL_HARD_COUNTS}
+            if far:
+                names={a.address:a.axis for a in envelope.axes}
+                axes=', '.join(f'{names.get(k,k)} {m:+.0f} counts' for k,m in far.items())
+                fix=('Operations > Yaw home' if any(names.get(k)=='yaw' for k in far) else 're-level pitch')
+                raise NoRetryFault(f'F5 position frame differs from the encoder ({axes} on hold) -- motors stopped; '
+                                 f'fix: {fix}')
             if now_ns-self.f5_null['since']<self.F5_NULL_CHECK_NS:
                 axis_rates={a.address:0. for a in envelope.axes};rates=(0.,0.)
                 self.ramp_from_hold=True  # the controller's ramp continues meanwhile; see apply()

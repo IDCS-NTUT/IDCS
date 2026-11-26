@@ -27,7 +27,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-COMMANDS = ("hil_enable", "hil_revoke", "hil_panel_test", "status", "lock", "release", "selection_mode", "target_classes", "set_mode", "recording", "clear_swarm_score")
+COMMANDS = ("hil_enable", "hil_revoke", "hil_panel_test", "yaw_home", "status", "lock", "release", "selection_mode", "target_classes", "set_mode", "recording", "clear_swarm_score")
 
 
 class CommandError(ValueError):
@@ -53,7 +53,7 @@ class OperatorCommand:
             payload["source_session"] = self.source_session
         elif self.command == "target_classes":
             payload["classes"] = list(self.classes)
-        elif self.command in ("set_mode", "selection_mode", "hil_enable"):
+        elif self.command in ("set_mode", "selection_mode", "hil_enable", "yaw_home"):
             payload["mode"] = self.mode
             if self.command == "set_mode" and self.scene is not None:
                 payload["scene"] = self.scene
@@ -88,6 +88,10 @@ def parse_command(raw: bytes | str) -> OperatorCommand:
         if mode not in ("planner", "operator"):
             raise CommandError("selection_mode must be planner or operator")
         return OperatorCommand(command, mode=mode)
+    if command == 'yaw_home':
+        step=message.get('mode')
+        if step not in ('release','set_home'):raise CommandError('yaw_home needs release or set_home')
+        return OperatorCommand(command,mode=step)
     if command == 'hil_enable':
         mode=message.get('mode')
         if mode not in ('camera','sim'):raise CommandError('HIL enable needs explicit camera or sim source')

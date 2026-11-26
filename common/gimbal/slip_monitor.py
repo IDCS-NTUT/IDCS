@@ -143,10 +143,16 @@ class YawSlipMonitor:
     # controller kept winding it). Dead stage, sign-free: `dead_windows` consecutive judged windows in which the
     # stage turns less than `dead_ratio` of the motor's >= min_move. Divergence, once the sign is known: within
     # one motion episode (reset after `still_reset_s` at rest) motor and stage drift apart by > hard_limit_rad.
+    # Loosened 2026-11-26 (user: "the dragging happens, so the slip detection needs to be much looser"): after the
+    # coupling rework yaw has 4.5-6.8 deg lost motion per reversal plus stage lag at speed and a few % gyro scale,
+    # so a 10 deg episode limit stopped normal tracking (RE-ARM loop). A runaway (28 deg .. 2.1 rad) still trips.
     dead_ratio: float = 0.3
-    dead_windows: int = 2
-    hard_limit_rad: float = math.radians(10.0)
+    dead_windows: int = 3
+    dead_min_move_rad: float = math.radians(10.0)  # a dead-stage window must move the motor more than the play
+    hard_limit_rad: float = math.radians(30.0)
     still_reset_s: float = 2.0
+    # An encoder jump no motor can make between two samples is a re-reference (Yaw home 92H), not motion.
+    rezero_jump_rad: float = 0.5
     _dead: int = 0
     _diverge: float = 0.0
     _still_since: float | None = None
@@ -163,6 +169,11 @@ class YawSlipMonitor:
             self._prev = (t_s, yaw_enc_rad); self._win_t0 = t_s; self._enc0 = yaw_enc_rad; return out
         pt, pe = self._prev; dt = t_s - pt
         if dt <= 0:
+            return out
+        if abs(yaw_enc_rad - pe) > self.rezero_jump_rad:
+            # Bench 2026-11-26: Yaw home moved the encoder 243 deg -> 0 and the divergence rule read it as motion.
+            self._prev = (t_s, yaw_enc_rad); self._win_t0 = t_s; self._enc0 = yaw_enc_rad; self._gyro_int = 0.0
+            self._diverge = 0.0; self._dead = 0; self._hard = False; self._still_since = None
             return out
         enc_rate = (yaw_enc_rad - pe) / dt
         if abs(enc_rate) < self.still_rate_rad_s:
@@ -183,7 +194,7 @@ class YawSlipMonitor:
         self._prev = (t_s, yaw_enc_rad)
         if t_s - self._win_t0 >= self.window_s:
             enc_move = yaw_enc_rad - self._enc0
-            if abs(enc_move) >= self.min_move_rad:
+            if abs(enc_move) >= max(self.min_move_rad, self.dead_min_move_rad):
                 self._dead = self._dead + 1 if abs(self._gyro_int) < self.dead_ratio * abs(enc_move) else 0
                 if self._dead >= self.dead_windows and not self._hard:
                     self._hard = True

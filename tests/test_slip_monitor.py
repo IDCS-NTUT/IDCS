@@ -90,8 +90,9 @@ def test_yaw_slip_warns_once():
 
 def test_yaw_dead_stage_is_hard_even_before_the_gyro_sign_is_known():
     # Bench 2026-11-25: the yaw motor turned while the stage stayed put (gyro and image unchanged).
+    # 2026-11-26: judged on windows moving the motor > 10 deg (more than the play), 3 in a row.
     mon = YawSlipMonitor()
-    w = yaw_run(mon, 0.1, 0.0, seconds=3.5)
+    w = yaw_run(mon, 0.3, 0.0, seconds=3.5)
     assert [x.hard for x in w] == [True] and w[0].kind == 'yaw_stage_not_following'
 
 
@@ -110,13 +111,13 @@ def test_yaw_backlash_reversals_are_not_hard():
 
 def test_yaw_hard_warning_rearms_only_after_rest():
     mon = YawSlipMonitor()
-    first = yaw_run(mon, 0.1, 0.0, seconds=6)
+    first = yaw_run(mon, 0.3, 0.0, seconds=6)
     assert len([x for x in first if x.hard]) == 1
-    enc = 0.6; out = []
+    enc = 1.8; out = []
     for i in range(300):  # 3 s at rest
         out += mon.update(6 + i * 0.01, enc, 0.0)
     for i in range(400):  # dead again
-        out += mon.update(9 + i * 0.01, enc, 0.0); enc += 0.1 * 0.01
+        out += mon.update(9 + i * 0.01, enc, 0.0); enc += 0.3 * 0.01
     assert len([x for x in out if x.hard]) == 1
 
 
@@ -156,7 +157,7 @@ def test_yaw_sign_learned_then_judged():
 
 def test_yaw_sign_not_learned_from_inconsistent_window():
     mon = YawSlipMonitor()
-    w = yaw_run(mon, 0.5, 0.1, seconds=3)
+    w = yaw_run(mon, 0.5, 0.1, seconds=4)
     assert mon.gyro_sign is None
     # The stage turns 20 % of the motor: the sign cannot be learned, but the dead-stage rule stops it anyway.
     assert [(x.kind, x.hard) for x in w] == [('yaw_stage_not_following', True)]
@@ -171,3 +172,30 @@ def test_status_bar_shows_latest_slip():
     assert 'SLIP: pitch_ab_disagree' in s.agent_text(1., include_source=False)
     s.on_agent(dict(runtime=dict(hil=dict(hil, slip_warnings=[])), mode='camera'), 2.)
     assert 'SLIP' not in s.agent_text(2., include_source=False)
+
+
+def test_yaw_home_rezero_jump_is_not_motion():
+    # Bench 2026-11-26: Yaw home took the encoder from 243 deg to 0 -> "stage not following 243.73 deg".
+    mon = YawSlipMonitor(gyro_sign=1.0)
+    out = []
+    for i in range(100):
+        out += mon.update(i * 0.01, math.radians(243.0), 0.0)
+    for i in range(300):
+        out += mon.update(1 + i * 0.01, 0.0, 0.0)
+    assert out == []
+
+
+def test_yaw_play_lag_and_gyro_scale_over_a_long_episode_do_not_stop():
+    # After the 2026-11-26 rework: 7 deg play, stage lags ~100 ms, gyro reads 6 % low; continuous tracking with
+    # reversals and no 2 s rest for 60 s. The old 10 deg episode limit stopped this (RE-ARM loop).
+    import math as m
+    mon = YawSlipMonitor(gyro_sign=1.0); enc = stage = lagged = 0.0; play = m.radians(7.0); out = []; dt = 0.01
+    for i in range(6000):
+        t = i * dt; rate = 0.4 * m.sin(2 * m.pi * t / 7.0) + 0.1   # drifting sweep with reversals
+        new_enc = enc + rate * dt
+        new_stage = min(max(stage, new_enc - play / 2), new_enc + play / 2)
+        lagged += (new_stage - lagged) * dt / 0.1
+        prev = getattr(mon, '_lag_prev', 0.0); mon._lag_prev = lagged
+        out += mon.update(t, enc, 0.94 * (lagged - prev) / dt if i else 0.0)
+        enc, stage = new_enc, new_stage
+    assert not [x for x in out if x.hard]

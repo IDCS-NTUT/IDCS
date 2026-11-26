@@ -139,6 +139,7 @@ resident_hil:
     command_deadband_mrad: 9.0       # sub-RPM targets within 9 mrad of the last one are not sent (SIM HIL 2026-11-25: pitch
                                      # shake -16 %, Single pitch p95 23 -> 17 mrad)
     f5_limit_targets: true           # F5 target at the travel limit while moving >= 1 RPM (user 2026-11-24)
+    slip_monitor: false              # IMU slip checks + yaw stage stop OFF (user 2026-11-26: "need it off"); true = on
     yaw_backlash_mrad: 0.0           # off until re-tested on the reworked yaw (2.4-4.0 deg per reversal, 2026-11-25); 0 = off
     yaw_backlash_max_mrad: 175.0
     yaw_backlash_takeup_rad_s: 0.4

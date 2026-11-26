@@ -77,6 +77,9 @@ class HilTuning:
                                              # SIM commands are sub-RPM and each became a short drive step (shake).
     motion_multi_frame: bool = False         # one 0xFC frame per motion batch; OFF: on the bench (2026-11-24)
                                              # it made pitch oscillate 20-30 deg p-p at ~2.8 Hz and yaw slow
+    slip_monitor: bool = False               # yaw/pitch IMU slip checks (warnings + the yaw stage stop). OFF (user
+                                             # 2026-11-26 "still reporting slip. need it off"): after the stage
+                                             # rework it stopped normal yaw tracking even at 30 deg.
     strict_checks: bool = False              # motion-quality checks stop motion (True) or warn (False, user
                                              # 2026-11-24: the E-stop is the safety); see common.soft_check
 

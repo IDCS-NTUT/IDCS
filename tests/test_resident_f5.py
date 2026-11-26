@@ -264,6 +264,10 @@ class _StillImu:
 
 
 def slip_fixture(monkeypatch, imu):
+    # The slip monitor is off in the release (user 2026-11-26); these tests exercise it switched on.
+    from dataclasses import replace as _replace
+    from common import hil_timing as _ht
+    monkeypatch.setattr(_ht, "_current", [_ht._current[0], _replace(_ht._current[1], slip_monitor=True)])
     original = hil.envelope
     monkeypatch.setattr(hil, 'envelope', lambda: original().model_copy(update={
         'pitch_divergence_rad': math.radians(1.5), 'pitch_divergence_hard_rad': math.radians(2.0)}))
@@ -529,3 +533,18 @@ def test_soft_mode_lapsed_serial_lease_reactivates_instead_of_refusing_the_permi
     for _ in range(10):
         receipt = command_at(f, .3, .3)
     assert calls and backend.activated and receipt.accepted, receipt
+
+
+def test_slip_monitor_off_in_the_release_reports_nothing(monkeypatch):
+    # User 2026-11-26 "still reporting slip. need it off": resident_hil.tuning.slip_monitor false in base.
+    from common import hil_timing as _ht
+    from common.config import load_config_bundle, resolve_config_paths
+    base = load_config_bundle(resolve_config_paths('configs/base')).data
+    assert base['resident_hil']['tuning']['slip_monitor'] is False and _ht.HilTuning().slip_monitor is False
+    f = hil.fixture(monkeypatch)
+    f.bridge.imu = _StillImu()
+    hil.enter(f)
+    f.bus.offset = {3: 30}
+    assert all(command_at(f, .2, .1).accepted for _ in range(20))
+    backend = f.bridge.bridge.backend
+    assert not getattr(backend, 'slip_warnings', None) and backend.stage_lost is None

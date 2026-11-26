@@ -546,6 +546,8 @@ class RealMotionBackend:
 
     def _slip_check(self,now_ns,values,yaw,pitch):
         # Warning-only: any failure here is recorded and must never affect motion.
+        if not hil_timing.tuning().slip_monitor:
+            self.stage_lost=None;return  # off (user 2026-11-26): no slip warnings, no yaw stage stop
         try:
             # axis value -> pitch-up radians, independent of the grant's chosen feedback sign
             ups=[PITCH_UP_COUNT_SIGN.get(x.address,-1)*x.feedback_sign*values[x.address] for x in pitch]

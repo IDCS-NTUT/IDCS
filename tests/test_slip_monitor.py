@@ -19,7 +19,8 @@ def test_imu_pitch_matches_bench_measurement():
 def test_imu_yaw_rate_projection():
     m = ImuMount()
     assert imu_yaw_rate(0.0, 1.0, 0.0, m) == pytest.approx(1.0)
-    p = D(30); assert imu_yaw_rate(math.sin(p), math.cos(p), p, m) == pytest.approx(1.0)
+    # Since the 2026-11-25 stage rework a yaw rotation at pitch-up p reads gx = -sin(p) (bench fit 2026-11-26).
+    p = D(30); assert imu_yaw_rate(-math.sin(p), math.cos(p), p, m) == pytest.approx(1.0)
 
 
 def run_pitch(mon, samples):
@@ -199,3 +200,12 @@ def test_yaw_play_lag_and_gyro_scale_over_a_long_episode_do_not_stop():
         out += mon.update(t, enc, 0.94 * (lagged - prev) / dt if i else 0.0)
         enc, stage = new_enc, new_stage
     assert not [x for x in out if x.hard]
+
+
+def test_yaw_projection_matches_the_bench_after_the_stage_rework():
+    # 2026-11-26 yaw_ratio steps at pitch ~19 deg: a 6.02 deg encoder step integrated gyro (-3.19, 0.41, 5.50) deg.
+    from common.gimbal.slip_monitor import ImuMount, imu_yaw_rate
+    ratio = imu_yaw_rate(-3.19, 5.50, math.radians(19.0), ImuMount()) / 6.02
+    assert 0.95 <= ratio <= 1.15, ratio
+    wrong = imu_yaw_rate(-3.19, 5.50, math.radians(19.0), ImuMount(yaw_x_sign=1.0)) / 6.02
+    assert wrong < 0.75   # the pre-fix sign under-read the stage by ~30 %

@@ -27,7 +27,10 @@ class ImuMount:
     pitch_scale: float = 0.94
     pitch_offset_rad: float = 0.0   # IMU tilt (after sign/scale) when the stage is level
     yaw_gyro_sign: float = 1.0      # yaw_rate = yaw_gyro_sign * (gz*cos(p) + yaw_x_sign*gx*sin(p))
-    yaw_x_sign: float = 1.0
+    # -1 since the 2026-11-25 pitch-stage rework (stage reversed): fit over 18 yaw steps on 2026-11-26 gave
+    # enc = 0.84*gz - 0.32*gx (tilt -20.9 deg at pitch ~19 deg). With +1 the stage read 0.74x the motor at that
+    # pitch, so the slip monitor "lost" 26 % of every move and stopped yaw (RE-ARM loop).
+    yaw_x_sign: float = -1.0
 
 
 def imu_tilt_rad(ax: float, ay: float, az: float) -> float:

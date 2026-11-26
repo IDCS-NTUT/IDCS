@@ -79,6 +79,18 @@ class ResidentOperatorAgent(OperatorAgent):
 
     def motors_live(self):return self.runtime.status()['selection']['backend']=='real'
 
+    def apply_profile_config(self,data):
+        """Settings > Gains (hot): rebuild the camera-real and SIM-HIL profiles; the next transition uses them."""
+        from jetson.control.resident import ResidentControlProfile
+        camera=ResidentControlProfile.camera_from_config(data)
+        hardware=(ResidentControlProfile.real_from_config(data,source_clock='pc_monotonic')
+                  if self.runtime.hardware_sim_profile is not None else None)
+        with self.runtime.lock:
+            self.runtime.camera_profile=camera
+            if hardware is not None:self.runtime.hardware_sim_profile=hardware
+        print(f'[resident-operator] gains for the next Enable: yaw Kp {camera.yaw_kp} pitch Kp {camera.pitch_kp} '
+              f'feedforward {camera.feedforward_scale} speed {camera.rate_limit}',flush=True)
+
     def config_safety_proof(self):
         from common.config import ConfigError
         from common.runtime_ipc import OwnerCommand

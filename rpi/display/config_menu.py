@@ -39,8 +39,22 @@ EDIT_BANDS = {
     "laser.offset_m.y": (.001, -.9, .1),
     "laser.offset_m.z": (.001, -.5, .5),
     "camera.known_size_ranging.class_sizes_m.*": (.05, .05, 5),
+    # Gains (user 2026-11-26): real motors (camera real + SIM HIL), used by the next Enable. Appended last: the
+    # group slices above are positional.
+    "controller.camera.yaw_kp": (.1, 1, 5),     # camera real only
+    "controller.camera.pitch_kp": (.25, 1, 10),
+    "controller.yaw_kp": (.1, 1, 5),            # SIM HIL (and camera when no camera override)
+    "controller.pitch_kp": (.25, 1, 10),
+    "controller.feedforward_scale": (.05, 0, 1),
+    "controller.hil_rate_limit_rad_s": (.05, .25, .8),
+    "controller.yaw_accel_limit_rad_s2": (.25, .5, 5),
+    "controller.pitch_accel_limit_rad_s2": (.25, .5, 5),
 }
-GROUPS = ("Speed limits", "Lost target", "Detection persistence", "Engagement rules", "Calibration")
+GAIN_KEYS = ("controller.camera.yaw_kp", "controller.camera.pitch_kp",
+             "controller.yaw_kp", "controller.pitch_kp", "controller.feedforward_scale",
+             "controller.hil_rate_limit_rad_s", "controller.yaw_accel_limit_rad_s2",
+             "controller.pitch_accel_limit_rad_s2")
+GROUPS = ("Speed limits", "Lost target", "Detection persistence", "Engagement rules", "Calibration", "Gains")
 BOOLEAN_KEYS = ("deepstream.shadow_tracks.enabled", "deepstream.id_stitching.enabled", "swarm_eval.enabled")
 CALIBRATION = ("laser.dir_cam.", "laser.offset_m.", "camera.known_size_ranging.class_sizes_m.")
 RULES = ("threat_eval.zones.", "swarm_eval.")
@@ -300,7 +314,8 @@ class ConfigMenu:
             return (k in list(EDIT_BANDS)[:4] if group == 0 else
                     k in list(EDIT_BANDS)[4:8] if group == 1 else
                     k.startswith("deepstream.") if group == 2 else
-                    k.startswith(RULES) if group == 3 else k.startswith(CALIBRATION))
+                    k.startswith(RULES) if group == 3 else
+                    k in GAIN_KEYS if group == 5 else k.startswith(CALIBRATION))
         entries = [Entry(k) for k in self.keys() if belongs(k) and k != EXCLUDED]
         if group == 3 and EXCLUDED in self.effective:
             classes = {v for k, v in self.effective.items() if k.startswith("perception.class_labels.")}

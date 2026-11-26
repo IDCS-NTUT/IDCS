@@ -885,9 +885,19 @@ def serve_agent(agent,bundle,args,*,resident_pose=None,resident_perception=None)
     config_link = ConfigLink(ctx, _bind_address(str(bundle.data["net"]["zmq_config_link"])),
                              config_agent, server=True)
     config_channel = AgentChannel(ctx, config_agent)
+    if topology == 'resident':
+        from common.live_config import RESIDENT_PROFILE_KEYS
+        def prepare(values):
+            return AgentConfig.from_config(values), values
+        def apply(prepared):
+            agent.config = prepared[0]
+            agent.apply_profile_config(prepared[1])   # Settings > Gains: used by the next Enable
+        hot = ("operator.lock_lost_s", *RESIDENT_PROFILE_KEYS)
+    else:
+        prepare, apply, hot = AgentConfig.from_config, (lambda prepared: setattr(agent, "config", prepared)), (
+            "operator.lock_lost_s",)
     settings = LiveSettings(config_paths, unit=service_unit(module, config_paths,topology=topology),
-        prepare=AgentConfig.from_config, apply=lambda prepared: setattr(agent, "config", prepared),
-        hot_prefixes=("operator.lock_lost_s",), initial_bundle=bundle,topology=topology)
+        prepare=prepare, apply=apply, hot_prefixes=hot, initial_bundle=bundle,topology=topology)
     settings.subscribe()
     agent.live_settings = settings
     config_channel.on_update = lambda event: settings.tick(engaged=False, force=True)

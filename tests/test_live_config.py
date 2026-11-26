@@ -170,6 +170,9 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
                                ("hil_rate_limit_rad_s", 0.5)):
                 if key in after["controller"]:
                     assert after["controller"].pop(key) == value
+        # Camera-only gains (user 2026-11-26: "yaw 1 pitch 2 ... in camera mode only").
+        if "camera" in after.get("controller", {}):
+            assert after["controller"].pop("camera") == {"yaw_kp": 1.0, "pitch_kp": 2.0}
         # Yaw +-180 deg (user 2026-11-25, direct Ethernet cable after the slip ring failed).
         if "gimbal" in after and after["gimbal"].get("yaw_min_rad") == -3.141593:
             assert after["gimbal"]["yaw_max_rad"] == 3.141593

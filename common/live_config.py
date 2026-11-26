@@ -270,6 +270,9 @@ def uses_key(module: str, key: str) -> bool:
         # Clock policy, and what the simulated mount is built from (jetson.motion.plant).
         return (key.startswith(('controller.clock.', 'controller.simulated_mount'))
                 or key in {'controller.rate_limit_rad_s', 'gimbal.yaw_gear_ratio', 'gimbal.pitch_gear_ratio'})
+    if module == "jetson.control.resident_runtime" and (key in RESIDENT_PROFILE_KEYS
+                                                       or key.startswith("controller.camera.")):
+        return False  # arrives inside the agent's transition profile
     if key.startswith("controller.") and module not in (
             "jetson.control.video_runtime", "jetson.resident_operator", "jetson.control.resident_runtime"):
         return key in {"controller.rate_limit_rad_s", "controller.accel_limit_rad_s2"}
@@ -1125,8 +1128,15 @@ HOT_PREFIXES = {
     "pc.streamer": ("laser", "threat_eval.zones"),
 }
 
+# Control gains/limits the resident agent bakes into the next transition's profile (Settings > Gains, user
+# 2026-11-26 "can i change it in menu"): hot for the agent, applied at the next Enable; the controller receives them
+# inside that profile, so it does not consume them itself.
+RESIDENT_PROFILE_KEYS=('controller.yaw_kp','controller.pitch_kp','controller.feedforward_scale',
+    'controller.hil_rate_limit_rad_s','controller.yaw_accel_limit_rad_s2','controller.pitch_accel_limit_rad_s2',
+    'controller.camera')  # camera-only overrides (prefix: every controller.camera.* key)
+
 RESIDENT_HOT_PREFIXES={
-    'jetson.resident_operator':('operator.lock_lost_s',),
+    'jetson.resident_operator':('operator.lock_lost_s',*RESIDENT_PROFILE_KEYS),
     'jetson.deepstream.runtime':('deepstream.shadow_tracks','deepstream.id_stitching','swarm_eval','threat_eval.zones'),
 }
 

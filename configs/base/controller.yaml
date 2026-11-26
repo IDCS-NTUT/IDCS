@@ -36,9 +36,12 @@ controller:
   predict: 0.5
   feedforward_accel_sigma_rad_s2: 8.0
   # controller.camera.{yaw_kp,pitch_kp,feedforward_scale,predict,feedforward_accel_sigma_rad_s2} (live keys,
-  # applied at the operator-agent restart) override the gains above for the CAMERA source only; SIM HIL keeps
+  # applied at the next Enable since candidate62; Settings > Gains) override the gains above for the CAMERA source only; SIM HIL keeps
   # them. Bench 2026-11-25: pitch Kp 7 (SIM HIL best) oscillates on the camera loop, where stage slack and
   # springiness are inside the measurement. Absent = camera uses the gains above.
+  camera:
+    yaw_kp: 1.0                # 2026-11-26 user: "to play it safe lower it to yaw 1 pitch 2 ... in camera mode only"
+    pitch_kp: 2.0              # (was 1.2 / 5.0; SIM HIL pitch showed 2.6 deg p-p at 1.3 Hz, 8 command reversals/s)
   # Software SIM mount (jetson.motion.plant; decision 2026-10-28): moves like
   # the real one. "identified" = the measured F6 speed steps (as the bridge
   # sends them) driving the qualified 2026-09-14 fitted plant (unloaded,

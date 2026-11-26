@@ -12,9 +12,18 @@ def _base():
     return load_config_bundle(resolve_config_paths("configs/base")).mutable_copy()
 
 
+def test_base_camera_gains_are_camera_only():
+    # User 2026-11-26: "lower it to yaw 1 pitch 2 ... in camera mode only"; SIM HIL keeps 1.2 / 5.0.
+    data = _base()
+    camera = ResidentControlProfile.camera_from_config(data)
+    sim_hil = ResidentControlProfile.real_from_config(data, source_clock='pc_monotonic')
+    assert (camera.yaw_kp, camera.pitch_kp) == (1.0, 2.0)
+    assert (sim_hil.yaw_kp, sim_hil.pitch_kp) == (1.2, 5.0)
+
+
 def test_without_camera_section_camera_profile_equals_shared_real_profile():
     data = _base()
-    assert 'camera' not in data['controller']
+    data['controller'].pop('camera', None)
     camera = ResidentControlProfile.camera_from_config(data)
     shared = ResidentControlProfile.real_from_config(data, source_clock='jetson_monotonic')
     assert camera == shared
@@ -95,3 +104,49 @@ def test_soft_deadband_holds_inside_and_grows_from_zero_outside(monkeypatch):
 def test_resident_operator_builds_the_camera_profile_from_the_camera_section():
     source = Path('jetson/resident_operator.py').read_text()
     assert 'camera_profile=ResidentControlProfile.camera_from_config(' in source
+
+
+def test_gain_keys_are_applied_by_the_agent_at_the_next_enable_not_by_a_restart():
+    # Settings > Gains (user 2026-11-26): hot for the resident agent, not consumed by the controller unit.
+    from common.live_config import RESIDENT_PROFILE_KEYS, supports_hot, uses_key
+    for key in ('controller.camera.pitch_kp', 'controller.camera.yaw_kp', 'controller.pitch_kp',
+                'controller.feedforward_scale', 'controller.hil_rate_limit_rad_s'):
+        assert supports_hot('jetson.resident_operator', key, topology='resident'), key
+        assert uses_key('jetson.resident_operator', key), key
+        assert not uses_key('jetson.control.resident_runtime', key), key
+    assert not supports_hot('jetson.resident_operator', 'controller.coast_s', topology='resident')
+    assert 'controller.camera' in RESIDENT_PROFILE_KEYS
+
+
+def test_agent_rebuilds_profiles_for_the_next_transition():
+    import threading
+    from types import SimpleNamespace as NS
+    from jetson.resident_operator import ResidentOperatorAgent
+    data = _base()
+    runtime = NS(lock=threading.Lock(), camera_profile=None,
+                 hardware_sim_profile=ResidentControlProfile.real_from_config(data, source_clock='pc_monotonic'))
+    agent = ResidentOperatorAgent.__new__(ResidentOperatorAgent); agent.runtime = runtime
+    data['controller']['camera'] = dict(yaw_kp=1.5, pitch_kp=3.0); data['controller']['pitch_kp'] = 4.0
+    agent.apply_profile_config(data)
+    assert (runtime.camera_profile.yaw_kp, runtime.camera_profile.pitch_kp) == (1.5, 3.0)
+    assert runtime.hardware_sim_profile.pitch_kp == 4.0 and runtime.hardware_sim_profile.yaw_kp == 1.2
+    runtime.hardware_sim_profile = None            # HIL capability off: only the camera profile exists
+    agent.apply_profile_config(data)
+    assert runtime.hardware_sim_profile is None
+
+
+def test_menu_gains_group():
+    import sys, types
+    sys.modules.setdefault('smbus', types.SimpleNamespace(SMBus=object))
+    from rpi.display import config_menu as cm
+    assert cm.GROUPS[5] == 'Gains'
+    for key in cm.GAIN_KEYS:
+        assert cm.band_key(key) == key
+    assert list(cm.EDIT_BANDS)[:4][0] == 'controller.rate_limit_rad_s'  # positional groups unchanged
+    assert cm.EDIT_BANDS['controller.camera.pitch_kp'][1] >= 1          # schema minimum for Kp
+
+
+def test_resident_agent_registers_the_gain_keys_as_hot():
+    source = Path('jetson/operator_agent.py').read_text()
+    assert 'hot = ("operator.lock_lost_s", *RESIDENT_PROFILE_KEYS)' in source
+    assert 'agent.apply_profile_config(prepared[1])' in source

@@ -1323,6 +1323,16 @@ def _attach_return_rate_probes(gst, pipeline, stats, *, fps, resident=False):
     src.add_probe(gst.PadProbeType.BUFFER, _return_rate_probe, (gst, stats))
 
 
+def apply_roi_feature_clahe(clip: float, environ=None) -> None:
+    """ROI corner detection contrast (deepstream.roi_feature_clahe_clip; bench 2026-11-26: CLAHE 2 started 8/35 grid
+    seeds vs 3/35 on a textured scene, none lost, ~0.1 px drift, +1.8 ms per seed). The native tracker reads
+    IDCS_VPI_FEATURE_CLAHE when each lock's backend is created in this process; the config value wins over a unit
+    environment value so one key decides."""
+    environ = os.environ if environ is None else environ
+    environ["IDCS_VPI_FEATURE_CLAHE"] = f"{clip:g}"
+    print(f"[deepstream.roi] feature CLAHE clip {clip:g}" + (" (off)" if clip == 0 else ""), flush=True)
+
+
 def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only=False) -> int | dict:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, nargs="?", help="H.264 MP4 replay source")
@@ -1399,6 +1409,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     parser.add_argument("--ready-file", type=Path, help="create after the first DeepStream metadata frame")
     parser.add_argument("--health-file", type=Path, help="refresh at most once per second while frames arrive")
     parser.add_argument("--seamless-roi", action="store_true")
+    parser.add_argument("--roi-feature-clahe", type=float, default=None, metavar="CLIP",
+                        help="CLAHE clip limit before ROI Harris corners (0 = off); sets IDCS_VPI_FEATURE_CLAHE")
     parser.add_argument('--resident-sources',action='store_true',
         help='opt-in shared camera/RTP ingest; no service or physical lifecycle')
     parser.add_argument('--resident-no-camera',action='store_true',
@@ -1452,6 +1464,9 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     )
     args = parser.parse_args(argv)
     if not 0<=args.argus_sensor_id<=255:parser.error('--argus-sensor-id must be in 0..255')
+    if args.roi_feature_clahe is not None:
+        if not 0.0<=args.roi_feature_clahe<=40.0:parser.error('--roi-feature-clahe must be within 0..40')
+        apply_roi_feature_clahe(args.roi_feature_clahe)
     if args.resident_return_register and (not args.resident_sources or not args.return_h264
             or args.return_udp_port is None):parser.error('return registration requires resident RTP return')
     if args.nvsort:

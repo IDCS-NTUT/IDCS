@@ -74,6 +74,8 @@ class RuntimeSettings:
     uplink_feedback_host: str | None = None
     # Image content precedes its Argus stamp (2026-11-23 measurement); see argus_sensor_meta.
     argus_capture_offset_ms: float = -23.5
+    # CLAHE clip limit before ROI Harris corner detection (native IDCS_VPI_FEATURE_CLAHE); 0 = off.
+    roi_feature_clahe_clip: float = 0.0
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -316,7 +318,8 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         newest_frame if mode == 'resident' else False,
         str(net.get('pc_bind_ip') or urlsplit(str(net.get('zmq_source_clock_sync','tcp://'+__import__('common.pc_host',fromlist=['pc_address']).pc_address()+':5575'))).hostname),
     )
-    return replace(settings, argus_capture_offset_ms=_argus_capture_offset(ds))
+    return replace(settings, argus_capture_offset_ms=_argus_capture_offset(ds),
+                   roi_feature_clahe_clip=_roi_feature_clahe_clip(ds))
 
 
 def _return_mirror_hosts(net: Mapping[str, Any], primary: str) -> tuple[str, ...]:
@@ -365,6 +368,13 @@ def _frame_trace(ds: Mapping[str, Any]) -> tuple[bool, str, int]:
     maximum=int(raw.get('max_frames',4096))
     if not 1<=maximum<=1_000_000:raise ValueError('deepstream.frame_trace.max_frames must be in 1..1000000')
     return enabled,path,maximum
+
+
+def _roi_feature_clahe_clip(ds: Mapping[str, Any]) -> float:
+    value = ds.get("roi_feature_clahe_clip", 0.0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.0 <= float(value) <= 40.0:
+        raise ValueError("deepstream.roi_feature_clahe_clip must be a number within 0..40 (0 = off)")
+    return float(value)
 
 
 def _argus_capture_offset(ds: Mapping[str, Any]) -> float:
@@ -424,7 +434,8 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
     if settings.resident_return_register:argv.append('--resident-return-register')
     if settings.seamless_roi:
         argv.extend(["--seamless-roi", "--roi-bind", settings.roi_bind,
-                     "--return-identity-bind", settings.return_identity_bind])
+                     "--return-identity-bind", settings.return_identity_bind,
+                     "--roi-feature-clahe", f"{settings.roi_feature_clahe_clip:g}"])
     for mirror in settings.return_mirror_hosts:
         argv.extend(["--return-mirror-host", mirror])
     if settings.shadow_min_confidence is not None:

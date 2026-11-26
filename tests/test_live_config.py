@@ -180,6 +180,8 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
             # Encoder default while release 71 A/Bs the observation-age regression.
             assert after["deepstream"].pop("return_vbv_bits") == 0
             assert after["deepstream"].pop("frame_trace")["enabled"] is False
+            # CLAHE before ROI corner detection (bench 2026-11-26 A/B), restart tier.
+            assert after["deepstream"].pop("roi_feature_clahe_clip") == 2.0
         # Ranging size for the SIM fine-tuned detector's wider boxes (2026-11-12).
         sizes = after.get("camera", {}).get("known_size_ranging", {}).get("class_sizes_m")
         if sizes is not None:

@@ -76,3 +76,8 @@ deepstream:
   # back-to-back locks. Missing release libraries withdraw ROI capability while
   # YOLO keeps running.
   seamless_roi: true
+  # CLAHE (contrast-limited equalisation) on the ROI feature window before Harris corner detection; 0 = off.
+  # Bench 2026-11-26 (still camera, 35-box grid, textured corner): starts 3/35 -> 8/35 at clip 2, every unenhanced
+  # start kept, all held 6 s at ~0.1 px; +1.8 ms per seed. Offline 11-24/25 seeds: clip 2 admitted no blank-wall crop,
+  # clip 4 one. Detection only: LK flow and the DCF still see the raw image.
+  roi_feature_clahe_clip: 2.0

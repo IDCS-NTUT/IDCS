@@ -1330,7 +1330,9 @@ def apply_roi_feature_clahe(clip: float, environ=None) -> None:
     environment value so one key decides."""
     environ = os.environ if environ is None else environ
     environ["IDCS_VPI_FEATURE_CLAHE"] = f"{clip:g}"
-    print(f"[deepstream.roi] feature CLAHE clip {clip:g}" + (" (off)" if clip == 0 else ""), flush=True)
+    # stderr: stdout of a validating run is a JSON channel (the cutover reads it line by line; candidate57 activate
+    # failed on this line on stdout, 2026-11-26).
+    print(f"[deepstream.roi] feature CLAHE clip {clip:g}" + (" (off)" if clip == 0 else ""), file=sys.stderr, flush=True)
 
 
 def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only=False) -> int | dict:

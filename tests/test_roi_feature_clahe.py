@@ -69,3 +69,15 @@ def test_apply_writes_only_the_given_environment():
     env = {}
     apply_roi_feature_clahe(2.0, env)
     assert env == {'IDCS_VPI_FEATURE_CLAHE': '2'}
+
+
+def test_validation_writes_nothing_to_stdout(tmp_path, monkeypatch, capsys):
+    # The cutover reads a validating run's stdout as JSON lines (candidate57 activation failed on a stdout print).
+    from jetson.deepstream import pipeline
+    monkeypatch.setattr('common.ui_fonts.configure_fonts', lambda: None)
+    monkeypatch.setenv('IDCS_VPI_FEATURE_CLAHE', '0')
+    settings, paths = _production(tmp_path)
+    capsys.readouterr()
+    pipeline.run(build_pipeline_argv(settings, paths, 25, tmp_path / 'r.json'), validate_only=True)
+    captured = capsys.readouterr()
+    assert captured.out == '' and 'feature CLAHE clip 2' in captured.err

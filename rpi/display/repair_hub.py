@@ -127,6 +127,27 @@ class RepairHub:
         log.warning("asked %s to restart %s (%s)", host, unit, reason)
         return request_id, None
 
+    def power(self, host: str, action: str, delay_s: float | None = None) -> tuple[str, str | None]:
+        """Reboot/power off one host (repair_power_v1); 'pi' runs locally after ``delay_s``."""
+        request_id = uuid.uuid4().hex
+        if host == "pi":
+            if self.local is None:
+                return request_id, "no local repair service"
+            reply = self.local.power(action, **({} if delay_s is None else dict(delay_s=delay_s)))
+            self.replies.append(dict(reply, type="repair_reply_v1", request_id=request_id, host="pi"))
+            return request_id, None if reply.get("ok") else reply.get("error")
+        if self.socket is None or self.report(host) is None:
+            return request_id, f"{host} helper not connected"
+        import zmq
+
+        message = dict(type="repair_power_v1", request_id=request_id, action=action)
+        try:
+            self.socket.send_multipart([host.encode(), json.dumps(message).encode()], flags=zmq.NOBLOCK)
+        except (zmq.Again, zmq.ZMQError) as exc:
+            return request_id, f"{host} helper not reachable ({exc})"
+        log.warning("asked %s to %s", host, action)
+        return request_id, None
+
     def take_replies(self) -> list:
         replies, self.replies = self.replies, []
         return replies

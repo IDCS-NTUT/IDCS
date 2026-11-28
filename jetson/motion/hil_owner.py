@@ -93,7 +93,13 @@ class HilMotionOwner(SoftwareMotionOwner):
                 self.revoke('E-stop or unreadable/foreign panel' if not sample.content_safe()
                     else f'panel stale on arrival ({(now_ns-sample.received_ns)/1e6:.0f} ms)',now_ns)
             elif old is not None:
-                authority_changed=(sample.manual!=old.manual or old.auto
+                # Soft mode (user, event 2026-11-27): MANUAL <-> automatic with FIRE CTRL ON and readable before and
+                # after keeps the arming and sends no stop: the last command runs until the new mode's first command
+                # (the intent watchdog still stops the motors if none follows). FIRE CTRL off/unreadable, E-stop and
+                # the link behave as before.
+                manual_switch=(not soft_check.strict() and sample.manual!=old.manual
+                               and old.auto and old.auto_valid and sample.auto and sample.auto_valid)
+                authority_changed=((sample.manual!=old.manual and not manual_switch) or old.auto
                     and (not sample.auto_valid or not sample.auto))
                 # Soft mode (bench 2026-11-25): FIRE CTRL that only became UNREADABLE (its lamp went dark) while ON, MANUAL
                 # unchanged, holds the motors but keeps the arming: nobody can have disarmed without it then reading OFF
@@ -270,6 +276,11 @@ class HilMotionOwner(SoftwareMotionOwner):
             self.revoke('controller/source/clock fault',now_ns);return ApplyReceipt(False,self.hil_reason)
         allowed=(self.deliberate and sample.auto_valid and sample.auto
             and (sample.manual if intent.reason=='manual' else not sample.manual))
+        if (motion and not allowed and not soft_check.strict() and self.deliberate and sample.auto_valid
+                and sample.auto and (intent.reason=='manual')!=bool(sample.manual)):
+            # A command still in flight from the previous control mode right after a MANUAL switch: ignored, the
+            # last accepted command keeps running until the new mode's first one (event 2026-11-27).
+            return ApplyReceipt(False,'command from the previous control mode; ignored')
         if motion and not allowed:
             # FIRE CTRL gates every movement, including manual. Readability
             # is never inferred from a lamp; GPIO16 cannot authorize movement.

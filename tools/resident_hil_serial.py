@@ -69,6 +69,17 @@ def dispatch(owner,message):
     return owner.status()
 
 
+def unused_pitch_addresses(data):
+    """Pitch motors the configured envelope (resident_hil.envelope_file) does not drive: disabled at start."""
+    from jetson.motion.hil_serial import HilSerialOwner
+    from jetson.resident_operator import envelope_file
+    try:
+        used={int(a['address']) for a in json.loads(Path(envelope_file(data)).read_text())['axes']}
+    except (OSError,ValueError,KeyError,TypeError) as exc:
+        print(f'[serial] boot: envelope unreadable ({exc!r}); pitch A left as is',flush=True);return ()
+    return tuple(a for a in HilSerialOwner.UNUSED_PITCH_ADDRESSES if a not in used)
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',default='configs/base')
@@ -101,7 +112,8 @@ def _soft_strict():
     return soft_check.strict()
 
 
-def serve(*,port,baud,commands='tcp://127.0.0.1:25576',bus_factory=None,on_rpc=None,owner_factory=None,stop_event=None):
+def serve(*,port,baud,commands='tcp://127.0.0.1:25576',bus_factory=None,on_rpc=None,owner_factory=None,stop_event=None,
+          disable_at_start=()):
     """Bus thread (this one) owns the owner object, the RS485 bus and every state change; an RPC thread
     answers 'status' from the latest snapshot and hands every other action to the bus thread, which runs it
     between bus steps. Before (rehearsal 2026-11-23) one thread did both, so a status call waited for the
@@ -115,6 +127,7 @@ def serve(*,port,baud,commands='tcp://127.0.0.1:25576',bus_factory=None,on_rpc=N
         owner=HilSerialOwner(capable=True,bus_factory=bus_factory or (lambda:RS485Bus(resolve_rs485_port(port),
             baudrate=baud,timeout=.05,max_retries=5)),  # F1 reads: single tries, re-queued on a miss
             grant_reader=ConfiguredGrantReader(),boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns)
+    if disable_at_start:owner.disable_at_start(tuple(disable_at_start))  # boot: pitch A off (event 2026-11-27)
     snapshot=StatusSnapshot(owner)
     plain_tick=owner.tick
     def tick():

@@ -190,7 +190,8 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
                video_recovery: Callable[[], dict] = lambda: {},
                video_retry: Callable[[], None] = lambda: None,
                processing_mode: Callable[[str], None] = lambda mode: None, *,
-               hil_check: Callable[[str], None] | None = None) -> Menu:
+               hil_check: Callable[[str], None] | None = None,
+               power: Callable[[str], None] | None = None) -> Menu:
     version = _version()
 
     def visual_mode() -> bool:
@@ -334,6 +335,18 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
                     '   Turn it by hand to home (cable-neutral).',
                     '2. Set yaw home here: zero + energize.',
                     'Then Enable HIL as usual. Pitch is untouched.']))))
+        if power is not None:
+            # User, event 2026-11-27: shut down or restart from the menu (the repair helpers carry it out).
+            items.append(Page('Power', items=(
+                Action('Restart system (Jetson + Pi)', lambda: power('reboot'),
+                       confirm='Reboot the Jetson and this panel? HIL is revoked first; the PC stays on.'),
+                Action('Shut down system (Jetson, PC, Pi)', lambda: power('poweroff'),
+                       confirm='Shut down the Jetson, the PC and this panel? HIL is revoked first.'),
+                Page('How', lines=lambda: ['Restart: HIL revoked, Jetson reboots, this panel',
+                    'reboots 10 s later; the PC stays on.',
+                    'Shut down: HIL revoked, Jetson and PC power off,',
+                    'this panel 10 s later. Then switch off motor power.',
+                    'After a Jetson reboot run the panel check again.']))))
         if video_recovery().get('state') == 'failed':
             items.append(Action('Reconnect video', video_retry))
         state = status.agent_state
@@ -435,7 +448,7 @@ class OperatorDisplay:
                                video_recovery=lambda: self.video.recovery_status(),
                                video_retry=lambda: self.video.retry_receiver(),
                                processing_mode=self._set_processing_mode,
-                               hil_check=self._start_panel_check)
+                               hil_check=self._start_panel_check, power=self._power)
         self.panel_check: PanelCheck | None = None
         self._panel_check_page: Page | None = None
         self.config_menu = ConfigMenu(self._send_config,
@@ -1063,6 +1076,26 @@ class OperatorDisplay:
         fresh = self.faults.acknowledge(time.time(), source="pc", now_s=now)
         self.status.show_notice(f"Acknowledged {len(fresh)} from the PC" if fresh else "Nothing new to acknowledge",
                                 now)
+
+    PI_POWER_DELAY_S = 10.0  # the Pi goes last: the Jetson/PC requests are out and the notice was seen
+
+    def _power(self, action: str) -> None:
+        """Operations > Power (event 2026-11-27): revoke HIL, then the Jetson (and PC on shut down), the Pi last."""
+        now = time.monotonic()
+        hub = self.repair_hub
+        if hub is None:
+            self.status.show_notice("Power: no repair hub configured", now, 6.0); return
+        self._send(OperatorCommand("hil_revoke"))
+        problems = []
+        for host in ("jetson", "pc") if action == "poweroff" else ("jetson",):
+            _, error = hub.power(host, action)
+            if error: problems.append(error)
+        _, error = hub.power("pi", action, delay_s=self.PI_POWER_DELAY_S)
+        if error: problems.append(error)
+        verb = "Shutting down" if action == "poweroff" else "Restarting"
+        self.status.show_notice(f"{verb}: this panel in {self.PI_POWER_DELAY_S:.0f} s"
+                                + (" -- " + "; ".join(problems) if problems else ""), now, self.PI_POWER_DELAY_S)
+        log.warning("power %s requested from the menu (%s)", action, "; ".join(problems) or "all asked")
 
     def _forward_remote_panel(self, now: float) -> None:
         if self.remote_panel_pub is None:

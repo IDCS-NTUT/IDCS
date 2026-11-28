@@ -1122,3 +1122,64 @@ def test_replugged_adapter_drops_the_dead_port_and_enable_reopens_it(monkeypatch
         assert f.serial.runtime.queue  # stop proof and feedback reads queued on the new port
         assert not f.bus.moving
     finally:f.transaction.close()
+
+
+
+def test_soft_manual_switch_keeps_arming_and_sends_no_stop(monkeypatch):
+    # Event 2026-11-27: MANUAL <-> automatic with FIRE CTRL on must not need a re-arm nor stop first.
+    from dataclasses import replace
+    from common import hil_timing
+    before = hil_timing._current[1]
+    hil_timing._current[1] = replace(before, strict_checks=False)
+    f = fixture(monkeypatch)
+    try:
+        enter(f)
+        move(f, 'manual')                                    # armed in MANUAL (MANUAL on + FIRE CTRL on)
+        assert f.bridge.deliberate and not f.bridge.paused
+        physical(f, auto=True, manual=False)                 # MANUAL off, FIRE CTRL stays on
+        assert f.bridge.deliberate and not f.bridge.paused and not f.bridge.bridge.gate.stopped
+        stale = command(f.bridge.bridge.token, now=f.now[0], sequence=10, yaw_rate_rad_s=.3, pitch_rate_rad_s=.3,
+                        reason='manual')
+        receipt = f.bridge.apply(stale, now_ns=f.now[0])     # last manual command still in flight
+        assert not receipt.accepted and 'previous control mode' in receipt.reason
+        assert f.bridge.hil_state not in ('disabled', 'fault') and not f.bridge.inhibited
+        tracking = command(f.bridge.bridge.token, now=f.now[0], sequence=11, yaw_rate_rad_s=.2, pitch_rate_rad_s=.1)
+        assert f.bridge.apply(tracking, now_ns=f.now[0]).accepted   # automatic continues, no re-arm
+        physical(f, auto=True, manual=True)                  # and back to MANUAL
+        assert f.bridge.deliberate and not f.bridge.paused
+        physical(f, auto=False, manual=True)                 # FIRE CTRL off still disarms and stops
+        assert not f.bridge.deliberate and f.bridge.paused
+    finally:
+        f.transaction.close()
+        hil_timing._current[1] = before
+
+
+
+def test_pitch_a_is_disabled_when_the_serial_owner_starts(monkeypatch):
+    # Event 2026-11-27: pitch A powers up enabled; the serial owner (Jetson boot) disables it.
+    from dataclasses import replace
+    from common import hil_timing
+    from common.config import load_config_bundle, resolve_config_paths
+    from jetson.motion.hil_serial import HilSerialOwner
+    from tools.resident_hil_serial import unused_pitch_addresses
+    before = hil_timing._current[1]
+    hil_timing._current[1] = replace(before, strict_checks=False)
+    try:
+        assert unused_pitch_addresses(load_config_bundle(resolve_config_paths('configs/base')).data) == (2,)
+        sent = []
+        class Bus:
+            closed = False
+            def send_command(self, addr, func, data=(), **kw):
+                sent.append((addr, func, tuple(data))); return b'\x00' if func == 0x3A else b'\x01'
+            def close(self): Bus.closed = True
+        owner = HilSerialOwner(capable=True, bus_factory=Bus, grant_reader=lambda: None, boot_id='b', clock=lambda: 0)
+        assert owner.disable_at_start((2,)) == {2: 'disabled'}
+        assert sent == [(2, 0xF3, (0,)), (2, 0x3A, ())] and Bus.closed and owner.runtime is None
+        def broken(): raise OSError('no adapter')
+        owner.bus_factory = broken
+        assert owner.disable_at_start((2,)) == {}          # never fatal
+        hil_timing._current[1] = replace(before, strict_checks=True)
+        sent.clear(); owner.bus_factory = Bus
+        assert owner.disable_at_start((2,)) == {} and sent == []   # strict mode: no startup writes
+    finally:
+        hil_timing._current[1] = before

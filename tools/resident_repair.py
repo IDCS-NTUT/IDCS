@@ -17,6 +17,13 @@ sends ``repair_status_v1`` every ``STATUS_PERIOD_S`` and answers::
     {"type": "repair_restart_v1", "request_id": "...", "unit": "idcs-perception.service", "reason": "video"}
 
 with ``repair_reply_v1`` carrying the same ``request_id``.
+
+Power (user, event 2026-11-27: "menu item to shut down or restart")::
+
+    {"type": "repair_power_v1", "request_id": "...", "action": "reboot" | "poweroff"}
+
+is answered first and carried out ``POWER_DELAY_S`` later (system-level ``systemctl``: ``sudo -n`` on the
+Jetson; on the Pi/PC the logged-in desktop user's ``systemctl`` (logind), ``sudo -n`` as the fallback).
 """
 from __future__ import annotations
 
@@ -38,6 +45,8 @@ NEVER = frozenset({"idcs-bridge.service", "idcs-serial.service", "idcs-controlle
 PROPERTIES = ("Id", "ActiveState", "SubState", "Result", "NRestarts", "MainPID")
 REQUEST_TIMEOUT_S = 10
 STATUS_PERIOD_S = 2.0
+POWER_ACTIONS = ("reboot", "poweroff")
+POWER_DELAY_S = 3.0
 
 
 def run_command(argv: Sequence[str]) -> str:
@@ -126,6 +135,32 @@ class RepairService:
             return dict(ok=False, unit=unit, error=f"systemctl: {exc}")
         return dict(ok=True, unit=unit, queued=True, remaining=self.remaining(unit))
 
+    def power_commands(self, action: str) -> list:
+        if self.policy.systemctl[:2] == ("sudo", "-n"):
+            return [["sudo", "-n", "systemctl", action]]
+        return [["systemctl", action], ["sudo", "-n", "systemctl", action]]
+
+    def power(self, action: str, delay_s: float = POWER_DELAY_S) -> dict:
+        """Reboot/power off this host after ``delay_s`` (the reply goes out first)."""
+        if action not in POWER_ACTIONS:
+            return dict(ok=False, error=f"unknown power action {action!r}")
+        commands = self.power_commands(action)
+
+        def carry_out():
+            for argv in commands:
+                try:
+                    self.run(argv); log.warning("%s: %s", action, " ".join(argv)); return
+                except (OSError, subprocess.SubprocessError) as exc:
+                    log.warning("%s via %s failed: %s", action, " ".join(argv), exc)
+            log.error("%s: every command failed", action)
+        log.warning("%s of host %s in %.0f s", action, self.policy.host, delay_s)
+        if delay_s <= 0:
+            carry_out()
+        else:
+            import threading
+            timer = threading.Timer(delay_s, carry_out); timer.daemon = True; timer.start()
+        return dict(ok=True, action=action, host=self.policy.host, delay_s=delay_s)
+
     def handle(self, request: object) -> dict:
         if not isinstance(request, dict):
             return dict(ok=False, error="request must be an object")
@@ -135,6 +170,8 @@ class RepairService:
                 return self.status()
             if kind == "repair_restart_v1":
                 return self.restart(str(request.get("unit")), str(request.get("reason") or ""))
+            if kind == "repair_power_v1":
+                return self.power(str(request.get("action")))
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             return dict(ok=False, error=str(exc))
         return dict(ok=False, error=f"unknown request {kind!r}")

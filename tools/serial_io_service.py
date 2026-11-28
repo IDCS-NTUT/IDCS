@@ -1378,9 +1378,10 @@ def main() -> int:
             return 0
         from common import hil_timing
         from common.live_config import runtime_bundle
-        hil_timing.configure(runtime_bundle(expand_config_paths(args.config,args.config_extra)).data)
-        from tools.resident_hil_serial import serve
-        return serve(port=args.port,baud=args.baud)
+        data=runtime_bundle(expand_config_paths(args.config,args.config_extra)).data
+        hil_timing.configure(data)
+        from tools.resident_hil_serial import serve, unused_pitch_addresses
+        return serve(port=args.port,baud=args.baud,disable_at_start=unused_pitch_addresses(data))
     schedule = _parse_schedule(config)
     startup_commands = _parse_startup(config)
     f6_stale_threshold_ms = _get_stale_threshold_ms(config)

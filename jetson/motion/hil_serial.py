@@ -145,6 +145,30 @@ class HilSerialOwner:
 
     UNUSED_PITCH_ADDRESSES=(2,)  # pitch A; B (3) carries pitch alone (user 2026-11-24)
 
+    def disable_at_start(self,addresses):
+        """Soft mode, serial owner start (= Jetson boot): pitch motors outside the configured envelope are disabled
+        (F3 00) and read back (3AH). Pitch A powers up ENABLED and, coupled, fights B (user, event 2026-11-27:
+        'set the pitch A driver to disabled on boot'). Temporary bus, closed again; never fatal."""
+        if soft_check.strict() or not addresses:return {}
+        result={}
+        try:bus=self.bus_factory()
+        except Exception as exc:  # noqa: BLE001 - no adapter at boot must not stop the service
+            print(f'[serial] boot: could not open the bus to disable {list(addresses)}: {exc!r}',flush=True);return {}
+        try:
+            for address in addresses:
+                try:
+                    bus.send_command(address,0xF3,(0x00,),response_expected=True,expected_response_len=1,retries=2)
+                    state=bytes(bus.send_command(address,0x3A,(),response_expected=True,expected_response_len=1,retries=2))
+                    result[address]='disabled' if state==b'\x00' else f'still enabled ({state.hex()})'
+                except Exception as exc:  # noqa: BLE001 - a missing motor must not stop the service
+                    result[address]=f'error {exc!r}'
+            print(f'[serial] boot: unused pitch motors {result}',flush=True)
+        finally:
+            try:
+                if hasattr(bus,'close'):bus.close()
+            except (OSError,ValueError):pass
+        return result
+
     def _free_unused_pitch_motors(self,bus):
         """Soft mode: disable (F3H 00, shaft free) every pitch motor that is not in the grant. Pitch A stayed powered
         and coupled from a 11-23 hold-share 'on', holding its own position against B through every HIL run on 11-24

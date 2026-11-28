@@ -352,8 +352,10 @@ def test_lifecycle_native_owner_is_independent_of_timer_and_gst_threads(
                 frame_on_gst(4)
                 assert frame_on_gst(5).snapshot.selection is not None
                 assert not roi.cache_enabled
-        if ending in ("expiry_no_seed", "expiry_no_frame", "abandon_lock"):
+        if ending in ("expiry_no_seed", "expiry_no_frame"):
             clock.t += .51
+        elif ending == "abandon_lock":
+            clock.t += 2.01  # an established lock tolerates a 2 s renewal gap (Pi video hiccups, 2026-11-28)
         elif ending == "cancel_warming":
             wire.receive(VisualRoiSelect(lease.selection_id, lease.tracker_session, False).as_message())
         elif ending == "eos":
@@ -1268,7 +1270,7 @@ def test_every_owned_exit_publishes_scoped_terminal_before_dropping_authority(ad
         roi.fault("injected fault")
         roi.service()
     else:
-        clock.t += .6
+        clock.t += 2.1 if roi.active is not None else .6  # established lock: 2 s renewal gap (2026-11-28)
         roi.service()
     assert not roi.owns_selection
     assert terminals_at_notify and terminals_at_notify[0]["request_id"] == request.request_id
@@ -2443,3 +2445,46 @@ def test_acquisition_steps_through_every_cached_frame(adapter):
     assert result.decision.state in ("acquiring", "tracking")
     assert roi.counts["vpi_seed_steps"] == 8  # seed frame 0, then 1..7
     roi.close()
+
+
+
+def test_running_lock_survives_a_short_renewal_gap_but_not_a_long_one(adapter):
+    # A Pi video/panel hiccup must not end a running lock; a dead Pi still ends it (2 s).
+    roi, _, _, clock = adapter
+    request, result = lock(adapter)
+    for i in (2, 3, 4):
+        assert roi.begin_frame()
+        result = roi.process(image_frame(i), object())
+    assert roi.active is not None
+    clock.t += 1.5
+    assert roi.lease_live
+    roi.service()
+    assert roi.active is not None
+    clock.t += 0.6
+    assert not roi.lease_live
+
+
+def test_display_keeps_renewing_a_running_lock_while_its_video_stalls(display_module):
+    display = display_module.OperatorDisplay.__new__(display_module.OperatorDisplay)
+    display.visual_roi_trial = False
+    display.roi_seed = Mock()
+    display.roi_source = NS(session="session")
+    display._roi_select, display._roi_select_sent_s = None, 0.
+    display._roi_open_cache = True
+    display.roi_workflow = NS(active=True, state="tracking", request_id="r")
+    display.roi_editor = NS(active=True)
+    display.video = NS(frame_identity=NS(latest=lambda: None), set_identity_enabled=Mock())
+    live = [False]
+    display.status = NS(agent_state=dict(mode="camera"), video=NS(live=lambda _: live[0]),
+                        panel=NS(live=lambda _: True), panel_state=dict(emergency=False, manual_active=False))
+    display._sim_roi_source_available = lambda _: True
+    display._publish_roi_select(1.)
+    assert VisualRoiSelect.from_mapping(display.roi_seed.send_json.call_args.args[0]).enabled
+    display.roi_seed.reset_mock(); display._roi_select = None
+    display.roi_workflow.state = "selecting"                   # choosing a box still needs live video
+    display._publish_roi_select(2.)
+    display.roi_seed.send_json.assert_not_called()
+    display.roi_workflow.state = "tracking"
+    display.status.panel_state["emergency"] = True             # E-stop still ends it
+    display._publish_roi_select(3.)
+    display.roi_seed.send_json.assert_not_called()

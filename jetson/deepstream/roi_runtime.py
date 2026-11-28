@@ -150,8 +150,11 @@ class RoiRuntime:
         if self.selecting is None:
             return False
         # Only the Pi's 100 ms renewal bounds a selection (500 ms heartbeat):
-        # no absolute deadline; the operator takes as long as needed.
-        return 0 <= self.clock()-self.selection_seen_s <= .5
+        # no absolute deadline; the operator takes as long as needed. An established lock tolerates 2 s: 11 of 14
+        # archived 'ROI lease expired' ends (to 2026-11-24) cut running locks, two after 18 min of tracking, when the
+        # Pi briefly stopped renewing (video/panel hiccup). Seeds/catch-up keep 0.5 s (their frame must be fresh).
+        limit = 2.0 if self.active is not None else .5
+        return 0 <= self.clock()-self.selection_seen_s <= limit
 
     def start_native_owner(self):
         # No worker exists on the idle path. Buffer callbacks wait for their

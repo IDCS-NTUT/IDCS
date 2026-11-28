@@ -640,7 +640,10 @@ class OperatorDisplay:
             and (self.status.panel_state.get('manual_active') is True
                  or self.roi_workflow.request_id is not None)
             and session is not None and self._sim_roi_source_available(now)
-            and self.status.video.live(now) and self.status.panel.live(now)
+            # A running lock does not need the Pi's own video (the Jetson tracks): a video hiccup ended locks
+            # (lease expiry, archive to 2026-11-24). Choosing a box still needs live video.
+            and (self.status.video.live(now) or self.roi_workflow.state == 'tracking')
+            and self.status.panel.live(now)
             and self.status.panel_state.get('emergency') is False)
         # Arm the local exact-frame join before asking for sender metadata.
         # Idle YOLO/ROI mode and ordinary return viewing need no packet probe.

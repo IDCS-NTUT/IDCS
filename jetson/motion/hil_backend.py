@@ -545,13 +545,26 @@ class RealMotionBackend:
 
     def _slip_check(self,now_ns,values,yaw,pitch):
         # Warning-only: any failure here is recorded and must never affect motion.
-        if not hil_timing.tuning().slip_monitor:
-            self.stage_lost=None;return  # off (user 2026-11-26): no slip warnings, no yaw stage stop
+        tun=hil_timing.tuning()
+        if not tun.slip_monitor:
+            self.stage_lost=None  # off (user 2026-11-26): no slip warnings, no yaw stage stop
+            if not tun.coupling_warning:return
         try:
             # axis value -> pitch-up radians, independent of the grant's chosen feedback sign
             ups=[PITCH_UP_COUNT_SIGN.get(x.address,-1)*x.feedback_sign*values[x.address] for x in pitch]
             imu=None if self.imu is None else self.imu.latest(now_ns)
             t=now_ns/1e9;warnings=[]
+            if imu is not None and tun.coupling_warning:
+                # Warn-only loose pitch coupling (user 2026-11-29), independent of the slip monitor.
+                if getattr(self,'pitch_coupling',None) is None:
+                    from common.gimbal.slip_monitor import PitchCouplingMonitor
+                    self.pitch_coupling=PitchCouplingMonitor(min_ratio=tun.coupling_min_ratio,
+                        creep_rad=math.radians(tun.coupling_creep_deg))
+                ax,ay,az=imu.acc
+                for w in self.pitch_coupling.update(t,sum(ups)/len(ups),imu_pitch_up_rad(ax,ay,az,self.imu_mount)):
+                    self.slip_warnings.append(w.message());_LOG.warning('COUPLING %s',w.message())
+                del self.slip_warnings[:-8]
+            if not tun.slip_monitor:return
             if imu is not None:
                 ax,ay,az=imu.acc;gx,gy,gz=imu.gyro
                 warnings+=self.pitch_slip.update(t,ups[0],ups[-1],imu_pitch_up_rad(ax,ay,az,self.imu_mount),

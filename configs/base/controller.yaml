@@ -40,8 +40,12 @@ controller:
   # them. Bench 2026-11-25: pitch Kp 7 (SIM HIL best) oscillates on the camera loop, where stage slack and
   # springiness are inside the measurement. Absent = camera uses the gains above.
   camera:
-    yaw_kp: 1.0                # 2026-11-26 user: "to play it safe lower it to yaw 1 pitch 2 ... in camera mode only"
-    pitch_kp: 2.0              # (was 1.2 / 5.0; SIM HIL pitch showed 2.6 deg p-p at 1.3 Hz, 8 command reversals/s)
+    # 2026-11-29 (laptop session, corrected fov + IMU stage-pose feedforward): ROI steps centred in 1.3-1.5 s,
+    # overshoot <= 4 px; were live overrides on the Jetson (shared fov key broke two cutovers -> now in base).
+    yaw_kp: 2.0
+    pitch_kp: 3.0
+    feedforward_scale: 0.5
+    predict: 1.0
     # Feedforward camera pose from the stage IMU gyro, not the motor encoders (2026-11-29: the stage lags the motor
     # 115/40 ms and pitch turns 0.72x the motor, so a static target read as moving at 54 %/78 % of the camera rate;
     # with the IMU 0.005/0.007 rad/s). Falls back to the encoders while the IMU is stale/untrusted. See stage_pose.py.
@@ -146,6 +150,9 @@ resident_hil:
     command_deadband_mrad: 9.0       # sub-RPM targets within 9 mrad of the last one are not sent (SIM HIL 2026-11-25: pitch
                                      # shake -16 %, Single pitch p95 23 -> 17 mrad)
     f5_limit_targets: true           # F5 target at the travel limit while moving >= 1 RPM (user 2026-11-24)
+    coupling_warning: true           # warn-only loose pitch coupling alert (user 2026-11-29); never stops motion
+    coupling_min_ratio: 0.70         # laptop 2026-11-29: ~0.70 loose, ~0.83 re-tightened (stage swing / motor swing)
+    coupling_creep_deg: 2.0
     slip_monitor: false              # IMU slip checks + yaw stage stop OFF (user 2026-11-26: "need it off"); true = on
     yaw_backlash_mrad: 0.0           # off until re-tested on the reworked yaw (2.4-4.0 deg per reversal, 2026-11-25); 0 = off
     yaw_backlash_max_mrad: 175.0

@@ -93,7 +93,10 @@ class KnownSizeRangeGuard:
                 (self._last_now_s is not None and now_s < self._last_now_s)):
             self._samples.clear()
             self._rejected.clear()
-            self._intrinsics = CameraIntrinsics.from_raw_config(self._config, frame_size)
+            from common.camera import intrinsics_for_source
+            # SIM frames (PC clock) range with the SIM renderer's camera; camera frames with the real one (2026-11-29).
+            self._intrinsics = intrinsics_for_source(self._config, frame_size,
+                                                     sim=frame.source_clock_domain == "pc_monotonic")
             self._frame_size = frame_size
             self._source = source
         self._last_now_s = now_s

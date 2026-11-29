@@ -114,10 +114,13 @@ def test_planner_source_reset_keeps_engine_and_rejects_old_async_completions():
 
 def test_sim_scene_intrinsics_and_known_size_calibration() -> None:
     config = load_config_bundle([*BASE, Path("configs/sim/v2_scene.yaml")]).mutable_copy()
-    intrinsics = CameraIntrinsics.from_raw_config(config, (1280, 720))
+    from common.camera import intrinsics_for_source
+    intrinsics = intrinsics_for_source(config, (1280, 720), sim=True)
 
-    # The simulator renders the physical camera contract (135 x 73 deg).
+    # The simulator renders its own camera (135 x 73 deg); SIM frames range with it (2026-11-29). The real camera
+    # was measured at 77.3 x 48.5 deg and is used for camera frames only.
     assert intrinsics.fov_deg == pytest.approx((135.0, 73.0))
+    assert CameraIntrinsics.from_raw_config(config, (1280, 720)).fov_deg == pytest.approx((77.3, 48.5))
     assert config["sim"]["camera"] == {"fov_x_deg": 135.0, "fov_y_deg": 73.0}
     assert config["camera"]["known_size_ranging"]["dimension"] == "width"
     # The ranging size is the detector's box width for this mesh (calibrated
@@ -548,3 +551,16 @@ def test_pose_receiver_drains_during_idle_and_roi_pause_and_closes(monkeypatch):
     assert calls == [('poll', 256)] * 3 + [('close',)]
     assert results.get_nowait()['type'] == 'ready'
     assert results.empty()
+
+
+
+@pytest.mark.parametrize("domain,fov", (("pc_monotonic", (135.0, 73.0)), ("jetson_monotonic", (77.3, 48.5))))
+def test_range_guard_uses_the_sim_camera_for_sim_frames(domain, fov):
+    # 2026-11-29: SIM frames ranged with the real camera came out ~3x too far (fx 800 vs 265 px).
+    from jetson.deepstream.range_guard import KnownSizeRangeGuard
+    config = load_config_bundle(list(BASE)).mutable_copy()
+    guard = KnownSizeRangeGuard(config, {"0": "drone", "1": "person"})
+    snapshot = _synthetic_snapshot()
+    frame = snapshot.frame.model_copy(update={"source_clock_domain": domain})
+    guard.apply(snapshot.model_copy(update={"frame": frame}), now_s=1.0)
+    assert guard._intrinsics.fov_deg == pytest.approx(fov)

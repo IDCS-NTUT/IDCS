@@ -1,7 +1,10 @@
 camera:
   intrinsics:
     source: "fov"
-    fov_deg: { h: 135.0, v: 73.0 }
+    # Measured 2026-11-29 against the stage IMU: 1.25 mrad/px on both axes at 1280x720 (square pixels). 135 x 73 (the
+    # full-width sensor mode) made the camera loop gain 3x (yaw) / 1.7x (pitch) too high. The SIM renderer keeps its
+    # own camera (sim.camera); SIM sessions use that (jetson.control.resident_runtime).
+    fov_deg: { h: 77.3, v: 48.5 }
   known_size_ranging:
     enabled: true
     dimension: "width"

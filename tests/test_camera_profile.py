@@ -17,7 +17,7 @@ def test_base_camera_gains_are_camera_only():
     data = _base()
     camera = ResidentControlProfile.camera_from_config(data)
     sim_hil = ResidentControlProfile.real_from_config(data, source_clock='pc_monotonic')
-    assert (camera.yaw_kp, camera.pitch_kp) == (1.0, 2.0)
+    assert (camera.yaw_kp, camera.pitch_kp) == (2.0, 3.0)   # 2026-11-29 (corrected fov + IMU feedforward)
     assert (sim_hil.yaw_kp, sim_hil.pitch_kp) == (1.2, 5.0)
 
 
@@ -150,3 +150,26 @@ def test_resident_agent_registers_the_gain_keys_as_hot():
     source = Path('jetson/operator_agent.py').read_text()
     assert 'hot = ("operator.lock_lost_s", *RESIDENT_PROFILE_KEYS)' in source
     assert 'agent.apply_profile_config(prepared[1])' in source
+
+
+
+def test_camera_fov_and_gains_are_in_base_and_sim_sessions_use_the_sim_camera():
+    # 2026-11-29: real camera 77.3 x 48.5 (1.25 mrad/px), SIM renderer 135 x 73; gains moved from overlays to base.
+    import yaml
+    from jetson.control.resident_runtime import sim_control_config
+    from common.control import ControlConfig
+    data = _base()
+    assert data['camera']['intrinsics']['fov_deg'] == {'h': 77.3, 'v': 48.5}
+    assert {k: data['controller']['camera'][k] for k in ('yaw_kp', 'pitch_kp', 'feedforward_scale', 'predict')} == \
+        {'yaw_kp': 2.0, 'pitch_kp': 3.0, 'feedforward_scale': 0.5, 'predict': 1.0}
+    scene = yaml.safe_load(Path('configs/sim/v2_scene.yaml').read_text())['sim']['camera']
+    assert (data['sim']['camera']['fov_x_deg'], data['sim']['camera']['fov_y_deg']) == (scene['fov_x_deg'], scene['fov_y_deg'])
+    real = ControlConfig.from_raw_config(data, (1280, 720)); sim = sim_control_config(data)
+    assert abs(1000 / real.fy_px - 1.25) < 0.1          # ~1.25 mrad/px at the centre
+    assert sim.fy_px < real.fy_px and sim.fx_px < real.fx_px   # the SIM camera is wider
+
+
+def test_controller_owner_picks_the_sim_camera_for_sim_sessions():
+    source = Path('jetson/control/resident_runtime.py').read_text()
+    assert "self.control_sim if command.selection.source=='sim' else self.control" in source
+    assert 'control_sim=control_sim' in source

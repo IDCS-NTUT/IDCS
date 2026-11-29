@@ -98,6 +98,19 @@ class CameraIntrinsics:
         )
 
 
+def intrinsics_for_source(config, frame_size, *, sim: bool) -> "CameraIntrinsics":
+    """Pixel -> angle model of the frame's source (2026-11-29): SIM frames come from the SIM renderer's camera
+    (sim.camera fov_x/fov_y, 135 x 73), camera frames from the real camera (camera.intrinsics, measured 77.3 x 48.5).
+    One shared camera.intrinsics made SIM ranges ~3x too far and SIM control under-read angles."""
+    if sim:
+        cam = ((config.get("sim") or {}).get("camera") or {})
+        if cam.get("fov_x_deg") is not None and cam.get("fov_y_deg") is not None:
+            w, h = frame_size
+            fx, fy = focal_lengths_from_fov(w, h, float(cam["fov_x_deg"]), float(cam["fov_y_deg"]))
+            return CameraIntrinsics(fx, fy, w / 2.0, h / 2.0, (float(cam["fov_x_deg"]), float(cam["fov_y_deg"])))
+    return CameraIntrinsics.from_raw_config(config, frame_size)
+
+
 def focal_lengths_from_fov(
     width_px: int, height_px: int, hfov_deg: float, vfov_deg: float
 ) -> Tuple[float, float]:

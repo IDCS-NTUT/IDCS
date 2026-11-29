@@ -209,3 +209,41 @@ def test_yaw_projection_matches_the_bench_after_the_stage_rework():
     assert 0.95 <= ratio <= 1.15, ratio
     wrong = imu_yaw_rate(-3.19, 5.50, math.radians(19.0), ImuMount(yaw_x_sign=1.0)) / 6.02
     assert wrong < 0.75   # the pre-fix sign under-read the stage by ~30 %
+
+
+
+def coupling_run(mon, ratio, swings=4, amp=math.radians(14.0), drift_per_swing=0.0):
+    out = []; t = 0.0; m = 0.0; s = 0.0
+    for k in range(swings + 1):
+        for _ in range(100):                     # 1 s at rest
+            out += mon.update(t, m, s); t += 0.01
+        step = amp if k % 2 == 0 else -amp
+        for i in range(50):                      # 0.5 s move
+            m += step / 50; s += ratio * step / 50 + drift_per_swing / 50; t += 0.01
+            out += mon.update(t, m, s)
+    return out
+
+
+def test_pitch_coupling_warns_when_loose_and_stays_quiet_when_tight():
+    # Laptop 2026-11-29 calibration sweeps replayed: ratios 0.71/0.69/0.67 loose -> warn; 0.83/0.84/0.81 tight -> none.
+    from common.gimbal.slip_monitor import PitchCouplingMonitor
+    assert coupling_run(PitchCouplingMonitor(), 0.83) == []
+    w = coupling_run(PitchCouplingMonitor(), 0.62)
+    assert [x.kind for x in w] == ['pitch_coupling_loose'] and not w[0].hard
+    assert 'stage turns 0.62x the motor' in w[0].message()
+
+
+def test_pitch_coupling_creep_at_the_same_place_warns():
+    from common.gimbal.slip_monitor import PitchCouplingMonitor
+    w = coupling_run(PitchCouplingMonitor(), 0.85, swings=4, drift_per_swing=math.radians(1.2))
+    assert 'pitch_coupling_creep' in [x.kind for x in w] and not any(x.hard for x in w)
+
+
+def test_coupling_warning_runs_with_the_slip_monitor_off():
+    from common import hil_timing
+    from common.config import load_config_bundle, resolve_config_paths
+    tuning = load_config_bundle(resolve_config_paths('configs/base')).data['resident_hil']['tuning']
+    assert tuning['coupling_warning'] is True and tuning['slip_monitor'] is False
+    assert hil_timing.HilTuning().coupling_warning is True
+    src = open('jetson/motion/hil_backend.py').read()
+    assert 'if not tun.coupling_warning:return' in src and 'PitchCouplingMonitor(' in src

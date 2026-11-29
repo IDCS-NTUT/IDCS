@@ -56,6 +56,12 @@ class SlipWarning:
     hard: bool = False  # the stage is not following the motor: motion must stop (bench 2026-11-25)
 
     def message(self) -> str:
+        if self.kind == 'pitch_coupling_loose':
+            return (f'pitch coupling loose: stage turns {self.value_rad:.2f}x the motor per swing '
+                    f'(< {self.limit_rad:.2f}); check the pitch coupling')
+        if self.kind == 'pitch_coupling_creep':
+            return (f'pitch coupling creep: stage moved {math.degrees(self.value_rad):.1f} deg against the motor at the '
+                    f'same position (> {math.degrees(self.limit_rad):.1f} deg); check the pitch coupling')
         return (f'{self.kind}: {math.degrees(self.value_rad):.2f} deg > {math.degrees(self.limit_rad):.2f} deg'
                 f' (suspect {self.suspect}); check the coupling, re-level (92H) after fixing')
 
@@ -219,4 +225,67 @@ class YawSlipMonitor:
                 else:
                     self._active = False
             self._win_t0 = t_s; self._enc0 = yaw_enc_rad; self._gyro_int = 0.0
+        return out
+
+
+@dataclass
+class PitchCouplingMonitor:
+    """Warn-only loose-coupling alert for pitch (user 2026-11-29: "make it a warning in the system later, if the coupling
+    gets loose"). Judged at rests, where the stage IMU accelerometer gives an absolute stage pitch:
+
+    - per-swing ratio (stage swing / motor swing between consecutive rests, swings >= ``min_swing_rad``): the median of
+      the last ``ratio_window`` below ``min_ratio`` warns. Laptop calibration 2026-11-29: ~0.70 loose, ~0.83 re-tightened
+      (the stage always covers less than the motor; the offset at a given place repeats).
+    - creep: at a rest within ``same_place_rad`` of an earlier rest, the stage-minus-motor offset moved more than
+      ``creep_rad`` (slip accumulating).
+    Never stops motion.
+    """
+    min_ratio: float = 0.70
+    creep_rad: float = math.radians(2.0)
+    rest_s: float = 0.8
+    still_rad: float = 0.002
+    min_swing_rad: float = math.radians(3.0)
+    same_place_rad: float = math.radians(1.0)
+    ratio_window: int = 3
+    _win: list = field(default_factory=list)
+    _rests: list = field(default_factory=list)
+    _ratios: list = field(default_factory=list)
+    _in_rest: bool = False
+    _warned_ratio: bool = False
+    _warned_creep: bool = False
+
+    def update(self, t_s: float, motor_up_rad: float, stage_up_rad: float) -> list[SlipWarning]:
+        out: list[SlipWarning] = []
+        self._win.append((t_s, motor_up_rad, stage_up_rad))
+        while self._win and t_s - self._win[0][0] > self.rest_s:
+            self._win.pop(0)
+        motors = [w[1] for w in self._win]
+        resting = (self._win[-1][0] - self._win[0][0] >= 0.9 * self.rest_s
+                   and max(motors) - min(motors) < self.still_rad)
+        if not resting:
+            self._in_rest = False
+            return out
+        if self._in_rest:
+            return out
+        self._in_rest = True
+        m = sorted(motors)[len(motors) // 2]
+        s = sorted(w[2] for w in self._win)[len(self._win) // 2]
+        if self._rests:
+            pm, ps = self._rests[-1]
+            if abs(m - pm) >= self.min_swing_rad:
+                self._ratios = (self._ratios + [(s - ps) / (m - pm)])[-self.ratio_window:]
+                if len(self._ratios) >= self.ratio_window:
+                    med = sorted(self._ratios)[len(self._ratios) // 2]
+                    if med < self.min_ratio and not self._warned_ratio:
+                        self._warned_ratio = True
+                        out.append(SlipWarning('pitch_coupling_loose', 'pitch', med, self.min_ratio, t_s))
+                    elif med >= self.min_ratio + 0.05:
+                        self._warned_ratio = False
+            near = [r for r in self._rests if abs(r[0] - m) < self.same_place_rad]
+            if near:
+                drift = abs((s - m) - (near[0][1] - near[0][0]))
+                if drift > self.creep_rad and not self._warned_creep:
+                    self._warned_creep = True
+                    out.append(SlipWarning('pitch_coupling_creep', 'pitch', drift, self.creep_rad, t_s))
+        self._rests = (self._rests + [(m, s)])[-50:]
         return out

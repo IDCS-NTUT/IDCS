@@ -2,6 +2,11 @@
 # streamers load the scene in configs/sim/v2_scene.yaml and explicit mode overlays.
 
 sim:
+  # The SIM renderer's camera (configs/sim/v2_scene.yaml sets the same; tests keep them equal). Also the controller's
+  # pixel -> angle map for SIM sessions; camera sessions use camera.intrinsics (the real camera).
+  camera:
+    fov_x_deg: 135.0
+    fov_y_deg: 73.0
   renderer: opengl
   debug: false  # Enable orbiting camera + cube when true
   use_jetson_cam_state: true  # true -> drive sim camera pose from net.zmq_gimbal_state

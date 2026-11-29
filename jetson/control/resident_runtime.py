@@ -27,9 +27,11 @@ from jetson.control.clock_watchdog import ClockWatchdogConfig
 
 
 class SoftwareControllerOwner:
-    def __init__(self,control,laser_mount=None,*,config_digest=None,real_capable=False):
+    def __init__(self,control,laser_mount=None,*,config_digest=None,real_capable=False,control_sim=None):
         self.real_capable=real_capable
         self.control,self.laser_mount=control,laser_mount
+        # SIM sessions map pixels with the SIM renderer's camera, camera sessions with the real one (2026-11-29).
+        self.control_sim=control_sim or control
         self.config_digest=config_digest
         self.session=None
         self.prepared=None
@@ -70,7 +72,8 @@ class SoftwareControllerOwner:
                 raise ValueError('camera needs sensor-local timing')
             if command.selection.source=='sim' and profile.source_clock!='pc_monotonic':
                 raise ValueError('SIM needs explicit PC clock mapping')
-            session=ResidentController(command.token,self.control,profile,
+            session=ResidentController(command.token,
+                self.control_sim if command.selection.source=='sim' else self.control,profile,
                 active=command.selection.execution=='active',laser_mount=self.laser_mount,
                 config_digest=self.config_digest)
             self.prepared=(command,session)
@@ -134,6 +137,13 @@ def panel_relay(context,panel_endpoint,hil_endpoint,stop,*,main_endpoint=PANEL_M
         for sock in (ingress,hil,main):sock.close(0)
 
 
+def sim_control_config(config):
+    """ControlConfig whose pixel -> angle map is the SIM renderer's camera (sim.camera fov), not the real camera."""
+    from common.camera import intrinsics_for_source
+    return ControlConfig.from_raw_config(config,(1280,720),
+        camera_intrinsics=intrinsics_for_source(config,(1280,720),sim=True))
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',default='configs/base')
@@ -161,6 +171,7 @@ def main(argv=None):
     if args.duration_s is not None and not 0<args.duration_s<=3600:parser.error('duration must be (0,3600]')
     paths=resolve_config_paths(args.config,args.config_extra);bundle=runtime_bundle(paths);config=bundle.mutable_copy()
     control=ControlConfig.from_raw_config(config,(1280,720));laser=LaserMountConfig.from_raw_config(config)
+    control_sim=sim_control_config(config)
     from common.resident_hil import enabled,command_context
     hil_capable=enabled(config)
     from common import hil_timing;hil_timing.configure(config)
@@ -173,7 +184,8 @@ def main(argv=None):
         sock.setsockopt(zmq.SNDHWM,4);sock.setsockopt(zmq.RCVHWM,4)
         if kind==zmq.SUB:sock.setsockopt(zmq.SUBSCRIBE,b'')
         (sock.bind if bind else sock.connect)(endpoint);sockets.append(sock);return sock
-    owner=SoftwareControllerOwner(control,laser,config_digest=bundle.digest,real_capable=hil_capable)
+    owner=SoftwareControllerOwner(control,laser,config_digest=bundle.digest,real_capable=hil_capable,
+        control_sim=control_sim)
     settings=resident_settings('jetson.control.resident_runtime',paths,bundle)
     clock=None
     try:

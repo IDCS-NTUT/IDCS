@@ -172,7 +172,14 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
                     assert after["controller"].pop(key) == value
         # Camera-only gains (user 2026-11-26: "yaw 1 pitch 2 ... in camera mode only").
         if "camera" in after.get("controller", {}):
-            assert after["controller"].pop("camera") == {"yaw_kp": 1.0, "pitch_kp": 2.0, "feedforward_pose_source": "imu"}
+            assert after["controller"].pop("camera") == {"yaw_kp": 2.0, "pitch_kp": 3.0, "feedforward_scale": 0.5,
+                                                         "predict": 1.0, "feedforward_pose_source": "imu"}
+        # Real camera fov measured 2026-11-29 (1.25 mrad/px); the SIM camera now also in base sim.yaml (= v2_scene).
+        if after.get("camera", {}).get("intrinsics", {}).get("fov_deg") == {"h": 77.3, "v": 48.5}:
+            before.setdefault("camera", {}).setdefault("intrinsics", {})["fov_deg"] = {"h": 77.3, "v": 48.5}
+        if "camera" in after.get("sim", {}):
+            assert after["sim"].pop("camera") == {"fov_x_deg": 135.0, "fov_y_deg": 73.0}
+            before.get("sim", {}).pop("camera", None)
         # Yaw +-180 deg (user 2026-11-25, direct Ethernet cable after the slip ring failed).
         if "gimbal" in after and after["gimbal"].get("yaw_min_rad") == -3.141593:
             assert after["gimbal"]["yaw_max_rad"] == 3.141593

@@ -160,6 +160,7 @@ class HilSerialOwner:
                     bus.send_command(address,0xF3,(0x00,),response_expected=True,expected_response_len=1,retries=2)
                     state=bytes(bus.send_command(address,0x3A,(),response_expected=True,expected_response_len=1,retries=2))
                     result[address]='disabled' if state==b'\x00' else f'still enabled ({state.hex()})'
+                    if address==2:self._check_pitch_a_en(bus)  # pitch A
                 except Exception as exc:  # noqa: BLE001 - a missing motor must not stop the service
                     result[address]=f'error {exc!r}'
             print(f'[serial] boot: unused pitch motors {result}',flush=True)
@@ -168,6 +169,24 @@ class HilSerialOwner:
                 if hasattr(bus,'close'):bus.close()
             except (OSError,ValueError):pass
         return result
+
+    def _check_pitch_a_en(self,bus):
+        """Pitch A's En level is the user's setting on its display (00 active low: de-energized at power-up). Read it
+        (47H) at every serial owner start and warn if it changed -- the boot F3 00 above still frees the shaft, but a
+        driver power-cycle without the Jetson would leave A energized against B. Read only; never written here."""
+        from common.gimbal.mks_servo42_rs485 import PARAM_EN_INDEX,PITCH_A_ADDRESS,PITCH_A_EN_LEVEL
+        try:
+            params=bytes(bus.send_command(PITCH_A_ADDRESS,0x47,(),response_expected=True,expected_response_len=34,retries=2))
+        except Exception as exc:  # noqa: BLE001 - a read failure must not stop the service
+            print(f'[serial] boot: pitch A parameters unreadable: {exc!r}',flush=True);return None
+        if len(params)!=34:return None
+        level=params[PARAM_EN_INDEX]
+        if level!=PITCH_A_EN_LEVEL:
+            soft_check.check('pitch_a_en',f'pitch A En level {level:02x}, expected {PITCH_A_EN_LEVEL:02x} (active low, '
+                             'set on its display): it would power up energized and fight pitch B')
+        else:
+            print('[serial] boot: pitch A En level 00 (active low, user setting) confirmed',flush=True)
+        return level
 
     def _free_unused_pitch_motors(self,bus):
         """Soft mode: disable (F3H 00, shaft free) every pitch motor that is not in the grant. Pitch A stayed powered

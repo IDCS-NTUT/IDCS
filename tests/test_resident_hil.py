@@ -1174,7 +1174,7 @@ def test_pitch_a_is_disabled_when_the_serial_owner_starts(monkeypatch):
             def close(self): Bus.closed = True
         owner = HilSerialOwner(capable=True, bus_factory=Bus, grant_reader=lambda: None, boot_id='b', clock=lambda: 0)
         assert owner.disable_at_start((2,)) == {2: 'disabled'}
-        assert sent == [(2, 0xF3, (0,)), (2, 0x3A, ())] and Bus.closed and owner.runtime is None
+        assert sent == [(2, 0xF3, (0,)), (2, 0x3A, ()), (2, 0x47, ())] and Bus.closed and owner.runtime is None
         def broken(): raise OSError('no adapter')
         owner.bus_factory = broken
         assert owner.disable_at_start((2,)) == {}          # never fatal
@@ -1183,3 +1183,51 @@ def test_pitch_a_is_disabled_when_the_serial_owner_starts(monkeypatch):
         assert owner.disable_at_start((2,)) == {} and sent == []   # strict mode: no startup writes
     finally:
         hil_timing._current[1] = before
+
+
+def test_pitch_a_en_level_is_read_at_start_and_a_change_warns(monkeypatch, capsys):
+    # 2026-11-29: pitch A's En level (00, active low) is the user's setting on its display; the serial owner reads
+    # it at start (47H, never writes it) and warns in soft mode when it is not 00.
+    from dataclasses import replace
+    from common import hil_timing, soft_check
+    from jetson.motion.hil_serial import HilSerialOwner
+    before = hil_timing._current[1]
+    hil_timing._current[1] = replace(before, strict_checks=False)
+    try:
+        for level, warned in ((0x00, False), (0x02, True)):
+            params = bytes([4, 5, 0xDC, 4, 0x10, level] + [0] * 28)
+            sent = []
+            class Bus:
+                def send_command(self, addr, func, data=(), **kw):
+                    sent.append((addr, func))
+                    return params if func == 0x47 else (b'\x00' if func == 0x3A else b'\x01')
+                def close(self): pass
+            soft_check.counts.pop('pitch_a_en', None); soft_check._last.pop('pitch_a_en', None)
+            owner = HilSerialOwner(capable=True, bus_factory=Bus, grant_reader=lambda: None, boot_id='b', clock=lambda: 0)
+            assert owner.disable_at_start((2,)) == {2: 'disabled'}
+            assert (2, 0x47) in sent and not any(f in (0x46, 0x85) for _, f in sent)
+            assert (soft_check.counts.get('pitch_a_en', 0) > 0) is warned
+    finally:
+        hil_timing._current[1] = before
+
+
+def test_software_never_rewrites_pitch_a_en_level():
+    import pytest
+    from common.gimbal.mks_servo42_rs485 import RS485Bus, UserOwnedSettingError
+    writes = []
+    class Port:
+        timeout = 0.05
+        def reset_input_buffer(self): pass
+        def write(self, frame): writes.append(bytes(frame))
+        def flush(self): pass
+    bus = RS485Bus.__new__(RS485Bus)
+    bus._serial = Port(); bus.max_retries = 0
+    for addr, func in ((2, 0x85), (2, 0x46), (2, 0x3F), (0x50, 0x85), (0x00, 0x46)):
+        with pytest.raises(UserOwnedSettingError):
+            bus.send_command(addr, func, [0], response_expected=False)
+        with pytest.raises(UserOwnedSettingError):
+            bus.send_multi_command_frame([(3, 0xF6, [0, 0, 0]), (addr, func, [0])])
+    assert writes == []
+    bus.send_command(3, 0x85, [2], response_expected=False)      # other drivers' settings stay writable
+    bus.send_command(2, 0xF3, [0], response_expected=False)      # disabling A is still allowed
+    assert len(writes) == 2

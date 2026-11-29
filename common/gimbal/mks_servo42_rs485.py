@@ -44,6 +44,26 @@ SLAVE_START = 0xFB
 MULTI_COMMAND_START = 0xFC
 DEFAULT_BAUDRATE = 256000  # drivers set to 256000 (8AH 07) on 2026-11-24 (user); 115200 (06) since 2026-11-22
 
+# Pitch A's En level (85H) is the user's own setting, made on its display (2026-11-29: 00 = active low, so the
+# unused, shaft-coupled pitch A powers up de-energized instead of fighting B). Software never rewrites it: no 85H,
+# write-all (46H) or factory reset (3FH) to pitch A, to its group address (8DH 0x50, shared with B) or to broadcast.
+USER_OWNED_EN_ADDRESSES = frozenset({0x00, 0x02, 0x50})
+EN_OVERWRITING_FUNCS = frozenset({0x3F, 0x46, 0x85})
+PITCH_A_ADDRESS = 0x02
+PITCH_A_EN_LEVEL = 0x00          # active low (EN pin unconnected -> de-energized at power-up)
+PARAM_EN_INDEX = 5               # En level in the 47H parameter block (manual 5.7.2, frame byte 9)
+
+
+class UserOwnedSettingError(ValueError):
+    """A command that would overwrite a driver setting the user owns on the driver display."""
+
+
+def refuse_user_owned_write(addr: int, func: int) -> None:
+    if (int(func) & 0xFF) in EN_OVERWRITING_FUNCS and (int(addr) & 0xFF) in USER_OWNED_EN_ADDRESSES:
+        raise UserOwnedSettingError(
+            f"refusing {int(func) & 0xFF:02X}H to address {int(addr) & 0xFF:#04x}: pitch A's En level is the "
+            "user's setting (set on its display), software never rewrites it")
+
 
 # The measured F6 speed model lives in common.gimbal.f6_speed (no serial
 # import) so the simulated mount can use it; re-exported for existing callers.
@@ -188,6 +208,7 @@ class RS485Bus:
             The data bytes from the response (without framing/CRC).
         """
 
+        refuse_user_owned_write(addr, func)
         attempts = (retries if retries is not None else self.max_retries) + 1
         self.last_tx_monotonic_ns = None
         self.last_tx_complete_monotonic_ns = None
@@ -271,6 +292,8 @@ class RS485Bus:
         if len(command_list) > 5:
             raise ValueError("send_multi_command_frame accepts at most 5 commands")
 
+        for addr, func, _ in command_list:
+            refuse_user_owned_write(addr, func)
         frame_wo_crc = bytearray([MULTI_COMMAND_START])
         for addr, func, data in command_list:
             payload = [int(b) & 0xFF for b in data]

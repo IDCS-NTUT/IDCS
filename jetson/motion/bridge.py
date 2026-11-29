@@ -222,11 +222,13 @@ class ResidentMotionBridge:
         """The SIM renderer's pose: calculated from the step reads in HIL (flagged ``modelled``) when the backend's
         model is on, else the measured pose itself."""
         render = getattr(self.backend, 'render_pose', None)
-        value = None if self.backend.kind != 'real' or render is None or self.fault is not None else render(now_ns)
+        value = (None if self.backend.kind not in ('real', 'simulated') or render is None or self.fault is not None
+                 else render(now_ns))
         if value is None:
             return state
         yaw, pitch, yaw_rate, pitch_rate = value
-        return state.model_copy(update={'modelled': True, 'state': state.state.model_copy(update=dict(
+        # software SIM: the stage of the simulated mount (jetson.motion.stage_plant), a measured-like pose, unflagged
+        return state.model_copy(update={'modelled': self.backend.kind == 'real', 'state': state.state.model_copy(update=dict(
             pan=yaw, tilt=pitch, pan_rate=yaw_rate, tilt_rate=pitch_rate, state_monotonic_ns=now_ns,
             pan_sample_monotonic_ns=now_ns, tilt_sample_monotonic_ns=now_ns))})
 

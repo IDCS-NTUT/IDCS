@@ -150,6 +150,13 @@ resident_hil:
     command_deadband_mrad: 9.0       # sub-RPM targets within 9 mrad of the last one are not sent (SIM HIL 2026-11-25: pitch
                                      # shake -16 %, Single pitch p95 23 -> 17 mrad)
     f5_limit_targets: true           # F5 target at the travel limit while moving >= 1 RPM (user 2026-11-24)
+    # SIM stage truth (sysid 2026-11-29, deployments/bench-tuning-20261125/yaw-stickslip): SIM and SIM HIL images
+    # show the camera stage, so the yaw dragging appears in SIM. Restart tier (bridge, sim-runtime).
+    sim_stage_yaw_play_mrad: 70.0
+    sim_stage_yaw_lag_ms: 20.0
+    sim_stage_pitch_gain: 0.9
+    sim_stage_pitch_delay_ms: 15.0
+    sim_stage_pitch_lag_ms: 40.0
     coupling_warning: true           # warn-only loose pitch coupling alert (user 2026-11-29); never stops motion
     coupling_min_ratio: 0.70         # laptop 2026-11-29: ~0.70 loose, ~0.83 re-tightened (stage swing / motor swing)
     coupling_creep_deg: 2.0

@@ -41,7 +41,9 @@ def test_the_shipped_config_builds_the_identified_mount_from_the_qualified_fit()
     backend = shipped_mount()
     assert isinstance(backend, IdentifiedPlantBackend)
     assert backend.description == dict(plant="identified", fit_report=str(
-        "artifacts/gimbal_fit/controller_sysid_pid_range_wire_20260914/fit_report.json"), f6_quantization=True)
+        "artifacts/gimbal_fit/controller_sysid_pid_range_wire_20260914/fit_report.json"), f6_quantization=True,
+        # SIM stage truth (sysid 2026-11-29): the renderer draws the stage
+        stage=dict(yaw_play_rad=0.07, yaw_lag_s=0.02, pitch_gain=0.9, pitch_delay_s=0.015, pitch_lag_s=0.04))
     assert backend.rate_limit == 1.0 and backend.f6_quantization
 
 

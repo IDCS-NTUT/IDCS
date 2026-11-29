@@ -28,6 +28,7 @@ from typing import Any, Mapping
 from common.gimbal.f6_speed import f6_level_for_rate, f6_level_speed_rad_s
 from common.gimbal.gray_box import AxisSimulator, Plant, is_f5_follower, load_qualified_plants
 from jetson.motion.backends import SimulatedBackend
+from jetson.motion.stage_plant import StagePlant
 
 PLANTS = ("identified", "ideal")
 
@@ -37,8 +38,9 @@ class IdentifiedPlantBackend(SimulatedBackend):
 
     def __init__(self, plants: Mapping[str, Plant], *, rate_limit: float = .8,
                  gear_ratios: tuple[float, float] = (1., 1.), f6_quantization: bool = True,
-                 description: Mapping[str, Any] | None = None, **bounds):
+                 description: Mapping[str, Any] | None = None, stage=None, **bounds):
         super().__init__(rate_limit=rate_limit, **bounds)
+        self.stage = stage  # jetson.motion.stage_plant.StagePlant: what the SIM camera sees (None/off = the motor)
         for axis in ("yaw", "pitch"):
             if plants[axis].delay_s != 0.0:
                 raise ValueError(f"{axis} plant has a command delay; the resident backend realizes none")
@@ -73,6 +75,18 @@ class IdentifiedPlantBackend(SimulatedBackend):
             self.position[axis], self.velocity[axis] = sim.theta, sim.omega
 
 
+def _render_pose(self, now_ns):
+    """The SIM renderer's pose: the camera stage (jetson.motion.stage_plant) of the simulated motor pose; None = the
+    motor pose itself. The controller keeps the motor pose (like encoders)."""
+    stage = getattr(self, 'stage', None)
+    if stage is None or not stage.enabled or self.token is None:
+        return None
+    return stage.update(now_ns, self.position[0], self.position[1])
+
+
+IdentifiedPlantBackend.render_pose = _render_pose
+
+
 @dataclass(frozen=True)
 class SimulatedMountConfig:
     plant: str = "identified"
@@ -81,6 +95,7 @@ class SimulatedMountConfig:
     f6_quantization: bool = True
     rate_limit: float = .8
     gear_ratios: tuple[float, float] = (1., 1.)
+    stage: tuple = ()   # StagePlant keyword items from resident_hil.tuning.sim_stage_*
 
     @classmethod
     def from_config(cls, config: Mapping[str, Any]) -> "SimulatedMountConfig":
@@ -91,7 +106,8 @@ class SimulatedMountConfig:
                     validation_report=raw.get("validation_report"),
                     f6_quantization=bool(raw.get("f6_quantization", True)),
                     rate_limit=float(controller.get("rate_limit_rad_s", .8)),
-                    gear_ratios=(float(gimbal.get("yaw_gear_ratio", 1.)), float(gimbal.get("pitch_gear_ratio", 1.))))
+                    gear_ratios=(float(gimbal.get("yaw_gear_ratio", 1.)), float(gimbal.get("pitch_gear_ratio", 1.))),
+                    stage=_stage_items(config))
         if mount.plant not in PLANTS:
             raise ValueError(f"controller.simulated_mount.plant must be one of {PLANTS}")
         if mount.plant == "identified" and not (mount.fit_report and mount.validation_report):
@@ -107,6 +123,15 @@ class SimulatedMountConfig:
         plants = load_qualified_plants(fit, validation)  # refuses an unqualified fit
         return IdentifiedPlantBackend(
             plants, rate_limit=self.rate_limit, gear_ratios=self.gear_ratios,
-            f6_quantization=self.f6_quantization,
+            f6_quantization=self.f6_quantization, stage=StagePlant(**dict(self.stage)) if self.stage else None,
             description=dict(plant="identified", fit_report=str(self.fit_report),
-                             f6_quantization=self.f6_quantization))
+                             f6_quantization=self.f6_quantization, stage=dict(self.stage)))
+
+
+def _stage_items(config: Mapping[str, Any]) -> tuple:
+    tun = ((config.get("resident_hil") or {}).get("tuning") or {})
+    return (("yaw_play_rad", float(tun.get("sim_stage_yaw_play_mrad", 0.0)) / 1000),
+            ("yaw_lag_s", float(tun.get("sim_stage_yaw_lag_ms", 0.0)) / 1000),
+            ("pitch_gain", float(tun.get("sim_stage_pitch_gain", 1.0))),
+            ("pitch_delay_s", float(tun.get("sim_stage_pitch_delay_ms", 0.0)) / 1000),
+            ("pitch_lag_s", float(tun.get("sim_stage_pitch_lag_ms", 0.0)) / 1000))

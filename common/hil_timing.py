@@ -77,6 +77,13 @@ class HilTuning:
                                              # SIM commands are sub-RPM and each became a short drive step (shake).
     motion_multi_frame: bool = False         # one 0xFC frame per motion batch; OFF: on the bench (2026-11-24)
                                              # it made pitch oscillate 20-30 deg p-p at ~2.8 Hz and yaw slow
+    # SIM truth for the camera stage (jetson.motion.stage_plant; sysid 2026-11-29, 128 microsteps): the SIM renderers
+    # draw the stage, not the motor. Defaults = the measured values; 0 / gain 1 = off (stage = motor, stiff mount).
+    sim_stage_yaw_play_mrad: float = 70.0    # yaw play operator width (measured 50-90 mrad)
+    sim_stage_yaw_lag_ms: float = 20.0       # yaw first-order lag after the play
+    sim_stage_pitch_gain: float = 0.9       # pitch stage / motor (measured 0.84-0.94)
+    sim_stage_pitch_delay_ms: float = 15.0   # pitch pure delay (measured ~15 ms)
+    sim_stage_pitch_lag_ms: float = 40.0     # pitch first-order lag (measured 26-60 ms)
     coupling_warning: bool = True            # warn-only loose pitch coupling (stage IMU vs motor at rests; user 2026-11-29)
     coupling_min_ratio: float = 0.70         # warn when the stage turns less than this x the motor per swing (median of 3)
     coupling_creep_deg: float = 2.0          # warn when the stage-motor offset at the same position moved more than this

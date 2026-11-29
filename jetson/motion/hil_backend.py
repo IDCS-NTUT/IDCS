@@ -111,6 +111,8 @@ class RealMotionBackend:
         tun=hil_timing.tuning()
         self.render_model=RenderPoseModel(accel_rad_s2=self.grant.envelope.acceleration_limit,
             horizon_ns=tun.ns('render_model_horizon_ms'),max_error_rad=tun.render_model_max_error_mrad/1000)
+        from jetson.motion.stage_plant import StagePlant
+        self.stage_plant=StagePlant.from_tuning(tun)  # SIM truth: the image shows the stage (sysid 2026-11-29)
         self.sample(now_ns)  # no pose substitution or unqualified origin
         self.token=token;self.stop_requested=False
 
@@ -523,7 +525,11 @@ class RealMotionBackend:
         model=getattr(self,'render_model',None)
         if model is not None:
             commanded=getattr(self,'last_controller_rates',(0.,0.))
-            model.observe('yaw',stamps[yaw.address],stage_yaw,stage_yaw_rate,commanded[0])
+            truth=getattr(self,'stage_plant',None)
+            if truth is not None and truth.enabled:  # predict the motor; render_pose maps it to the true stage
+                model.observe('yaw',stamps[yaw.address],motor_yaw,motor_yaw_rate,commanded[0])
+            else:
+                model.observe('yaw',stamps[yaw.address],stage_yaw,stage_yaw_rate,commanded[0])
             model.observe('pitch',stamps[pitch[0].address],values[pitch[0].address],rates[pitch[0].address],commanded[1])
         pitch_stamp=min(stamps[a.address] for a in pitch)
         motor=PoseSample(now_ns,motor_yaw,values[pitch[0].address],motor_yaw_rate,rates[pitch[0].address],True,
@@ -535,7 +541,10 @@ class RealMotionBackend:
     def render_pose(self,now_ns):
         """Calculated (yaw, pitch, yaw_rate, pitch_rate) for the SIM renderer, or None (jetson.motion.render_model)."""
         model=getattr(self,'render_model',None)
-        return None if model is None else model.pose(now_ns,getattr(self,'last_controller_rates',(0.,0.)))
+        pose=None if model is None else model.pose(now_ns,getattr(self,'last_controller_rates',(0.,0.)))
+        truth=getattr(self,'stage_plant',None)
+        if pose is None or truth is None or not truth.enabled:return pose
+        return truth.update(now_ns,pose[0],pose[1])
 
     def render_model_stats(self):
         model=getattr(self,'render_model',None)

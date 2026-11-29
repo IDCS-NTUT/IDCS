@@ -55,8 +55,8 @@ class VideoControllerPolicy:
     feedforward_pose_source: str = "encoder"
 
     def __post_init__(self) -> None:
-        if self.feedforward_pose_source not in ("encoder", "imu"):
-            raise ValueError("feedforward pose source must be 'encoder' or 'imu'")
+        if self.feedforward_pose_source not in ("encoder", "imu", "stage"):
+            raise ValueError("feedforward pose source must be 'encoder', 'imu' or 'stage'")
         if not math.isfinite(self.feedforward_scale) or not 0 <= self.feedforward_scale <= 1:
             raise ValueError("feedforward scale must be in [0, 1]")
         if not math.isfinite(self.predict) or not 0 <= self.predict <= 1:
@@ -249,6 +249,9 @@ class VideoControllerCore:
 
     def observe_imu(self, t_ns: int, acc, gyro) -> bool:
         return self.feedforward.observe_imu(t_ns, acc, gyro)
+
+    def observe_stage_pose(self, t_ns: int, yaw: float, pitch: float) -> bool:
+        return self.feedforward.observe_stage_pose(t_ns, yaw, pitch)
 
     def decide(
         self, observation: ControlObservation, clock: ClockBounds | None,

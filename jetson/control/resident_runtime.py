@@ -155,6 +155,8 @@ def main(argv=None):
     parser.add_argument('--pose',type=loopback_endpoint,default='tcp://127.0.0.1:25558')
     parser.add_argument('--imu',type=loopback_endpoint,default='tcp://127.0.0.1:25579',
         help='stage IMU samples from the motion owner (feedforward camera pose, camera source)')
+    parser.add_argument('--render-pose',type=loopback_endpoint,default='tcp://127.0.0.1:5577',
+        help="the bridge's SIM render pose stream (feedforward pose source 'stage', SIM sessions)")
     parser.add_argument('--panel',type=lambda value:tcp_endpoint(value,bind=True),default='tcp://127.0.0.1:25559',
         help='panel PUSH ingress; explicit trusted-LAN bind permits real Pi inputs, never creates synthetic authority')
     parser.add_argument('--hil-panel',type=loopback_endpoint,default='tcp://127.0.0.1:25556',
@@ -202,6 +204,7 @@ def main(argv=None):
         commands=socket(zmq.REP,args.commands,True);snapshots=socket(zmq.SUB,args.snapshots,False)
         pose=socket(zmq.SUB,args.pose,False)
         imu=socket(zmq.SUB,args.imu,False);imu.setsockopt(zmq.RCVHWM,64)
+        render=socket(zmq.SUB,args.render_pose,False);render.setsockopt(zmq.RCVHWM,64)
         if hil_capable:
             import threading
             panel=socket(zmq.PULL,PANEL_MAIN,True)
@@ -223,7 +226,7 @@ def main(argv=None):
         # ~1000x/s and cost most of the controller's ~30 % CPU on the 6-core Jetson (py-spy, bench 2026-11-24);
         # inputs are still handled the moment they arrive.
         poller=zmq.Poller()
-        for sock in (commands,snapshots,pose,panel,imu):poller.register(sock,zmq.POLLIN)
+        for sock in (commands,snapshots,pose,panel,imu,render):poller.register(sock,zmq.POLLIN)
         from common.gc_watch import maybe_full_collect
         while not stop.is_set() and (deadline is None or time.monotonic()<deadline):
             settings.tick(engaged=owner.session is not None and not owner.inhibited)
@@ -234,8 +237,8 @@ def main(argv=None):
                 try:reply=owner.handle(OwnerCommand.model_validate_json(commands.recv(),context=command_context(hil_capable)),now_ns=time.monotonic_ns())
                 except (ValueError,RuntimeError,TypeError) as exc:reply=dict(ok=False,error=str(exc))
                 commands.send_json(reply)
-            for sock,kind in ((snapshots,'frame'),(pose,'pose'),(panel,'panel'),(imu,'imu')):
-                for _ in range(32 if kind=='imu' else 8):
+            for sock,kind in ((snapshots,'frame'),(pose,'pose'),(panel,'panel'),(imu,'imu'),(render,'render')):
+                for _ in range(32 if kind in ('imu','render') else 8):
                     try:payload=sock.recv(zmq.NOBLOCK)
                     except zmq.Again:break
                     now=time.monotonic_ns()
@@ -247,6 +250,7 @@ def main(argv=None):
                                 owner.session.observe(observation.snapshot,now_ns=now))
                         elif kind=='pose':accepted=owner.session.pose(MotionPose.model_validate_json(payload),now_ns=now)
                         elif kind=='imu':accepted=owner.session.imu(json.loads(payload),now_ns=now)
+                        elif kind=='render':accepted=owner.session.stage_pose(MotionPose.model_validate_json(payload),now_ns=now)
                         else:
                             panel_sample=manual_control_state_from_json(payload)
                             accepted=owner.panel(panel_sample,now_ns=now)

@@ -170,6 +170,11 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
                                ("hil_rate_limit_rad_s", 0.5)):
                 if key in after["controller"]:
                     assert after["controller"].pop(key) == value
+        # SIM feedforward camera pose = the rendered stage (2026-11-29, SIM stage model).
+        if "sim_hil_feedforward_pose_source" in after.get("controller", {}):
+            assert after["controller"].pop("sim_hil_feedforward_pose_source") == "stage"
+        if "feedforward_pose_source" in (after.get("controller", {}).get("sim") or {}):
+            assert after["controller"]["sim"].pop("feedforward_pose_source") == "stage"
         # Camera-only gains (user 2026-11-26: "yaw 1 pitch 2 ... in camera mode only").
         if "camera" in after.get("controller", {}):
             assert after["controller"].pop("camera") == {"yaw_kp": 2.0, "pitch_kp": 3.0, "feedforward_scale": 0.5,

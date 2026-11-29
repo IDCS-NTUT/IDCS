@@ -49,8 +49,8 @@ class VideoTargetRateEstimator:
         pose_source: str = "encoder",
         stage_pose_config: StagePoseConfig | None = None,
     ) -> None:
-        if pose_source not in ("encoder", "imu"):
-            raise ValueError("pose source must be 'encoder' or 'imu'")
+        if pose_source not in ("encoder", "imu", "stage"):
+            raise ValueError("pose source must be 'encoder', 'imu' or 'stage'")
         self._source_clock_domain = source_clock_domain
         # Camera pose for the target's world angle. 'imu' (camera source, 2026-11-29): the stage gyro, because
         # the motor encoders lead the stage (drive compliance) and pitch turns 0.72x the motor; the encoders stay
@@ -59,6 +59,10 @@ class VideoTargetRateEstimator:
         self._encoder_history = CameraPoseHistory()
         self._imu_history = CameraPoseHistory()
         self.stage = ImuStagePose(stage_pose_config) if pose_source == "imu" else None
+        # 'stage' (SIM, 2026-11-29): the pose the SIM renderer draws (bridge render stream = the camera stage of the
+        # SIM stage model, jetson.motion.stage_plant), absolute, so the SIM feedforward sees what the SIM camera saw
+        # -- the SIM counterpart of the stage IMU. Encoders stay the fallback while it is not fresh.
+        self._stage_stream = pose_source == "stage"
         self._imu_generation: int | None = None
         self.active_source = "encoder"
         # Match the video PID capture-age gate. Older observations cannot
@@ -71,14 +75,17 @@ class VideoTargetRateEstimator:
 
     @property
     def pose_history(self) -> CameraPoseHistory:
-        return self._imu_history if self.active_source == "imu" else self._encoder_history
+        return self._imu_history if self.active_source in ("imu", "stage") else self._encoder_history
 
     def _select_source(self, now_ns: int) -> None:
         """Use the stage pose while it is trusted and fresh; any switch restarts the target filter, because
         the two pose frames differ by an offset (a world-angle step would read as target motion)."""
         wanted = "encoder"
         stage = self.stage
-        if stage is not None and stage.sign_fault is None and self._imu_history._yaw.samples:
+        if self._stage_stream and self._imu_history._yaw.samples:
+            if 0 <= now_ns - self._imu_history._yaw.samples[-1][0] <= self.STAGE_STREAM_MAX_GAP_NS:
+                wanted = "stage"
+        elif stage is not None and stage.sign_fault is None and self._imu_history._yaw.samples:
             newest = self._imu_history._yaw.samples[-1][0]
             if 0 <= now_ns - newest <= stage.config.max_sample_gap_ns:
                 wanted = "imu"
@@ -87,6 +94,14 @@ class VideoTargetRateEstimator:
             self.active_source = wanted
             self._yaw.reset()
             self._pitch.reset()
+
+    STAGE_STREAM_MAX_GAP_NS = 100_000_000
+
+    def observe_stage_pose(self, t_ns: int, yaw: float, pitch: float) -> bool:
+        """One absolute stage pose (pose source 'stage'); True when it extended the stage pose history."""
+        if not self._stage_stream:
+            return False
+        return self._imu_history.observe_axes(t_ns, yaw, t_ns, pitch)
 
     def observe_imu(self, t_ns: int, acc, gyro) -> bool:
         """Feed one stage-IMU sample; True when it extended the stage pose history."""

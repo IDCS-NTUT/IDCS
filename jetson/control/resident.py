@@ -61,7 +61,8 @@ class ResidentControlProfile:
     idle_return_rate: float = .3
     feedforward_accel_sigma: float = .4
     # 'imu' = the feedforward's camera pose from the stage gyro (controller.camera.feedforward_pose_source, camera
-    # source only, 2026-11-29); 'encoder' = the motor encoders (SIM, SIM HIL: the SIM image follows the encoders).
+    # source only, 2026-11-29); 'stage' = the pose the SIM renderer draws (SIM, SIM HIL since the SIM stage model:
+    # the SIM image shows the stage, not the motor); 'encoder' = the motor encoders.
     feedforward_pose_source: str = 'encoder'
     # Absolute per-axis travel (user 2026-11-24: yaw free, pitch -10..45 deg) instead of the radius about the
     # start pose; a None bound is unbounded. From gimbal.{yaw,pitch}_{min,max}_rad when controller.travel_absolute.
@@ -79,8 +80,8 @@ class ResidentControlProfile:
                 raise ValueError(f'{name} must be a finite number')
         if self.source_clock not in ('jetson_monotonic', 'pc_monotonic'):
             raise ValueError('unsupported source clock')
-        if self.feedforward_pose_source not in ('encoder', 'imu'):
-            raise ValueError("feedforward_pose_source must be 'encoder' or 'imu'")
+        if self.feedforward_pose_source not in ('encoder', 'imu', 'stage'):
+            raise ValueError("feedforward_pose_source must be 'encoder', 'imu' or 'stage'")
         if not (0 <= self.yaw_kp <= 20 and 0 <= self.pitch_kp <= 20):
             raise ValueError('PID gains must be in [0,20]')
         if not (0 < self.rate_limit <= 1 and 0 < self.acceleration_limit <= 20):
@@ -123,6 +124,15 @@ class ResidentControlProfile:
             feedforward_accel_sigma=float(raw.get('feedforward_accel_sigma_rad_s2',.4)),
             feedforward_pose_source=str(raw.get('feedforward_pose_source','encoder')),
             **_travel_bounds(raw,config.get('gimbal') or {}))
+
+    @classmethod
+    def sim_hil_from_config(cls, config):
+        """SIM HIL profile: the real-gimbal profile with the SIM feedforward pose source
+        (controller.sim_hil_feedforward_pose_source; 'stage' = the rendered stage pose, 2026-11-29)."""
+        from dataclasses import replace
+        profile = cls.real_from_config(config, source_clock='pc_monotonic')
+        return replace(profile, feedforward_pose_source=str(
+            (config.get('controller') or {}).get('sim_hil_feedforward_pose_source', 'encoder')))
 
     @classmethod
     def real_from_config(cls, config, *, source_clock):
@@ -238,6 +248,17 @@ class ResidentController:
         if not 0 <= now_ns - t_ns <= 100_000_000:
             return False
         return self.core.observe_imu(t_ns, acc, gyro)
+
+    def stage_pose(self, pose, *, now_ns: int):
+        """The SIM renderer's pose (bridge render stream: the camera stage of the SIM stage model); used only by a
+        profile with feedforward_pose_source 'stage'. Same host clock; samples from the future or older than
+        100 ms are ignored."""
+        if pose.token != self.token:
+            return False
+        t_ns = pose.state.state_monotonic_ns
+        if not 0 <= now_ns - t_ns <= 100_000_000:
+            return False
+        return self.core.observe_stage_pose(t_ns, pose.state.pan, pose.state.tilt)
 
     def panel(self, panel: ManualControlState, *, now_ns: int):
         if not panel.control_cmd_valid:

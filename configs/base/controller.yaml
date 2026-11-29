@@ -67,6 +67,9 @@ controller:
     feedforward_scale: 0.5
     predict: 0.5
     feedforward_accel_sigma_rad_s2: 2.0
+    # Feedforward camera pose = the rendered stage (2026-11-29): the SIM image shows the SIM stage model, so the
+    # motor pose would read the stage lag/play as target motion (the camera's encoder-feedforward fault, in SIM).
+    feedforward_pose_source: stage
     max_travel_rad: 3.0
     # SIM frames show the mount ~18 ms ago (interpolated between pose samples,
     # stamped with that instant): observed age was p50 134 / p95 148 ms before.
@@ -74,6 +77,8 @@ controller:
     coast_s: 0.5
     idle_return_s: 1.0
     idle_return_rate_rad_s: 0.3
+  # SIM HIL feedforward camera pose (profile = the real-gimbal gains): the rendered stage, as controller.sim.
+  sim_hil_feedforward_pose_source: stage
   simulated_mount:
     plant: "identified"
     fit_report: "artifacts/gimbal_fit/controller_sysid_pid_range_wire_20260914/fit_report.json"

@@ -83,7 +83,7 @@ class ResidentOperatorAgent(OperatorAgent):
         """Settings > Gains (hot): rebuild the camera-real and SIM-HIL profiles; the next transition uses them."""
         from jetson.control.resident import ResidentControlProfile
         camera=ResidentControlProfile.camera_from_config(data)
-        hardware=(ResidentControlProfile.real_from_config(data,source_clock='pc_monotonic')
+        hardware=(ResidentControlProfile.sim_hil_from_config(data)
                   if self.runtime.hardware_sim_profile is not None else None)
         with self.runtime.lock:
             self.runtime.camera_profile=camera
@@ -266,7 +266,7 @@ def main(argv=None):
         from jetson.hil_transaction import HilRuntimeTransaction
         transaction=HilRuntimeTransaction(call,serial=HilSerialClient(),grant_reader=ConfiguredGrantReader(),
             boot_id=__import__('pathlib').Path('/proc/sys/kernel/random/boot_id').read_text().strip(),clock=time.monotonic_ns)
-        hardware_sim_profile=ResidentControlProfile.real_from_config(bundle.data,source_clock='pc_monotonic')
+        hardware_sim_profile=ResidentControlProfile.sim_hil_from_config(bundle.data)
     runtime=RuntimeMenuActions(transaction,hardware_sim_profile=hardware_sim_profile,camera_profile=ResidentControlProfile.camera_from_config(
         bundle.data),sim_profile=ResidentControlProfile.from_config(
         dict(controller=bundle.data['controller']['sim']),source_clock='pc_monotonic'),

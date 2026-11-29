@@ -147,6 +147,8 @@
   "controller.camera.yaw_accel_limit_rad_s2": {"integer": false, "max": 20, "min": 1e-12, "tier": "live", "types": ["number"]},
   "controller.camera.pitch_accel_limit_rad_s2": {"integer": false, "max": 20, "min": 1e-12, "tier": "live", "types": ["number"]},
   "controller.camera.feedforward_pose_source": {"enum": ["encoder", "imu"], "tier": "live", "types": ["str"]},
+  "controller.sim.feedforward_pose_source": {"enum": ["encoder", "stage"], "tier": "restart", "types": ["str"]},
+  "controller.sim_hil_feedforward_pose_source": {"enum": ["encoder", "stage"], "tier": "live", "types": ["str"]},
   "controller.camera.yaw_deadband_rad": {"integer": false, "max": 0.1, "min": 0, "tier": "live", "types": ["number"]},
   "controller.camera.pitch_deadband_rad": {"integer": false, "max": 0.1, "min": 0, "tier": "live", "types": ["number"]},
   "controller.sim": {"tier": "restart", "types": ["map"]},

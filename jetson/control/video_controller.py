@@ -50,8 +50,13 @@ class VideoControllerPolicy:
     manual_rate_limit_rad_s: float = 0.5
     manual_accel_limit_rad_s2: float = 2.0
     max_safety_age_ns: int = 750_000_000
+    # Camera pose for the feedforward's target world angle: 'encoder' (motor) or 'imu' (stage gyro, camera
+    # source; see jetson/control/stage_pose.py). The PID error and travel limits always use the encoders.
+    feedforward_pose_source: str = "encoder"
 
     def __post_init__(self) -> None:
+        if self.feedforward_pose_source not in ("encoder", "imu"):
+            raise ValueError("feedforward pose source must be 'encoder' or 'imu'")
         if not math.isfinite(self.feedforward_scale) or not 0 <= self.feedforward_scale <= 1:
             raise ValueError("feedforward scale must be in [0, 1]")
         if not math.isfinite(self.predict) or not 0 <= self.predict <= 1:
@@ -95,6 +100,7 @@ class VideoControllerCore:
             max_sample_age_s=policy.max_capture_age_ns / 1e9,
             accel_sigma_rad_s2=policy.feedforward_accel_sigma_rad_s2,
             source_clock_domain=policy.source_clock_domain,
+            pose_source=policy.feedforward_pose_source,
         )
         self.pid = ShadowPIDController(
             pid,
@@ -240,6 +246,9 @@ class VideoControllerCore:
 
     def observe_cam_state(self, state: CamState) -> bool:
         return self.feedforward.observe_cam_state(state)
+
+    def observe_imu(self, t_ns: int, acc, gyro) -> bool:
+        return self.feedforward.observe_imu(t_ns, acc, gyro)
 
     def decide(
         self, observation: ControlObservation, clock: ClockBounds | None,

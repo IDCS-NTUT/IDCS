@@ -85,8 +85,13 @@ class CameraPoseHistory:
 
     def observe(self, state: CamState) -> bool:
         """Record any new per-axis measurement; True if at least one was new."""
-        yaw_new = self._yaw.add(state.pan_sample_monotonic_ns, state.pan)
-        pitch_new = self._pitch.add(state.tilt_sample_monotonic_ns, state.tilt)
+        return self.observe_axes(state.pan_sample_monotonic_ns, state.pan,
+                                 state.tilt_sample_monotonic_ns, state.tilt)
+
+    def observe_axes(self, yaw_ns: int | None, yaw: float, pitch_ns: int | None, pitch: float) -> bool:
+        """Record per-axis measurements from any pose source (encoders, or the stage IMU)."""
+        yaw_new = self._yaw.add(yaw_ns, yaw)
+        pitch_new = self._pitch.add(pitch_ns, pitch)
         return yaw_new or pitch_new
 
     def pose_at_or_latest(self, t_ns: int) -> tuple[float, float] | None:

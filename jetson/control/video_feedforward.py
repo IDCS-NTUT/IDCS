@@ -11,7 +11,10 @@ from dataclasses import dataclass
 
 from common.schemas import CamState, ControlObservation
 from jetson.control.feedforward import TargetRateKalman
+import logging
+
 from jetson.control.pose_history import CameraPoseHistory
+from jetson.control.stage_pose import ImuStagePose, StagePoseConfig
 from jetson.control.timing import ClockBounds
 
 
@@ -31,6 +34,11 @@ class VideoFeedforwardEstimate:
     prediction_ns: int | None = None
     predicted_target_world_rad: tuple[float, float] | None = None
     predicted_bearing_error_rad: tuple[float, float] | None = None
+    # Which camera pose the target world angle used: 'encoder' (motor) or 'imu' (stage gyro).
+    pose_source: str = "encoder"
+
+
+log = logging.getLogger(__name__)
 
 
 class VideoTargetRateEstimator:
@@ -38,9 +46,21 @@ class VideoTargetRateEstimator:
         self, *, max_sample_age_s: float = 0.15,
         accel_sigma_rad_s2: float = 0.4,
         source_clock_domain: str = "pc_monotonic",
+        pose_source: str = "encoder",
+        stage_pose_config: StagePoseConfig | None = None,
     ) -> None:
+        if pose_source not in ("encoder", "imu"):
+            raise ValueError("pose source must be 'encoder' or 'imu'")
         self._source_clock_domain = source_clock_domain
-        self.pose_history = CameraPoseHistory()
+        # Camera pose for the target's world angle. 'imu' (camera source, 2026-11-29): the stage gyro, because
+        # the motor encoders lead the stage (drive compliance) and pitch turns 0.72x the motor; the encoders stay
+        # the fallback whenever the stage pose is not fresh or not trusted. SIM sessions use the encoders (the
+        # SIM image is rendered from them).
+        self._encoder_history = CameraPoseHistory()
+        self._imu_history = CameraPoseHistory()
+        self.stage = ImuStagePose(stage_pose_config) if pose_source == "imu" else None
+        self._imu_generation: int | None = None
+        self.active_source = "encoder"
         # Match the video PID capture-age gate. Older observations cannot
         # contribute FF even if the Kalman state remains numerically stable.
         self._yaw = TargetRateKalman(max_sample_age_s=max_sample_age_s,
@@ -49,8 +69,46 @@ class VideoTargetRateEstimator:
                                        acceleration_sigma_rad_s2=accel_sigma_rad_s2)
         self._last_frame_id: int | None = None
 
+    @property
+    def pose_history(self) -> CameraPoseHistory:
+        return self._imu_history if self.active_source == "imu" else self._encoder_history
+
+    def _select_source(self, now_ns: int) -> None:
+        """Use the stage pose while it is trusted and fresh; any switch restarts the target filter, because
+        the two pose frames differ by an offset (a world-angle step would read as target motion)."""
+        wanted = "encoder"
+        stage = self.stage
+        if stage is not None and stage.sign_fault is None and self._imu_history._yaw.samples:
+            newest = self._imu_history._yaw.samples[-1][0]
+            if 0 <= now_ns - newest <= stage.config.max_sample_gap_ns:
+                wanted = "imu"
+        if wanted != self.active_source:
+            log.info("feedforward pose source %s -> %s", self.active_source, wanted)
+            self.active_source = wanted
+            self._yaw.reset()
+            self._pitch.reset()
+
+    def observe_imu(self, t_ns: int, acc, gyro) -> bool:
+        """Feed one stage-IMU sample; True when it extended the stage pose history."""
+        if self.stage is None:
+            return False
+        sample = self.stage.observe_imu(t_ns, acc, gyro)
+        if sample is None:
+            return False
+        if self.stage.generation != self._imu_generation:
+            # Integration restarted (gap or first sample): a new relative frame.
+            self._imu_generation = self.stage.generation
+            self._imu_history.reset()
+            if self.active_source == "imu":
+                self._yaw.reset()
+                self._pitch.reset()
+        t, yaw, pitch = sample
+        return self._imu_history.observe_axes(t, yaw, t, pitch)
+
     def reset(self) -> None:
-        self.pose_history.reset()
+        self._encoder_history.reset()
+        self._imu_history.reset()
+        self._imu_generation = None
         self._yaw.reset()
         self._pitch.reset()
         self._last_frame_id = None
@@ -67,19 +125,29 @@ class VideoTargetRateEstimator:
         estimate for that track.
         """
         gimbal = observation.gimbal
+        now_ns = observation.created_monotonic_ns
+        self._select_source(now_ns)
         if (track_id is None or gimbal.yaw_rad is None or gimbal.pitch_rad is None
                 or self._yaw.track_id != track_id or self._pitch.track_id != track_id):
             return None
-        now_ns = observation.created_monotonic_ns
         yaw = self._yaw.predict(decision_ns=now_ns, max_age_s=max_age_s)
         pitch = self._pitch.predict(decision_ns=now_ns, max_age_s=max_age_s)
         if not yaw.valid or not pitch.valid:
             return None
-        return ((yaw.position_rad - gimbal.yaw_rad, pitch.position_rad - gimbal.pitch_rad),
+        camera = (gimbal.yaw_rad, gimbal.pitch_rad)
+        if self.active_source == "imu":
+            camera = self._imu_history.pose_at_or_latest(now_ns)
+            if camera is None:
+                return None
+        return ((yaw.position_rad - camera[0], pitch.position_rad - camera[1]),
                 (yaw.rate_rad_s, pitch.rate_rad_s))
 
     def observe_cam_state(self, state: CamState) -> bool:
-        return self.pose_history.observe(state)
+        if self.stage is not None:
+            times = [t for t in (state.pan_sample_monotonic_ns, state.tilt_sample_monotonic_ns) if t is not None]
+            if times:
+                self.stage.observe_encoder(max(times), state.pan, state.tilt)
+        return self._encoder_history.observe(state)
 
     def estimate(
         self, observation: ControlObservation, clock: ClockBounds | None,
@@ -87,6 +155,7 @@ class VideoTargetRateEstimator:
     ) -> VideoFeedforwardEstimate:
         if not math.isfinite(predict) or not 0.0 <= predict <= 1.0:
             raise ValueError("predict must be in [0, 1]")
+        self._select_source(observation.created_monotonic_ns)
         if clock is None:
             return VideoFeedforwardEstimate(False, "clock_unavailable")
         if observation.source_identity_verified is not True:
@@ -151,7 +220,7 @@ class VideoTargetRateEstimator:
         return VideoFeedforwardEstimate(
             True, "ready", yaw.rate_rad_s, pitch.rate_rad_s,
             pose.capture_midpoint_ns, pose.timing_width_ns,
-            camera_pose, world_measurement, *prediction,
+            camera_pose, world_measurement, *prediction, pose_source=self.active_source,
         )
 
     def _predict(

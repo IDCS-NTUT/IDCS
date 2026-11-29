@@ -60,6 +60,9 @@ class ResidentControlProfile:
     idle_return_s: float | None = None
     idle_return_rate: float = .3
     feedforward_accel_sigma: float = .4
+    # 'imu' = the feedforward's camera pose from the stage gyro (controller.camera.feedforward_pose_source, camera
+    # source only, 2026-11-29); 'encoder' = the motor encoders (SIM, SIM HIL: the SIM image follows the encoders).
+    feedforward_pose_source: str = 'encoder'
     # Absolute per-axis travel (user 2026-11-24: yaw free, pitch -10..45 deg) instead of the radius about the
     # start pose; a None bound is unbounded. From gimbal.{yaw,pitch}_{min,max}_rad when controller.travel_absolute.
     travel_absolute: bool = False
@@ -70,12 +73,14 @@ class ResidentControlProfile:
 
     def __post_init__(self):
         for name, value in asdict(self).items():
-            if name in ('source_clock', 'travel_absolute') or value is None:
+            if name in ('source_clock', 'travel_absolute', 'feedforward_pose_source') or value is None:
                 continue
             if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
                 raise ValueError(f'{name} must be a finite number')
         if self.source_clock not in ('jetson_monotonic', 'pc_monotonic'):
             raise ValueError('unsupported source clock')
+        if self.feedforward_pose_source not in ('encoder', 'imu'):
+            raise ValueError("feedforward_pose_source must be 'encoder' or 'imu'")
         if not (0 <= self.yaw_kp <= 20 and 0 <= self.pitch_kp <= 20):
             raise ValueError('PID gains must be in [0,20]')
         if not (0 < self.rate_limit <= 1 and 0 < self.acceleration_limit <= 20):
@@ -116,6 +121,7 @@ class ResidentControlProfile:
             coast_s=raw.get('coast_s'),idle_return_s=raw.get('idle_return_s'),
             idle_return_rate=float(raw.get('idle_return_rate_rad_s',.3)),
             feedforward_accel_sigma=float(raw.get('feedforward_accel_sigma_rad_s2',.4)),
+            feedforward_pose_source=str(raw.get('feedforward_pose_source','encoder')),
             **_travel_bounds(raw,config.get('gimbal') or {}))
 
     @classmethod
@@ -161,7 +167,8 @@ class ResidentControlProfile:
             idle_return_after_ns=None if self.idle_return_s is None else int(self.idle_return_s*1e9),
             idle_return_rate_rad_s=min(self.idle_return_rate,self.rate_limit),
             feedforward_accel_sigma_rad_s2=self.feedforward_accel_sigma,
-            source_clock_domain=self.source_clock))
+            source_clock_domain=self.source_clock,
+            feedforward_pose_source=self.feedforward_pose_source))
 
 
 class ResidentController:
@@ -220,6 +227,17 @@ class ResidentController:
                 self.clock_mapping=ClockBounds(mapping.offset_min_ns,mapping.offset_max_ns,
                     mapping.observed_jetson_ns,mapping.max_drift_ppm)
         return True
+
+    def imu(self, sample, *, now_ns: int):
+        """One stage-IMU sample (the motion owner's publication, same host clock); used only by a profile with
+        feedforward_pose_source 'imu'. Samples from the future or older than 100 ms are ignored."""
+        try:
+            t_ns = int(sample['t_ns']); acc = sample['acc']; gyro = sample['gyro']
+        except (KeyError, TypeError, ValueError):
+            return False
+        if not 0 <= now_ns - t_ns <= 100_000_000:
+            return False
+        return self.core.observe_imu(t_ns, acc, gyro)
 
     def panel(self, panel: ManualControlState, *, now_ns: int):
         if not panel.control_cmd_valid:

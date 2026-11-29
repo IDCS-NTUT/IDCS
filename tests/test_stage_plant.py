@@ -67,3 +67,9 @@ def test_sim_hil_render_predicts_the_motor_then_maps_it_to_the_stage():
     assert 'self.stage_plant=StagePlant.from_tuning(tun)' in src
     assert "model.observe('yaw',stamps[yaw.address],motor_yaw,motor_yaw_rate,commanded[0])" in src
     assert 'return truth.update(now_ns,pose[0],pose[1])' in src
+
+
+def test_truth_scorer_maps_sim_pixels_with_the_sim_camera():
+    # candidate67/68 SIM checks read 3.0x (yaw) / 1.6x (pitch) too small: the scorer used the real camera's fov.
+    src = Path('tools/score_pointing_truth.py').read_text()
+    assert 'camera_intrinsics=intrinsics_for_source(config, size, sim=True)' in src

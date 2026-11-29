@@ -25,8 +25,12 @@ from jetson.control_observation import ControlObservationAssembler
 
 def bearing_errors(config: dict, payloads: list[bytes]) -> list[tuple[float, float]]:
     video, _ = resolve_active_video_profile(config)
+    size = (int(video["width"]), int(video["height"]))
+    # Truth frames are SIM renders: map pixels with the SIM renderer's camera (sim.camera), not the real camera
+    # (2026-11-29: with camera.intrinsics 77.3 x 48.5 the scores read 3.0x / 1.6x too small since candidate67).
+    from common.camera import intrinsics_for_source
     assembler = ControlObservationAssembler(
-        ControlConfig.from_raw_config(config, (int(video["width"]), int(video["height"]))),
+        ControlConfig.from_raw_config(config, size, camera_intrinsics=intrinsics_for_source(config, size, sim=True)),
         laser_mount=LaserMountConfig.from_raw_config(config),
     )
     errors = []

@@ -1,8 +1,8 @@
 """SIM check per scene: software SIM (--hil off) or SIM HIL (--hil on, real motors, PC panel armed).
 
 Per scene: set_mode sim <scene>; [hil_enable sim + PC panel FIRE CTRL edge in automatic]; settle; then for
---duration-s: true pointing error from the simulator truth (tools/score_pointing_truth.py, the controller's
-config stack) and, in parallel, operator status (HIL state / runtime error) and controller telemetry
+--duration-s: the controller's own observed bearing error (telemetry raw_error_rad: the image, i.e. where the
+SIM camera stage points, mapped with the controller's camera model -- SIM sessions use sim.camera since candidate67) and, in parallel, operator status (HIL state / runtime error) and controller telemetry
 (reasons, source frame age). Run from a tree on the PC with PYTHONPATH=. ; nothing else may use the panel.
 """
 import argparse, json, statistics, subprocess, sys, threading, time

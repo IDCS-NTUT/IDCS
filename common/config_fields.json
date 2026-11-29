@@ -224,6 +224,8 @@
   "deepstream.verified_rtp_headers": {"tier": "restart", "types": ["bool"]},
   "deepstream.seamless_roi": {"tier": "restart", "types": ["bool"]},
   "deepstream.roi_feature_clahe_clip": {"max": 40, "min": 0, "tier": "restart", "types": ["number"]},
+  "deepstream.roi_min_points": {"integer": true, "max": 16, "min": 4, "tier": "restart", "types": ["number"]},
+  "deepstream.roi_seed_box_scale": {"integer": false, "max": 2.5, "min": 1, "tier": "restart", "types": ["number"]},
   "episodes": {"tier": "restart", "types": ["map"]},
   "episodes.max_targets": {"integer": true, "tier": "restart", "types": ["number"]},
   "episodes.max_targets_tensor": {"integer": true, "tier": "restart", "types": ["number"]},

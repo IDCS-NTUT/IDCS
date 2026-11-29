@@ -1413,6 +1413,10 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     parser.add_argument("--seamless-roi", action="store_true")
     parser.add_argument("--roi-feature-clahe", type=float, default=None, metavar="CLIP",
                         help="CLAHE clip limit before ROI Harris corners (0 = off); sets IDCS_VPI_FEATURE_CLAHE")
+    parser.add_argument("--roi-min-points", type=int, default=8, metavar="N",
+                        help="corner support needed to seed and hold an ROI lock (deepstream.roi_min_points)")
+    parser.add_argument("--roi-seed-box-scale", type=float, default=1.0, metavar="S",
+                        help="grow the operator's ROI box about its centre before seeding (deepstream.roi_seed_box_scale)")
     parser.add_argument('--resident-sources',action='store_true',
         help='opt-in shared camera/RTP ingest; no service or physical lifecycle')
     parser.add_argument('--resident-no-camera',action='store_true',
@@ -1466,6 +1470,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
     )
     args = parser.parse_args(argv)
     if not 0<=args.argus_sensor_id<=255:parser.error('--argus-sensor-id must be in 0..255')
+    if not 4 <= args.roi_min_points <= 16:parser.error('--roi-min-points must be within 4..16')
+    if not 1.0 <= args.roi_seed_box_scale <= 2.5:parser.error('--roi-seed-box-scale must be within 1..2.5')
     if args.roi_feature_clahe is not None:
         if not 0.0<=args.roi_feature_clahe<=40.0:parser.error('--roi-feature-clahe must be within 0..40')
         apply_roi_feature_clahe(args.roi_feature_clahe)
@@ -1771,7 +1777,8 @@ def run(argv: Sequence[str] | None = None, *, initial_bundle=None, validate_only
             from jetson.deepstream.resident_roi import ResidentRoiPipeline
             source = "camera" if args.live_argus else "sim"
             stats.roi = RoiRuntime(source, stats.tracker_session, build=args.roi_build,
-                                   evidence_root=args.roi_evidence_root / source)
+                                   evidence_root=args.roi_evidence_root / source,
+                                   min_points=args.roi_min_points, seed_box_scale=args.roi_seed_box_scale)
             if not stats.roi.capable:
                 roi_fail(stats.roi.error)
             stats.roi_pipeline = ResidentRoiPipeline(stats.roi, pipeline, Gst, GLib, pyds,

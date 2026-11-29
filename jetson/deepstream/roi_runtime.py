@@ -65,11 +65,21 @@ NATIVE_PROFILE_BUDGET_BYTES = 128_000_000
 NATIVE_PROFILE_EVERY = 10
 
 
+def seed_box(request, width, height, scale=1.0):
+    """The operator's box as a normalized seed, grown ``scale`` x about its centre and kept inside the frame
+    (deepstream.roi_seed_box_scale; offline A/B 2026-11-28: x1.5 held more frames, no false frames)."""
+    w, h = min(request.w * scale, width), min(request.h * scale, height)
+    x = min(max(request.x + request.w / 2 - w / 2, 0.0), width - w)
+    y = min(max(request.y + request.h / 2 - h / 2, 0.0), height - h)
+    return NormalizedBoxV2(x=x / width, y=y / height, w=w / width, h=h / height)
+
+
 class RoiRuntime:
     def __init__(self, source, tracker_session, *, build, evidence_root,
                  factory=native_factory, clock=time.monotonic,
-                 native_profile_budget_bytes=NATIVE_PROFILE_BUDGET_BYTES):
+                 native_profile_budget_bytes=NATIVE_PROFILE_BUDGET_BYTES, min_points=8, seed_box_scale=1.0):
         self.source, self.tracker_session = source, tracker_session
+        self.min_points, self.seed_box_scale = int(min_points), float(seed_box_scale)
         self.native_profile_budget_bytes = native_profile_budget_bytes
         self.build = Path(build)
         self.clock = clock
@@ -536,7 +546,9 @@ class RoiRuntime:
             writer = QueuedBoundedLog if name == 'frames' else BoundedLog
             self.logs[name] = writer(self.output / filename, limit)
         self._arm_native_profile()
-        self.session = VisualLockSession(self.backend_factory, seed_output=self.output)
+        from jetson.visual_lock.fusion import Gates
+        self.session = VisualLockSession(self.backend_factory, gates=Gates(min_points=self.min_points),
+                                         seed_output=self.output)
         self.lock_epoch += 1
         self.session.lock.track_id = (1 << 60) + self.lock_epoch * 1024
         self.session.seed_diagnostics.max_writes = 64
@@ -703,8 +715,7 @@ class RoiRuntime:
                     self._prepare_lock(frame)
                     # Visual IDs cannot collide with YOLO IDs or a previous ROI
                     # lock: controller PID/estimator histories key on identity.
-                    box = NormalizedBoxV2(x=request.x/frame.width, y=request.y/frame.height,
-                        w=request.w/frame.width, h=request.h/frame.height)
+                    box = seed_box(request, frame.width, frame.height, self.seed_box_scale)
                     # Every cached image, not 75 ms steps: a fast target moves too far
                     # between sampled frames (ROI bench, 2026-11-04).
                     acquisition = acquire_cached(self.session, replay, box)

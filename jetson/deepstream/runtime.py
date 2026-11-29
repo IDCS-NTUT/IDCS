@@ -76,6 +76,8 @@ class RuntimeSettings:
     argus_capture_offset_ms: float = -23.5
     # CLAHE clip limit before ROI Harris corner detection (native IDCS_VPI_FEATURE_CLAHE); 0 = off.
     roi_feature_clahe_clip: float = 0.0
+    roi_min_points: int = 8          # deepstream.roi_min_points (corner support to seed/hold a lock)
+    roi_seed_box_scale: float = 1.0  # deepstream.roi_seed_box_scale (operator box grown about its centre)
 
 
 TRACKERS = ("nvsort", "nvdcf")
@@ -319,7 +321,8 @@ def load_settings(config: Mapping[str, Any], *, base_dir: Path) -> RuntimeSettin
         str(net.get('pc_bind_ip') or urlsplit(str(net.get('zmq_source_clock_sync','tcp://'+__import__('common.pc_host',fromlist=['pc_address']).pc_address()+':5575'))).hostname),
     )
     return replace(settings, argus_capture_offset_ms=_argus_capture_offset(ds),
-                   roi_feature_clahe_clip=_roi_feature_clahe_clip(ds))
+                   roi_feature_clahe_clip=_roi_feature_clahe_clip(ds),
+                   roi_min_points=_roi_min_points(ds), roi_seed_box_scale=_roi_seed_box_scale(ds))
 
 
 def _return_mirror_hosts(net: Mapping[str, Any], primary: str) -> tuple[str, ...]:
@@ -374,6 +377,20 @@ def _roi_feature_clahe_clip(ds: Mapping[str, Any]) -> float:
     value = ds.get("roi_feature_clahe_clip", 0.0)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.0 <= float(value) <= 40.0:
         raise ValueError("deepstream.roi_feature_clahe_clip must be a number within 0..40 (0 = off)")
+    return float(value)
+
+
+def _roi_min_points(ds: Mapping[str, Any]) -> int:
+    value = ds.get("roi_min_points", 8)
+    if isinstance(value, bool) or not isinstance(value, int) or not 4 <= value <= 16:
+        raise ValueError("deepstream.roi_min_points must be an integer within 4..16")
+    return int(value)
+
+
+def _roi_seed_box_scale(ds: Mapping[str, Any]) -> float:
+    value = ds.get("roi_seed_box_scale", 1.0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 1.0 <= float(value) <= 2.5:
+        raise ValueError("deepstream.roi_seed_box_scale must be a number within 1..2.5")
     return float(value)
 
 
@@ -436,6 +453,8 @@ def build_pipeline_argv(settings: RuntimeSettings, paths: Sequence[Path], durati
         argv.extend(["--seamless-roi", "--roi-bind", settings.roi_bind,
                      "--return-identity-bind", settings.return_identity_bind,
                      "--roi-feature-clahe", f"{settings.roi_feature_clahe_clip:g}"])
+        if settings.roi_min_points != 8:argv.extend(["--roi-min-points", str(settings.roi_min_points)])
+        if settings.roi_seed_box_scale != 1.0:argv.extend(["--roi-seed-box-scale", f"{settings.roi_seed_box_scale:g}"])
     for mirror in settings.return_mirror_hosts:
         argv.extend(["--return-mirror-host", mirror])
     if settings.shadow_min_confidence is not None:

@@ -81,3 +81,9 @@ deepstream:
   # start kept, all held 6 s at ~0.1 px; +1.8 ms per seed. Offline 11-24/25 seeds: clip 2 admitted no blank-wall crop,
   # clip 4 one. Detection only: LK flow and the DCF still see the raw image.
   roi_feature_clahe_clip: 2.0
+  # ROI lock "more capable" (user 2026-11-28): corner support needed to seed and hold (native default 8), and the
+  # operator's box grown about its centre before seeding (1.0 = as drawn). Offline A/B on the 11-19 drone clips:
+  # min 6 +527 on-target frames, box x1.5 +703, both +758, no false frames; native check 2026-11-29 (REPORT.md in
+  # deployments/bench-tuning-20261125/tracker-offline).
+  roi_min_points: 8
+  roi_seed_box_scale: 1.0

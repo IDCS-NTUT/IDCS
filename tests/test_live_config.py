@@ -192,6 +192,9 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
             assert after["deepstream"].pop("frame_trace")["enabled"] is False
             # CLAHE before ROI corner detection (bench 2026-11-26 A/B), restart tier.
             assert after["deepstream"].pop("roi_feature_clahe_clip") == 2.0
+            # ROI seed support / operator box growth (offline A/B 2026-11-28, native check 2026-11-29), restart tier.
+            assert after["deepstream"].pop("roi_min_points") == 8
+            assert after["deepstream"].pop("roi_seed_box_scale") == 1.0
         # Ranging size for the SIM fine-tuned detector's wider boxes (2026-11-12).
         sizes = after.get("camera", {}).get("known_size_ranging", {}).get("class_sizes_m")
         if sizes is not None:

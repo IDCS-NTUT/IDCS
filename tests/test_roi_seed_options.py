@@ -30,8 +30,8 @@ def test_values_reach_the_pipeline_argv_and_the_runtime(tmp_path, monkeypatch):
     tuned = build_pipeline_argv(replace(settings, roi_min_points=6, roi_seed_box_scale=1.5), paths, 25, tmp_path / 'r.json')
     assert tuned[tuned.index('--roi-min-points') + 1] == '6'
     assert tuned[tuned.index('--roi-seed-box-scale') + 1] == '1.5'
-    if base == (8, 1.0):
-        assert '--roi-min-points' not in args and '--roi-seed-box-scale' not in args
+    assert base == (6, 1.5)          # native A/B 2026-11-29
+    assert args[args.index('--roi-min-points') + 1] == '6' and args[args.index('--roi-seed-box-scale') + 1] == '1.5'
     settings, paths = _production(tmp_path, roi_min_points=6, roi_seed_box_scale=1.5)
     assert (settings.roi_min_points, settings.roi_seed_box_scale) == (6, 1.5)
     from jetson.deepstream import pipeline

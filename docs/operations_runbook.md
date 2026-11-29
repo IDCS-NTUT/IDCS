@@ -1,24 +1,31 @@
 # IDCS operations runbook (operator + agent)
 
-Status 2026-11-25 night: release `f5-laptop-20261125-candidate53`, **laptop is the active PC host** (desktop PC units
-inactive). Pi display runs a dev tree (ROI lamp fix 3ceb8626, see section 6). Verified 2026-11-25 with the laptop:
-SIM / SIM HIL / Camera manual, Camera ROI lock (lit room), pitch direction after the rework (IMU). Open: camera-loop
-gains (section 4), yaw lost motion 2.4-4 deg, ROI menu exit (section 3). Rollback: candidate52 / candidate50 (desktop).
+Status 2026-11-29: release `f5-final-20261129-candidate67`, **desktop is the active PC host** again (laptop staged,
+PC units inactive). New in candidate67: 128 microsteps on yaw and pitch B, measured camera fov + camera gains in base,
+SIM camera per source, warn-only pitch coupling alert, ROI seed options. Rollback: candidate66 (drivers back to 16
+microsteps first: `deployments/handoff/candidate67-20261129/motor_window.sh ms16`). Open: yaw stick-slip (backlash
+compensation / vFOC test), Pi/laptop power-off permission (polkit rule, needs the user's sudo once).
 History and evidence: `/home/idcs/Desktop/project/JOURNAL/journal.md` (single journal). Data: `/home/idcs/Desktop/project/DATA/README.md`.
 
 ## 1. System map
 | Host | Address | Units | Role |
 |---|---|---|---|
-| PC (desktop, inactive since candidate51) | 192.168.0.1 | user: idcs-ui, idcs-pc-mode-agent, idcs-sim-runtime, idcs-hud-relay, idcs-pc-recorder, idcs-repair | UI + PC panel window, SIM renderer, recording |
-| PC (laptop, ACTIVE) | 192.168.0.4 | same (user tankman, ~/Desktop/project) | active PC host since candidate51; start: IDCS Start icon |
+| PC (desktop, ACTIVE again since candidate66) | 192.168.0.1 | user: idcs-ui, idcs-pc-mode-agent, idcs-sim-runtime, idcs-hud-relay, idcs-pc-recorder, idcs-repair | UI + PC panel window, SIM renderer, recording |
+| PC (laptop, inactive) | 192.168.0.4 | same (user tankman, ~/Desktop/project) | staged as a disabled PC host; must be ON for a four-host install |
 | Jetson Orin | 192.168.0.5 | system: idcs-perception, idcs-controller, idcs-bridge, idcs-serial, idcs-operator-agent, idcs-recorder, idcs-repair | perception, control, motion, RS485 |
 | Pi | 192.168.0.3 | user: idcs-manual (panel), idcs-operator-display (menu/HUD) | physical panel + display |
 All under `idcs-runtime.target`. ssh: `ssh -i ~/.ssh/id_ed25519_lan idcs@<host>`; Jetson has passwordless sudo.
 Releases: `/home/idcs/Desktop/project/IDCS-releases/<release>` on every host (Jetson/Pi keep installed + rollback only).
 
 Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mode):
-- yaw = address 1 (57D). Envelope yaw sign -1. Yaw lost motion 2.4-4 deg per reversal after the 2026-11-25 rework
-  (IMU), springy/stick-slip; backlash compensation ships OFF (resident_hil.tuning.yaw_backlash_mrad, ~55-70 mrad).
+- **128 microsteps on yaw (1) and pitch B (3)** since candidate67 (envelope envelope-yaw-b-20261129-ms128.json,
+  steps_per_rev 25600; F5 speed field unit 1/8 RPM). After ANY microstep change (84H) the driver must be re-zeroed
+  (92H): its position bookkeeping is in pulses and is not rescaled. Tool: `tools/bench/set_microsteps.py state|set N
+  [--home-first]` (serial owner stopped; never touches pitch A). The envelope and the drivers must agree.
+- yaw = address 1 (57D). Envelope yaw sign -1. Yaw stage stick-slip (laptop 2026-11-29: the motor winds up 40-75 mrad
+  before the stage jumps; the stage does not follow motor swings above ~2 Hz). Design limit (user): worked around in
+  software -- backlash compensation ships OFF (resident_hil.tuning.yaw_backlash_mrad, ~100 mrad to test); work mode
+  SR_vFOC under test (`tools/bench/yaw_work_mode.py state|set vfoc|close`, yaw only).
   **Yaw travel +-pi (+-180 deg)** in the envelope AND gimbal.yaw_{min,max}_rad (live): Jetson Ethernet is now a direct
   cable (slip ring failed). Zero = pose at driver power-up.
 - pitch = address 3 (B) drives alone; address 2 (A) must be disabled: the serial owner disables it at bus open, but A
@@ -28,6 +35,12 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
 - Nothing re-enables a driver automatically: after a manual F3 disable, re-enable with
   `tools/bench/motor_enable.py <addr> on` (serial owner stopped) and verify 3A=01.
 - Never: firmware homing (91H), raising motor current, acceleration byte 0 on pitch. 92H re-zero only on request.
+
+- Camera: measured 1.25 mrad/px on both axes = fov 77.3 x 48.5 deg at 1280x720 (base camera.intrinsics since
+  candidate67). The SIM renderer has its own camera (sim.camera 135 x 73); SIM sessions map pixels with it.
+- Pitch coupling: the stage turns ~0.83x the motor when tight (0.70 loose). A warn-only alert (Pi status bar
+  `SLIP: pitch coupling loose|creep`, bridge log `COUPLING`) fires when the median stage/motor swing ratio drops below 0.70 or the offset creeps > 2 deg at one
+  place (resident_hil.tuning.coupling_*). It never stops motion.
 
 ## 2. Safety model (user decisions 2026-11-24, "soft mode")
 - The guided panel check at the first HIL enable after power-up is the grant, valid until power-down.
@@ -50,7 +63,8 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
 6. Camera ROI: Targets -> Tracking mode (toggles YOLO <-> ROI), Box size (Large helps), Select ROI. MANUAL on,
    FIRE CTRL off = selecting (joystick moves the box) -> FIRE CTRL on = lock -> MANUAL off with FIRE CTRL on =
    automatic follow. **Release ROI only drops the lock and stays in selection (joystick still moves the box). To leave
-   ROI: Targets -> Tracking mode -> YOLO** (or pick a source again). Needs light and texture (>= 8 features).
+   ROI: Targets -> Tracking mode -> YOLO** (or pick a source again). Needs light and texture (>= 6 corner features since candidate67;
+   the drawn box is grown 1.5x about its centre before seeding: deepstream.roi_min_points / roi_seed_box_scale).
 7. Stop: FIRE CTRL off (motors hold), E-stop, or Menu -> Operations -> Revoke HIL.
 
 ## 4. Situations and fixes
@@ -67,7 +81,7 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
 | HIL revoked: "yaw stage not following the motor" | yaw coupling slipping or stage blocked: the motor turns, the stage (IMU) does not | stop; check coupling/obstruction; Enable to retry only after fixing (candidate54) |
 | Restarted one control unit, now UI ARMED but no motion (before candidate54) | partial restart: the bridge kept the old coordinator session | revoke, then restart idcs-serial, idcs-bridge, idcs-controller, idcs-operator-agent TOGETHER (candidate54 units restart together by themselves) |
 | Frame age high (> 175 ms p95), perception < 55 fps | CPU contention or long perception uptime | check core split (section 5); restart idcs-perception |
-| Yaw swings past targets / oscillates | yaw lost motion (hardware) | keep yaw Kp 1.2 until fixed; re-run yaw sysid after |
+| Yaw swings past targets / oscillates | yaw stick-slip (hardware) | camera yaw Kp 2 (base since candidate67; Settings > Gains, applied at the next Enable); lower it there |
 | Pitch drifts up on every enable (old) | fixed 2026-11-24 (hold reuses last target) | - |
 | ROI lock drops to SAFE at MANUAL off (FIRE CTRL on) | FIRE CTRL contact is powered by its lamp; lamp was only requested in Manual | fixed on the Pi dev tree (3ceb8626), goes into candidate54 |
 | Camera ROI oscillates (pitch ~0.55 Hz +-15 deg, yaw drifts) | pitch Kp 7 (SIM-tuned) too high for the real stage; feedforward reads own motion as target rate | camera gains open: test pitch Kp 3/5 and feedforward_scale <1 (both live keys); SIM keeps its own |
@@ -77,6 +91,9 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
 | Joystick creeps (pitch drifts at rest) | joystick rest offset at the deadzone edge (20 counts) | candidate56: MANUAL off, let go ~1 s, MANUAL on (the rest point is adopted as centre) |
 | HIL stops: "F5 position frame differs from the encoder (yaw ... counts on hold) ... fix: Operations > Yaw home" | yaw driver's position frame apart from its encoder (shaft turned while de-energized, coupling repair, stall); HIL would drive yaw away | Operations > Yaw home > 1. Release yaw, turn the camera by hand to home (cable-neutral), > 2. Set yaw home here; then Enable (candidate58) |
 | After a yaw coupling repair | the old home no longer matches the stage | Operations > Yaw home (both steps), then Enable (candidate58) |
+| Status bar "SLIP: pitch coupling loose" / "... creep" | the pitch coupling between shaft and stage is slipping | tighten the pitch coupling; motion continues meanwhile (warn only) |
+| Operations > Power on the Pi or laptop does nothing (log: "challenge") | logind needs a polkit grant for the service user | once per host with sudo: `deployments/handoff/power-polkit-20261129/install.sh` (CanPowerOff must say yes) |
+| F5 moves 8x too slow / positions offset after a driver change | release envelope and driver microsteps disagree, or no re-zero after 84H | `set_microsteps.py state`; set to the release's value (128 since candidate67) with --home-first |
 
 ## 5. Agent checks (read-only unless stated)
 - Status: Jetson `bin/python3 /home/idcs/gate1/bench-tools/hilop.py status` or PC `tools/bench/opcmd.py status`.

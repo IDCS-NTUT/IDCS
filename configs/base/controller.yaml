@@ -109,7 +109,7 @@ controller:
 resident_hil:
   enabled: false
   # Axes and travel for the panel-test grant (soft mode): yaw +-5 turns, pitch -10..45 deg (user 2026-11-22/24).
-  envelope_file: deploy/hil/envelope-yaw-b-20261125.json  # pitch B signs -1 (stage reversed after the 2026-11-25 rework, IMU-checked); yaw +-pi (direct Ethernet cable, user)
+  envelope_file: deploy/hil/envelope-yaw-b-20261129-ms128.json  # 128 microsteps on yaw + pitch B (user 2026-11-29; 84H on the drivers); pitch B signs -1 (stage reversed after the 2026-11-25 rework, IMU-checked); yaw +-pi (direct Ethernet cable, user)
   # Safety limits: bound into every HIL grant envelope (timing_limits); the motion and serial owners refuse a
   # grant whose limits differ from these. Changing one needs a new grant. (common/hil_timing.py)
   limits:

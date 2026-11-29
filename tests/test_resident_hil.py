@@ -991,7 +991,7 @@ def test_active_envelope_2026_11_25_pitch_b_reversed_and_yaw_within_half_turn():
     from pathlib import Path
     cfg = yaml.safe_load(Path('configs/base/controller.yaml').read_text())
     path = cfg['resident_hil']['envelope_file'] if 'resident_hil' in cfg else None
-    assert path == 'deploy/hil/envelope-yaw-b-20261125.json'
+    assert path == 'deploy/hil/envelope-yaw-b-20261129-ms128.json'  # same axes/signs/limits, 128 microsteps (11-29)
     e = json.loads(Path(path).read_text())
     b = next(a for a in e['axes'] if a['address'] == 3)
     assert (b['motor_sign'], b['feedback_sign']) == (-1, -1)

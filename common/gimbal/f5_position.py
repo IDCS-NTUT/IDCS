@@ -37,17 +37,36 @@ def rad_to_counts(axis, rad: float) -> int:
     return value
 
 
+FULL_STEPS_PER_REV = 200  # 1.8 deg motors: steps_per_rev = 200 x microsteps (3200 at 16, 25600 at 128)
+
+
+def microsteps(axis) -> float:
+    return axis.steps_per_rev / FULL_STEPS_PER_REV
+
+
+def speed_unit_rpm(axis) -> float:
+    """RPM of one F5 speed-field unit. Manual V1.0.9 9.1: calibrated at 16/32/64 subdivisions; others scale from 16
+    (128 -> 0.125 RPM, 8 -> 2 RPM). User 2026-11-29: 128 microsteps on yaw and pitch B for finer speed/position."""
+    m = microsteps(axis)
+    return 1.0 if m in (16, 32, 64) else 16.0 / m
+
+
 def rate_to_rpm(axis, rate_rad_s: float) -> int:
-    """Nominal motor RPM for an axis rate; nonzero rates never encode below 1 RPM."""
+    """F5 speed FIELD for an axis rate (units of speed_unit_rpm); nonzero rates never encode below one unit."""
     if not math.isfinite(rate_rad_s):
         raise ValueError('non-finite F5 rate')
     rpm = abs(rate_rad_s) * axis.gear_ratio * 60 / (2 * math.pi)
-    return 0 if rpm == 0 else min(F5_MAX_RPM, max(1, round(rpm)))
+    return 0 if rpm == 0 else min(F5_MAX_RPM, max(1, round(rpm / speed_unit_rpm(axis))))
 
 
 def rpm_to_rate(axis, rpm: int) -> float:
-    """Axis rad/s magnitude of an RPM field (nominal; bench-verify like the F6 table)."""
-    return rpm * 2 * math.pi / (60 * axis.gear_ratio)
+    """Axis rad/s magnitude of a speed field (nominal; bench-verify like the F6 table)."""
+    return rpm * speed_unit_rpm(axis) * 2 * math.pi / (60 * axis.gear_ratio)
+
+
+def moving_rate(axis, rate_rad_s: float) -> bool:
+    """At least one speed unit: smooth F5 speed motion (below: short-lead position steps)."""
+    return abs(rate_rad_s) * axis.gear_ratio * 60 / (2 * math.pi) >= speed_unit_rpm(axis)
 
 
 def lead_target(position: float, rate: float, lead_s: float, low: float, high: float) -> float:

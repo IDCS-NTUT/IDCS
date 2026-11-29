@@ -548,3 +548,25 @@ def test_slip_monitor_off_in_the_release_reports_nothing(monkeypatch):
     assert all(command_at(f, .2, .1).accepted for _ in range(20))
     backend = f.bridge.bridge.backend
     assert not getattr(backend, 'slip_warnings', None) and backend.stage_lost is None
+
+
+
+def test_speed_field_units_follow_the_microsteps():
+    # Manual 9.1: one speed unit = 1 RPM at 16/32/64 subdivisions, 16/m RPM otherwise (0.125 at 128).
+    from types import SimpleNamespace as NS
+    m16 = NS(steps_per_rev=3200, gear_ratio=1.0); m128 = NS(steps_per_rev=25600, gear_ratio=1.0)
+    assert f5.speed_unit_rpm(m16) == 1.0 and f5.speed_unit_rpm(m128) == 0.125
+    assert f5.speed_unit_rpm(NS(steps_per_rev=12800, gear_ratio=1.0)) == 1.0      # 64
+    one_rpm = 2 * math.pi / 60
+    assert f5.rate_to_rpm(m16, one_rpm) == 1 and f5.rate_to_rpm(m128, one_rpm) == 8
+    assert f5.rpm_to_rate(m128, 8) == pytest.approx(one_rpm)
+    assert f5.rate_to_rpm(m128, 0.02) == round(0.02 * 60 / (2 * math.pi) / 0.125)   # 0.02 rad/s is 2 units, not 1 RPM
+    assert not f5.moving_rate(m16, 0.05) and f5.moving_rate(m128, 0.05)             # 0.48 RPM: steps at 16, smooth at 128
+
+
+def test_the_configured_envelope_is_128_microsteps_on_yaw_and_pitch_b_only():
+    import json
+    from common.config import load_config_bundle, resolve_config_paths
+    path = load_config_bundle(resolve_config_paths('configs/base')).data['resident_hil']['envelope_file']
+    env = json.loads(open(path).read())
+    assert {a['address']: a['steps_per_rev'] for a in env['axes']} == {1: 25600, 3: 25600}   # pitch A never in it

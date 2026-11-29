@@ -1,0 +1,37 @@
+{
+ "actuation": "f5_lead",
+ "axes": [
+  {
+   "address": 1,
+   "axis": "yaw",
+   "motor_sign": -1,
+   "feedback_sign": -1,
+   "gear_ratio": 1.0,
+   "counts_per_rev": 16384,
+   "steps_per_rev": 25600,
+   "zero_rad": 0.0
+  },
+  {
+   "address": 3,
+   "axis": "pitch",
+   "motor_sign": -1,
+   "feedback_sign": -1,
+   "gear_ratio": 1.0,
+   "counts_per_rev": 16384,
+   "steps_per_rev": 25600,
+   "zero_rad": 0.0
+  }
+ ],
+ "yaw_min": -3.141593,
+ "yaw_max": 3.141593,
+ "pitch_min": -0.174533,
+ "pitch_max": 0.785398,
+ "rate_limit": 1.0,
+ "acceleration_limit": 2.5,
+ "accel_byte": 50,
+ "runtime_ms": 100,
+ "feedback_max_age_ns": 100000000,
+ "agreement_rad": 0.04,
+ "pitch_divergence_rad": 0.008727,
+ "stop_margin_rad": 0.001
+}

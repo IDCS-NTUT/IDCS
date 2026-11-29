@@ -333,8 +333,7 @@ class RealMotionBackend:
             target=min(high,max(low,ref+rate*lead_ns/1e9))
             speed=f5.rate_to_rpm(a,rate) or 1  # zero rate: hold at the latched reference
             if limit_mode:
-                rpm_exact=abs(rate)*a.gear_ratio*60/(2*math.pi)
-                moving_now[a.address]=rpm_exact>=1.0
+                moving_now[a.address]=f5.moving_rate(a,rate)  # >= one speed unit (1 RPM at 16, 1/8 at 128 microsteps)
                 if moving_now[a.address]:
                     target=high if rate>0 else low
                 elif previous.get(a.address) and not rate:

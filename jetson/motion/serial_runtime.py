@@ -22,33 +22,57 @@ class ResidentSerialQueue:
         self.fence=SerialEpochFence(execution.service_epoch,addresses=addresses,
             max_firmware_runtime_ns=max_firmware_runtime_ns)
         self.queue=deque();self.stopped_samples={};self.f1_misses={};self.f1_last={}
+        # Addresses with a stop in progress (interrupt_motion) whose F1 has not yet read 0x01, and the F7 re-sends
+        # spent on each: a moving status after a stop re-sends F7 (bench 2026-11-30, see status_result).
+        self.stop_pending=set();self.f7_resends={}
+
+    @property
+    def F7_RESEND_LIMIT(self):return hil_timing.tuning().f1_requeue_limit
 
     def status_result(self,cmd,reply,*,reply_valid,query_started_ns,reply_completed_ns,wire_completed_ns):
         function=_func_to_byte(cmd.func)
         if function==0xF1:
             self.f1_last[cmd.addr]=reply.hex() if reply_valid and isinstance(reply,(bytes,bytearray)) else 'invalid'
             actual=getattr(self.bus,'last_tx_complete_monotonic_ns',None)
-            soft_stop=False
-            if reply_valid and reply!=b'\x01' and isinstance(reply,(bytes,bytearray)) and len(reply)==1:
+            # Only 0x01 is stopped, in soft mode too. The soft-mode rule "any valid status counts as stopped"
+            # (2026-11-24, for yaw's then-permanent 0x03; yaw reads 0x01 at rest since) took pitch B's 0x04 (full
+            # speed) as a stop proof on 2026-11-30: request_stop skipped F7 and B ran on to its F5 limit target.
+            moving=(reply_valid and isinstance(reply,(bytes,bytearray)) and len(reply)==1 and reply!=b'\x01')
+            if moving:
                 from common import soft_check
-                if not soft_check.strict():
-                    # Soft mode (user 2026-11-24): any valid status counts as stopped; yaw reports 0x03
-                    # permanently (encoder not calibrated) and blocked every stop gate.
-                    soft_check.check('f1_not_stopped',f'address {cmd.addr} F1 status 0x{reply.hex()} counted as stopped')
-                    soft_stop=True
-            if ((reply_valid and (reply==b'\x01' or soft_stop)) and type(actual) is int
+                soft_check.check('f1_moving',f'address {cmd.addr} F1 status 0x{reply.hex()}: not stopped'
+                    +(' (a permanent 0x03 on yaw = encoder not calibrated, see runbook)' if reply==b'\x03' else ''))
+                if cmd.addr in self.stop_pending:self._resend_f7(cmd.addr)
+            if (reply_valid and reply==b'\x01' and type(actual) is int
                     and query_started_ns<=actual<=reply_completed_ns):
                 self.stopped_samples[cmd.addr]=FirmwareStoppedSample(address=cmd.addr,
                     query_started_ns=query_started_ns,reply_completed_ns=reply_completed_ns,status=1)
-                self.f1_misses.pop(cmd.addr,None)
+                self.f1_misses.pop(cmd.addr,None);self.stop_pending.discard(cmd.addr);self.f7_resends.pop(cmd.addr,None)
             else:self.stopped_samples.pop(cmd.addr,None)
         elif function in (0xF5,0xF6,0xF7):self.stopped_samples.pop(cmd.addr,None)
+
+    def _resend_f7(self,address):
+        """A motor still moving after a stop gets F7 again (the first one may have been lost on the bus: F7 has no
+        reply), ahead of the F1 re-read that tick() queues; bounded, then a warning."""
+        sent=self.f7_resends.get(address,0)
+        if sent>=self.F7_RESEND_LIMIT:
+            from common import soft_check
+            soft_check.check('stop_unconfirmed',f'address {address} still moving after {sent} F7 re-sends')
+            return
+        self.f7_resends[address]=sent+1
+        self._queue_f7(address)
+
+    def _queue_f7(self,address):
+        command=SerialCommand(cmd_id=f'resident-stop:{address}:{self.clock()}',func='F7',addr=address,
+            payload=(),expect_reply=False,expected_len=None,priority='critical',target='gimbal',timeout_ms=None,retry=0)
+        self.execution.admit(command);self.queue.append(command)
 
     def activate(self,lease):
         now=self.clock();self.fence.revoke(now_ns=now)
         evidence=SerialStoppedEvidence(serial_session=self.fence.serial_session,
             samples=tuple(self.stopped_samples.values()))
         self.fence.activate(lease,stopped=evidence,now_ns=now)
+        self.stop_pending=set();self.f7_resends={}
         # Every old pending command gets a terminal receipt, never a silent
         # drop or a replay under the freshly bound motion generation.
         while self.queue:self.execution.terminal(self.queue.popleft(),'cancelled',reason='resident epoch changed')
@@ -116,10 +140,10 @@ class ResidentSerialQueue:
         self.fence.last_batch=None
         while self.queue:self.execution.terminal(self.queue.popleft(),'cancelled',reason='resident authority revoked')
         self.stopped_samples.clear()
-        for address in (sorted(self.fence.addresses) if f7 else ()):
-            command=SerialCommand(cmd_id=f'resident-stop:{address}:{self.clock()}',func='F7',addr=address,
-                payload=(),expect_reply=False,expected_len=None,priority='critical',target='gimbal',timeout_ms=None,retry=0)
-            self.execution.admit(command);self.queue.append(command)
+        # Every address must read 0x01 before the stop counts; a moving F1 meanwhile re-sends F7 (also after a
+        # hold-only pause without F7: a moving motor there escalates to F7).
+        self.stop_pending=set(self.fence.addresses);self.f7_resends={}
+        for address in (sorted(self.fence.addresses) if f7 else ()):self._queue_f7(address)
         self.query_stopped()
 
     def _tick_frame(self,command):

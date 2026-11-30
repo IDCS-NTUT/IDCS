@@ -109,6 +109,9 @@ def request_self_restart(reason, *, wall=None, kill=None, guard=SELF_RESTART_GUA
     import os, signal, threading, time as _time
     global restart_reason
     now = _time.time() if wall is None else wall
+    if kill is None and os.environ.get('PYTEST_CURRENT_TEST'):
+        # Never SIGTERM a test runner or touch the real guard (2026-11-30: a camera-quarantine test killed the suite).
+        return False
     try:
         last = float(open(guard).read().strip())
     except (OSError, ValueError):

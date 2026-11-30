@@ -146,7 +146,10 @@ def test_roi_unavailable_is_prepare_failure_without_disrupting_current_source():
     assert owner.session.token is None
 
 
-def test_input_fault_rejects_late_publication_but_allows_other_source_transition():
+def test_input_fault_rejects_late_publication_but_allows_other_source_transition(monkeypatch):
+    from jetson.deepstream import resident_ingest as ri
+    restarts=[]
+    monkeypatch.setattr(ri,'request_self_restart',lambda reason,**kw:restarts.append(reason) or True)
     owner,native,stats,selector=setup();tok=token()
     commit(owner,RuntimeSelection(source='camera'),tok)
     frame=image_frame().model_copy(update=dict(tracker_session=tok.source_session,
@@ -158,6 +161,7 @@ def test_input_fault_rejects_late_publication_but_allows_other_source_transition
     assert not owner.admit(stamp,frame)
     with pytest.raises(ValueError,match='quarantined'):
         commit(owner,RuntimeSelection(source='camera'),token(2),'2')
+    assert restarts==['camera input quarantined (disconnected)']   # self-recovery requested (2026-11-30)
     commit(owner,RuntimeSelection(source='sim'),token(2,'sim-B'),'3')
     assert owner.session.selection.source=='sim' and owner.session.fault is None
 

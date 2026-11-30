@@ -669,3 +669,78 @@ def test_real_gap_over_150ms_still_ends_seeded_lock(adapter):
         assert roi.terminal['reason']=='source frame gap'
         assert not worker.catching_up and worker.catchup_overflows==0
     finally:worker.close()
+
+
+def test_catchup_bound_overflow_skips_oldest_and_keeps_a_clean_lock(adapter):
+    """Bench 2026-11-30 (candidate69 camera ROI): seed + replay took 172-253 ms, the 150 ms catch-up bound dropped
+    the oldest 1-6 queued frames and the lease was cancelled although the tracker was tracking. Now the bound only
+    drops; the skipped step (here 50 ms, within the tracker's 150 ms gap gate) is tracked and the lock survives."""
+    roi,*_=adapter
+    roi.explicit_modes=True
+    entered,finish=threading.Event(),threading.Event()
+    original=roi.process
+    seen=[]
+    def blocked(frame,*args,**kwargs):
+        if roi.pending is not None:
+            entered.set()
+            assert finish.wait(2)
+        seen.append(frame)
+        return original(frame,*args,**kwargs)
+    roi.process=blocked
+    worker=RoiWorker(roi)
+    images=[]
+    def submit(frame):
+        image=Pixels();images.append(image);worker.submit(frame,image,frame.frame_id)
+    try:
+        roi.enqueue(command(roi,'roi').as_message());worker.wake()
+        wait_for(lambda:roi.processing_mode=='roi')
+        roi.enqueue(VisualRoiSelect(str(uuid.uuid4()),roi.tracker_session,True).as_message())
+        worker.wake();wait_for(lambda:roi.cache_enabled)
+        submit(image_frame(0));wait_for(lambda:len(roi.cache._frames)==1)
+        roi.enqueue(seed(image_frame(0)).as_message());submit(image_frame(1))
+        assert entered.wait(1)
+        # Eleven 60 Hz frames (~167 ms) arrive while the seed/catch-up is blocked: the bound keeps <= 150 ms.
+        for i in range(2,13):submit(image_frame(i))
+        assert worker.catchup_overflow and worker.catchup_skipped==2 and worker.dropped==2
+        assert [f.frame_id for f,*_ in worker.pending]==[image_frame(i).frame_id for i in range(4,13)]
+        finish.set()
+        wait_for(lambda:not worker.busy and not worker.pending)
+        assert roi.active is not None, roi.terminal
+        assert worker.catchup_overflows==1 and worker.catchup_skipped==0
+        assert not worker.catching_up and not worker.catchup_overflow
+        # Every surviving frame is tracked in source order; only the two dropped ones are missing.
+        assert [f.frame_id for f in seen]==[image_frame(i).frame_id for i in (0,1,*range(4,13))]
+    finally:
+        finish.set();worker.close()
+    assert worker.error is None and all(p.closed for p in images)
+
+
+def test_catchup_bound_overflow_with_a_real_gap_still_ends_by_the_gap_gate(adapter):
+    """The bound no longer cancels, but a skip wider than the tracker's gap gate still loses the lock (by that gate)."""
+    roi,*_=adapter
+    roi.explicit_modes=True
+    entered,finish=threading.Event(),threading.Event()
+    original=roi.process
+    def blocked(frame,*args,**kwargs):
+        if roi.pending is not None:
+            entered.set()
+            assert finish.wait(2)
+        return original(frame,*args,**kwargs)
+    roi.process=blocked
+    worker=RoiWorker(roi)
+    try:
+        roi.enqueue(command(roi,'roi').as_message());worker.wake()
+        wait_for(lambda:roi.processing_mode=='roi')
+        roi.enqueue(VisualRoiSelect(str(uuid.uuid4()),roi.tracker_session,True).as_message())
+        worker.wake();wait_for(lambda:roi.cache_enabled)
+        worker.submit(image_frame(0),Pixels(),0);wait_for(lambda:len(roi.cache._frames)==1)
+        roi.enqueue(seed(image_frame(0)).as_message());worker.submit(image_frame(1),Pixels(),1)
+        assert entered.wait(1)
+        for i in range(2,25):worker.submit(image_frame(i),Pixels(),i)  # ~383 ms: the head is > 150 ms past frame 1
+        finish.set()
+        wait_for(lambda:not worker.busy and not worker.pending)
+        assert roi.active is None and roi.terminal['reason']=='source frame gap'
+        assert worker.catchup_overflows==1
+    finally:
+        finish.set();worker.close()
+    assert worker.error is None

@@ -27,6 +27,7 @@ class RoiWorker:
         self.catching_up = False
         self.catchup_overflow = False
         self.catchup_high_water = self.catchup_overflows = 0
+        self.catchup_skipped = 0  # oldest queued images dropped by the bound during the current catch-up
         self.stopping = False
         self.busy = False
         self.error = None
@@ -60,6 +61,7 @@ class RoiWorker:
                 self.dropped += 1
                 if self.catching_up:
                     self.catchup_overflow = True
+                    self.catchup_skipped += 1
             if self.catching_up:
                 self.catchup_high_water=max(self.catchup_high_water,len(self.pending))
             self.submitted += 1
@@ -100,6 +102,7 @@ class RoiWorker:
                 self.pending.clear()
                 self.results.clear()
                 self.catching_up = self.catchup_overflow = False
+                self.catchup_skipped = 0
             # Images are released by their owner, never the RPC thread.
             for _,image,_,_ in pending:image.close()
             self.roi.rebind_source(source,tracker_session,processing_mode)
@@ -121,15 +124,30 @@ class RoiWorker:
     CATCHUP_CAPACITY = 16  # hard allocation bound, also bounded by source time
 
     def _finish_catchup(self):
-        """End an over-budget acquisition on its native owner; never reseed."""
+        """Leave catch-up once its ordered backlog drains; never reseed.
+
+        A bound overflow (the oldest queued images were dropped to stay within
+        CATCHUP_CAPACITY / LAG_BOUND_NS) no longer ends the lease. The skipped
+        step is judged like any other frame by the tracker's own gates: the
+        native source-gap gate (max_gap_ns) loses the lock on a real gap, the
+        acquisition/tracking gates on a target that moved too far. Bench
+        2026-11-30 (candidate69, camera): 6 of 11 starts were cancelled here
+        after tracking cleanly through catch-up -- seed + replay took
+        172-253 ms against the 150 ms bound since the ROI start does more work
+        (box x1.5, min 6 points, CLAHE).
+        """
         with self.condition:
             overflow=self.catchup_overflow
+            skipped,self.catchup_skipped=self.catchup_skipped,0
+            self.catchup_overflow=False
         if overflow:
             self.catchup_overflows+=1
-            self.roi._cancel('ROI acquisition catch-up exceeded bounded buffer')
+            print(f"[deepstream.roi] catch-up bound: skipped {skipped} oldest queued frame(s); "
+                  f"tracker gap/quality gates decide (generation={self.roi.generation})",flush=True)
         with self.condition:
-            if overflow or not self.roi.owns_selection or not self.pending:
+            if not self.roi.owns_selection or not self.pending:
                 self.catching_up = self.catchup_overflow = False
+                self.catchup_skipped = 0
                 while len(self.pending)>self.capacity:
                     _,image,_,_=self.pending.popleft()
                     image.close()

@@ -118,16 +118,22 @@ def manual_moves(o, tag):
 def slew_to(o, yaw, pitch, timeout=60, tol=0.01):
     """Operator slew: MANUAL on, FIRE CTRL edge, joystick toward (yaw, pitch) from the pose; panel only."""
     import math
+    # Bench 2026-11-30: a pose with None axes (HIL stopped mid-slew) raised inside the loop and left the joystick
+    # deflected (pitch 0.71 rad/s); with F5 limit targets pitch then ran to its +45 deg travel limit. Any missing
+    # pose now ends the slew, and the joystick/MANUAL/FIRE CTRL are released on every exit path.
+    ok = lambda q: q is not None and q.get('yaw') is not None and q.get('pitch') is not None
     o.set(manual=False, auto=False, joystick=(0.0, 0.0)); o.wait(0.8)
-    o.set(manual=True); o.wait(0.6); o.set(auto=True); o.wait(0.8)
-    end = time.time() + timeout; p = pose()
-    while time.time() < end and p is not None:
-        ey, ep = yaw - p['yaw'], pitch - p['pitch']
-        if abs(ey) <= tol and abs(ep) <= tol: break
-        f = lambda e: 0.0 if abs(e) <= tol else max(-0.8, min(0.8, 2.0 * e)) if abs(2.0 * e) >= 0.08 else math.copysign(0.08, e)
-        o.set(joystick=(f(ey), f(ep))); time.sleep(0.1); p = pose()
-    o.set(joystick=(0.0, 0.0)); o.wait(0.8); o.set(auto=False); o.wait(0.5); o.set(manual=False); o.wait(0.5)
-    p = pose(); o.log('slew', target=[yaw, pitch], pose=p and [p['yaw'], p['pitch']]); return p
+    try:
+        o.set(manual=True); o.wait(0.6); o.set(auto=True); o.wait(0.8)
+        end = time.time() + timeout; p = pose()
+        while time.time() < end and ok(p):
+            ey, ep = yaw - p['yaw'], pitch - p['pitch']
+            if abs(ey) <= tol and abs(ep) <= tol: break
+            f = lambda e: 0.0 if abs(e) <= tol else max(-0.8, min(0.8, 2.0 * e)) if abs(2.0 * e) >= 0.08 else math.copysign(0.08, e)
+            o.set(joystick=(f(ey), f(ep))); time.sleep(0.1); p = pose()
+    finally:
+        o.set(joystick=(0.0, 0.0)); o.wait(0.8); o.set(auto=False); o.wait(0.5); o.set(manual=False); o.wait(0.5)
+    p = pose(); o.log('slew', target=[yaw, pitch], pose=p and [p['yaw'], p['pitch']]); return p if ok(p) else None
 
 def roi_snapshot():
     """Newest perception snapshot's ROI view: selection policy, tracked box centre, roi_state."""

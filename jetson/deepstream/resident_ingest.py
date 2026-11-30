@@ -114,7 +114,7 @@ def request_self_restart(reason, *, wall=None, kill=None, guard=SELF_RESTART_GUA
     except (OSError, ValueError):
         last = 0.0
     if now - last < SELF_RESTART_MIN_S:
-        print('[deepstream.ingest] SIM input wedged; self-restart already used within %.0f s' % SELF_RESTART_MIN_S,
+        print('[deepstream.ingest] %s; self-restart already used within %.0f s' % (reason, SELF_RESTART_MIN_S),
               flush=True)
         return False
     try:
@@ -153,6 +153,12 @@ class ResidentIngestOwner:
             if (selection.source=='sim' and sim_wedged(self.native,getattr(self.native,'clock',time.monotonic_ns)())
                     and request_self_restart('SIM input quarantined while a renderer streams')):
                 raise ValueError('input branch quarantined: sim; perception restarting to recover it (retry in ~15 s)')
+            if selection.source=='camera':
+                # Bench 2026-11-30: after an electrical event the camera branch stayed quarantined and every Enable
+                # was refused until perception was restarted by hand. The same rate-limited self-restart as SIM.
+                fault=str(self.native.input_faults.get('camera'))[:120]
+                if request_self_restart('camera input quarantined ('+fault+')'):
+                    raise ValueError('input branch quarantined: camera; perception restarting to recover it (retry in ~15 s)')
             raise ValueError('input branch quarantined: '+selection.source)
         roi=self.stats.roi_pipeline
         if selection.processing=='roi' and (roi is None or not roi.roi.capable):

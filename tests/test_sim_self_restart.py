@@ -49,3 +49,18 @@ def test_quarantined_sim_refusal_triggers_the_self_restart(monkeypatch):
     with pytest.raises(ValueError, match='quarantined: sim$'):  # no renderer streaming: plain refusal
         owner.prepare(NS(source='sim', processing='yolo'), token=None)
     assert calls == []
+
+
+def test_quarantined_camera_refusal_triggers_the_self_restart(monkeypatch):
+    """Bench 2026-11-30: a quarantined camera branch refused every Enable until perception was restarted by hand."""
+    calls = []
+    monkeypatch.setattr(ri, 'request_self_restart', lambda reason, **kw: calls.append(reason) or True)
+    camera = NS(input_stages={}, seen={}, input_faults={'camera': 'camera device lost'}, clock=lambda: NOW)
+    owner = ri.ResidentIngestOwner(camera, NS(video_trace=object(), roi_pipeline=None))
+    with pytest.raises(ValueError, match='camera; perception restarting'):
+        owner.prepare(NS(source='camera', processing='yolo'), token=None)
+    assert calls == ['camera input quarantined (camera device lost)']
+    calls.clear()
+    monkeypatch.setattr(ri, 'request_self_restart', lambda reason, **kw: calls.append(reason) and False)
+    with pytest.raises(ValueError, match='quarantined: camera$'):  # restart used recently: plain refusal
+        owner.prepare(NS(source='camera', processing='yolo'), token=None)

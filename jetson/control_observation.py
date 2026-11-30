@@ -168,7 +168,10 @@ class ControlObservationAssembler:
             frame_observation_clock_domain,
         ) = self._source_provenance()
         return ControlObservation(
-            sequence=self._sequence, created_monotonic_ns=int(now * 1_000_000_000),
+            # round, not int: callers pass now_ns/1e9 and the truncating round trip landed 1 ns before now_ns on
+            # ~10 % of ticks; the camera (same-host identity clock) timing check then read 'clock_sample_stale',
+            # held the PID at zero and restarted the acceleration ramp -- tracking crawled (2026-11-30).
+            sequence=self._sequence, created_monotonic_ns=round(now * 1_000_000_000),
             source_frame_id=source_frame_id, source_time_ns=source_time_ns,
             source_clock_domain=source_clock_domain,
             source_identity_verified=(

@@ -2,7 +2,7 @@
 [Unit]
 Description=IDCS resident physical RS485 owner; excluded from software startup
 Wants=network-online.target
-After=network-online.target
+After=network-online.target time-sync.target
 # Restart together (bench 2026-11-25): a partial restart of operator-agent + controller left the bridge forwarding nothing for the new coordinator session (UI ARMED, no motion). One Enable recovers afterwards.
 PartOf=idcs-bridge.service
 ConditionPathExists=/run/idcs/real-bus-authorized

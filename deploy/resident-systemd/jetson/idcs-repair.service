@@ -2,7 +2,7 @@
 [Unit]
 Description=IDCS resident Jetson service status and bounded restarts for the Pi fault monitor
 Wants=network-online.target
-After=network-online.target
+After=network-online.target time-sync.target
 PartOf=idcs-runtime.target
 StartLimitIntervalSec=60
 StartLimitBurst=5

@@ -272,7 +272,12 @@ class ReturnVideo:
             self.recovery.close()
             if self._stopping_since is None:
                 self._stopping_since = now
-                self.receiver.set_state(Gst.State.NULL)
+                # Asynchronous: a synchronous NULL change waits for the receiver's streaming threads and froze this
+                # (UI/menu-link) loop on 2026-11-30 after a Jetson restart -- no views, the 2 s timeout below never ran.
+                if hasattr(self.receiver, "call_async"):
+                    self.receiver.call_async(lambda element, *_: element.set_state(Gst.State.NULL))
+                else:
+                    self.receiver.set_state(Gst.State.NULL)
             if self.receiver.get_state(0)[1] != Gst.State.NULL:
                 if now-self._stopping_since > 2.:
                     self._state, self._restart_at = "failed", None

@@ -93,6 +93,9 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
 | After a yaw coupling repair | the old home no longer matches the stage | Operations > Yaw home (both steps), then Enable (candidate58) |
 | Status bar "SLIP: pitch coupling loose" / "... creep" | the pitch coupling between shaft and stage is slipping | tighten the pitch coupling; motion continues meanwhile (warn only) |
 | Operations > Power on the Pi or laptop does nothing (log: "challenge") | logind needs a polkit grant for the service user | once per host with sudo: `deployments/handoff/power-polkit-20261129/install.sh` (CanPowerOff must say yes) |
+| Status "PC host connecting -- SIM unavailable" for minutes; pc_online false | a live-config writer lock left by a power loss (~/.config/idcs/live.lock on the Jetson, no owner) refuses every config handshake | candidate69+: moved aside automatically (live.lock.stale-*), PC log "config reconciliation not ready: ..." names any other cause; before: check the lock has no holder (fuser), move it aside |
+| Jetson services started at 1970-01-01 after a power loss | the Jetson RTC lost its time | candidate69+: units wait for time sync (at most 90 s without internet); fix: RTC backup battery; else restart the IDCS services once the clock is right |
+| Pi display frozen after a Jetson restart (no menu views, video stuck, last log "return receiver recovering") | receiver stop blocked the display loop | candidate69+: stopped asynchronously; before: `systemctl --user restart idcs-operator-display` on the Pi |
 | F5 moves 8x too slow / positions offset after a driver change | release envelope and driver microsteps disagree, or no re-zero after 84H | `set_microsteps.py state`; set to the release's value (128 since candidate67) with --home-first |
 
 ## 5. Agent checks (read-only unless stated)

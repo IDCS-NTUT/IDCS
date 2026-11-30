@@ -665,15 +665,88 @@ def command_endpoint() -> str:
     return 'ipc://'+str(_config_ipc_path('config-command.sock'))
 
 
+def _boot_id():
+    try:
+        return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    except OSError:
+        return None
+
+
+def _boot_time_s():
+    try:
+        for line in Path('/proc/stat').read_text().splitlines():
+            if line.startswith('btime '):
+                return int(line.split()[1])
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _start_ticks(pid):
+    try:
+        return int(Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def stale_lock_reason(lock):
+    """Why an existing writer lock provably has no live owner, else None (then it stays busy: fail closed).
+
+    2026-11-29: the Jetson lost power 5 s after a config write created the lock; the lock survived the reboot with no
+    holder and refused every later config handshake (PC never config-ready, SIM unavailable) until moved aside by hand.
+    """
+    try:
+        st = lock.stat()
+        text = lock.read_text()
+    except OSError:
+        return None
+    try:
+        owner = json.loads(text) if text.strip() else None
+    except ValueError:
+        owner = None
+    if not isinstance(owner, dict):
+        boot = _boot_time_s()
+        return 'ownerless lock from before this boot' if boot and st.st_mtime < boot else None
+    boot_id = _boot_id()
+    if boot_id and owner.get('boot_id') and owner['boot_id'] != boot_id:
+        return f"lock of an earlier boot ({str(owner['boot_id'])[:8]})"
+    pid = owner.get('pid')
+    if isinstance(pid, int) and owner.get('boot_id') == boot_id:
+        ticks = _start_ticks(pid)
+        if ticks is None:
+            return f'owner pid {pid} is gone'
+        if owner.get('start_ticks') and ticks != owner['start_ticks']:
+            return f'owner pid {pid} was reused'
+    return None
+
+
 @contextmanager
 def writer_lock(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     lock = path.with_suffix(".lock")
+    for attempt in (0, 1):
+        try:
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            break
+        except FileExistsError as exc:
+            try:
+                inode = lock.stat().st_ino
+            except OSError:
+                inode = None
+            reason = stale_lock_reason(lock) if attempt == 0 and inode is not None else None
+            if reason is None:
+                raise ConfigError(f"live config writer busy: {lock}") from exc
+            aside = lock.with_name(f'{lock.name}.stale-{time.strftime("%Y%m%d-%H%M%S")}-{os.getpid()}')
+            try:
+                if lock.stat().st_ino != inode:      # replaced meanwhile by a live writer: leave it
+                    raise ConfigError(f"live config writer busy: {lock}") from exc
+                os.rename(lock, aside)
+            except FileNotFoundError:
+                pass
+            logging.getLogger(__name__).warning('stale live config writer lock moved aside to %s: %s', aside.name, reason)
     try:
-        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError as exc:
-        raise ConfigError(f"live config writer busy: {lock}") from exc
-    try:
+        owner = dict(pid=os.getpid(), boot_id=_boot_id(), start_ticks=_start_ticks(os.getpid()), time_ns=time.time_ns())
+        os.write(fd, json.dumps(owner).encode())
         os.close(fd)
         yield
     finally:

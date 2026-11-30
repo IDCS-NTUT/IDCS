@@ -763,9 +763,20 @@ class ConfigLink:
             socket.close(0)
 
     def _reconcile(self):
+        last_error, last_logged = None, 0.
         while not self.stop.wait(.5):
             if self.online():
-                self.agent.reconcile()
+                result = self.agent.reconcile() or {}
+                # Not config-ready keeps the PC offline for the Jetson (SIM unavailable): say why (2026-11-30: a stale
+                # writer lock on the Jetson refused every handshake for 17 h and nothing was logged).
+                error = result.get("error") if result.get("state") != "ready" else None
+                now = time.monotonic()
+                if error and (error != last_error or now - last_logged > 60):
+                    LOG.warning("config reconciliation not ready: %s", error)
+                    last_logged = now
+                elif last_error and not error:
+                    LOG.info("config reconciliation ready again")
+                last_error = error
             else:
                 with self.agent.lock:
                     if self.agent.state.get("ready"):

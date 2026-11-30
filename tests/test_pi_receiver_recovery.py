@@ -213,3 +213,16 @@ def test_recorder_storage_error_is_dispatched_before_receiver_recovery(recovery)
     assert v._attempts==0 and not v._receiver_failed
     v.service(100.)
     storage.service.assert_called_once_with(100.)
+
+
+def test_receiver_stop_is_asynchronous_so_the_ui_loop_never_blocks(recovery):
+    # 2026-11-30: a synchronous NULL change froze the display loop (no menu views) after a Jetson restart.
+    v=recovery.video;old=v.receiver
+    queued=[]
+    old.call_async=Mock(side_effect=lambda func,*a:queued.append(func))
+    old.get_state.return_value=(None,'PLAYING',None)          # still stopping
+    v._receiver_fault('error',0);v.service(100.3)
+    old.call_async.assert_called_once();old.set_state.assert_not_called()   # nothing blocking on this thread
+    v.service(102.4)
+    assert v._state=='failed' and v._restart_at is None   # the 2 s timeout can now fire
+    queued[0](old);old.set_state.assert_called_once_with('NULL')          # the queued change sets NULL

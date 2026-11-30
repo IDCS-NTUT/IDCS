@@ -208,6 +208,25 @@ def panel_test_passed(boot_id,directory=None):
     except OSError:return False
 
 
+def read_pitch_level(boot_id,directory=None):
+    """Operations > Pitch level (IMU), soft mode: the pitch zero offset (rad, added to the envelope's pitch
+    zero_rad) set this power-up, or None. Per boot like the panel test: pitch zero is the driver's power-up pose."""
+    import json
+    try:data=json.loads((Path(directory or PANEL_GRANT_DIR)/'pitch-level.json').read_text())
+    except (OSError,ValueError):return None
+    if not isinstance(data,dict) or data.get('boot_id')!=boot_id:return None
+    offset=data.get('offset_rad')
+    return data if isinstance(offset,(int,float)) and math.isfinite(offset) and abs(offset)<=0.5 else None
+
+
+def write_pitch_level(boot_id,offset_rad,*,tilt_rad,reading_rad,directory=None):
+    import json,time as _time
+    if not math.isfinite(offset_rad) or abs(offset_rad)>0.5:raise ValueError(f'pitch level offset {offset_rad:.3f} rad out of range')
+    _write_private(Path(directory or PANEL_GRANT_DIR)/'pitch-level.json',json.dumps(dict(boot_id=boot_id,
+        offset_rad=round(offset_rad,6),tilt_rad=round(tilt_rad,6),reading_rad=round(reading_rad,6),
+        set_unix=round(_time.time(),1))))
+
+
 def mark_panel_test(boot_id,directory=None):
     _write_private(Path(directory or PANEL_GRANT_DIR)/'panel-test',boot_id+'\n')
 

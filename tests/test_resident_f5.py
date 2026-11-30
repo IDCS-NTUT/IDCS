@@ -446,7 +446,7 @@ def test_soft_mode_command_deadband_suppresses_tiny_sub_rpm_steps(monkeypatch):
     from common import hil_timing
     def run(db_mrad):
         hil_timing._current[1] = replace(hil_timing._current[1], strict_checks=False, f5_limit_targets=True,
-                                         command_deadband_mrad=db_mrad)
+                                         command_deadband_mrad=db_mrad, yaw_backlash_mrad=0.0)  # deadband alone
         f = f5_fixture(monkeypatch)
         hil.enter(f)
         n0 = len([x for x in f.bus.f5 if x[0] == 1])

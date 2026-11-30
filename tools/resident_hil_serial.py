@@ -51,6 +51,7 @@ def dispatch(owner,message):
     elif action=='stop' and body is None:owner.stop()
     elif action=='release' and type(body) is int:owner.release(body)
     elif action=='yaw_home' and body in ('release','set_home'):owner.yaw_home(body)
+    elif action=='pitch_level' and body is None:owner.pitch_level()
     elif action=='revoke' and isinstance(body,str) and len(body)<=512:owner.revoke(body)
     else:raise ValueError('unsupported resident serial action')
     if action in ('stop','revoke','authorize'):  # pause: proof gates resume, not the pause reply

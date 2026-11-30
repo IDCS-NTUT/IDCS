@@ -67,11 +67,13 @@ class HilTuning:
     render_model_max_error_mrad: float = 10.0  # model off after 3 consecutive read-vs-prediction errors above
     nice: int = -10                          # session drop-in CPU priority for control-path units
     f5_limit_targets: bool = True            # soft mode: F5 target at the travel limit, speed only (>= 1 RPM)
-    yaw_backlash_mrad: float = 0.0           # soft mode: yaw lost motion compensated (0 = off); jetson.motion.backlash.
-                                             # Off in the release: re-measure after the 2026-11-25 rework (~55-70 mrad)
+    yaw_backlash_mrad: float = 62.0          # soft mode: yaw lost motion compensated (0 = off); jetson.motion.backlash.
+                                             # 62 mrad halves the stick-slip residual (camera ROI steps 2026-11-30)
     yaw_backlash_max_mrad: float = 175.0     # upper bound of the IMU width estimate
     yaw_backlash_takeup_rad_s: float = 0.4   # fastest gap take-up rate
-    yaw_backlash_adapt: bool = True          # IMU estimate updates the width
+    yaw_backlash_adapt: bool = False         # IMU estimate updates the width. Off (2026-11-30): it never ran before
+                                             # (no IMU rate with the slip monitor off) and its estimate includes the
+                                             # stage's 0.76 travel ratio (~120 instead of 62 mrad on 0.3 rad moves)
     command_deadband_mrad: float = 9.0       # soft mode: a sub-RPM F5 target within this of the last sent target is not
                                              # sent (the driver keeps holding); 0 = off. Bench 2026-11-25: 49-69 % of
                                              # SIM commands are sub-RPM and each became a short drive step (shake).

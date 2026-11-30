@@ -177,7 +177,7 @@ def test_all_21_systemd_stacks_validate_and_keep_base_effective_values():
             assert after["controller"]["sim"].pop("feedforward_pose_source") == "stage"
         # Camera-only gains (user 2026-11-26: "yaw 1 pitch 2 ... in camera mode only").
         if "camera" in after.get("controller", {}):
-            assert after["controller"].pop("camera") == {"yaw_kp": 2.0, "pitch_kp": 3.0, "feedforward_scale": 0.5,
+            assert after["controller"].pop("camera") == {"yaw_kp": 4.0, "pitch_kp": 3.0, "feedforward_scale": 0.5,
                                                          "predict": 1.0, "feedforward_pose_source": "imu"}
         # Real camera fov measured 2026-11-29 (1.25 mrad/px); the SIM camera now also in base sim.yaml (= v2_scene).
         if after.get("camera", {}).get("intrinsics", {}).get("fov_deg") == {"h": 77.3, "v": 48.5}:

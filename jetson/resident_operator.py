@@ -156,6 +156,7 @@ class ResidentOperatorAgent(OperatorAgent):
         self.refresh_units()
         if command.command=='hil_panel_test':return self.runtime.panel_test()
         if command.command=='yaw_home':return self.runtime.yaw_home(command.mode)
+        if command.command=='pitch_level':return self.runtime.pitch_level()
         if command.command in ('hil_enable','hil_revoke'):
             return self.runtime.request_backend('real' if command.command=='hil_enable' else 'disabled',source=command.mode)
         if command.command=='set_mode':

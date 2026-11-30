@@ -30,8 +30,8 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
   cable (slip ring failed). Zero = pose at driver power-up.
 - pitch = address 3 (B) drives alone; address 2 (A) must be disabled: the serial owner disables it at bus open, but A
   powers up ENABLED after a driver power cycle. Pitch B signs -1 since 2026-11-25 (stage reversed by the rework;
-  envelope-yaw-b-20261125.json). Pitch travel -10..45 deg from the power-up zero (~2.7 deg off level now; 92H at level
-  on request). Pitch Kp 7.0 is a SIM-tuned value: too high for the camera loop (section 4).
+  envelope-yaw-b-20261125.json). Pitch travel -10..45 deg from the power-up zero, or from level after Operations > Pitch level (IMU)
+  (candidate69; per power-up, no 92H). Pitch Kp 7.0 is a SIM-tuned value: too high for the camera loop (section 4).
 - Nothing re-enables a driver automatically: after a manual F3 disable, re-enable with
   `tools/bench/motor_enable.py <addr> on` (serial owner stopped) and verify 3A=01.
 - Never: firmware homing (91H), raising motor current, acceleration byte 0 on pitch. 92H re-zero only on request.
@@ -91,6 +91,9 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
 | Joystick creeps (pitch drifts at rest) | joystick rest offset at the deadzone edge (20 counts) | candidate56: MANUAL off, let go ~1 s, MANUAL on (the rest point is adopted as centre) |
 | HIL stops: "F5 position frame differs from the encoder (yaw ... counts on hold) ... fix: Operations > Yaw home" | yaw driver's position frame apart from its encoder (shaft turned while de-energized, coupling repair, stall); HIL would drive yaw away | Operations > Yaw home > 1. Release yaw, turn the camera by hand to home (cable-neutral), > 2. Set yaw home here; then Enable (candidate58) |
 | After a yaw coupling repair | the old home no longer matches the stage | Operations > Yaw home (both steps), then Enable (candidate58) |
+| Pitch 0 is not level (HUD pitch vs the room; the stage IMU disagrees with the pitch reading; after a restart or a motor power cycle the pitch zero is the power-up pose) | pitch zero = the driver's power-up pose; the coupling may have slipped | Keep the camera still within 15 deg of level: Operations > Pitch level (IMU) > Set pitch level from IMU, then Enable. Nothing moves; travel then counts from level (per power-up) |
+| A stop does not stop a moving axis / an axis runs to its travel limit after HIL stops (before candidate69) | soft mode counted a running F1 status (0x04) as stopped and skipped F7 | Fixed in candidate69: only 0x01 is stopped, F7 is re-sent while a motor reports moving. Warnings 'f1_moving' / 'stop_unconfirmed' name the axis |
+| Forced re-arm every few seconds, 'HIL hold: physical pose unavailable', many 'RS485 command failed' on one address | that driver's RS485 link loses replies (11-30: pitch B 15-20 % after the 12:23 event; its terminal/wiring) | Re-seat that driver's A/B/GND; tools/bench/bus_probe.py (serial owner stopped) shows the per-driver loss; a lost feedback read is retried once since candidate69 |
 | Status bar "SLIP: pitch coupling loose" / "... creep" | the pitch coupling between shaft and stage is slipping | tighten the pitch coupling; motion continues meanwhile (warn only) |
 | Operations > Power on the Pi or laptop does nothing (log: "challenge") | logind needs a polkit grant for the service user | once per host with sudo: `deployments/handoff/power-polkit-20261129/install.sh` (CanPowerOff must say yes) |
 | Status "PC host connecting -- SIM unavailable" for minutes; pc_online false | a live-config writer lock left by a power loss (~/.config/idcs/live.lock on the Jetson, no owner) refuses every config handshake | candidate69+: moved aside automatically (live.lock.stale-*), PC log "config reconciliation not ready: ..." names any other cause; before: check the lock has no holder (fuser), move it aside |

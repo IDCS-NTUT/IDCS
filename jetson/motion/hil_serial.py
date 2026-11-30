@@ -443,6 +443,40 @@ class HilSerialOwner:
             self._drop_bus('yaw home set: the next Enable starts fresh');self.fault=None
         return self.status()
 
+    def pitch_level(self):
+        """Operations > Pitch level (IMU), soft mode (user 2026-11-30): read the pitch motor's encoder (31H) so the
+        operator agent can make pitch 0 = level by the stage IMU (runtime_menu.pitch_level). No motion and no driver
+        write; the offset is applied to the envelope's pitch zero at the next panel grant. The serial session then
+        forgets its learned positions (old frame), so the next Enable opens the bus like a first enable."""
+        if soft_check.strict():raise ValueError('pitch level is a soft-mode (panel check) operation')
+        if not self.panel_test_passed():raise ValueError('run the guided panel check first')
+        runtime=self.runtime
+        if runtime is not None and runtime.fence.lease is not None and not runtime.fence.inhibited:
+            raise ValueError('HIL motion is admitted: revoke HIL first')
+        grant=self.grant
+        if grant is None:
+            from common.resident_hil import PanelTestGrantReader
+            grant=PanelTestGrantReader()()
+        axes=[a for a in grant.envelope.axes if a.axis=='pitch']
+        if not axes:raise ValueError('the grant has no pitch motor')
+        axis=axes[-1]  # B carries pitch alone; with two, the last listed is the driving motor
+        temporary=runtime is None
+        bus=self.bus_factory() if temporary else runtime.bus
+        try:
+            raw=bus.send_command(axis.address,0x31,(),response_expected=True,expected_response_len=6,retries=2)
+            counts=int.from_bytes(bytes(raw),'big',signed=True)
+        finally:
+            if temporary:
+                try:
+                    if hasattr(bus,'close'):bus.close()
+                except (OSError,ValueError):pass
+        scale=2*math.pi/(axis.counts_per_rev*axis.gear_ratio)*axis.feedback_sign
+        # The reading before any zero offset; the agent adds the envelope file's own zero.
+        self.pitch_level_raw=dict(address=axis.address,counts=counts,raw_rad=counts*scale,grant_zero_rad=axis.zero_rad)
+        print(f'[serial] pitch level read: address {axis.address} encoder {counts} ({counts*scale:+.4f} rad raw)',flush=True)
+        if not temporary:self._drop_bus('pitch level set: the next Enable starts fresh');self.fault=None
+        return self.status()
+
     def revoke(self,reason='operator revoked HIL'):
         if self.grant is not None and soft_check.strict():self.revoked.add(self.grant.grant_id)
         if self.fault is None:self.fault=reason
@@ -511,7 +545,7 @@ class HilSerialOwner:
                     for a,s in samples.items()))
         return dict(serial_session=self.session,boot_id=self.boot_id,real_capable=True,
             opened=runtime is not None,inhibited=runtime is None or runtime.fence.inhibited,
-            yaw_released=self.yaw_released,
+            yaw_released=self.yaw_released,pitch_level_raw=getattr(self,'pitch_level_raw',None),
             paused=self.paused,
             fault=self.fault,stopped=stopped,stop_requested_ns=self.stop_requested_ns,
             uncertain=runtime is not None and runtime.fence.uncertain_wire,

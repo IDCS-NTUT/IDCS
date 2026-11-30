@@ -33,8 +33,14 @@ class RealMotionBackend:
     kind='real'
     SENT_TARGET_REUSE_RAD=0.035  # 2 deg: beyond it the axis really moved (by hand, slip) -> measured position
     def _sent_targets(self):
-        # Kept on the serial client: a new backend is built for every prepared session (hil_owner).
-        return self.serial.__dict__.setdefault('_idcs_sent_f5_targets',{})
+        # Kept on the serial client: a new backend is built for every prepared session (hil_owner). The targets are
+        # radians in the envelope frame: a changed axis zero (Operations > Pitch level) discards them, else a hold
+        # could reuse an old-frame target up to SENT_TARGET_REUSE_RAD away (2026-11-30).
+        store=self.serial.__dict__
+        zeros=tuple((a.address,a.zero_rad) for a in self.grant.envelope.axes)
+        if store.get('_idcs_sent_f5_zeros')!=zeros:
+            store['_idcs_sent_f5_zeros']=zeros;store['_idcs_sent_f5_targets']={}
+        return store.setdefault('_idcs_sent_f5_targets',{})
     @property
     def HOLD_REWRITE_NS(self):return hil_timing.tuning().ns('hold_rewrite_ms')
     @property
@@ -557,11 +563,17 @@ class RealMotionBackend:
         tun=hil_timing.tuning()
         if not tun.slip_monitor:
             self.stage_lost=None  # off (user 2026-11-26): no slip warnings, no yaw stage stop
-            if not tun.coupling_warning:return
         try:
             # axis value -> pitch-up radians, independent of the grant's chosen feedback sign
             ups=[PITCH_UP_COUNT_SIGN.get(x.address,-1)*x.feedback_sign*values[x.address] for x in pitch]
             imu=None if self.imu is None else self.imu.latest(now_ns)
+            # The yaw backlash width adapts from the stage IMU yaw rate (backlash.observe). It was computed only
+            # inside the slip monitor, which is off since 2026-11-26, so the width never adapted (2026-11-30).
+            if imu is not None:
+                gx,gy,gz=imu.gyro
+                self._imu_yaw_rate=imu_yaw_rate(gx,gz,sum(ups)/len(ups),self.imu_mount)
+            else:self._imu_yaw_rate=None
+            if not tun.slip_monitor and not tun.coupling_warning:return
             t=now_ns/1e9;warnings=[]
             if imu is not None and tun.coupling_warning:
                 # Warn-only loose pitch coupling (user 2026-11-29), independent of the slip monitor.
@@ -578,8 +590,6 @@ class RealMotionBackend:
                 ax,ay,az=imu.acc;gx,gy,gz=imu.gyro
                 warnings+=self.pitch_slip.update(t,ups[0],ups[-1],imu_pitch_up_rad(ax,ay,az,self.imu_mount),
                     math.sqrt(gx*gx+gy*gy+gz*gz))
-                pitch_up=sum(ups)/len(ups)
-                self._imu_yaw_rate=imu_yaw_rate(gx,gz,pitch_up,self.imu_mount)
                 warnings+=self.yaw_slip.update(t,values[yaw.address],self._imu_yaw_rate)
             elif len(pitch)==2:
                 warnings+=self.pitch_slip.update(t,ups[0],ups[1])

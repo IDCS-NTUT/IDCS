@@ -57,6 +57,12 @@ class HilRuntimeTransaction(RuntimeTransaction):
         serial=self.serial.status()
         if not bridge.get('panel_session'):raise ValueError('the motion owner sees no panel')
         envelope=json.loads(Path(envelope_path).read_text())
+        from common.resident_hil import read_pitch_level
+        level=read_pitch_level(self.boot_id,directory)
+        if level is not None:
+            # Operations > Pitch level (IMU): pitch 0 = level by the stage IMU (runtime_menu.pitch_level).
+            for axis in envelope['axes']:
+                if axis['axis']=='pitch':axis['zero_rad']=float(axis['zero_rad'])+float(level['offset_rad'])
         envelope['timing_limits']=hil_timing.limits_dict()
         now=self.clock();digest=hashlib.sha256(('panel-test:'+self.boot_id).encode()).hexdigest()
         grant=HilGrant.model_validate_json(json.dumps(dict(grant_id='panel-'+uuid.uuid4().hex[:12],

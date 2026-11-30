@@ -335,6 +335,16 @@ def build_menu(status: SystemStatus, settings: Settings, config: DisplayConfig,
                     '   Turn it by hand to home (cable-neutral).',
                     '2. Set yaw home here: zero + energize.',
                     'Then Enable HIL as usual. Pitch is untouched.']))))
+            # Pitch level (user 2026-11-30: "IMU leveling in menu"): pitch 0 = level by the stage IMU. No motion.
+            items.append(Page('Pitch level (IMU)',items=(
+                Action('Set pitch level from IMU',lambda:send(OperatorCommand('pitch_level')),
+                    confirm='Make pitch 0 = level by the stage IMU? HIL is revoked first; nothing moves.'),
+                Page('How',lines=lambda:['Pitch 0 = level by the stage IMU; the pitch',
+                    'travel then counts from level. Nothing moves.','',
+                    'Keep the camera still and within 15 deg of',
+                    'level, then Set pitch level from IMU.',
+                    'Then Enable HIL as usual. Repeat after a',
+                    'restart or a motor power cycle.']))))
         if power is not None:
             # User, event 2026-11-27: shut down or restart from the menu (the repair helpers carry it out).
             items.append(Page('Power', items=(

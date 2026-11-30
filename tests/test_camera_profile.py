@@ -17,7 +17,7 @@ def test_base_camera_gains_are_camera_only():
     data = _base()
     camera = ResidentControlProfile.camera_from_config(data)
     sim_hil = ResidentControlProfile.real_from_config(data, source_clock='pc_monotonic')
-    assert (camera.yaw_kp, camera.pitch_kp) == (2.0, 3.0)   # 2026-11-29 (corrected fov + IMU feedforward)
+    assert (camera.yaw_kp, camera.pitch_kp) == (4.0, 3.0)   # 2026-11-30 (camera ROI steps after the timing fix)
     assert (sim_hil.yaw_kp, sim_hil.pitch_kp) == (1.2, 5.0)
 
 
@@ -161,7 +161,7 @@ def test_camera_fov_and_gains_are_in_base_and_sim_sessions_use_the_sim_camera():
     data = _base()
     assert data['camera']['intrinsics']['fov_deg'] == {'h': 77.3, 'v': 48.5}
     assert {k: data['controller']['camera'][k] for k in ('yaw_kp', 'pitch_kp', 'feedforward_scale', 'predict')} == \
-        {'yaw_kp': 2.0, 'pitch_kp': 3.0, 'feedforward_scale': 0.5, 'predict': 1.0}
+        {'yaw_kp': 4.0, 'pitch_kp': 3.0, 'feedforward_scale': 0.5, 'predict': 1.0}
     scene = yaml.safe_load(Path('configs/sim/v2_scene.yaml').read_text())['sim']['camera']
     assert (data['sim']['camera']['fov_x_deg'], data['sim']['camera']['fov_y_deg']) == (scene['fov_x_deg'], scene['fov_y_deg'])
     real = ControlConfig.from_raw_config(data, (1280, 720)); sim = sim_control_config(data)

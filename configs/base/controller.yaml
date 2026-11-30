@@ -42,7 +42,9 @@ controller:
   camera:
     # 2026-11-29 (laptop session, corrected fov + IMU stage-pose feedforward): ROI steps centred in 1.3-1.5 s,
     # overshoot <= 4 px; were live overrides on the Jetson (shared fov key broke two cutovers -> now in base).
-    yaw_kp: 2.0
+    # 2026-11-30 (desktop, timing fix eeff4f9b, acc byte 230): yaw Kp 4 centres 0.8-1.4 s (was 1.3-2.5), stable;
+    # pitch Kp 5 no faster and overshoots ~50 px -> pitch stays 3.
+    yaw_kp: 4.0
     pitch_kp: 3.0
     feedforward_scale: 0.5
     predict: 1.0
@@ -166,10 +168,10 @@ resident_hil:
     coupling_min_ratio: 0.70         # laptop 2026-11-29: ~0.70 loose, ~0.83 re-tightened (stage swing / motor swing)
     coupling_creep_deg: 2.0
     slip_monitor: false              # IMU slip checks + yaw stage stop OFF (user 2026-11-26: "need it off"); true = on
-    yaw_backlash_mrad: 0.0           # off until re-tested on the reworked yaw (2.4-4.0 deg per reversal, 2026-11-25); 0 = off
+    yaw_backlash_mrad: 62.0          # camera ROI steps 2026-11-30: halves the stick-slip residual (11.5 -> 5.7 px); 0 = off
     yaw_backlash_max_mrad: 175.0
     yaw_backlash_takeup_rad_s: 0.4
-    yaw_backlash_adapt: true         # IMU-integrated stage travel updates the width (user 2026-11-25)
+    yaw_backlash_adapt: false        # measured only (diag): the estimate includes the stage's 0.76 travel ratio (2026-11-30)
     motion_multi_frame: false        # 0xFC frames made pitch oscillate on the bench (2026-11-24)
     strict_checks: false             # motion-quality checks warn instead of stopping (user 2026-11-24)
     sim_hil_pose_delay_ms: 70.0      # SIM HIL frames show the pose this long ago (feedback samples 20-47 ms apart)

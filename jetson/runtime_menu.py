@@ -102,6 +102,42 @@ class RuntimeMenuActions:
             return True,'Yaw released: turn the camera to home by hand, then Yaw home > Set yaw home here'
         return True,'Yaw home set here (travel counts from this direction); Enable HIL when ready'
 
+    PITCH_LEVEL_MAX_TILT_RAD=0.26  # 15 deg: level near level (the stage flexes on its coupling under load)
+
+    def pitch_level(self,tilt_reader=None):
+        """Operations > Pitch level (IMU) (user 2026-11-30): from the next Enable on, pitch 0 = level by the stage
+        IMU and the pitch travel counts from level. No motion and no driver write (no 92H): the offset between the
+        pitch encoder and the IMU tilt is kept for this power-up and applied to the envelope's pitch zero by the
+        panel grant (hil_transaction.issue_panel_grant). HIL is revoked first (motors stopped)."""
+        import json,math
+        from pathlib import Path
+        from common.resident_hil import write_pitch_level
+        if self.hardware_sim_profile is None:return False,'resident HIL capability is OFF'
+        state=self.status()
+        if state['busy'] is not None:return False,'runtime transition in progress'
+        hil=state.get('hil') or {}
+        if state['selection'].get('backend')=='real' or hil.get('state') in ('HIL READY','HIL ACTIVE','HIL PREPARING'):
+            self.request_backend('disabled')
+        if tilt_reader is None:
+            from jetson.motion.imu_sampler import stage_tilt as tilt_reader
+        try:
+            tilt=tilt_reader()
+            if abs(tilt)>self.PITCH_LEVEL_MAX_TILT_RAD:
+                raise ValueError(f'stage tilt {math.degrees(tilt):+.1f} deg: move pitch near level first')
+            raw=(self.transaction.serial.pitch_level() or {}).get('pitch_level_raw') or {}
+            if not isinstance(raw.get('raw_rad'),(int,float)):raise ValueError('no pitch encoder reading')
+            axes=[a for a in json.loads(Path(self.envelope_path).read_text())['axes'] if a['axis']=='pitch']
+            file_zero=float(axes[-1]['zero_rad'])
+            offset=float(raw['raw_rad'])-tilt-file_zero
+            write_pitch_level(self.transaction.boot_id,offset,tilt_rad=tilt,reading_rad=float(raw['raw_rad']),
+                              directory=self.grant_directory)
+        except (OSError,ValueError,RuntimeError,TimeoutError,KeyError,IndexError) as exc:
+            return False,'pitch level refused: '+str(exc)
+        print(f'[resident-operator] pitch level set: stage {math.degrees(tilt):+.2f} deg, offset '
+              f'{math.degrees(offset):+.2f} deg',flush=True)
+        return True,(f'Pitch level set: the camera is {math.degrees(tilt):+.1f} deg now and reads so from the next '
+                     f'Enable; pitch 0 = level')
+
     def request_backend(self,backend,source=None):
         if self.hardware_sim_profile is None:return False,'resident HIL capability is OFF'
         from common import soft_check

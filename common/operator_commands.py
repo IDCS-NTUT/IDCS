@@ -27,7 +27,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-COMMANDS = ("hil_enable", "hil_revoke", "hil_panel_test", "yaw_home", "status", "lock", "release", "selection_mode", "target_classes", "set_mode", "recording", "clear_swarm_score")
+COMMANDS = ("hil_enable", "hil_revoke", "hil_panel_test", "yaw_home", "pitch_level", "status", "lock", "release", "selection_mode", "target_classes", "set_mode", "recording", "clear_swarm_score")
 
 
 class CommandError(ValueError):

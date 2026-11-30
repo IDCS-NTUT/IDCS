@@ -29,7 +29,7 @@ class HilSerialClient:
                 socket.setsockopt(zmq.LINGER,0);socket.setsockopt(zmq.SNDTIMEO,100)
                 socket.connect(self.endpoint)
                 socket.send_json(dict(action=action,body=body))
-                if not socket.poll(3000 if action=='yaw_home' else
+                if not socket.poll(3000 if action in ('yaw_home','pitch_level') else
                                    750 if action in ('stop','revoke','authorize','resume','release') else 100):
                     raise TimeoutError('resident serial '+action+' timeout')
                 reply=socket.recv_json()
@@ -74,6 +74,7 @@ class HilSerialClient:
     def revoke(self,reason='operator revoked HIL'):return self._call('revoke',reason)
     def release(self,address):return self._call('release',int(address))
     def yaw_home(self,step):return self._call('yaw_home',step)
+    def pitch_level(self):return self._call('pitch_level')
 
 
 class StatusPoller:

@@ -183,3 +183,29 @@ class Mpu9255Fifo:
         for reg, value in self.saved.items():
             try: self.bus.write_byte_data(self.addr, reg, value)
             except Exception: pass
+
+
+def stage_tilt(endpoint: str = 'tcp://127.0.0.1:25579', seconds: float = 0.6, *, max_gyro_rad_s: float = 0.05,
+               timeout_s: float = 2.0, mount=None) -> float:
+    """Pitch-up tilt (rad) of the still stage from the motion owner's published IMU samples, averaged over
+    `seconds` (Operations > Pitch level, 2026-11-30). Raises ValueError when no samples arrive or the stage moves."""
+    import json
+    import zmq
+    from common.gimbal.slip_monitor import ImuMount, imu_pitch_up_rad
+    ctx = zmq.Context.instance(); sock = ctx.socket(zmq.SUB)
+    sock.setsockopt(zmq.LINGER, 0); sock.setsockopt_string(zmq.SUBSCRIBE, ''); sock.connect(endpoint)
+    acc, gyro = [], []
+    try:
+        start = time.monotonic(); end = start + seconds
+        while time.monotonic() < max(end, start + 0.05) or (not acc and time.monotonic() < start + timeout_s):
+            if sock.poll(100):
+                m = json.loads(sock.recv())
+                acc.append(m['acc']); gyro.append(math.sqrt(sum(g * g for g in m['gyro'])))
+    finally:
+        sock.close(0)
+    if len(acc) < 10:
+        raise ValueError(f'stage IMU: {len(acc)} samples in {seconds:.1f} s (IMU stream down?)')
+    if max(gyro) > max_gyro_rad_s:
+        raise ValueError(f'stage moving ({max(gyro):.2f} rad/s): let it settle and try again')
+    mean = [sum(v[i] for v in acc) / len(acc) for i in range(3)]
+    return imu_pitch_up_rad(*mean, mount or ImuMount())

@@ -246,4 +246,27 @@ def test_coupling_warning_runs_with_the_slip_monitor_off():
     assert tuning['coupling_warning'] is True and tuning['slip_monitor'] is False
     assert hil_timing.HilTuning().coupling_warning is True
     src = open('jetson/motion/hil_backend.py').read()
-    assert 'if not tun.coupling_warning:return' in src and 'PitchCouplingMonitor(' in src
+    assert 'if not tun.slip_monitor and not tun.coupling_warning:return' in src and 'PitchCouplingMonitor(' in src
+
+
+def test_backlash_gets_the_imu_yaw_rate_with_the_slip_monitor_off(monkeypatch):
+    """2026-11-30: the IMU yaw rate was computed only inside the slip monitor (off since 2026-11-26), so the
+    backlash width never adapted. It now comes from every IMU sample, monitor and coupling warning on or off."""
+    from dataclasses import replace
+    from types import SimpleNamespace as NS
+    from common import hil_timing
+    from common.gimbal.slip_monitor import ImuMount
+    from jetson.motion.hil_backend import RealMotionBackend
+    sample = NS(acc=(0.0, 0.0, 1.0), gyro=(0.0, 0.0, 0.4))
+    for coupling in (False, True):
+        monkeypatch.setattr(hil_timing, 'tuning', lambda c=coupling: replace(
+            hil_timing.HilTuning(), slip_monitor=False, coupling_warning=c))
+        fake = NS(imu=NS(latest=lambda now_ns: sample), imu_mount=ImuMount(), stage_lost='x', _imu_yaw_rate=None,
+                  slip_warnings=[], slip_error=None, pitch_coupling=None)
+        yaw = NS(address=1, axis='yaw', feedback_sign=1); pitch = [NS(address=3, axis='pitch', feedback_sign=1)]
+        RealMotionBackend._slip_check(fake, 1_000_000_000, {1: 0.0, 3: 0.0}, yaw, pitch)
+        assert fake.slip_error is None and fake.stage_lost is None
+        assert fake._imu_yaw_rate is not None and abs(fake._imu_yaw_rate) > 0.1
+        fake.imu = NS(latest=lambda now_ns: None)
+        RealMotionBackend._slip_check(fake, 2_000_000_000, {1: 0.0, 3: 0.0}, yaw, pitch)
+        assert fake._imu_yaw_rate is None                  # no sample: no stale rate

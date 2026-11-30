@@ -24,7 +24,7 @@ class ResidentSerialQueue:
         self.queue=deque();self.stopped_samples={};self.f1_misses={};self.f1_last={}
         # Addresses with a stop in progress (interrupt_motion) whose F1 has not yet read 0x01, and the F7 re-sends
         # spent on each: a moving status after a stop re-sends F7 (bench 2026-11-30, see status_result).
-        self.stop_pending=set();self.f7_resends={}
+        self.stop_pending=set();self.f7_resends={};self.f7_write_failed=set()
 
     @property
     def F7_RESEND_LIMIT(self):return hil_timing.tuning().f1_requeue_limit
@@ -55,7 +55,7 @@ class ResidentSerialQueue:
         """A motor still moving after a stop gets F7 again (the first one may have been lost on the bus: F7 has no
         reply), ahead of the F1 re-read that tick() queues; bounded, then a warning."""
         sent=self.f7_resends.get(address,0)
-        if sent>=self.F7_RESEND_LIMIT:
+        if sent>=self.F7_RESEND_LIMIT or address in self.f7_write_failed:
             from common import soft_check
             soft_check.check('stop_unconfirmed',f'address {address} still moving after {sent} F7 re-sends')
             return
@@ -72,7 +72,7 @@ class ResidentSerialQueue:
         evidence=SerialStoppedEvidence(serial_session=self.fence.serial_session,
             samples=tuple(self.stopped_samples.values()))
         self.fence.activate(lease,stopped=evidence,now_ns=now)
-        self.stop_pending=set();self.f7_resends={}
+        self.stop_pending=set();self.f7_resends={};self.f7_write_failed=set()
         # Every old pending command gets a terminal receipt, never a silent
         # drop or a replay under the freshly bound motion generation.
         while self.queue:self.execution.terminal(self.queue.popleft(),'cancelled',reason='resident epoch changed')
@@ -142,7 +142,7 @@ class ResidentSerialQueue:
         self.stopped_samples.clear()
         # Every address must read 0x01 before the stop counts; a moving F1 meanwhile re-sends F7 (also after a
         # hold-only pause without F7: a moving motor there escalates to F7).
-        self.stop_pending=set(self.fence.addresses);self.f7_resends={}
+        self.stop_pending=set(self.fence.addresses);self.f7_resends={};self.f7_write_failed=set()
         for address in (sorted(self.fence.addresses) if f7 else ()):self._queue_f7(address)
         self.query_stopped()
 
@@ -179,7 +179,8 @@ class ResidentSerialQueue:
             # (bench 2026-11-23). F1 only runs while stopping or proving a stop, never between motion writes.
             extra=dict(max_non_emergency_block_ms=hil_timing.tuning().f1_attempt_ms) if command.func=='F1' else {}
             before=self.stopped_samples.get(command.addr)
-            _process_command(self.bus,command,None,execution=self.execution,runtime_fence=self.fence,
+            execution=_F7Watch(self.execution,self.f7_write_failed,command.addr) if command.func=='F7' else self.execution
+            _process_command(self.bus,command,None,execution=execution,runtime_fence=self.fence,
                 on_wire_result=self.status_result,**extra)
             after=self.stopped_samples.get(command.addr)
             if (command.func=='F1' and (after is None or after is before)
@@ -193,6 +194,21 @@ class ResidentSerialQueue:
             self.fence.revoke(now_ns=self.clock())
             raise
         return True
+
+
+class _F7Watch:
+    """Execution publisher proxy for one F7: the service swallows a failed write and only reports it as a terminal
+    'write_failed'/'wire_uncertain'. Such an F7 is a serial fault (latched by the owner), not a frame lost on the
+    line, so status_result must not re-send it."""
+    FAILED=('write_failed','wire_uncertain')
+
+    def __init__(self,execution,failed,address):self._execution,self._failed,self._address=execution,failed,address
+
+    def terminal(self,command,event,*args,**kwargs):
+        if event in self.FAILED:self._failed.add(self._address)
+        return self._execution.terminal(command,event,*args,**kwargs)
+
+    def __getattr__(self,name):return getattr(self._execution,name)
 
 
 class _FrameBus:

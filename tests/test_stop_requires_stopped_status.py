@@ -85,3 +85,27 @@ def test_stopped_motors_get_no_extra_f7(monkeypatch):
     owner.request_stop(); drain(owner)
     assert calls(bus).count((1, 0xF7)) == 1 and calls(bus).count((3, 0xF7)) == 1
     assert not any(tag in ('f1_moving', 'stop_unconfirmed') for tag, _ in warnings)
+
+
+def test_failed_f7_write_is_not_resent(monkeypatch):
+    # A port error on F7 is a serial fault for the owner to latch; re-sending is only for frames lost on the line.
+    import pytest
+    owner, bus, warnings = queue_with(monkeypatch, lambda address, n: b'\x04' if address == 3 else b'\x01')
+    wrapped = bus.send_command
+
+    def failing(address, function, payload, **kwargs):
+        if function == 0xF7 and address == 3:
+            bus.calls.append((address, function, tuple(payload), kwargs))
+            raise OSError('F7 stop failed')
+        return wrapped(address, function, payload, **kwargs)
+    bus.send_command = failing
+    owner.request_stop()
+    for _ in range(100):
+        try:
+            if not owner.tick():
+                break
+        except OSError:
+            pass
+    assert calls(bus).count((3, 0xF7)) == 1
+    assert any(tag == 'stop_unconfirmed' for tag, _ in warnings)
+    assert 3 not in owner.stopped_samples

@@ -49,6 +49,8 @@ YAW_REZERO_TOLERANCE_COUNTS = 8
 
 
 class HilSerialOwner:
+    STOP_REPROVE_NS=50_000_000  # stop-status re-proof rounds at most this often (stop())
+
     def __init__(self, *, capable, bus_factory, grant_reader, boot_id, clock, session=None):
         if capable is not True:raise ValueError('resident HIL capability is disabled')
         self.bus_factory=bus_factory;self.grant_reader=grant_reader;self.boot_id=boot_id;self.clock=clock
@@ -283,6 +285,11 @@ class HilSerialOwner:
         if starting or n%stall_every==0:functions.insert(0,('0x3E',1))
         if starting or n%encoder_every==encoder_phase:functions.append(('0x31',6))
         self._full_round=('0x31',6) in functions
+        # Soft mode: one immediate retry per feedback read. Without it one lost reply left that axis's pose unread
+        # until the next round, past feedback_max_age_ms (100 ms): every miss on a lossy link held the controller
+        # and forced a re-arm (pitch B at 3-5 % reply loss, bench 2026-11-30). A miss costs the 10 ms timeout plus
+        # one ~3 ms read; the safety limit itself is unchanged.
+        retry=0 if soft_check.strict() else 1
         for address in self.grant.envelope.addresses:
             own=functions
             if address==follower and not starting:
@@ -292,7 +299,7 @@ class HilSerialOwner:
             for function,length in own:
                 cmd=SerialCommand(cmd_id=f'hil-pose:{address}:{function}:{self.clock()}',
                     func=function,addr=address,payload=(),expect_reply=True,expected_len=length,
-                    priority='normal',target='gimbal',timeout_ms=10,retry=0)
+                    priority='normal',target='gimbal',timeout_ms=10,retry=retry)
                 self.runtime.execution.admit(cmd);self.runtime.queue.append(cmd)
 
     def _check_stall_fresh(self):
@@ -351,10 +358,14 @@ class HilSerialOwner:
                 # A standing proof (no motion since) dates the stop from that proof.
                 self.stop_requested_ns=result.get('proof_ns') or requested
             elif (not self.status()['stopped']
-                    and not any(_func_to_byte(c.func)==0xF1 for c in self.runtime.queue)):
+                    and not any(_func_to_byte(c.func)==0xF1 for c in self.runtime.queue)
+                    and self.clock()-(getattr(self,'_reprove_ns',None) or -self.STOP_REPROVE_NS)>=self.STOP_REPROVE_NS):
                 # Re-prove with fresh F1 reads. Waiting for an empty queue never happened in practice: the
                 # 20 ms feedback rounds (~36 ms of reads) keep it busy, so the 200 ms proof from prepare
                 # expired before the first permit ('activation stop unconfirmed', rehearsal 2026-11-23).
+                # At most every STOP_REPROVE_NS: a motor that keeps reporting moving (0x04 is no stop proof since
+                # 2026-11-30) would otherwise get a status round on every owner tick.
+                self._reprove_ns=self.clock()
                 self.runtime.query_stopped()
         return self.status()
 

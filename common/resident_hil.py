@@ -119,7 +119,9 @@ class HilGrant(RuntimeModel):
     bridge_session:str=Field(min_length=1,max_length=80)
     serial_session:str=Field(min_length=1,max_length=80)
     panel_session:str=Field(min_length=1,max_length=80)
-    profile_digests:tuple[str,...]=Field(min_length=1,max_length=2)
+    # Camera + SIM HIL profiles; a soft-mode re-issue after Settings > Gains adds the running session's profile and
+    # the transition's own (runtime_menu._grant_covers, bench 2026-11-30).
+    profile_digests:tuple[str,...]=Field(min_length=1,max_length=4)
     calibration_digest:str=Field(pattern=r'^[0-9a-f]{64}$')
     qualification_digest:str=Field(pattern=r'^[0-9a-f]{64}$')
     envelope:HilEnvelope

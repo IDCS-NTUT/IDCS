@@ -1231,3 +1231,46 @@ def test_software_never_rewrites_pitch_a_en_level():
     bus.send_command(3, 0x85, [2], response_expected=False)      # other drivers' settings stay writable
     bus.send_command(2, 0xF3, [0], response_expected=False)      # disabling A is still allowed
     assert len(writes) == 2
+
+
+def test_changed_gains_reissue_the_panel_grant_before_a_real_transition(monkeypatch,tmp_path):
+    """Bench 2026-11-30 run D1: Settings > Gains reached the agent after the Enable had issued the panel grant; the
+    YOLO/ROI switch then carried a profile digest the grant did not list ('bench grant runtime/profile scope
+    differs', then 'outlives lease'). Soft mode re-issues the grant before such a transition."""
+    from dataclasses import replace
+    from pathlib import Path
+    from common import hil_timing
+    from common.resident_hil import PanelTestGrantReader
+    from jetson.runtime_menu import RuntimeMenuActions
+    saved=hil_timing._current[1]
+    hil_timing._current[1]=replace(saved,strict_checks=False)
+    f=fixture(monkeypatch)
+    try:
+        envelope=Path('deploy/hil/envelope-yaw-b-20261124-open.json')
+        physical(f)
+        first=f.transaction.issue_panel_grant((f.profile,),envelope,record=True,directory=tmp_path)
+        menu=RuntimeMenuActions.__new__(RuntimeMenuActions)
+        menu.transaction=f.transaction;menu.camera_profile=f.profile;menu.hardware_sim_profile=f.profile
+        menu.envelope_path=envelope;menu.grant_directory=tmp_path
+        assert menu._grant_covers(f.profile) is False                    # already listed: grant untouched
+        assert PanelTestGrantReader(tmp_path)().grant_id==first.grant_id
+        gains=replace(f.profile,yaw_kp=f.profile.yaw_kp+1.0)
+        menu.camera_profile=gains
+        assert menu._grant_covers(gains) is True
+        grant=PanelTestGrantReader(tmp_path)()
+        assert grant.grant_id!=first.grant_id
+        assert gains.digest in grant.profile_digests and f.profile.digest in grant.profile_digests
+        assert menu._grant_covers(gains) is False                        # covered now
+        # The running real session keeps its own profile until its next transition: it stays covered.
+        running=replace(f.profile,pitch_kp=f.profile.pitch_kp+0.5)
+        token=f.transaction.coordinator.token
+        f.transaction.coordinator.token=token.model_copy(update=dict(backend='real',profile_digest=running.digest))
+        menu.camera_profile=replace(gains,yaw_kp=9.0)
+        assert menu._grant_covers(menu.camera_profile) is True
+        grant=PanelTestGrantReader(tmp_path)()
+        assert {running.digest,menu.camera_profile.digest,f.profile.digest}<=set(grant.profile_digests)
+        hil_timing._current[1]=replace(saved,strict_checks=True)
+        menu.camera_profile=replace(gains,yaw_kp=7.0)
+        assert menu._grant_covers(menu.camera_profile) is False          # strict: the bench grant stays as is
+    finally:
+        hil_timing._current[1]=saved;f.transaction.close()

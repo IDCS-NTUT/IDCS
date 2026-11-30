@@ -41,9 +41,10 @@ class HilRuntimeTransaction(RuntimeTransaction):
             raise ValueError('hardware controller exceeds bench envelope')
         return grant
 
-    def issue_panel_grant(self,profiles,envelope_path,*,record=False,directory=None):
+    def issue_panel_grant(self,profiles,envelope_path,*,record=False,directory=None,extra_digests=()):
         """Soft mode: the coordinator issues the grant itself once the guided panel test passed (record=True);
-        later enables in the same power-up re-issue it when a session changed (user 2026-11-24)."""
+        later enables in the same power-up re-issue it when a session changed (user 2026-11-24). extra_digests:
+        profile digests the grant must also cover (the running session's after a Settings > Gains change)."""
         import hashlib,json
         from pathlib import Path
         from common import hil_timing
@@ -61,7 +62,8 @@ class HilRuntimeTransaction(RuntimeTransaction):
         grant=HilGrant.model_validate_json(json.dumps(dict(grant_id='panel-'+uuid.uuid4().hex[:12],
             boot_id=self.boot_id,coordinator_session=self.coordinator.session,bridge_session=bridge['bridge_session'],
             serial_session=serial['serial_session'],panel_session=bridge['panel_session'],
-            profile_digests=list(dict.fromkeys(p.digest for p in profiles)),calibration_digest=digest,
+            profile_digests=list(dict.fromkeys([p.digest for p in profiles]+[d for d in extra_digests if d])),
+            calibration_digest=digest,
             qualification_digest=digest,envelope=envelope,sources=['camera','sim'],issued_ns=now,
             expires_ns=now+PANEL_GRANT_MAX_NS,wiring_repaired=True,every_motor_answers=True,loaded_stop_qualified=True)))
         write_panel_grant(grant,directory)

@@ -54,6 +54,30 @@ class RuntimeMenuActions:
     def _hil_profiles(self):
         return (self.camera_profile,self.hardware_sim_profile)
 
+    grant_directory=None  # panel grant directory (tests); None = PANEL_GRANT_DIR
+
+    def _grant_covers(self,profile):
+        """Soft mode, before a real-motor transition (runs on the actor thread, which owns the owner RPCs).
+
+        Bench 2026-11-30 (run D1): Settings > Gains reached the agent after the Enable had issued the panel grant, so
+        the next transition (the YOLO/ROI switch) carried a profile digest the grant did not list; the serial owner
+        refused it ('bench grant runtime/profile scope differs') and every lease after ('outlives lease'). The panel
+        test passed this power-up is the authorization (user 2026-11-24), so the grant is re-issued for the current
+        profiles, the running session's profile and this transition's. Strict mode keeps the bench grant as is."""
+        from common import soft_check
+        from common.resident_hil import PanelTestGrantReader,panel_test_passed
+        if soft_check.strict() or not panel_test_passed(self.transaction.boot_id,self.grant_directory):return False
+        try:grant=PanelTestGrantReader(self.grant_directory)()
+        except (OSError,ValueError):grant=None
+        if grant is not None and profile.digest in grant.profile_digests:return False
+        token=self.transaction.coordinator.token
+        running=token.profile_digest if token.backend=='real' else None
+        self.transaction.issue_panel_grant(self._hil_profiles(),self.envelope_path,directory=self.grant_directory,
+            extra_digests=(running,profile.digest))
+        print('[resident-operator] panel grant re-issued for the changed gains (panel test passed this power-up)',
+              flush=True)
+        return True
+
     def panel_test(self):
         """The guided panel test passed: real motors are authorized until power-down (soft mode)."""
         if self.hardware_sim_profile is None:return False,'resident HIL capability is OFF'
@@ -221,6 +245,7 @@ class RuntimeMenuActions:
                                 and selection.backend!='real'):
                             unavailable=self.sim_unavailable()
                         if mode_error is None and unavailable is None:
+                            if selection.backend=='real':self._grant_covers(profile)
                             transaction.transition(request_id,transaction.coordinator.revision,
                                 selection,profile,expected_session=transaction.coordinator.session)
                 except Exception as exc:

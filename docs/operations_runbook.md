@@ -115,7 +115,7 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
   (`tools/bench/ui_rec.sh start|stop`).
 
 ## 6. Releases, install, rollback
-- Code: worktree `IDCS/.claude/worktrees/candidate54` (branch claude/candidate54-20261125). Journal: the single
+- Code: `IDCS/` (branch `main`; simplified from the old `candidate54` worktree on 2026-12-02). Journal: the single
   `/home/idcs/Desktop/project/JOURNAL/journal.md` (outside git). Never push. Commits end with the Co-Authored-By trailer.
 - Older releases not referenced by recent sealed plans are packed in `/home/idcs/archive/IDCS-releases-archive/<release>.tar.zst`
   (2026-11-29, moved outside workspace 2026-12-02; `tar -I zstd -xf` into IDCS-releases/ to restore one, see the MANIFEST there).

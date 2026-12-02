@@ -13,6 +13,7 @@ class SeedRefinement:
     reason: str
     corners: list
     scores: list
+    refine_ms: float | None = None  # wall time of refine_seed (diagnostics: 0.16 ms/corner before 2026-12-02)
 
 
 def refine_seed(box, corners, scores, *, min_points=8):
@@ -43,29 +44,8 @@ def refine_seed(box, corners, scores, *, min_points=8):
         return result(None, "seed lacks texture")
     def skip(reason):
         return result(box, "refinement skipped: "+reason)
-    # Spatial hash bounds comparisons for dense evidence; deterministic traversal.
     radius = max(12., min(box[2:])*.18)
-    cells = {}
-    for i, point in enumerate(p):
-        cell = tuple(np.floor(point/radius).astype(int))
-        cells.setdefault(cell, []).append(i)
-    unseen = set(range(len(p)))
-    groups = []
-    while unseen:
-        first = min(unseen)
-        unseen.remove(first)
-        group, queue = [], [first]
-        while queue:
-            i = queue.pop()
-            group.append(i)
-            cx, cy = np.floor(p[i]/radius).astype(int)
-            for x in range(cx-1, cx+2):
-                for y in range(cy-1, cy+2):
-                    for j in cells.get((x, y), ()):
-                        if j in unseen and np.linalg.norm(p[i]-p[j]) <= radius:
-                            unseen.remove(j)
-                            queue.append(j)
-        groups.append(group)
+    groups = radius_groups(p, radius)
     groups.sort(key=lambda g: (-len(g), min(g)))
     main = groups[0]
     if len(main) < min_points or len(main) < .75*len(p):
@@ -92,6 +72,54 @@ def refine_seed(box, corners, scores, *, min_points=8):
     if seed_feature_count(p[interior]) < min_points:
         return skip("too few points after shrinking")
     return result(refined, "refined" if refined != box else "already tight")
+
+
+def radius_groups(p, radius):
+    """Connected groups (lists of indices) of the graph joining points no further apart than `radius`.
+
+    scipy KD-tree + connected_components: ~5 ms for the ~1700 corners of a textured seed box. The pure-Python
+    spatial-hash traversal (radius_groups_loop) cost 0.16 ms per corner: 300-400 ms seeds on textured scenes,
+    which overran max_gap_ns (150 ms) and ended 8 of 19 starts with 'source frame gap' (bench 2026-12-01).
+    Falls back to the loop when scipy is unavailable."""
+    try:
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        from scipy.spatial import cKDTree
+    except ImportError:
+        return radius_groups_loop(p, radius)
+    n = len(p)
+    pairs = cKDTree(p).query_pairs(radius, output_type='ndarray')
+    graph = coo_matrix((np.ones(len(pairs), dtype=bool), (pairs[:, 0], pairs[:, 1])), shape=(n, n))
+    count, labels = connected_components(graph, directed=False)
+    order = np.argsort(labels, kind='stable')
+    cuts = np.flatnonzero(np.diff(labels[order])) + 1
+    return [part.tolist() for part in np.split(order, cuts)]
+
+
+def radius_groups_loop(p, radius):
+    """Reference implementation (spatial hash + traversal); deterministic. Same groups as radius_groups."""
+    cells = {}
+    for i, point in enumerate(p):
+        cell = tuple(np.floor(point/radius).astype(int))
+        cells.setdefault(cell, []).append(i)
+    unseen = set(range(len(p)))
+    groups = []
+    while unseen:
+        first = min(unseen)
+        unseen.remove(first)
+        group, queue = [], [first]
+        while queue:
+            i = queue.pop()
+            group.append(i)
+            cx, cy = np.floor(p[i]/radius).astype(int)
+            for x in range(cx-1, cx+2):
+                for y in range(cy-1, cy+2):
+                    for j in cells.get((x, y), ()):
+                        if j in unseen and np.linalg.norm(p[i]-p[j]) <= radius:
+                            unseen.remove(j)
+                            queue.append(j)
+        groups.append(group)
+    return groups
 
 
 def inside_seed(box, corners):

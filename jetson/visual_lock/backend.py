@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes as ct
 import os
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -95,7 +96,9 @@ class VPIBackend:
             box = tuple(float(v) for v in seed)
             return SeedRefinement(box, box, "refinement disabled",
                                   xy[:n.value].tolist(), scores[:n.value].tolist()), gray
-        report = refine_seed(seed, xy[:n.value], scores[:n.value], min_points=self.seed_min_points)
+        t_refine = time.perf_counter()
+        report = replace(refine_seed(seed, xy[:n.value], scores[:n.value], min_points=self.seed_min_points),
+                         refine_ms=round((time.perf_counter() - t_refine) * 1000, 2))
         if report.refined_box is not None and report.refined_box != report.operator_box:
             # Changing the Harris window can change its detected corners. Verify
             # the actual proposed window before learning anything, never reseed.

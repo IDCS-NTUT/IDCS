@@ -52,20 +52,50 @@ class RoiWorker:
             if self.roi.pending is not None or self.roi.acquiring is not None:
                 self.catching_up = True
             self.pending.append((frame,image,pts,self.roi.generation))
-            limit = self.CATCHUP_CAPACITY if self.catching_up else self.capacity
-            while (len(self.pending) > limit or (self.catching_up and len(self.pending)>1
-                    and abs(frame.source_time_ns-self.pending[0][0].source_time_ns)
-                        > self.LAG_BOUND_NS)):
-                _, old, _, _ = self.pending.popleft()
-                old.close()
-                self.dropped += 1
-                if self.catching_up:
+            if self.catching_up:
+                # Catch-up (2026-12-02, bench 12-01: 8 of 19 starts ended 'source frame gap' after 2 frames): a slow seed
+                # (300-400 ms on textured scenes) queues more images than CATCHUP_CAPACITY. Dropping the OLDEST ones
+                # made the first step after the seed span the whole dropped block (> max_gap_ns, 150 ms). Thin the
+                # INTERIOR instead: the image right after the seed and the newest stay, every step stays <= two frames
+                # wide. A backlog that fits is still tracked fully in order.
+                while len(self.pending) > self.CATCHUP_CAPACITY:
+                    self._thin_pending_locked()
+                while (len(self.pending) > 1 and frame.source_time_ns-self.pending[0][0].source_time_ns
+                        > self.CATCHUP_MAX_SPAN_NS):
+                    # Even CATCHUP_CAPACITY images could not bridge this within the tracker's gap gate: head drop.
+                    _, old, _, _ = self.pending.popleft()
+                    old.close()
+                    self.dropped += 1
                     self.catchup_overflow = True
                     self.catchup_skipped += 1
+            else:
+                while len(self.pending) > self.capacity:
+                    _, old, _, _ = self.pending.popleft()
+                    old.close()
+                    self.dropped += 1
             if self.catching_up:
                 self.catchup_high_water=max(self.catchup_high_water,len(self.pending))
             self.submitted += 1
             self.condition.notify()
+
+    def _thin_pending_locked(self):
+        """Catch-up overflow: remove the interior queued image whose removal opens the smallest gap.
+
+        Never the first (it follows the seed image) nor the newest; ties go to the newest end so the images right after
+        the seed stay dense. On evenly spaced frames this decimates the backlog, so no step is wider than two frames."""
+        items=self.pending
+        n=len(items)
+        if n<3:
+            _,old,_,_=items.popleft()
+            old.close()
+        else:
+            i=min(range(1,n-1),key=lambda k:(items[k+1][0].source_time_ns-items[k-1][0].source_time_ns,-k))
+            _,old,_,_=items[i]
+            del items[i]
+            old.close()
+        self.dropped+=1
+        self.catchup_overflow=True
+        self.catchup_skipped+=1
 
     def wake(self):
         with self.condition: self.condition.notify()
@@ -121,14 +151,15 @@ class RoiWorker:
     # controller (controller.sim.max_capture_age_ms), so a longer backlog is
     # still sampled down.
     LAG_BOUND_NS = 150_000_000
-    CATCHUP_CAPACITY = 16  # hard allocation bound, also bounded by source time
+    CATCHUP_CAPACITY = 16  # hard allocation bound; beyond it the interior is thinned (see submit)
+    CATCHUP_MAX_SPAN_NS = 2_000_000_000  # a longer backlog cannot be bridged by CATCHUP_CAPACITY images within max_gap_ns
 
     def _finish_catchup(self):
         """Leave catch-up once its ordered backlog drains; never reseed.
 
-        A bound overflow (the oldest queued images were dropped to stay within
-        CATCHUP_CAPACITY / LAG_BOUND_NS) no longer ends the lease. The skipped
-        step is judged like any other frame by the tracker's own gates: the
+        A bound overflow (more than CATCHUP_CAPACITY queued images: the interior
+        is thinned, the image after the seed and the newest stay) no longer ends
+        the lease. The skipped step is judged like any other frame by the tracker's own gates: the
         native source-gap gate (max_gap_ns) loses the lock on a real gap, the
         acquisition/tracking gates on a target that moved too far. Bench
         2026-11-30 (candidate69, camera): 6 of 11 starts were cancelled here
@@ -142,7 +173,7 @@ class RoiWorker:
             self.catchup_overflow=False
         if overflow:
             self.catchup_overflows+=1
-            print(f"[deepstream.roi] catch-up bound: skipped {skipped} oldest queued frame(s); "
+            print(f"[deepstream.roi] catch-up bound: thinned {skipped} queued frame(s) (seed-adjacent and newest kept); "
                   f"tracker gap/quality gates decide (generation={self.roi.generation})",flush=True)
         with self.condition:
             if not self.roi.owns_selection or not self.pending:

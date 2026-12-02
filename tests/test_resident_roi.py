@@ -619,7 +619,7 @@ def test_seed_keeps_bounded_exact_order_until_caught_up(adapter, tail):
             for i in range(11,25):submit(image_frame(i))
         assert len(worker.pending)<=worker.CATCHUP_CAPACITY
         assert (abs(worker.pending[-1][0].source_time_ns-worker.pending[0][0].source_time_ns)
-                <=worker.LAG_BOUND_NS)
+                <=worker.CATCHUP_MAX_SPAN_NS)   # 2026-12-02: bounded by capacity (thinned) and span, not 150 ms age
         finish.set()
         wait_for(lambda:not worker.busy and not worker.pending)
         if tail=='ordered':
@@ -636,14 +636,17 @@ def test_seed_keeps_bounded_exact_order_until_caught_up(adapter, tail):
                 for i in range(11,15):submit(image_frame(i))
                 assert len(worker.pending)==1 and worker.dropped==3
             finally:gate.set();held.join(1)
+        elif tail in ('overflow','capacity'):
+            # 2026-12-02: an overflow thins the interior (seed-adjacent and newest images kept): the lock survives.
+            assert roi.active is not None, roi.terminal
+            assert not worker.catching_up and worker.catchup_overflows==1 and worker.catchup_skipped==0
+            ids=[f.frame_id for f in seen]
+            assert ids==sorted(set(ids)) and ids[:2]==[image_frame(0).frame_id,image_frame(1).frame_id]
         else:
             assert roi.active is None and roi.pending is None and roi.acquiring is None
             assert roi.terminal is not None
             assert not worker.catching_up
-            if tail in ('real_gap','overflow','capacity'):
-                assert worker.catchup_overflows==1
-            else:
-                assert worker.catchup_overflows==0
+            assert worker.catchup_overflows==0   # a real source gap / duplicate / reorder is judged by the tracker
     finally:
         finish.set();worker.close()
     assert worker.error is None and all(p.closed for p in images)
@@ -671,10 +674,11 @@ def test_real_gap_over_150ms_still_ends_seeded_lock(adapter):
     finally:worker.close()
 
 
-def test_catchup_bound_overflow_skips_oldest_and_keeps_a_clean_lock(adapter):
-    """Bench 2026-11-30 (candidate69 camera ROI): seed + replay took 172-253 ms, the 150 ms catch-up bound dropped
-    the oldest 1-6 queued frames and the lease was cancelled although the tracker was tracking. Now the bound only
-    drops; the skipped step (here 50 ms, within the tracker's 150 ms gap gate) is tracked and the lock survives."""
+def test_catchup_backlog_within_capacity_is_tracked_fully_in_order(adapter):
+    """Bench 2026-11-30 (candidate69 camera ROI): seed + replay took 172-253 ms, the 150 ms catch-up age bound dropped
+    the oldest 1-6 queued frames and the lease was cancelled although the tracker was tracking. Since 2026-12-02 the
+    catch-up queue is bounded by CATCHUP_CAPACITY images only (no age drop): an eleven-frame backlog is tracked
+    completely, in order, nothing skipped."""
     roi,*_=adapter
     roi.explicit_modes=True
     entered,finish=threading.Event(),threading.Event()
@@ -699,24 +703,78 @@ def test_catchup_bound_overflow_skips_oldest_and_keeps_a_clean_lock(adapter):
         submit(image_frame(0));wait_for(lambda:len(roi.cache._frames)==1)
         roi.enqueue(seed(image_frame(0)).as_message());submit(image_frame(1))
         assert entered.wait(1)
-        # Eleven 60 Hz frames (~167 ms) arrive while the seed/catch-up is blocked: the bound keeps <= 150 ms.
+        # Eleven 60 Hz frames (~167 ms) arrive while the seed/catch-up is blocked: they all fit.
         for i in range(2,13):submit(image_frame(i))
-        assert worker.catchup_overflow and worker.catchup_skipped==2 and worker.dropped==2
-        assert [f.frame_id for f,*_ in worker.pending]==[image_frame(i).frame_id for i in range(4,13)]
+        assert not worker.catchup_overflow and worker.catchup_skipped==0 and worker.dropped==0
+        assert [f.frame_id for f,*_ in worker.pending]==[image_frame(i).frame_id for i in range(2,13)]
         finish.set()
         wait_for(lambda:not worker.busy and not worker.pending)
         assert roi.active is not None, roi.terminal
-        assert worker.catchup_overflows==1 and worker.catchup_skipped==0
+        assert worker.catchup_overflows==0 and worker.catchup_skipped==0
         assert not worker.catching_up and not worker.catchup_overflow
-        # Every surviving frame is tracked in source order; only the two dropped ones are missing.
-        assert [f.frame_id for f in seen]==[image_frame(i).frame_id for i in (0,1,*range(4,13))]
+        # Tracked in source order; the post-seed sampler (_next_frame_locked) steps at most 75 ms (half the gap budget).
+        ids=[f.frame_id for f in seen]
+        assert ids[:2]==[image_frame(0).frame_id,image_frame(1).frame_id] and ids[-1]==image_frame(12).frame_id
+        assert ids==sorted(ids)
+        times=[f.source_time_ns for f in seen[1:]]
+        assert max(b-a for a,b in zip(times,times[1:]))<=75_000_000
     finally:
         finish.set();worker.close()
     assert worker.error is None and all(p.closed for p in images)
 
 
-def test_catchup_bound_overflow_with_a_real_gap_still_ends_by_the_gap_gate(adapter):
-    """The bound no longer cancels, but a skip wider than the tracker's gap gate still loses the lock (by that gate)."""
+def test_catchup_overflow_thins_the_interior_and_keeps_the_lock(adapter):
+    """Bench 2026-12-01: 8 of 19 starts ended 'source frame gap' after 2 frames -- the seed took 189-401 ms, the queue
+    dropped its OLDEST images and the first step after the seed spanned the dropped block (> 150 ms). Now an overflow
+    thins the interior: the image right after the seed and the newest stay, no step is wider than two frames, and the
+    lock survives a 24-frame (~400 ms) backlog."""
+    roi,*_=adapter
+    roi.explicit_modes=True
+    entered,finish=threading.Event(),threading.Event()
+    original=roi.process
+    seen=[]
+    def blocked(frame,*args,**kwargs):
+        if roi.pending is not None:
+            entered.set()
+            assert finish.wait(2)
+        seen.append(frame)
+        return original(frame,*args,**kwargs)
+    roi.process=blocked
+    worker=RoiWorker(roi)
+    images=[]
+    def submit(frame):
+        image=Pixels();images.append(image);worker.submit(frame,image,frame.frame_id)
+    try:
+        roi.enqueue(command(roi,'roi').as_message());worker.wake()
+        wait_for(lambda:roi.processing_mode=='roi')
+        roi.enqueue(VisualRoiSelect(str(uuid.uuid4()),roi.tracker_session,True).as_message())
+        worker.wake();wait_for(lambda:roi.cache_enabled)
+        submit(image_frame(0));wait_for(lambda:len(roi.cache._frames)==1)
+        roi.enqueue(seed(image_frame(0)).as_message());submit(image_frame(1))
+        assert entered.wait(1)
+        for i in range(2,26):submit(image_frame(i))       # 24 frames while the seed is blocked
+        kept=[f.frame_id for f,*_ in worker.pending]
+        ids=lambda *r:[image_frame(i).frame_id for i in r]
+        assert len(kept)==worker.CATCHUP_CAPACITY==16 and worker.catchup_skipped==8 and worker.dropped==8
+        assert kept[0]==ids(2)[0] and kept[-1]==ids(25)[0] and kept==sorted(kept)   # head after the seed + newest kept
+        steps=[b-a for a,b in zip([ids(1)[0]]+kept,kept)]
+        assert max(steps)<=2, steps                                                   # never wider than two frames
+        finish.set()
+        wait_for(lambda:not worker.busy and not worker.pending)
+        assert roi.active is not None, roi.terminal
+        assert worker.catchup_overflows==1 and worker.catchup_skipped==0
+        seen_ids=[f.frame_id for f in seen]
+        assert seen_ids[:2]==ids(0,1) and seen_ids[-1]==ids(25)[0] and seen_ids==sorted(seen_ids)
+        assert set(seen_ids[2:])<=set(kept)                    # only thinned survivors are tracked, in order
+        times=[f.source_time_ns for f in seen[1:]]
+        assert max(b-a for a,b in zip(times,times[1:]))<=75_000_000
+    finally:
+        finish.set();worker.close()
+    assert worker.error is None and all(p.closed for p in images)
+
+
+def test_catchup_backlog_beyond_the_span_cap_still_ends_by_the_gap_gate(adapter):
+    """A 3 s backlog is past CATCHUP_MAX_SPAN_NS: even 16 images cannot bridge it, the head is dropped and the lock is lost by the tracker's own gap gate (not cancelled by the queue)."""
     roi,*_=adapter
     roi.explicit_modes=True
     entered,finish=threading.Event(),threading.Event()
@@ -736,7 +794,7 @@ def test_catchup_bound_overflow_with_a_real_gap_still_ends_by_the_gap_gate(adapt
         worker.submit(image_frame(0),Pixels(),0);wait_for(lambda:len(roi.cache._frames)==1)
         roi.enqueue(seed(image_frame(0)).as_message());worker.submit(image_frame(1),Pixels(),1)
         assert entered.wait(1)
-        for i in range(2,25):worker.submit(image_frame(i),Pixels(),i)  # ~383 ms: the head is > 150 ms past frame 1
+        for i in range(2,182):worker.submit(image_frame(i),Pixels(),i)  # ~3 s: the head is dropped, > 150 ms past frame 1
         finish.set()
         wait_for(lambda:not worker.busy and not worker.pending)
         assert roi.active is None and roi.terminal['reason']=='source frame gap'

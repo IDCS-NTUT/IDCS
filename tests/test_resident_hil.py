@@ -113,6 +113,9 @@ def fixture(monkeypatch,actuation=None):
     receipt=[grant(profile)];bus=FakeBus(now)
     serial=HilSerialOwner(capable=True,bus_factory=lambda:bus,grant_reader=lambda:receipt[0],
         boot_id='boot',clock=lambda:now[0],session='serial')
+    # These scenarios step the fake bus by whole radians in one sample (stall/divergence/offset tests) to reach the
+    # backend's downstream checks; the position-jump guard has its own tests (test_blackbox_jump_guard.py).
+    serial.JUMP_BASE_RAD=1e3
     peer=Peer(serial)
     bridge=HilMotionOwner(serial=peer,grant_reader=lambda:receipt[0],boot_id='boot',clock=lambda:now[0],
         simulated=SimulatedBackend,session='bridge')

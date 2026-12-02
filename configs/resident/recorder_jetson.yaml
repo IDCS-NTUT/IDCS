@@ -2,6 +2,7 @@ recorder:
   root: /var/log/idcs/resident-flight
   segment_s: 300
   max_total_gb: 10
+  auto_start: true  # always on from service start (black box, user 2026-12-02); quota prunes the oldest sessions
   streams:
     - name: perception
       endpoint: tcp://127.0.0.1:25564

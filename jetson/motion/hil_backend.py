@@ -4,6 +4,7 @@ No serial open, enables, sensor readers or GPIO. The injected sole serial owner
 may be a deterministic fake or the separately authorized serial service.
 """
 from common import hil_timing, soft_check
+from common.blackbox import BlackBox
 import math
 import time
 import json
@@ -80,6 +81,10 @@ class RealMotionBackend:
             self.yaw_backlash=store.get('_idcs_yaw_backlash') or fresh(tun.yaw_backlash_mrad/1000)
             store['_idcs_yaw_backlash']=self.yaw_backlash
         self._imu_yaw_rate=None;self.last_controller_rates=(0.,0.)
+        # Black box (user 2026-12-02): commanded rates/targets and the stage IMU yaw rate for the last seconds. Dumped
+        # when the serial owner reports a position jump, next to its own dump of the raw frames: together they say
+        # whether the stage really spun (gyro) and what the driver was told (F5 frame) before the reading moved.
+        self.blackbox=BlackBox('bridge');self._jump_seen=False;self._bb_imu_ns=None
         self.pitch_slip=PitchSlipMonitor();self.yaw_slip=YawSlipMonitor()
         self.slip_warnings=[];self.slip_error=None
         self.stage_lost=None  # hard slip (stage not following the motor): the motion owner revokes (bench 2026-11-25)
@@ -102,8 +107,19 @@ class RealMotionBackend:
             # Non-blocking: the background poller's newest status (request sent <=30 ms ago).
             value=self.status_poller.latest(self.POLLER_MAX_AGE_NS,now_ns=now)
             if value is not None:
-                self.status_cache=value;self._refreshed_ns=now;return
-        self.status_cache=self.serial.status();self._refreshed_ns=self.clock()
+                self.status_cache=value;self._refreshed_ns=now;self._check_serial_jump();return
+        self.status_cache=self.serial.status();self._refreshed_ns=self.clock();self._check_serial_jump()
+
+    def _check_serial_jump(self):
+        """A new position-jump report from the serial owner dumps this side's black box (once per report). The first
+        status adopts whatever the serial owner already holds: an old report must not dump again per new backend."""
+        status=self.status_cache if isinstance(self.status_cache,dict) else {}
+        jump=status.get('position_jump')
+        seen=jump.get('wall_ns') if isinstance(jump,dict) else None
+        if self._jump_seen is False:self._jump_seen=seen;return
+        if seen is not None and seen!=self._jump_seen:
+            self._jump_seen=seen
+            self.blackbox.dump('serial owner reported: '+str(jump.get('message')),serial_jump=jump)
 
     def _lease(self,token,now_ns,expires_ns):
         self.revision+=1
@@ -354,6 +370,8 @@ class RealMotionBackend:
                     if db>0 and last_target is not None and abs(target-last_target)<db:
                         target=last_target;held_axes.add(a.address)
             self._sent_targets()[a.address]=target  # survives sessions (see f5_null seeding)
+            self.blackbox.record('cmd',addr=a.address,rate=round(rate,4),speed=speed,acc=envelope.accel_byte,
+                target=round(target,5),limit_mode=limit_mode)
             writes.append(TimedSerialWrite(address=a.address,function=245,lead_ns=lead_ns,
                 payload=f5.encode_payload(speed,envelope.accel_byte,f5.rad_to_counts(a,target))))
         # Every check above ran for this tick. An unchanged hold (zero rate, same targets) written <100 ms ago is
@@ -572,6 +590,14 @@ class RealMotionBackend:
             if imu is not None:
                 gx,gy,gz=imu.gyro
                 self._imu_yaw_rate=imu_yaw_rate(gx,gz,sum(ups)/len(ups),self.imu_mount)
+                box=getattr(self,'blackbox',None)
+                if box is not None:  # evidence only: a recording problem must never disable the slip check
+                    try:
+                        if imu.t_ns!=getattr(self,'_bb_imu_ns',None):
+                            self._bb_imu_ns=imu.t_ns
+                            box.record('imu',imu_t_ns=imu.t_ns,gyro=[round(v,4) for v in imu.gyro],yaw_rate=self._imu_yaw_rate)
+                    except Exception:  # noqa: BLE001
+                        pass
             else:self._imu_yaw_rate=None
             if not tun.slip_monitor and not tun.coupling_warning:return
             t=now_ns/1e9;warnings=[]

@@ -99,6 +99,11 @@ def main(argv=None):
     config=RecorderConfig.from_mapping(bundle.mutable_copy())
     if args.check:print(json.dumps(dict(resident=True,starts_recording=False,device_access=False)));return 0
     owner=RecordingSessions(config);context=keepalive_context();sockets={}
+    if config.auto_start:
+        # Always-on flight data (user 2026-12-02: the yaw spins left no recording). The panel/UI toggle still works;
+        # a recorder restart (crash, reboot) starts a fresh session instead of leaving nothing running.
+        try:owner.command(RecordingCommand(request_id='boot-auto-start',on=True,expected_revision=0))
+        except (ValueError,OSError) as exc:print(f'[recorder] auto start failed: {exc}',flush=True)
     settings=resident_settings('tools.resident_recorder',paths,bundle)
     commands=context.socket(zmq.REP);commands.setsockopt(zmq.LINGER,0)
     stop=install_signal_handlers();deadline=None if args.duration_s is None else time.monotonic()+args.duration_s

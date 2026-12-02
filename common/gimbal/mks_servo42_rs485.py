@@ -27,7 +27,7 @@ import math
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Iterable, Optional, Tuple
+from typing import Callable, Iterable, Optional, Tuple
 
 import serial
 
@@ -101,6 +101,20 @@ class RS485Bus:
     max_retries: int = 1
     last_tx_monotonic_ns: Optional[int] = field(default=None, init=False)
     last_tx_complete_monotonic_ns: Optional[int] = field(default=None, init=False)
+    # Black box hook (common.blackbox): tap(direction, addr, func, data, note) for every frame on the wire --
+    # 'tx' as sent, 'rx' as received, 'rxerr' for a failed reply with whatever was read. A tap that raises is
+    # dropped; recording must never break a bus transaction.
+    tap: Optional[Callable[..., None]] = field(default=None, init=False, repr=False, compare=False)
+
+    def _tap(self, direction: str, addr: Optional[int], func: int, data: bytes, note: Optional[str] = None) -> None:
+        tap = self.tap
+        if tap is None:
+            return
+        try:
+            tap(direction, addr, func, bytes(data), note)
+        except Exception:  # noqa: BLE001
+            self.tap = None
+            logger.warning("RS485 tap raised; black box tap removed", exc_info=True)
 
     def __post_init__(self) -> None:
         self._serial = serial.Serial(
@@ -228,6 +242,7 @@ class RS485Bus:
                 self._serial.write(frame)
                 self._serial.flush()
                 self.last_tx_complete_monotonic_ns = time.monotonic_ns()
+                self._tap("tx", addr & 0xFF, func & 0xFF, frame)
 
                 if not response_expected:
                     return b""
@@ -244,12 +259,14 @@ class RS485Bus:
                 )
                 if self._crc8(resp[:-1]) != resp[-1]:
                     raise RS485CRCError("CRC mismatch on RS485 response")
+                self._tap("rx", addr & 0xFF, func & 0xFF, resp)
 
                 return bytes(resp[3:-1])
             except (TimeoutError, RS485Error) as exc:
                 resp_hex = None
                 if resp is not None:
                     resp_hex = " ".join(f"0x{b:02x}" for b in resp)
+                self._tap("rxerr", addr & 0xFF, func & 0xFF, resp or b"", f"{type(exc).__name__}: {exc}")
                 logger.warning(
                     "RS485 command failed (attempt %d/%d) addr=0x%02X func=0x%02X data=%s expect_reply=%s resp=%s: %s",
                     attempt,
@@ -321,6 +338,7 @@ class RS485Bus:
         self._serial.write(frame)
         self._serial.flush()
         self.last_tx_complete_monotonic_ns = time.monotonic_ns()
+        self._tap("tx", None, MULTI_COMMAND_START, frame)
 
 
 @dataclass

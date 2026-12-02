@@ -5,6 +5,7 @@ writes. Its bus factory is called only by an explicitly scoped authorization.
 All methods execute on the sole serial thread. The service wrapper owns I/O.
 """
 from common import hil_timing, soft_check
+from common.blackbox import BlackBox
 from collections import deque
 import glob
 import math
@@ -50,11 +51,20 @@ YAW_REZERO_TOLERANCE_COUNTS = 8
 
 class HilSerialOwner:
     STOP_REPROVE_NS=50_000_000  # stop-status re-proof rounds at most this often (stop())
+    # Position-jump guard (user 2026-12-02, after the yaw spins of the demonstration and 2026-11-30 12:23: the
+    # published yaw position moved 3.46 rad in one 13 ms sample). Tracking never moved more than 0.041 rad between
+    # two published samples (flight recorder, 3 sessions); the stage tops out near 0.5 rad/s commanded. A published
+    # step above BASE + RATE x dt (dt capped) is a reading/driver event, not motion: motors stop, evidence is kept.
+    JUMP_BASE_RAD=0.30
+    JUMP_RATE_RAD_S=1.5
+    JUMP_DT_CAP_S=1.0
 
-    def __init__(self, *, capable, bus_factory, grant_reader, boot_id, clock, session=None):
+    def __init__(self, *, capable, bus_factory, grant_reader, boot_id, clock, session=None, blackbox=None):
         if capable is not True:raise ValueError('resident HIL capability is disabled')
         self.bus_factory=bus_factory;self.grant_reader=grant_reader;self.boot_id=boot_id;self.clock=clock
         self.session=session or uuid.uuid4().hex
+        self.blackbox=blackbox if blackbox is not None else BlackBox('serial')
+        self._last_read={};self.position_jump=None
         self.runtime=None;self.grant=None;self.revoked=set();self.anchor=StepAnchor()
         self.feedback={};self.steps={};self.outcomes=deque(maxlen=64);self.fault=None;self._agreed_ns={}
         self.stop_requested_ns=None
@@ -73,7 +83,7 @@ class HilSerialOwner:
         try:
             if bus is not None and hasattr(bus,'close'):bus.close()
         except (OSError,ValueError):pass
-        self.runtime=None;self.feedback={};self.steps={};self.stall_samples={};self._agreed_ns={}
+        self.runtime=None;self.feedback={};self.steps={};self.stall_samples={};self._agreed_ns={};self._last_read={}
         self.anchor=StepAnchor();self.last_feedback_round=-1;self.paused=False;self.pause_started_ns=None
         self.stop_requested_ns=None
         self.fault=reason
@@ -123,6 +133,8 @@ class HilSerialOwner:
         # Sole lazy physical boundary. Tests inject an in-memory fake bus.
         bus=self.bus_factory()
         self._bus=bus
+        try:bus.tap=self.blackbox.bus_tap  # raw frames into the black box ring (RS485Bus.tap)
+        except AttributeError:pass
         if self.fault and self.fault.startswith('RS485 adapter replugged'):self.fault=None  # only our own
         owner=self
         class Outcomes:
@@ -236,7 +248,7 @@ class HilSerialOwner:
                 previous=self.feedback.get(cmd.addr)
                 rate=0. if previous is None else ((position-previous[1])*1e9/(stamp-previous[0])
                     if stamp>previous[0] else previous[2])
-                self.feedback[cmd.addr]=(stamp,position,rate)
+                self._publish_position(cmd.addr,stamp,position,rate)
         else:
             # Anchoring is numeric only; never writes a motor reference.
             # Soft mode: anchor without the F1 stop proof; yaw's driver reports 0x03 permanently (encoder not
@@ -262,7 +274,28 @@ class HilSerialOwner:
             previous=self.feedback.get(cmd.addr)
             rate=0. if previous is None else ((position-previous[1])*1e9/(stamp-previous[0])
                 if stamp>previous[0] else previous[2])
-            self.feedback[cmd.addr]=(stamp,position,rate)
+            self._publish_position(cmd.addr,stamp,position,rate)
+
+    def _publish_position(self,address,stamp,position,rate):
+        """Publish one position reading and judge it: a step no stage can make between two samples stops HIL."""
+        self.blackbox.record('read',addr=address,stamp_ns=stamp,pos=round(position,5))
+        last=self._last_read.get(address);self._last_read[address]=(stamp,position)
+        self.feedback[address]=(stamp,position,rate)
+        if last is None or stamp<=last[0] or self.stop_requested_ns is not None or self.yaw_released:return
+        dt=(stamp-last[0])/1e9;step=position-last[1]
+        if abs(step)>self.JUMP_BASE_RAD+self.JUMP_RATE_RAD_S*min(dt,self.JUMP_DT_CAP_S):
+            self._position_jump(address,step,dt)
+
+    def _position_jump(self,address,step,dt):
+        axes=getattr(getattr(self.grant,'envelope',None),'axes',())
+        axis=next((a.axis for a in axes if a.address==address),f'address {address}')
+        message=(f'{axis} position jumped {step:+.2f} rad in {dt*1000:.0f} ms, more than any stage can move: '
+                 f'motors stopped, black box saved')
+        path=self.blackbox.dump(message,address=address,axis=axis,step_rad=step,dt_s=dt)
+        self.position_jump=dict(address=address,axis=axis,step_rad=round(step,4),dt_s=round(dt,4),
+            wall_ns=time.time_ns(),monotonic_ns=self.clock(),black_box=path,message=message)
+        print(f'[serial] {message} ({path})',flush=True)
+        self.revoke(message)
 
     @property
     def AGREEMENT_MAX_AGE_NS(self):return hil_timing.tuning().ns('agreement_max_age_ms')
@@ -546,6 +579,8 @@ class HilSerialOwner:
         return dict(serial_session=self.session,boot_id=self.boot_id,real_capable=True,
             opened=runtime is not None,inhibited=runtime is None or runtime.fence.inhibited,
             yaw_released=self.yaw_released,pitch_level_raw=getattr(self,'pitch_level_raw',None),
+            position_jump=self.position_jump,
+            black_box=dict(dumps=self.blackbox.dumps,last=self.blackbox.last_path,error=self.blackbox.last_error),
             paused=self.paused,
             fault=self.fault,stopped=stopped,stop_requested_ns=self.stop_requested_ns,
             uncertain=runtime is not None and runtime.fence.uncertain_wire,

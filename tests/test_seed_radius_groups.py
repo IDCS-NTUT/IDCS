@@ -40,9 +40,15 @@ def test_textured_seed_box_is_fast_and_gives_the_same_refinement():
     pts = np.round(np.column_stack([rng.uniform(box[0] + 4, box[0] + box[2] - 4, 1750),
                                     rng.uniform(box[1] + 4, box[1] + box[3] - 4, 1750)]))
     scores = rng.uniform(1, 9, len(pts))
-    t0 = time.perf_counter(); report = refine_seed(box, pts, scores, min_points=6); fast = time.perf_counter() - t0
-    t0 = time.perf_counter(); radius_groups_loop(pts[np.lexsort((pts[:, 0], pts[:, 1], -scores))], 48.6)
-    slow = time.perf_counter() - t0
+    ordered = pts[np.lexsort((pts[:, 0], pts[:, 1], -scores))]
+
+    def best_of(fn, n=3):  # one sample flaked under a loaded full-suite run (2026-12-02); the minimum is the machine's real speed
+        times = []
+        for _ in range(n):
+            t0 = time.perf_counter(); out = fn(); times.append(time.perf_counter() - t0)
+        return min(times), out
+    fast, report = best_of(lambda: refine_seed(box, pts, scores, min_points=6))
+    slow, _ = best_of(lambda: radius_groups_loop(ordered, 48.6))
     assert report.reason in ('already tight', 'refined') or report.reason.startswith('refinement skipped')
     assert fast < 0.1, f'refine_seed took {fast * 1000:.0f} ms for 1750 corners'
     assert fast < slow / 3, (fast, slow)                      # the loop was ~300 ms on this size

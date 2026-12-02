@@ -52,6 +52,7 @@ class RecorderConfig:
     segment_s: float
     max_total_bytes: int
     streams: tuple[StreamSpec, ...]
+    auto_start: bool = False  # begin a session when the recorder service starts (Jetson: the black box, 2026-12-02)
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> "RecorderConfig":
@@ -72,7 +73,10 @@ class RecorderConfig:
             raise ValueError("recorder.segment_s must be in [10, 3600]")
         if not 0.1 <= max_gb <= 1000:
             raise ValueError("recorder.max_total_gb must be in [0.1, 1000]")
-        return cls(Path(str(section["root"])).expanduser(), segment_s, int(max_gb * 1e9), streams)
+        auto_start = section.get("auto_start", False)
+        if type(auto_start) is not bool:
+            raise ValueError("recorder.auto_start must be true or false")
+        return cls(Path(str(section["root"])).expanduser(), segment_s, int(max_gb * 1e9), streams, auto_start)
 
 
 def decode(payload: bytes) -> tuple[str | None, Any]:

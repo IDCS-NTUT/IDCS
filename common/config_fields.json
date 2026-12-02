@@ -573,6 +573,7 @@
   "presets.medium.shadows.enabled": {"tier": "restart", "types": ["bool"]},
   "presets.medium.shadows.resolution": {"integer": true, "tier": "restart", "types": ["number"]},
   "recorder": {"tier": "restart", "types": ["map"]},
+  "recorder.auto_start": {"tier": "restart", "types": ["bool"]},
   "recorder.max_total_gb": {"integer": true, "tier": "restart", "types": ["number"]},
   "recorder.root": {"tier": "restart", "types": ["str"]},
   "recorder.segment_s": {"integer": true, "tier": "restart", "types": ["number"]},

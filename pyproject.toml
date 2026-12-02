@@ -26,6 +26,10 @@ pc = [
 train = [
   "ultralytics>=8.3",
 ]
+sysid = [
+  "scipy>=1.10",
+  "matplotlib>=3.6",
+]
 jetson = [
   "opencv-python>=4.8",
   "osqp>=0.6",

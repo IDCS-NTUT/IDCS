@@ -16,6 +16,7 @@ from scipy import integrate, interpolate, optimize, signal
 from common.gimbal.slip_monitor import ImuMount, imu_yaw_rate
 from tools import analyze_sysid_nyquist as nyquist
 from tools import run_sysid_study_analysis as study
+from tools import stage_backlash_inertia as inertia
 from tools.fit_gimbal_response import (
     F5_LIMIT_MODEL, _axis_samples, _load_manifest, _simulate_discrete_sequence,
     load_sweep_samples, with_f5_limit_geometry,
@@ -41,6 +42,7 @@ FOLDS = 5
 BOOTSTRAPS = 120
 MAX_FIT_HZ = 4.
 GRID = np.geomspace(.1, 8., 400)
+CONTACT_GRID = np.unique(np.r_[np.geomspace(.005, 8., 145), np.geomspace(.07, 3., 180)])
 
 
 @dataclass(frozen=True)
@@ -51,8 +53,11 @@ class Run:
     time: np.ndarray
     angle: np.ndarray
     rate: np.ndarray
+    axis_gyro: np.ndarray
     grid: np.ndarray
     drive: np.ndarray
+    inertia_grid: np.ndarray
+    inertia_drive: np.ndarray
     turns: np.ndarray
     steps: tuple[tuple[float, float, float], ...]
     blocks: np.ndarray
@@ -83,6 +88,34 @@ class Structure:
                           (('stick-slip',) if self.snap else ()))
 
 
+@dataclass(frozen=True)
+class ContactStructure:
+    viscous: bool = False
+    coulomb: bool = False
+    delay: bool = False
+    fixed: tuple[tuple[str, float], ...] = ()
+
+    @property
+    def names(self):
+        names = ('width_rad', 'wn_rad_s', 'zeta', 'gain')
+        names += ('viscous_per_s',) if self.viscous else ()
+        names += ('coulomb_rad_s2',) if self.coulomb else ()
+        names += ('delay_s',) if self.delay else ()
+        return tuple(name for name in names if name not in dict(self.fixed))
+
+    @property
+    def label(self):
+        terms = ['backlash + inertia']
+        if self.viscous:
+            terms.append('viscous')
+        if self.coulomb:
+            terms.append('Coulomb')
+        if self.delay:
+            terms.append('delay')
+        terms.extend(f'{name} fixed at {value:.3g}' for name, value in self.fixed)
+        return ' + '.join(terms)
+
+
 PARAMETERS = {
     'gain': (.8, .1, 1.6),
     'tau_s': (.06, .002, .5),
@@ -92,6 +125,17 @@ PARAMETERS = {
     'width_rad': (.12, .002, .40),
     'snap_rad': (.02, .001, .10),
 }
+CONTACT_PARAMETERS = {
+    **PARAMETERS,
+    'gain': (.9, .45, 1.5),
+    'width_rad': (.10, 0., .45),
+    'wn_rad_s': (14., 3., 2 * np.pi * 12),
+    'zeta': (.25, 0., 1.5),
+    'viscous_per_s': (3., 0., 35.),
+    'coulomb_rad_s2': (1., 0., 16.),
+    'delay_s': (.025, 0., .15),
+}
+BASELINE = {'pitch': Structure(1), 'yaw': Structure(1, play=True)}
 
 
 def training_imu_mapping(raw, axis):
@@ -122,10 +166,10 @@ def training_imu_mapping(raw, axis):
     return dict(channel='xyz'[channel], sign=sign, pooled=pooled.tolist(), runs=records)
 
 
-def grid_for(t, angle):
+def grid_for(t, angle, dt=DT):
     if np.max(np.diff(t)) > 3 * np.median(np.diff(t)):
         raise ValueError('encoder gap exceeds three sample periods')
-    grid = np.arange(t[0], t[-1] + DT, DT)
+    grid = np.arange(t[0], t[-1] + dt, dt)
     drive = interpolate.PchipInterpolator(t, angle, extrapolate=False)(np.minimum(grid, t[-1]))
     return grid, drive
 
@@ -208,6 +252,7 @@ def load_run(raw, name, mapping):
     if np.max(np.diff(t)) > 3 * np.median(np.diff(t)):
         raise ValueError(f'{name}: unsupported IMU acquisition gap')
     grid, drive = grid_for(motor.t_output, motor.y)
+    high_grid, high_drive = grid_for(motor.t_output, motor.y, inertia.INTERNAL_DT)
     t, rate = t[keep], imu.y[keep]
     legacy_ramp = None
     steps = ()
@@ -222,7 +267,10 @@ def load_run(raw, name, mapping):
     else:
         blocks = ((t - t[0]) / 2.).astype(int)
     chirp_band = tuple(map(float, metadata['chirp'].split(',')[:2])) if metadata.get('chirp') else None
-    return Run(name, motor, imu, t, np.interp(t, motor.t_output, motor.y), rate, grid, drive,
+    channel = 'xyz'.index(mapping['channel'])
+    axis_gyro = sign * (xyz[keep, channel] - bias[channel])
+    return Run(name, motor, imu, t, np.interp(t, motor.t_output, motor.y), rate, axis_gyro,
+               grid, drive, high_grid, high_drive,
                turning_points(drive), steps, blocks, bias, int(rest.sum()),
                manifest['imu_bias']['std_rad_s'], chirp_band, legacy_ramp)
 
@@ -241,6 +289,14 @@ def stage_filter(params, t, position):
 
 
 def predict_rate(run, params, motor_angle=None, initial=None):
+    if params.get('contact'):
+        if motor_angle is None:
+            grid, drive = run.inertia_grid, run.inertia_drive
+        else:
+            grid, drive = grid_for(*motor_angle, dt=inertia.INTERNAL_DT)
+        if initial is None:
+            initial = params.get('initial_fractions', {}).get(run.name, 0.)
+        return inertia.sample_rate(params, grid, drive, run.time, initial)
     if motor_angle is None:
         grid, drive, turns = run.grid, run.drive, run.turns
     else:
@@ -250,8 +306,13 @@ def predict_rate(run, params, motor_angle=None, initial=None):
     return np.interp(run.time, grid, stage_filter(params, grid, pos))
 
 
-def parameters(model, values):
-    return dict(zip(model.names, map(float, values)))
+def parameters(model, values, runs=()):
+    result = dict(zip(model.names, map(float, values)))
+    if isinstance(model, ContactStructure):
+        result.update(model.fixed)
+        result.update(contact=True, initial_fractions={
+            run.name: float(value) for run, value in zip(runs, values[len(model.names):])})
+    return result
 
 
 def weights_for(runs, masks):
@@ -260,6 +321,8 @@ def weights_for(runs, masks):
 
 def fit_model(runs, model, masks, seed=None):
     weights = weights_for(runs, masks)
+    if isinstance(model, ContactStructure):
+        return fit_contact(runs, model, weights, seed)
     guess, low, high = np.array([PARAMETERS[key] for key in model.names]).T
 
     def residual(values):
@@ -285,6 +348,38 @@ def fit_model(runs, model, masks, seed=None):
     return min(fits, key=lambda result: result.cost).x
 
 
+def fit_contact(runs, model, weights, seed):
+    bounds = [CONTACT_PARAMETERS[key] for key in model.names] + [(0., -1., 1.)] * len(runs)
+    guess, low, high = np.array(bounds).T
+    span = high - low
+
+    def residual(normalized):
+        params = parameters(model, low + normalized * span, runs)
+        return np.concatenate([(predict_rate(run, params) - run.rate) * weight
+                               for run, weight in zip(runs, weights)])
+
+    def jacobian(x):
+        # Contact transitions are not differentiable at sample boundaries.
+        # Use a bounded, nonzero step even for parameters initialized at zero.
+        step = .0015
+        directions = np.eye(len(x)) * step
+        left, right = np.maximum(x - directions, 0.), np.minimum(x + directions, 1.)
+        return np.column_stack([(residual(b) - residual(a)) / (b[i] - a[i])
+                                for i, (a, b) in enumerate(zip(left, right))])
+
+    if seed is None:
+        seeds = [guess]
+        alternate = {'width_rad': .19, 'wn_rad_s': 30., 'zeta': .6, 'delay_s': .06}
+        seeds.append(np.array([alternate.get(name, value) for name, value in zip(model.names, guess)]
+                              + [0.] * len(runs)))
+    else:
+        seeds = [seed]
+    fits = [optimize.least_squares(residual, np.clip((x - low) / span, 0., 1.), jac=jacobian,
+                                  bounds=(0., 1.), max_nfev=45, ftol=5e-5, xtol=5e-5)
+            for x in seeds]
+    return low + min(fits, key=lambda result: result.cost).x * span
+
+
 def validation_error(runs, params, masks):
     return float(np.sqrt(np.mean([np.mean((predict_rate(run, params)[mask] - run.rate[mask])**2)
                                   for run, mask in zip(runs, masks) if np.any(mask)])))
@@ -295,11 +390,13 @@ def cv_score(runs, model):
     for fold in range(FOLDS):
         valid = [run.blocks % FOLDS == fold for run in runs]
         fit = fit_model(runs, model, [~mask for mask in valid])
-        params = parameters(model, fit)
+        params = parameters(model, fit, runs)
         fits.append(params)
         errors.append(validation_error(runs, params, valid))
     errors = np.asarray(errors)
-    return dict(model=model.label, parameters=len(model.names), fold_rmse_rad_s=errors.tolist(),
+    nuisance = len(runs) if isinstance(model, ContactStructure) else 0
+    return dict(model=model.label, parameters=len(model.names), nuisance_parameters=nuisance,
+                fold_rmse_rad_s=errors.tolist(),
                 fold_parameters=fits,
                 mean_rmse_rad_s=float(errors.mean()), se_rmse_rad_s=float(errors.std(ddof=1) / np.sqrt(FOLDS)))
 
@@ -317,11 +414,16 @@ def bootstrap_intervals(runs, model, values, count=BOOTSTRAPS):
     draws = np.asarray(refits)
     interval = np.quantile(draws, (.025, .975), axis=0).T
     correlation = None
-    if model.delay and model.order:
+    if model.delay and isinstance(model, Structure) and model.order:
         i = model.names.index('delay_s')
         name = 'tau_s' if model.order == 1 else 'wn_rad_s'
         correlation = float(np.corrcoef(draws[:, i], draws[:, model.names.index(name)])[0, 1])
-    return dict(zip(model.names, interval.tolist())), correlation
+    names = model.names
+    if isinstance(model, ContactStructure):
+        names += tuple(f'initial:{run.name}' for run in runs)
+        if model.delay and 'wn_rad_s' in names:
+            correlation = float(np.corrcoef(draws[:, names.index('delay_s')], draws[:, names.index('wn_rad_s')])[0, 1])
+    return dict(zip(names, interval.tolist())), correlation
 
 
 def identifiability(intervals, max_hz):
@@ -381,6 +483,119 @@ def select_model(runs, axis):
                         other_full_train_fits=rejected)
 
 
+def training_band(runs):
+    """Contiguous encoder-to-stage coherence support, pooled across a run pair."""
+    spectra = []
+    for run in runs:
+        sweep = run.imu
+        motor = np.interp(sweep.t_output, run.motor.t_output, run.motor.y)
+        response = nyquist.welch_response([replace(sweep, t_input=sweep.t_output, u=motor)], N_PER_SEGMENT)
+        spectra.append(response)
+    centres = spectra[0].frequency_hz
+    supported = np.logical_or.reduce([np.interp(centres, r.frequency_hz, r.coherence,
+                                               left=r.coherence[0], right=np.nan) >= COHERENCE
+                                      for r in spectra]) & (centres <= MAX_FIT_HZ)
+    indices = np.flatnonzero(supported)
+    groups = np.split(indices, np.flatnonzero(np.diff(indices) > 1) + 1)
+    main = max(groups, key=len)
+    if len(main) < 2:
+        raise ValueError('no contiguous training band')
+    return float(centres[main[0]]), float(centres[main[-1]])
+
+
+def contact_identifiability(intervals, band):
+    weak = {}
+    for name, (lo, hi) in intervals.items():
+        if name.startswith('initial:'):
+            if lo <= -.95 or hi >= .95:
+                weak[name] = 'initial clearance reaches a flank or is unconstrained'
+            continue
+        _, lower, upper = CONTACT_PARAMETERS[name]
+        tolerance = .015 * (upper - lower)
+        if name == 'wn_rad_s' and hi > 2 * np.pi * band[1]:
+            weak[name] = f'95% interval extends above the {band[1]:.2f} Hz coherent training band'
+        elif name == 'delay_s' and lo < inertia.INTERNAL_DT:
+            weak[name] = '95% interval reaches the 1 ms integration step'
+        elif lo <= lower + tolerance or hi >= upper - tolerance:
+            weak[name] = '95% interval approaches a search bound'
+    return weak
+
+
+def select_contact_model(runs, axis):
+    band = training_band(runs)
+    masks = [np.ones(len(run.time), dtype=bool) for run in runs]
+    baseline = BASELINE[axis]
+    old = parameters(baseline, fit_model(runs, baseline, masks))
+    old_cv = cv_score(runs, baseline)
+    candidates = [ContactStructure(viscous, coulomb, delay)
+                  for viscous, coulomb in ((False, False), (True, False), (False, True), (True, True))
+                  for delay in (False, True)]
+    scores, details = {}, {}
+
+    def assess(model):
+        if model not in scores:
+            scores[model] = cv_score(runs, model)
+            print(f'{axis}: {model.label}, CV {scores[model]["mean_rmse_rad_s"]:.4f}', flush=True)
+        return scores[model]
+
+    for candidate in candidates:
+        assess(candidate)
+    best = min(scores.values(), key=lambda row: row['mean_rmse_rad_s'])
+    cutoff = best['mean_rmse_rad_s'] + best['se_rmse_rad_s']
+
+    def rank(model):
+        row = scores[model]
+        error = row['mean_rmse_rad_s']
+        return (error > cutoff, len(model.names) if error <= cutoff else error, error)
+
+    # Re-rank after each restricted refit. Delay and friction may drop out
+    # independently. Fix a weak natural frequency using the training spectra.
+    while len(details) < len(scores):
+        model = min((trial for trial in scores if trial not in details), key=rank)
+        values = fit_model(runs, model, masks)
+        params = parameters(model, values, runs)
+        intervals, tradeoff = bootstrap_intervals(runs, model, values)
+        weak = contact_identifiability(intervals, band)
+        detail = dict(model=model.label, values=params, interval_95=intervals, unsupported=weak,
+                      fixed=dict(model.fixed), delay_dynamic_correlation=tradeoff)
+        details[model] = detail
+        physical_weak = {key for key in weak if not key.startswith('initial:')}
+        if not physical_weak:
+            break
+        fix = dict(model.fixed)
+        if 'wn_rad_s' in weak:
+            high_hz = intervals['wn_rad_s'][1] / (2 * np.pi)
+            if high_hz > band[1]:
+                reference_hz = band[1]
+            elif axis == 'pitch':
+                # Near the centre of the shoulder in the training chirp.
+                reference_hz = float(np.clip(2., *band))
+            else:
+                reference_hz = float(np.clip(high_hz, *band))
+            fix['wn_rad_s'] = 2 * np.pi * reference_hz
+        if 'zeta' in weak:
+            # With identifiable stage drag, let it supply the damping;
+            # otherwise use 1/sqrt(2), the flat second-order denominator reference.
+            fix['zeta'] = 0. if model.viscous and 'viscous_per_s' not in weak else .7071
+        restricted = ContactStructure(model.viscous and 'viscous_per_s' not in weak,
+                                      model.coulomb and 'coulomb_rad_s2' not in weak,
+                                      model.delay and 'delay_s' not in weak, tuple(sorted(fix.items())))
+        if restricted != model:
+            assess(restricted)
+    else:
+        model = min(details, key=rank)
+    selected = details[model]
+    overall = min([old_cv, *scores.values()], key=lambda row: row['mean_rmse_rad_s'])
+    overall_cutoff = overall['mean_rmse_rad_s'] + overall['se_rmse_rad_s']
+    preferred = (old_cv['model'] if old_cv['mean_rmse_rad_s'] <= overall_cutoff
+                 or scores[model]['mean_rmse_rad_s'] > overall_cutoff else selected['model'])
+    return old, selected['values'], dict(
+        baseline=dict(model=baseline.label, values=old), candidates=[old_cv, *scores.values()],
+        training_band_hz=band, one_se_threshold_rad_s=cutoff, overall_one_se_threshold_rad_s=overall_cutoff,
+        overall_preferred=preferred, selected=selected,
+        other_full_train_fits=[detail for trial, detail in details.items() if trial != model])
+
+
 def motor_replay(path, fixed):
     samples, _ = load_sweep_samples(path)
     samples = with_f5_limit_geometry(samples, _load_manifest(path.with_suffix('.json')))
@@ -435,11 +650,12 @@ def score(actual, predicted):
                 vaf_pct=float(100 * (1 - np.var(error) / variance)) if variance else None)
 
 
-def time_validation(raw, run, params, fixed):
+def time_validation(raw, run, params, fixed, sim=None):
     path = raw / (run.name + '.csv')
     predicted = predict_rate(run, params)
     # Replay the motor once across the whole recording to preserve play history.
-    sim = motor_replay(path, fixed)
+    if sim is None:
+        sim = motor_replay(path, fixed)
     motor = sim['t'], sim['theta_pred']
     chained = predict_rate(run, params, motor)
     stage_angle = angle_from_rate(run.time, run.rate)
@@ -469,8 +685,43 @@ def time_validation(raw, run, params, fixed):
         settle[round(start, 6)] = end
     return metrics, dict(time=run.time, angles=angles, stage_rate=run.rate, predicted_rate=predicted,
                          chained_rate=chained, motor_rate=np.gradient(run.angle, run.time),
+                         motor_angle_full=traces[1],
                          motor_model_rate=np.interp(run.time, sim['t'], sim['omega_pred']),
                          settle=list(settle.items()))
+
+
+def displacement_ratios(run, old_trace, new_trace):
+    """Signed step/settle displacement using 100 ms pre/post angle medians."""
+    t = run.time
+    imu_angle = angle_from_rate(t, run.axis_gyro)
+    traces = [run.angle, new_trace['motor_angle_full'], imu_angle]
+    traces.extend(angle_from_rate(t, overlay[key]) for overlay in (old_trace, new_trace)
+                  for key in ('predicted_rate', 'chained_rate'))
+    keys = ('measured', 'old_encoder', 'old_command', 'new_encoder', 'new_command')
+    strokes = []
+    for start, end, command in run.steps:
+        before = (t >= start - .1) & (t < start)
+        after = (t >= end - .1) & (t <= end)
+        if not np.any(before):
+            before[0] = True
+        if not np.any(after):
+            continue
+        d_motor, d_command, *delta = [float(np.median(x[after]) - np.median(x[before])) for x in traces]
+        motor_deltas = (d_motor, d_motor, d_command, d_motor, d_command)
+        strokes.append(dict(command_rate_rad_s=float(command), encoder_delta_rad=d_motor, command_delta_rad=d_command,
+                            **{key: d / motor if abs(motor) > .002 else None
+                               for key, d, motor in zip(keys, delta, motor_deltas)}))
+    bins = ((0., .3), (.3, .6), (.6, 1.))
+    groups = []
+    for lo, hi in bins:
+        for direction in (-1, 1):
+            group = [row for row in strokes if np.sign(row['command_rate_rad_s']) == direction
+                     and lo < abs(row['command_rate_rad_s']) <= hi]
+            values = {key: [row[key] for row in group if row[key] is not None] for key in keys}
+            groups.append(dict(rate_band=[lo, hi], direction=direction,
+                               n=len(group), **{key: float(np.mean(vals)) if vals else None
+                                               for key, vals in values.items()}))
+    return dict(strokes=strokes, groups=groups)
 
 
 def chirp_response(run, rate=None, motor_input=False):
@@ -527,6 +778,51 @@ def sine_validation(run, params, fixed):
                            predicted_minus_inverse_play=complex_dict(-linear / model) if abs(model) else None)
         rows.append(row)
     return rows
+
+
+def contact_sine_validation(raw, run, params, old, fixed):
+    rows = sine_validation(run, old, fixed)
+    sim = motor_replay(raw / (run.name + '.csv'), fixed)
+    chain_rate = predict_rate(run, params, (sim['t'], sim['theta_pred']))
+    encoder_rate = predict_rate(run, params)
+    sim_motor = replace(run.motor, y=np.interp(run.motor.t_output, sim['t'], sim['theta_pred']))
+    # Preserve the original dwell clocks and estimate every phasor using
+    # the same cycles and timestamps as in the measured FRF.
+    def replay_points(rate, motor):
+        gyro = replace(run.imu, y=np.interp(run.imu.t_output, run.time, rate))
+        return study.describing_points([(motor, gyro, run.noise)], DISCARD_CYCLES)
+
+    encoder, chain = replay_points(encoder_rate, run.motor), replay_points(chain_rate, sim_motor)
+    for row in rows:
+        f, amplitude = row['frequency_hz'], row['motor_amplitude_rad']
+        predicted = inertia.harmonic(params, f, amplitude)
+        point = chain.get(f)
+        e2e = point.gain * point.motor_gain if point is not None else complex(np.nan, np.nan)
+        measured_stage = row['measured_stage']
+        measured = row['measured']
+        row.update(old_stage_error=row.get('stage_error'), old_chained_error=row.get('chained_error'),
+                   predicted_stage=complex_dict(predicted), predicted=complex_dict(e2e),
+                   encoder_replay_stage=complex_dict(encoder[f].gain) if f in encoder else None,
+                   numeric_minus_inverse=complex_dict(-1 / predicted) if abs(predicted) > 1e-9 else None,
+                   stage_error=complex_error(complex(measured_stage['real'], measured_stage['imag']), predicted)
+                   if row['resolved'] else None,
+                   chained_error=complex_error(complex(measured['real'], measured['imag']), e2e)
+                   if row['resolved'] else None)
+    return rows
+
+
+def describing_loci(params, sine_rows):
+    amplitudes = np.geomspace(.04, .4, 72)
+    loci = []
+    for row in sine_rows:
+        if not row['resolved']:
+            continue
+        frequency = row['frequency_hz']
+        fundamental = [inertia.harmonic(params, frequency, amplitude) for amplitude in amplitudes]
+        loci.append(dict(frequency_hz=frequency, amplitude_rad=amplitudes.tolist(),
+                         minus_inverse=[complex_dict(-1 / h) if abs(h) > 1e-9 else None
+                                        for h in fundamental]))
+    return loci
 
 
 def chirp_validation(raw, run, params, fixed):
@@ -588,6 +884,56 @@ def margin_rows(axis, params, fixed, empirical, yaw_points):
     return results
 
 
+def amplitude_evidence(amplitude, sine_runs):
+    if amplitude is None:
+        return []
+    intervals = []
+    for rows in sine_runs:
+        supported = [row['resolved'] and abs(row['motor_amplitude_rad'] / amplitude - 1) <= .1 for row in rows]
+        for left, right, a, b in zip(rows, rows[1:], supported, supported[1:]):
+            if a and b:
+                intervals.append((left['frequency_hz'], right['frequency_hz']))
+    merged = []
+    for left, right in sorted(intervals):
+        if merged and left <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], right))
+        else:
+            merged.append((left, right))
+    return merged
+
+
+def nonlinear_margins(axis, params, old, fixed, empirical, holdout):
+    f = CONTACT_GRID
+    motor = study.candidate_response(fixed, f)
+    sines = [run['sine'] for run in holdout.values() if 'sine' in run]
+    # Include the measured motor amplitudes of the reference runs alongside
+    # the explicitly requested scenarios. The nominal command labels differ.
+    amplitudes = (.025, .05, .06, .12, .25, None) if axis == 'pitch' else (.05, .12, .25, None)
+    matched_reference = .06 if axis == 'pitch' else .12
+    rows, spectra = [], []
+    for amplitude in amplitudes:
+        settings = params if amplitude is not None else dict(params, width_rad=0., coulomb_rad_s2=0.)
+        stage = np.array([inertia.harmonic(settings, freq, .25 if amplitude is None else amplitude) for freq in f])
+        stage[abs(stage) < 1e-9] = 0.
+        plant = motor * stage
+        baseline = motor * stage_response(old, f, np.inf if amplitude is None else amplitude)
+        bands = amplitude_evidence(amplitude, sines)
+        spectra.append(dict(amplitude_rad=amplitude, evidence_bands_hz=bands,
+                            stage=[complex_dict(x) for x in stage], chained=[complex_dict(x) for x in plant]))
+
+        def supported(crossover):
+            return crossover is not None and any(lo <= crossover <= hi for lo, hi in bands)
+
+        for delay in DELAYS:
+            for kp in GAINS[axis]:
+                result, previous = [nyquist.stability_margins(f, study.loop_response(fr, f, kp, delay),
+                                                              np.ones(len(f)), 1) for fr in (plant, baseline)]
+                reference = empirical.get((axis, kp)) if delay == 70 and amplitude == matched_reference else None
+                rows.append(dict(amplitude_rad=amplitude, kp=kp, delay_ms=delay,
+                                 pm_in_band=supported(result['gain_crossover_hz']),
+                                 gm_in_band=supported(result['phase_crossover_hz']),
+                                 evidence_bands_hz=bands, empirical_70ms=reference, baseline=previous, **result))
+    return rows, dict(frequency_hz=f.tolist(), cases=spectra)
 def empirical_margins(raw, path=None):
     path = path if path is not None else raw.parent / 'analysis' / 'summary.json'
     if not path.is_file():
@@ -642,9 +988,10 @@ def run_study(raw, output, empirical_path=None):
     from tools import render_stage_plant_study as render
 
     output.mkdir(parents=True, exist_ok=True)
-    summary = dict(format='idcs.camera_stage_plant_study', version=1, raw_directory=str(raw),
+    summary = dict(format='idcs.camera_stage_plant_study', version=2, raw_directory=str(raw),
                    train=TRAIN, held_out=HOLDOUT, unresolved=UNRESOLVED,
-                   settings=dict(bootstrap_replicates=BOOTSTRAPS, folds=FOLDS, grid_dt_s=DT,
+                   settings=dict(bootstrap_replicates=BOOTSTRAPS, folds=FOLDS, baseline_dt_s=DT,
+                                 grid_dt_s=inertia.INTERNAL_DT,
                                  coherence_min=COHERENCE, nperseg=N_PER_SEGMENT, discard_cycles=DISCARD_CYCLES),
                    axes={})
     fits, overlays = {}, {}
@@ -652,9 +999,9 @@ def run_study(raw, output, empirical_path=None):
         print(f'{axis}: fitting on training recordings', flush=True)
         mapping = training_imu_mapping(raw, axis)
         runs = [load_run(raw, name, mapping) for name in TRAIN[axis]]
-        params, model = select_model(runs, axis)
+        old, params, model = select_contact_model(runs, axis)
         fixed, report, fit_path = fit_frozen_motor(raw, axis, output)
-        fits[axis] = mapping, runs, params, fixed, report, fit_path
+        fits[axis] = mapping, runs, old, params, fixed, report, fit_path
         result = dict(imu_mapping=mapping, selection=model, motor_model=fixed,
                       training_errors={run.name: score(run.rate, predict_rate(run, params)) for run in runs},
                       recordings={}, holdout={})
@@ -663,7 +1010,7 @@ def run_study(raw, output, empirical_path=None):
             result['ramp'] = stuck_metrics(runs[1], params)
     # No holdout recording is loaded until both model structures and parameters are frozen.
     empirical, summary['empirical_source'] = empirical_margins(raw, empirical_path)
-    for axis, (mapping, training, params, fixed, motor_report, fit_path) in fits.items():
+    for axis, (mapping, training, old, params, fixed, motor_report, fit_path) in fits.items():
         print(f'{axis}: scoring frozen models on held-out recordings', flush=True)
         result = summary['axes'][axis]
         names = HOLDOUT[axis] + (UNRESOLVED if axis == 'yaw' else ())
@@ -680,25 +1027,36 @@ def run_study(raw, output, empirical_path=None):
                     motor_report, fit_report_path=fit_path, validation_csv=path, axes_to_score=(axis,),
                     continuous=not is_step)
             if is_step:
-                data['time'], overlays[axis] = time_validation(raw, run, params, fixed)
+                sim = motor_replay(path, fixed)
+                data['baseline_time'], baseline_overlay = time_validation(raw, run, old, fixed, sim)
+                data['time'], overlays[axis] = time_validation(raw, run, params, fixed, sim)
+                overlays[axis]['baseline'] = baseline_overlay
+                data['displacement_ratios'] = displacement_ratios(run, baseline_overlay, overlays[axis])
+                alternate = [time_validation(raw, run, dict(params, initial_fractions={run.name: fraction}),
+                                             fixed, sim)[0] for fraction in (-1., 1.)]
+                data['initial_flank_sensitivity'] = [{key: row[key] for key in (
+                    'stage_rate', 'stage_angle', 'chained_rate', 'chained_angle')} for row in alternate]
                 data['legacy_stroke_gain'] = study.stroke_metrics(run.legacy_ramp)['stage_over_motor']
             elif 'sine' in run.name:
-                data['sine'] = sine_validation(run, params, fixed)
+                data['sine'] = contact_sine_validation(raw, run, params, old, fixed)
             else:
                 data['chirp'] = chirp_validation(raw, run, params, fixed)
         if axis == 'pitch':
             run = training[1]
-            measured = chirp_response(run)
-            result['train_chirp'] = [
-                dict(frequency_hz=float(f), measured=complex_dict(g), coherence=float(c), resolved=bool(c >= COHERENCE))
-                for f, g, c in zip(measured.frequency_hz, measured.gain, measured.coherence) if np.isfinite(g)]
+            result['train_chirp'] = chirp_validation(raw, run, params, fixed)
             gains = [abs(complex(point['measured_stage']['real'], point['measured_stage']['imag']))
                      for item in result['holdout'].values() for point in item.get('sine', []) if point['resolved']]
             result['pitch_median_stage_motor_sine_gain'] = float(np.median(gains))
         else:
             result['legacy_training_stroke_gain'] = study.stroke_metrics(training[0].legacy_ramp)['stage_over_motor']
-        yaw_points = result['holdout'].get('yaw-sine-0p25', {}).get('sine', [])
-        result['margins'] = margin_rows(axis, params, fixed, empirical, yaw_points)
+            result['describing_loci'] = describing_loci(params, result['holdout']['yaw-sine-0p25']['sine'])
+        run = training[0]
+        sim = motor_replay(raw / (run.name + '.csv'), fixed)
+        _, old_training = time_validation(raw, run, old, fixed, sim)
+        _, new_training = time_validation(raw, run, params, fixed, sim)
+        result['train_displacement_ratios'] = displacement_ratios(run, old_training, new_training)
+        result['margins'], result['frequency_response'] = nonlinear_margins(
+            axis, params, old, fixed, empirical, result['holdout'])
     summary['data_sufficiency'] = render.data_sufficiency(summary)
     (output / 'summary.json').write_text(
         json.dumps(study.finite_json(summary), indent=2, allow_nan=False) + '\n', encoding='utf-8')

@@ -1,6 +1,7 @@
 import csv
 import importlib.util
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -8,6 +9,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from tools import fit_gimbal_response as fit
 
@@ -370,3 +372,50 @@ fit._plot_diagnostics(samples=samples, fits=fits, out_dir=root / 'plots')
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _f5_limit_samples(*, step_n=25, settle_n=40, rate=0.6, dt=0.02, bounds=(-math.inf, math.inf), theta0=0.0):
+    samples = []
+    for i in range(step_n + settle_n):
+        phase, sid, u = ("step", 0, rate) if i < step_n else ("settle", 1, 0.0)
+        samples.append(fit.SweepSample(
+            "yaw", 230, "step", phase, sid, 0, 1, i * dt, u, theta0 if i == 0 else 0.0, 0.0, abs(rate), i,
+            u_requested=u, f5_bounds=bounds, f5_hold_threshold=0.125 * 2 * math.pi / 60))
+    return samples
+
+
+F5_LIMIT_COEFFS = dict(c_omega=0.5, c_u_pos=0.55, c_u_neg=-0.55, dt_s=0.02, a_decel=4.0, v_hold=0.02, deadband=0.0, bias=0.0)
+
+
+def test_f5_limit_model_overshoots_the_stop_and_creeps_back_to_the_latch():
+    seq = _f5_limit_samples()
+    sim = fit._simulate_f5_limit_sequence(seq, coeffs=F5_LIMIT_COEFFS, delay_s=0.0)
+    theta = sim["theta_pred"]
+    latch = theta[25]  # position at the first settle sample: where the F5 target is latched
+    peak = theta[25:].max()
+    assert peak > latch + 0.02  # inertia carries the stage past the latch (v ~0.66 rad/s, 4 rad/s^2)
+    assert abs(theta[-1] - latch) < abs(peak - latch)  # creeping back toward the latch
+    assert sim["omega_pred"][-1] <= 0.0
+
+
+def test_f5_limit_model_never_travels_past_the_recorded_bounds():
+    seq = _f5_limit_samples(bounds=(-0.05, 0.05), settle_n=5)
+    sim = fit._simulate_f5_limit_sequence(seq, coeffs=F5_LIMIT_COEFFS, delay_s=0.0)
+    assert sim["theta_pred"][:26].max() <= 0.05 + 1e-12
+
+
+def test_f5_limit_sequences_join_each_step_with_its_settle():
+    seq = _f5_limit_samples()
+    sequences = fit._f5_limit_sequences(seq)
+    assert len(sequences) == 1 and [s.phase for s in sequences[0]][24:26] == ["step", "settle"]
+
+
+def test_f5_limit_geometry_recovers_yaw_travel_bounds_from_the_manifest():
+    seq = _f5_limit_samples(step_n=2, settle_n=0)
+    manifest = {"actuation": "f5_limit", "rad_per_count": 0.0003834951969714103, "sign": 1, "start_counts": [-41],
+                "args": {"axis": "yaw", "yaw_travel_deg": 60.0, "microsteps": 128}}
+    out = fit.with_f5_limit_geometry(seq, manifest)
+    lo, hi = out[0].f5_bounds
+    assert lo == pytest.approx(-math.radians(59), abs=1e-3) and hi == pytest.approx(math.radians(59), abs=1e-3)
+    assert out[0].f5_hold_threshold == pytest.approx(0.125 * 2 * math.pi / 60)
+    assert fit.with_f5_limit_geometry(seq, {"actuation": "f5_lead"})[0].f5_bounds == (-math.inf, math.inf)

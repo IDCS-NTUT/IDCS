@@ -13,7 +13,7 @@ import csv
 import json
 import math
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
@@ -34,11 +34,14 @@ from common.gimbal.f5_follower import MODEL_NAME as F5_FOLLOWER_MODEL, F5Followe
 REPORT_FORMAT = "idcs.gimbal_response_fit"
 REPORT_VERSION = 1
 ACTIVE_PHASES = frozenset({"step", "random_step", "random-step", "prbs", "chirp", "sine"})
+F5_LIMIT_MODEL = "discrete-f5-limit"
+F5_LIMIT_PHASES = ACTIVE_PHASES | {"settle"}
 MODEL_CANDIDATES = (
     "continuous-derivative",
     "discrete-first-order",
     "discrete-first-order-deadband",
     "discrete-first-order-asymmetric",
+    F5_LIMIT_MODEL,
 )
 
 
@@ -59,6 +62,8 @@ class SweepSample:
     source_row: int
     # Requested axis rate (cmd_rate_rad_s): what the F5 reference integrates. u is the encoded speed.
     u_requested: float = math.nan
+    f5_bounds: tuple[float, float] = (-math.inf, math.inf)
+    f5_hold_threshold: float = 0.0
 
     @property
     def group_key(self) -> tuple[str, int, str, int, int, int]:
@@ -304,6 +309,32 @@ def _group_samples(samples: Sequence[SweepSample]) -> dict[tuple[str, int, str, 
     return groups
 
 
+def with_f5_limit_geometry(samples: Sequence[SweepSample], manifest: Optional[Mapping[str, Any]]) -> list[SweepSample]:
+    """Recover commanded travel targets in the capture's encoder coordinate frame."""
+    if not manifest or manifest.get("actuation") != "f5_limit":
+        return list(samples)
+    args = manifest.get("args") or {}
+    scale = _float(manifest.get("rad_per_count"))
+    sign = _float(manifest.get("sign"))
+    threshold = _float(manifest.get("speed_unit_rpm"), 0.125 if args.get("microsteps") == 128 else 1.0)
+    threshold *= 2 * math.pi / 60
+    bounds = (-math.inf, math.inf)
+    starts = manifest.get("start_counts") or []
+    if starts and scale > 0 and abs(sign) == 1:
+        start = float(starts[0])
+        inset = round(math.radians(1) / scale)
+        if args.get("axis") == "yaw" and "yaw_travel_deg" in args:
+            span = round(math.radians(float(args["yaw_travel_deg"])) / scale)
+            lo, hi = start - span, start + span
+        else:
+            lo, hi = (_float(args.get(key)) for key in ("pitch_min_a", "pitch_max_a"))
+            if args.get("pitch_motor") == "b" and sign > 0:
+                lo, hi = -hi, -lo
+        if hi - lo > 2 * inset:
+            bounds = tuple(sorted((sign * scale * (lo + inset - start), sign * scale * (hi - inset - start))))
+    return [replace(sample, f5_bounds=bounds, f5_hold_threshold=threshold) for sample in samples]
+
+
 def _axis_samples(samples: Sequence[SweepSample], axis: str) -> list[SweepSample]:
     return [sample for sample in samples if sample.axis == axis]
 
@@ -435,7 +466,28 @@ def _runs(samples: Sequence[SweepSample]) -> list[list[SweepSample]]:
 
 
 def _sequences_for(samples: Sequence[SweepSample], model_name: str) -> list[list[SweepSample]]:
-    return _runs(samples) if model_name == F5_FOLLOWER_MODEL else _sequences(samples)
+    if model_name == F5_FOLLOWER_MODEL:
+        return _runs(samples)
+    if model_name == F5_LIMIT_MODEL:
+        return _f5_limit_sequences(samples)
+    return _sequences(samples)
+
+
+def _f5_limit_sequences(samples: Sequence[SweepSample]) -> list[list[SweepSample]]:
+    """Pair each active group with its following settle, retaining the state at the transition."""
+    sequences: list[list[SweepSample]] = []
+    for group in sorted(_sequences(samples), key=lambda seq: seq[0].source_row):
+        first = group[0]
+        if first.phase not in F5_LIMIT_PHASES:
+            continue
+        if first.phase == "settle" and sequences:
+            last = sequences[-1][-1]
+            if (last.axis == first.axis and last.phase in ACTIVE_PHASES
+                    and first.setting_id == last.setting_id + 1 and first.t > last.t):
+                sequences[-1].extend(group)
+                continue
+        sequences.append(group)
+    return sequences
 
 
 def _sequences(samples: Sequence[SweepSample]) -> list[list[SweepSample]]:
@@ -771,6 +823,8 @@ def _simulate_discrete_sequence(
 ) -> dict[str, np.ndarray]:
     if model_name == F5_FOLLOWER_MODEL:
         return _simulate_follower_sequence(seq, coeffs=coeffs)
+    if model_name == F5_LIMIT_MODEL:
+        return _simulate_f5_limit_sequence(seq, coeffs=coeffs, delay_s=delay_s)
     t = np.asarray([sample.t for sample in seq], dtype=float)
     u = np.asarray([sample.u for sample in seq], dtype=float)
     theta_meas = np.asarray([sample.theta for sample in seq], dtype=float)
@@ -821,6 +875,101 @@ def _simulate_discrete_sequence(
         "omega_pred": omega,
         "failed": failed,
     }
+
+
+def _simulate_f5_limit_sequence(seq, *, coeffs, delay_s):
+    t, u, theta_meas, omega_meas = np.asarray([(x.t, x.u, x.theta, x.omega) for x in seq]).reshape(-1, 4).T
+    theta, omega = theta_meas.copy(), omega_meas.copy()
+    if not len(t):
+        return dict(t=t, u=u, theta_meas=theta_meas, omega_meas=omega_meas,
+                    theta_pred=theta, omega_pred=omega, failed=False)
+    pole = coeffs['c_omega']
+    gain_pos = coeffs['c_u_pos'] / (1 - pole)
+    gain_neg = -coeffs['c_u_neg'] / (1 - pole)
+    dt = np.diff(t)
+    poles = pole ** (dt / coeffs['dt_s'])
+    commands = np.interp(t[:-1] - delay_s, t, u)
+    lower, upper = seq[0].f5_bounds
+    threshold = seq[0].f5_hold_threshold
+    hold = None
+    for k, (duration, c, command) in enumerate(zip(dt, poles, commands)):
+        x, v = theta[k], omega[k]
+        request = _requested_rate(seq[k])
+        moving = abs(request) >= threshold if threshold else command != 0
+        if moving:
+            hold = None
+            dz = coeffs.get('deadband', 0.)  # rate lost to start-up / speed-field quantization
+            command_eff = math.copysign(max(abs(command) - dz, 0.), command)
+            target_rate = command_eff * (gain_pos if command >= 0 else gain_neg)
+            v_next = c * v + (1 - c) * target_rate
+            travel = duration * v_next
+            if travel >= 0:
+                travel = min(travel, max(0., upper - x))
+            else:
+                travel = max(travel, min(0., lower - x))
+            if travel != duration * v_next:
+                v_next = 0.
+        else:
+            if hold is None:
+                hold = x
+            decel = coeffs['a_decel']
+            braking = min(duration, abs(v) / decel) if x == hold or (x - hold) * v > 0 else 0.
+            stopped_at = x + v * braking - math.copysign(.5 * decel * braking**2, v)
+            if braking >= duration:
+                v_next = math.copysign(max(0., abs(v) - decel * braking), v)
+                travel = stopped_at - x
+            else:
+                error = hold - stopped_at
+                creep = min(abs(error), coeffs['v_hold'] * (duration - braking))
+                travel = stopped_at - x + math.copysign(creep, error)
+                v_next = math.copysign(coeffs['v_hold'], error) if creep < abs(error) else 0.
+        theta[k + 1], omega[k + 1] = x + travel, v_next
+    omega[1:] = np.divide(np.diff(theta), dt, out=np.zeros_like(dt), where=dt > 0)
+    return dict(t=t, u=u, theta_meas=theta_meas, omega_meas=omega_meas,
+                theta_pred=theta, omega_pred=omega, failed=False)
+
+
+def _fit_f5_limit_model(train, validation, train_keys, validation_keys, delay_values, theta_weight):
+    if least_squares is None:
+        return None
+    sequences = [seq for seq in _f5_limit_sequences(train) if len(seq) >= 2]
+    dt = float(np.median([b.t - a.t for seq in sequences for a, b in zip(seq, seq[1:])]))
+    if not dt > 0:
+        return None
+
+    def coefficients(params):
+        pole, gain_pos, gain_neg, decel, creep, dz = map(float, params)
+        return dict(c_omega=pole, c_u_pos=(1 - pole) * gain_pos, c_u_neg=-(1 - pole) * gain_neg,
+                    dt_s=dt, a_decel=decel, v_hold=creep, deadband=dz, bias=0.)
+
+    def objective(params, delay):
+        coeffs = coefficients(params)
+        residuals = []
+        for seq in sequences:
+            sim = _simulate_f5_limit_sequence(seq, coeffs=coeffs, delay_s=delay)
+            error = sim['theta_pred'] - sim['theta_meas']
+            # Encoder differences over several frames reject count and reply jitter.
+            lag = min(4, len(seq) - 1)
+            omega_error = (error[lag:] - error[:-lag]) / (sim['t'][lag:] - sim['t'][:-lag])
+            residuals.extend((max(theta_weight, .01) * error / .01, omega_error / .05))
+        return np.concatenate(residuals)
+
+    guess = [.45, 1.05, 1.05, 10., .018, .01]
+    # Score delay candidates on train-only replays before refining the strongest seeds.
+    delays = sorted(set(delay_values))
+    delays = sorted(delays, key=lambda delay: np.mean(objective(guess, delay)**2))[:5]
+    best = None
+    for delay in delays:
+        result = least_squares(objective, guess, args=(delay,), loss='soft_l1',
+                               bounds=([.001, .3, .3, .2, .013, 0.], [.97, 2., 2., 80., .03, .05]), max_nfev=150)
+        if best is None or result.cost < best[0]:
+            best = result.cost, delay, coefficients(result.x)
+    if best is None:
+        return None
+    _, delay, coeffs = best
+    metrics = [_discrete_metrics(data, coeffs=coeffs, delay_s=delay, model_name=F5_LIMIT_MODEL)
+               for data in (train, validation)]
+    return DiscreteModel(F5_LIMIT_MODEL, coeffs, delay, *metrics, [], train_keys, validation_keys)
 
 
 def _discrete_residual_arrays(
@@ -1289,6 +1438,27 @@ def _candidate_report_from_discrete(fit: DiscreteModel) -> dict[str, Any]:
     }
 
 
+def _fit_f5_limit_axis(samples, *, axis, delay_values, validation_fraction, theta_weight, load_counters):
+    """discrete-f5-limit candidate: only for captures whose manifest recorded f5_limit travel geometry."""
+    axis_data = _axis_samples(samples, axis)
+    if len(axis_data) < 8 or not any(math.isfinite(s.f5_bounds[0]) and s.f5_hold_threshold > 0 for s in axis_data):
+        return None
+    train, validation, train_groups, validation_groups = split_full_trace_by_active_groups(axis_data, validation_fraction)
+    if not train or not validation:
+        return None
+    # The static gain depends on the step rate and a 25 % group split starved the fit of rate coverage (gain 0.94
+    # instead of 1.11 on 2026-12-02 yaw: 20 mrad holdout error). Fit on every group of the training CSV; the internal
+    # 'validation' metrics are then in-sample, so qualification rests on the independent holdout CSV only.
+    model = _fit_f5_limit_model(axis_data, validation, train_groups, validation_groups, delay_values, theta_weight)
+    if model is None:
+        return None
+    warnings = _warnings_for_fit(
+        samples=axis_data, train_metrics=model.train_metrics, validation_metrics=model.validation_metrics,
+        params=model.params, load_counters=load_counters)
+    warnings.append('discrete-f5-limit is fitted on all training groups: its internal validation is in-sample')
+    return replace(model, warnings=warnings)
+
+
 def fit_axis_model_comparison(
     samples: Sequence[SweepSample],
     *,
@@ -1316,14 +1486,19 @@ def fit_axis_model_comparison(
     for model_name in MODEL_CANDIDATES:
         if model_name == "continuous-derivative":
             continue
-        candidate = _fit_discrete_model(
-            samples,
-            axis=axis,
-            model_name=model_name,
-            delay_values=delay_values,
-            validation_fraction=validation_fraction,
-            load_counters=load_counters,
-        )
+        if model_name == F5_LIMIT_MODEL:
+            candidate = _fit_f5_limit_axis(
+                samples, axis=axis, delay_values=delay_values, validation_fraction=validation_fraction,
+                theta_weight=theta_residual_weight, load_counters=load_counters)
+        else:
+            candidate = _fit_discrete_model(
+                samples,
+                axis=axis,
+                model_name=model_name,
+                delay_values=delay_values,
+                validation_fraction=validation_fraction,
+                load_counters=load_counters,
+            )
         if candidate is not None:
             candidates.append(candidate)
     follower = None
@@ -1347,7 +1522,10 @@ def fit_axis_model_comparison(
     reports.sort(key=lambda row: float(row["score"]))
     # F5 sweep data: only the follower realizes the F5 actuation the simulators now use; the
     # velocity models stay in the comparison for reference.
-    best = follower if follower is not None else min(candidates, key=candidate_score)
+    # f5_limit captures (manifest actuation 'f5_limit'): the discrete-f5-limit model is the one that realizes that actuation
+    # (limit targets, stop overshoot and creep back to the latch), so it is chosen by capture type, not by score.
+    f5_limit = next((c for c in candidates if getattr(c, 'name', None) == F5_LIMIT_MODEL), None)
+    best = follower if follower is not None else f5_limit if f5_limit is not None else min(candidates, key=candidate_score)
     if isinstance(best, AxisFit):
         return AxisFit(
             axis=best.axis,
@@ -1790,6 +1968,7 @@ def run(args: argparse.Namespace) -> int:
         max_reply_latency_ms=args.max_reply_latency_ms,
     )
     manifest = _load_manifest(manifest_path)
+    samples = with_f5_limit_geometry(samples, manifest)
     f5_lead_s = getattr(args, "f5_lead_s", None)
     if f5_lead_s is None and isinstance(manifest, Mapping) and manifest.get("actuation") == "f5_lead":
         f5_lead_s = float((manifest.get("args") or {}).get("lead_s", 0.1))

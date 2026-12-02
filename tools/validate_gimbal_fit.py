@@ -30,6 +30,8 @@ from tools.fit_gimbal_response import (
     _simulate_discrete_sequence,
     _simulate_sequence,
     load_sweep_samples,
+    with_f5_limit_geometry,
+    _load_manifest,
 )
 
 
@@ -196,6 +198,7 @@ def build_validation_report(
     axes_to_score: Sequence[str] = ("yaw", "pitch"),
 ) -> dict[str, Any]:
     samples, quality_filter = load_sweep_samples(validation_csv)
+    samples = with_f5_limit_geometry(samples, _load_manifest(validation_csv.with_suffix(".json")))
     if omega_reference not in ("smoothed", "measured"):
         raise ValueError("omega_reference must be 'smoothed' or 'measured'")
     limit_blocks = int(quality_filter.get("rejected_limit_blocked", 0))

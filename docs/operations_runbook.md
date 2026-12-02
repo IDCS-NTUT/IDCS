@@ -117,8 +117,8 @@ Motors (RS485 `/dev/ttyCH341USB0`, 256000 baud, MKS SERVO42/57D, F5 position mod
 ## 6. Releases, install, rollback
 - Code: worktree `IDCS/.claude/worktrees/candidate54` (branch claude/candidate54-20261125). Journal: the single
   `/home/idcs/Desktop/project/JOURNAL/journal.md` (outside git). Never push. Commits end with the Co-Authored-By trailer.
-- Older releases not referenced by recent sealed plans are packed in `IDCS-releases-archive/<release>.tar.zst`
-  (2026-11-29; `tar -I zstd -xf` into IDCS-releases/ to restore one, see the MANIFEST there).
+- Older releases not referenced by recent sealed plans are packed in `/home/idcs/archive/IDCS-releases-archive/<release>.tar.zst`
+  (2026-11-29, moved outside workspace 2026-12-02; `tar -I zstd -xf` into IDCS-releases/ to restore one, see the MANIFEST there).
 - Sealing: `tools/bench/release.sh PREV_N PREV_REL N REL` (stage from the previous stage script in
   `deployments/handoff/candidateN-YYYYMMDD/`, seal `deployments/managed/<REL>-sealed/four-host-plan.json`,
   `tools/pc_host_cutover.py --plan ... --action check|activate`, then HIL session drop-ins Pi -> PC -> Jetson).

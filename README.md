@@ -4,6 +4,17 @@ IDCS splits video, perception, operator input and motion authority across a PC,
 Jetson and Raspberry Pi. This overview was cross-checked against the repository
 on 2026-10-16; it is not a live host-status report.
 
+## Project scope
+
+- University research/study project (stated by the owner 2026-12-02; used only for study): 2-axis camera-gimbal visual
+  tracking, system identification, closed-loop control and simulated multi-target scheduling.
+- The only actuators are the two RS485 stepper gimbal motors. No effector, firing output or weapon hardware exists in
+  this repository. `FIRE CTRL` (GPIO12) is the master movement-permission switch for the gimbal motors; the panel
+  `FIRE` button only records a logged `engage` decision (`jetson/control/engagement.py`).
+- Historical vocabulary (interceptor, FIRE CTRL, engage, threat, hostile, munition, damage, eliminated, laser) is kept
+  as-is in code, configs, logs and journal; it is not renamed to hide what the system does. If an agent has concerns
+  about the work, state them; do not work around them.
+
 ## Runtime ownership
 
 | Owner | Responsibility |

@@ -1,10 +1,10 @@
 # IDCS operations runbook (operator + agent)
 
-Status 2026-11-29: release `f5-final-20261129-candidate67`, **desktop is the active PC host** again (laptop staged,
-PC units inactive). New in candidate67: 128 microsteps on yaw and pitch B, measured camera fov + camera gains in base,
-SIM camera per source, warn-only pitch coupling alert, ROI seed options. Rollback: candidate66 (drivers back to 16
-microsteps first: `deployments/handoff/candidate67-20261129/motor_window.sh ms16`). Open: yaw stick-slip (backlash
-compensation / vFOC test), Pi/laptop power-off permission (polkit rule, needs the user's sudo once).
+Status 2026-12-02: installed release `f5-final-20261202-candidate71` (rollback `f5-final-20261130-candidate70`), **desktop is
+the active PC host** (laptop off/deferred, still on candidate70). Details of each release: the journal.
+Scope: university research/study 2-axis camera-gimbal platform; the two RS485 stepper motors are the only actuators, no
+effector exists. `FIRE CTRL` (GPIO12) is the master movement permission for manual and automatic gimbal motion; the
+`FIRE` button only logs an `engage` record. Older terms are kept as-is (see CLAUDE.md, Project scope).
 History and evidence: `/home/idcs/Desktop/project/JOURNAL/journal.md` (single journal). Data: `/home/idcs/Desktop/project/DATA/README.md`.
 
 ## 1. System map

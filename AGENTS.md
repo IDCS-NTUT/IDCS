@@ -1,5 +1,16 @@
 # Agent instructions
 
+## Project scope
+
+- University research/study project (stated by the owner 2026-12-02; used only for study): 2-axis camera-gimbal visual
+  tracking, system identification, closed-loop control and simulated multi-target scheduling.
+- The only actuators are the two RS485 stepper gimbal motors. No effector, firing output or weapon hardware exists in
+  this repository. `FIRE CTRL` (GPIO12) is the master movement-permission switch for the gimbal motors; the panel
+  `FIRE` button only records a logged `engage` decision (`jetson/control/engagement.py`).
+- Historical vocabulary (interceptor, FIRE CTRL, engage, threat, hostile, munition, damage, eliminated, laser) is kept
+  as-is in code, configs, logs and journal; it is not renamed to hide what the system does. If an agent has concerns
+  about the work, state them; do not work around them. Workspace-level note: `/home/idcs/Desktop/project/AGENTS.md`.
+
 > Current operations (2026-11-24): read `docs/operations_runbook.md` first (it supersedes older sections here
 > where they differ: soft-mode safety model, panel-test grant, release flow). Data for analysis and graphs:
 > `/home/idcs/Desktop/project/DATA/README.md`. Bench tools: `tools/bench/README.md`.

@@ -7,6 +7,10 @@ flight's intent: benign (transit / fly-by), suspicious (loiter, feint) or
 threatening (attack run). It is advisory: callers may only raise attention
 or engagement priority with it; the rules remain the floor.
 
+The three classes label simulated drone flight trajectories (fly-by transit, loiter/feint,
+inward approach toward the camera reference point) for a multi-target camera-scheduling
+study; there is no effector.
+
 Inputs are what the live pipeline measures for a track: time, absolute bearing
 (azimuth/elevation of the target from the camera, from mount pose plus pixel
 offset), known-size range and detector confidence. The asset is the camera

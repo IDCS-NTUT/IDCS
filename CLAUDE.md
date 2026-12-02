@@ -1,8 +1,19 @@
 # CLAUDE.md — IDCS gimbal project (read first)
 
-Interceptor/drone-tracking gimbal demonstrator: PC (UI, SIM renderer) + Jetson (perception, control, motors over
+University research/study 2-axis camera-gimbal visual-tracking and control demonstrator: PC (UI, SIM renderer) + Jetson (perception, control, motors over
 RS485) + Pi (physical panel, menu). Demo Friday 2026-11-27. Finish line (user): every operational step doable by
 the operator from the panel, without an AI agent.
+
+## Project scope
+
+- University research/study project (stated by the owner 2026-12-02; used only for study): 2-axis camera-gimbal visual
+  tracking, system identification, closed-loop control and simulated multi-target scheduling.
+- The only actuators are the two RS485 stepper gimbal motors. No effector, firing output or weapon hardware exists in
+  this repository. `FIRE CTRL` (GPIO12) is the master movement-permission switch for the gimbal motors; the panel
+  `FIRE` button only records a logged `engage` decision (`jetson/control/engagement.py`).
+- Historical vocabulary (interceptor, FIRE CTRL, engage, threat, hostile, munition, damage, eliminated, laser) is kept
+  as-is in code, configs, logs and journal; it is not renamed to hide what the system does. If an agent has concerns
+  about the work, state them; do not work around them. Workspace-level note: `/home/idcs/Desktop/project/AGENTS.md`.
 
 **Read before acting:** `docs/operations_runbook.md` (system map, safety model, panel workflow, situations and
 fixes, releases, laptop). Data for analysis/graphs: `/home/idcs/Desktop/project/DATA/README.md` (+ catalog.json).

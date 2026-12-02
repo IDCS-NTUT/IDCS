@@ -3,6 +3,10 @@
 This module provides:
 1. A pure target-order planner that minimizes deterministic breakthrough damage.
 2. A runtime adapter that converts live detections into planner targets.
+
+It orders camera target selection across simulated multi-drone scenes. `damage_weight`,
+`engage` and `threat` are historical scoring terms of a camera-pointing study; there is no
+physical effector.
 """
 
 from __future__ import annotations

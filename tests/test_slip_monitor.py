@@ -264,9 +264,8 @@ def test_backlash_gets_the_imu_yaw_rate_with_the_slip_monitor_off(monkeypatch):
         fake = NS(imu=NS(latest=lambda now_ns: sample), imu_mount=ImuMount(), stage_lost='x', _imu_yaw_rate=None,
                   slip_warnings=[], slip_error=None, pitch_coupling=None)
         yaw = NS(address=1, axis='yaw', feedback_sign=1); pitch = [NS(address=3, axis='pitch', feedback_sign=1)]
-        RealMotionBackend._slip_check(fake, 1_000_000_000, {1: 0.0, 3: 0.0}, yaw, pitch)
+        RealMotionBackend._slip_check(fake, 1_000_000_000, {1: 0.0, 3: 0.0}, yaw, pitch, sample)
         assert fake.slip_error is None and fake.stage_lost is None
         assert fake._imu_yaw_rate is not None and abs(fake._imu_yaw_rate) > 0.1
-        fake.imu = NS(latest=lambda now_ns: None)
-        RealMotionBackend._slip_check(fake, 2_000_000_000, {1: 0.0, 3: 0.0}, yaw, pitch)
+        RealMotionBackend._slip_check(fake, 2_000_000_000, {1: 0.0, 3: 0.0}, yaw, pitch, None)
         assert fake._imu_yaw_rate is None                  # no sample: no stale rate

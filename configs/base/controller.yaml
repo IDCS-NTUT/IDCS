@@ -172,6 +172,14 @@ resident_hil:
     yaw_backlash_max_mrad: 175.0
     yaw_backlash_takeup_rad_s: 0.4
     yaw_backlash_adapt: false        # measured only (diag): the estimate includes the stage's 0.76 travel ratio (2026-11-30)
+    yaw_imu_gate: true               # 2026-12-02 sweep: stage gyro ends take-up at breakaway
+    yaw_breakaway_rad_s: 0.03
+    yaw_engage_samples: 2
+    yaw_stage_slope: 0.77
+    yaw_hold_rate_rad_s: 0.02          # held in the ±5 mrad dither replay up to Kp 4
+    yaw_min_breakaway_rate_rad_s: 0.10 # yaw-ramp: 0.05 rad/s stuck, 0.10 rad/s moved
+    yaw_stage_kd_s: 0.05             # damping reduces post-breakaway excursion on small replay steps
+    pitch_stage_kd_s: 0.20           # pitch B sine FRF, 70 ms camera delay: +8.3 degrees PM at Kp 5
     motion_multi_frame: false        # 0xFC frames made pitch oscillate on the bench (2026-11-24)
     strict_checks: false             # motion-quality checks warn instead of stopping (user 2026-11-24)
     sim_hil_pose_delay_ms: 70.0      # SIM HIL frames show the pose this long ago (feedback samples 20-47 ms apart)

@@ -9,8 +9,9 @@ Two groups:
              the budget check.
 
 Values come from ``resident_hil.limits`` / ``resident_hil.tuning`` in the configuration (registry: restart
-tier, bounded). Each process calls ``configure(config)`` once at startup; without it (tests, tools) the
-defaults below apply, which are the values the rehearsal of 2026-11-23 qualified.
+tier, bounded). Each process calls ``configure(config)`` once at startup. Tests and tools without
+configuration use the defaults below. The 2026-11-23 rehearsal qualified the timing budget. The
+2026-12-02 hardware sweeps inform the soft-mode stage compensation values.
 
 ``check_budget`` verifies the values fit together (renewals per permit, feedback age against the read
 cadence on the measured bus, command validity against the controller cadence) and is run by the grant
@@ -69,11 +70,19 @@ class HilTuning:
     f5_limit_targets: bool = True            # soft mode: F5 target at the travel limit, speed only (>= 1 RPM)
     yaw_backlash_mrad: float = 62.0          # soft mode: yaw lost motion compensated (0 = off); jetson.motion.backlash.
                                              # 62 mrad halves the stick-slip residual (camera ROI steps 2026-11-30)
-    yaw_backlash_max_mrad: float = 175.0     # upper bound of the IMU width estimate
+    yaw_backlash_max_mrad: float = 175.0     # width estimate and IMU-assisted take-up/floor travel cap
     yaw_backlash_takeup_rad_s: float = 0.4   # fastest gap take-up rate
     yaw_backlash_adapt: bool = False         # IMU estimate updates the width. Off (2026-11-30): it never ran before
                                              # (no IMU rate with the slip monitor off) and its estimate includes the
                                              # stage's 0.76 travel ratio (~120 instead of 62 mrad on 0.3 rad moves)
+    yaw_imu_gate: bool = True                # use fresh stage rates to stop reversal take-up
+    yaw_breakaway_rad_s: float = 0.03        # stage rate that indicates breakaway
+    yaw_engage_samples: int = 2              # consecutive new IMU samples in the commanded direction
+    yaw_stage_slope: float = 0.77            # moving stage/motor slope for reversal play measurements
+    yaw_hold_rate_rad_s: float = 0.02        # controller demand at or below this holds when IMU is fresh
+    yaw_min_breakaway_rate_rad_s: float = 0.10  # minimum motor demand while the stage is stuck (0 = off)
+    yaw_stage_kd_s: float = 0.05            # yaw stage-rate feedback (soft mode only)
+    pitch_stage_kd_s: float = 0.20          # pitch stage-rate feedback (soft mode only)
     command_deadband_mrad: float = 9.0       # soft mode: a sub-RPM F5 target within this of the last sent target is not
                                              # sent (the driver keeps holding); 0 = off. Bench 2026-11-25: 49-69 % of
                                              # SIM commands are sub-RPM and each became a short drive step (shake).

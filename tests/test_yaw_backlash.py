@@ -72,3 +72,84 @@ def test_a_reversal_after_a_partial_gap_crossing_is_not_measured():
     assert all(m == pytest.approx(0.11, abs=0.01) for m in b.measurements)
     simulate(b, 0.11, [0.30, -0.30])                 # full crossings measure normally again
     assert b.measurements and b.width == pytest.approx(0.11, abs=0.015)
+
+
+def gated_rate(b, request, motor, tick, gyro, *, sample_tick=None):
+    now = tick * 20_000_000
+    stamp = now if sample_tick is None else sample_tick * 20_000_000
+    b.stage(motor)
+    return b.rate(request, motor, 1., now_ns=now, imu_sample_ns=stamp, stage_rate=gyro)
+
+
+def test_imu_gated_partial_reversal_stops_on_distinct_same_direction_samples():
+    b = YawBacklash(.062, imu_gate=True, adapt=False)
+    gated_rate(b, .08, .15, 0, 0.)
+    gated_rate(b, .08, .18, 1, .05)
+    assert gated_rate(b, .08, .20, 2, .05) == .08
+    assert gated_rate(b, -.08, .2, 3, 0.) == -.4
+    assert gated_rate(b, -.08, .19, 4, -.03) < -.08
+    assert gated_rate(b, -.08, .188, 5, -.03, sample_tick=4) < -.08
+    assert gated_rate(b, -.08, .186, 6, +.04) < -.08   # opposing motion clears the streak
+    assert gated_rate(b, -.08, .18, 7, -.04) < -.08
+    assert gated_rate(b, -.08, .175, 8, -.04) == -.08
+    assert b.remaining(-1, .175) == pytest.approx(0.)
+    assert b.windup_limit is None
+    assert gated_rate(b, -.08, .175, 9, 0.) == -.08   # no second boost on the loaded side
+
+
+def test_full_reversal_is_boosted_beyond_legacy_width_and_tapers_before_cap():
+    b = YawBacklash(.062, imu_gate=True, adapt=False)
+    assert gated_rate(b, .09, 0., 0, 0.) == .4
+    gated_rate(b, .09, .06, 10, .09)
+    gated_rate(b, .09, .07, 11, .09)
+    assert gated_rate(b, -.09, .08, 12, 0.) == -.4
+    assert gated_rate(b, -.09, -.02, 13, 0.) == -.4   # already moved 100 mrad
+    assert gated_rate(b, -.09, -.07, 14, 0.) == pytest.approx(-.25)  # 150 mrad
+    assert gated_rate(b, -.09, -.076, 15, -.03) == pytest.approx(-.19)
+    assert gated_rate(b, -.09, -.08, 16, -.03) == -.09
+    assert b.windup_limit is None
+
+
+def test_stale_and_missing_samples_reproduce_fixed_width_after_a_gated_reanchor():
+    old = YawBacklash(.062, adapt=False)
+    new = YawBacklash(.062, imu_gate=True, adapt=False, hold_rate_rad_s=.02, min_breakaway_rate_rad_s=.1)
+    for tick, motor, gyro in ((0, .2, 0.), (1, .19, -.04), (2, .18, -.04)):
+        gated_rate(new, -.08, motor, tick, gyro)
+        old.stage(motor)
+    assert gated_rate(new, -.08, .18, 2, -.04) == -.08
+    for tick, gyro, stamp in ((3, None, 3), (8, -.04, 2), (9, -.04, 10)):
+        assert new.stage(.18) == old.stage(.18)
+        for request in (-.08, .01, 0.):
+            assert gated_rate(new, request, .18, tick, gyro, sample_tick=stamp) == old.rate(request, .18, 1.)
+            assert new.windup_limit is None
+
+
+def test_stiction_floor_holds_noise_and_cannot_extend_the_cap_after_a_partial_dither():
+    b = YawBacklash(.062, imu_gate=True, hold_rate_rad_s=.02, min_breakaway_rate_rad_s=.1,
+                    takeup_rate_rad_s=.10)
+    assert gated_rate(b, .02, 0., 0, 0.) == 0.
+    assert gated_rate(b, .03, 0., 1, 0.) == .10
+    assert b.windup_limit == (1, .175)
+    assert gated_rate(b, .03, .172, 2, 0.) == pytest.approx(.03)
+    assert gated_rate(b, .03, .175, 3, 0.) == 0.
+    assert gated_rate(b, -.03, .17, 4, 0.) == -.10
+    assert gated_rate(b, .03, .17, 5, 0.) == pytest.approx(.05)
+    assert b.windup_limit == (1, .175)
+    assert gated_rate(b, .03, .174, 6, .04) == .03   # floor drops on motion
+
+
+def test_slope_compensated_diagnostics_separate_reversal_from_moving_travel():
+    b = YawBacklash(.062, imu_gate=True, adapt=False, stage_slope=.77)
+    # 150 mrad take-up then 100 mrad motor travel at a 0.77 stage ratio.
+    b.observe(0, 0., 0., 0., bias_corrected=True)
+    for i in range(1, 26):
+        b.observe(i * 20_000_000, i * .01, .5, .5 * .77 if i > 5 else 0., bias_corrected=True)
+    for i in range(26, 45):
+        b.observe(i * 20_000_000, .25, 0., 0., bias_corrected=True)
+    for i in range(1, 27):
+        b.observe((44 + i) * 20_000_000, .26 - i * .01, -.5,
+                  -.5 * .77 if i > 16 else 0., bias_corrected=True)
+    for i in range(71, 90):
+        b.observe(i * 20_000_000, 0., 0., 0., bias_corrected=True)
+    assert b.stats()['reversal_play_mrad'] == [150.]
+    assert b.width == .062

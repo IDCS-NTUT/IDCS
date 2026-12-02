@@ -570,3 +570,180 @@ def test_the_configured_envelope_is_128_microsteps_on_yaw_and_pitch_b_only():
     path = load_config_bundle(resolve_config_paths('configs/base')).data['resident_hil']['envelope_file']
     env = json.loads(open(path).read())
     assert {a['address']: a['steps_per_rev'] for a in env['axes']} == {1: 25600, 3: 25600}   # pitch A never in it
+
+
+def stage_imu_fixture(monkeypatch, *, strict=False):
+    from dataclasses import replace
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from common import hil_timing
+    from common.resident_hil import HilEnvelope
+    from jetson.motion.hil_backend import RealMotionBackend
+    from jetson.motion.imu_sampler import ImuSample
+    from tests.test_resident_motion import token
+
+    tuning = replace(hil_timing.tuning(), strict_checks=strict, yaw_imu_gate=True, yaw_stage_kd_s=.05, pitch_stage_kd_s=.20,
+                     yaw_hold_rate_rad_s=.02, yaw_min_breakaway_rate_rad_s=.1, coupling_warning=False)
+    monkeypatch.setattr(hil_timing, 'tuning', lambda: tuning)
+    envelope = HilEnvelope.model_validate_json(Path('deploy/hil/envelope-yaw-b-20261129-ms128.json').read_text())
+    tok = token(backend='real')
+    grant = SimpleNamespace(serial_session='serial', envelope=envelope, expires_ns=hil.NOW + 10_000_000_000)
+    now = [hil.NOW]
+    status = dict(serial_session='serial', feedback={})
+    imu = [None]
+    writes = []
+    serial = SimpleNamespace(status=lambda: status, motion=writes.append)
+    backend = RealMotionBackend(serial, grant, bridge_session='bridge', clock=lambda: now[0],
+                                imu=SimpleNamespace(latest=lambda _: imu[0]))
+    backend.token = tok
+    backend.f5_null = 'verified'
+    backend.f5_ref = {1: 0., 3: 0.}
+    backend.f5_ref_ns = now[0]
+    bias = (.010, -.012, .008)
+    sequence = 0
+
+    def feedback(*, pos=(0., 0.), motor_rates=(0., 0.), gyro=(0., 0., 0.), age_ns=0):
+        now[0] += 20_000_000
+        status['feedback'] = {str(a): (now[0], p, r)
+                              for a, p, r in zip((1, 3), pos, motor_rates)}
+        imu[0] = None if gyro is None else ImuSample(now[0]-age_ns, (0., 0., 1.),
+                                                      tuple(b+g for b, g in zip(bias, gyro)))
+        return backend.sample(now[0])
+
+    def apply(yaw, pitch, reason='tracking'):
+        nonlocal sequence
+        sequence += 1
+        value = hil.command(tok, now=now[0], sequence=sequence, yaw_rate_rad_s=yaw,
+                            pitch_rate_rad_s=pitch, reason=reason)
+        receipt = backend.apply(value, now[0])
+        backend.pending = None   # the test captures transmitted batches without a concurrent serial owner
+        return receipt
+
+    for _ in range(30):
+        feedback()
+    return backend, feedback, apply, writes
+
+
+def test_fresh_bias_corrected_stage_rates_and_missing_or_stale_fallback(monkeypatch):
+    backend, feedback, _, _ = stage_imu_fixture(monkeypatch)
+    assert backend._stage_imu.bias == pytest.approx((.010, -.012, .008))
+    pose = feedback(pos=(.04, .03), motor_rates=(-.25, .30), gyro=(.04, .19, .12), age_ns=100_000_000)
+    # An old duplicate/out-of-order sample is never accepted, even inside the freshness window.
+    assert pose.pitch_rate == .30
+    pose = feedback(pos=(.04, .03), motor_rates=(-.25, .30), gyro=(.04, .19, .12))
+    assert (pose.yaw_rate, pose.pitch_rate) == pytest.approx((-.12, .19))
+    pose = feedback(pos=(.06, .05), motor_rates=(.25, .30), gyro=(0., .19, -.12), age_ns=100_000_001)
+    assert (pose.yaw_rate, pose.pitch_rate) == (.25, .30)
+    pose = feedback(pos=(.07, .06), motor_rates=(.25, .30), gyro=None)
+    assert (pose.yaw_rate, pose.pitch_rate) == (.25, .30)
+
+
+@pytest.mark.parametrize('axis_index', [0, 1])
+def test_stage_rate_sign_opposition_latches_off_for_both_axes(monkeypatch, capsys, axis_index):
+    from common import soft_check
+
+    backend, feedback, apply, _ = stage_imu_fixture(monkeypatch)
+    monkeypatch.setattr(soft_check, '_last', {})
+    gyro = (0., 0., .20) if axis_index == 0 else (0., -.20, 0.)
+    for i in range(8):
+        pose = feedback(pos=(.002*i, .002*i), motor_rates=(.10, .10), gyro=gyro)
+        if i < 6:
+            assert backend._stage_rates is None and not backend._stage_imu.sign_fault
+    assert backend._stage_imu.sign_fault and backend._stage_rates is None
+    assert pose.pitch_rate == .10
+    assert 'stage_imu_sign' in capsys.readouterr().out
+    feedback(pos=(.018, .018), motor_rates=(.1, .1), gyro=(0., .1, -.1))
+    assert backend._stage_rates is None  # later agreement cannot silently re-enable feedback
+    apply(.04, .04)
+    assert backend.last_rates[1] == .04
+    assert backend.yaw_backlash.windup_limit is None
+
+
+def test_f5_gated_takeup_uses_quantized_inward_bound_and_hold_stays_zero(monkeypatch):
+    from jetson.motion.hil_backend import HOLD_UNCHANGED
+
+    backend, feedback, apply, writes = stage_imu_fixture(monkeypatch)
+    feedback()
+    apply(-.04, .04)  # tiny compliant-stage motion calls for bounded take-up, not a travel-limit target
+    yaw = backend.grant.envelope.axes[0]
+    yaw_write = next(w for w in writes[-1].writes if w.address == yaw.address)
+    target = f5.counts_to_rad(yaw, f5.decode_payload(yaw_write.payload)[2])
+    assert -.175 <= target < -.174
+    assert backend.last_rates[0] < -.1
+    feedback(pos=(-.1749, .0))
+    apply(-.04, 0.)
+    assert abs(backend.last_rates[0]) <= .0011
+    feedback(pos=(-.175, .0))
+    apply(-.04, 0.)
+    assert backend.last_rates == (0., 0.)
+    feedback(pos=(-.175, .0), gyro=(0., .6, -.7))
+    apply(0., 0.)
+    mark = len(writes)
+    feedback(pos=(-.175, .0), gyro=(0., .6, -.7))
+    assert apply(0., 0.) is HOLD_UNCHANGED
+    assert backend.last_rates == (0., 0.) and len(writes) == mark
+
+
+def test_stage_damping_does_not_feed_back_into_acceleration_checks_or_manual(monkeypatch):
+    from common import soft_check
+
+    backend, feedback, apply, _ = stage_imu_fixture(monkeypatch)
+    before = soft_check.counts['accel']
+    for i in range(1, 5):
+        feedback(pos=(0., .02*i), motor_rates=(0., .5), gyro=(0., 1., 0.))
+        apply(0., .04*i)
+        assert backend.last_rates == (0., 0.)  # braking clamps at zero
+    feedback(pos=(0., .1), motor_rates=(0., .5), gyro=(0., .1, 0.))
+    apply(0., .20)
+    assert backend.last_rates == pytest.approx((0., .18))
+    assert backend.last_controller_rates == (0., .20)
+    assert soft_check.counts['accel'] == before
+    feedback(pos=(0., .12), motor_rates=(0., .5), gyro=(0., .6, 0.))
+    apply(.04, .24, reason='manual')
+    assert backend.last_rates[1] == .24
+    assert backend.yaw_backlash.windup_limit is None
+
+
+def test_accel_clamp_preserves_an_individual_axis_zero(monkeypatch):
+    from common import soft_check
+
+    backend, feedback, apply, _ = stage_imu_fixture(monkeypatch)
+    for i in range(1, 6):
+        feedback()
+        apply(.04*i, 0., reason='manual')
+    before = soft_check.counts['accel']
+    feedback()
+    apply(0., .5)
+    assert backend.last_controller_rates == (0., .5)
+    assert backend.last_rates == pytest.approx((0., .1))
+    assert soft_check.counts['accel'] == before+1
+
+
+def test_strict_checks_keep_raw_rates_with_compensation_tuned(monkeypatch):
+    backend, feedback, apply, _ = stage_imu_fixture(monkeypatch, strict=True)
+    pose = feedback(pos=(.03, .02), motor_rates=(.10, .10), gyro=(0., .20, -.20))
+    assert (pose.yaw_rate, pose.pitch_rate) == (.10, .10)
+    apply(.04, .04)
+    assert backend.last_rates == (.04, .04)
+    assert backend._stage_rates is None and not backend.yaw_backlash.enabled
+    feedback()
+    with pytest.raises(ValueError, match='acceleration exceeds'):
+        apply(.5, .5)
+
+
+def test_dragging_tuning_is_validated_at_restart_tier():
+    from common import hil_timing
+    from common.config import ConfigError, load_config_bundle, resolve_config_paths
+    from common.config_schema import tier, validate_fields
+
+    base = load_config_bundle(resolve_config_paths('configs/base')).data
+    validate_fields({'resident_hil': base['resident_hil']})
+    limits, tuning = hil_timing.from_config(base)
+    assert limits == hil_timing.HilLimits() and tuning.yaw_imu_gate
+    for key, invalid in dict(yaw_imu_gate=1, yaw_breakaway_rad_s=0, yaw_engage_samples=1.5,
+                             yaw_stage_slope=0, yaw_hold_rate_rad_s=-.1, yaw_min_breakaway_rate_rad_s=.6,
+                             yaw_stage_kd_s=-1, pitch_stage_kd_s=float('nan')).items():
+        assert tier(f'resident_hil.tuning.{key}') == 'restart'
+        with pytest.raises(ConfigError, match=key):
+            validate_fields({'resident_hil': {'tuning': {key: invalid}}})

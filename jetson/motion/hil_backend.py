@@ -11,7 +11,9 @@ import json
 import logging
 
 from common.serial_io.runtime_fence import SerialRuntimeBatch,SerialRuntimeLease,TimedSerialWrite,SerialRuntimeOutcome
+from jetson.control.stage_pose import StagePoseConfig
 from jetson.motion.backends import NoRetryFault,PoseSample,StopEvidence
+from jetson.motion.backlash import IMU_MAX_AGE_NS,YawBacklash
 from jetson.motion.serial_application import SerialMotionApplication
 from common.gimbal.slip_monitor import ImuMount,PitchSlipMonitor,YawSlipMonitor,imu_pitch_up_rad,imu_yaw_rate
 
@@ -27,6 +29,87 @@ class _HoldUnchanged:
 
 
 HOLD_UNCHANGED=_HoldUnchanged()
+
+
+class _StageImuRates:
+    """Rest-calibrated stage rates on the IMU clock, in the controller's axis frame."""
+
+    SIGN_OPPOSITION_NS = 120_000_000
+
+    def __init__(self, mount):
+        self.config = StagePoseConfig(mount=mount)
+        self.bias = (0., 0., 0.)
+        self.bias_ready = False
+        self.still_since = None
+        self.still_positions = None
+        self.last_ns = None
+        self.tilt = None
+        self.rates = None
+        self.opposition = [None, None]
+        self.sign_fault = False
+
+    def update(self, imu, positions, encoder_rates, still):
+        if imu is None:
+            self.still_since = None
+            self.opposition = [None, None]
+            return None
+        if self.last_ns == imu.t_ns:
+            return self.rates
+        if self.last_ns is not None and imu.t_ns < self.last_ns:
+            return None
+
+        cfg = self.config
+        dt_ns = 0 if self.last_ns is None else imu.t_ns - self.last_ns
+        self.last_ns = imu.t_ns
+        if dt_ns > IMU_MAX_AGE_NS:
+            self.still_since = None
+            self.opposition = [None, None]
+            dt_ns = 0
+        dt = dt_ns / 1e9
+        tilt = imu_pitch_up_rad(*imu.acc, cfg.mount)
+        self.tilt = tilt if not dt else self.tilt + min(1., dt / cfg.tilt_tau_s) * (tilt - self.tilt)
+
+        residual = tuple(value - bias for value, bias in zip(imu.gyro, self.bias))
+        if not still or max(map(abs, residual)) > cfg.static_gyro_rad_s:
+            self.still_since = None
+        elif (self.still_since is None or any(abs(p - start) > cfg.static_encoder_rad
+                                             for p, start in zip(positions, self.still_positions))):
+            self.still_since = imu.t_ns
+            self.still_positions = positions
+            if not self.bias_ready:
+                self.bias = imu.gyro
+        else:
+            weight = min(1., dt / cfg.bias_tau_s) if self.bias_ready else dt_ns / (imu.t_ns - self.still_since)
+            self.bias = tuple(bias + weight * delta for bias, delta in zip(self.bias, residual))
+            self.bias_ready |= imu.t_ns - self.still_since >= cfg.bias_ready_ns
+
+        self.rates = None
+        if not self.bias_ready or self.sign_fault:
+            return None
+        gx, gy, gz = (value - bias for value, bias in zip(imu.gyro, self.bias))
+        rates = (cfg.yaw_sign * imu_yaw_rate(gx, gz, self.tilt, cfg.mount), cfg.pitch_sign * gy)
+        for i, (stage_rate, motor_rate) in enumerate(zip(rates, encoder_rates)):
+            if not self.opposes(stage_rate, motor_rate):
+                self.opposition[i] = None
+                continue
+            direction = motor_rate > 0
+            previous = self.opposition[i]
+            if previous is None or previous[0] != direction:
+                self.opposition[i] = (direction, imu.t_ns)
+            elif imu.t_ns - previous[1] >= self.SIGN_OPPOSITION_NS:
+                self.sign_fault = True
+                axis = ('yaw', 'pitch')[i]
+                soft_check.check('stage_imu_sign', f'{axis} stage IMU rate opposes encoder motion. IMU rate feedback disabled.')
+                return None
+        # Fall back on contradictory samples immediately. A sustained disagreement latches the fallback.
+        if all(entry is None for entry in self.opposition):
+            self.rates = rates
+        return self.rates
+
+    def opposes(self, stage_rate, motor_rate):
+        threshold = self.config.sign_check_min_rate
+        return (motor_rate is not None and abs(motor_rate) >= threshold
+                and abs(stage_rate) >= threshold / 2 and stage_rate * motor_rate < 0)
 
 
 class RealMotionBackend:
@@ -67,20 +150,24 @@ class RealMotionBackend:
         # Coupling-slip warnings (never faults): encoders vs each other and vs the pitch-stage IMU.
         # imu: optional provider with latest(now_ns) -> ImuSample|None (jetson.motion.imu_sampler).
         self.imu=imu;self.imu_mount=ImuMount()
-        from jetson.motion.backlash import YawBacklash
         tun=hil_timing.tuning()
         # Kept on the serial owner like the sent F5 targets: the gap's side and the learned width are physical
         # and outlive a session (a new backend per enable reset the estimate, bench 2026-11-25).
         def fresh(width):
             return YawBacklash(width,max_width_rad=tun.yaw_backlash_max_mrad/1000,
-                takeup_rate_rad_s=tun.yaw_backlash_takeup_rad_s,adapt=tun.yaw_backlash_adapt)
+                takeup_rate_rad_s=tun.yaw_backlash_takeup_rad_s,adapt=tun.yaw_backlash_adapt and width>0,
+                imu_gate=bool(width) and tun.yaw_imu_gate,breakaway_rad_s=tun.yaw_breakaway_rad_s,
+                engage_samples=tun.yaw_engage_samples,stage_slope=tun.yaw_stage_slope,
+                hold_rate_rad_s=tun.yaw_hold_rate_rad_s,min_breakaway_rate_rad_s=tun.yaw_min_breakaway_rate_rad_s)
         if soft_check.strict():
             self.yaw_backlash=fresh(0.0)  # strict mode: no compensation
         else:
             store=self.serial.__dict__
             self.yaw_backlash=store.get('_idcs_yaw_backlash') or fresh(tun.yaw_backlash_mrad/1000)
             store['_idcs_yaw_backlash']=self.yaw_backlash
-        self._imu_yaw_rate=None;self.last_controller_rates=(0.,0.)
+        self._stage_imu=_StageImuRates(self.imu_mount)
+        self._imu_yaw_rate=None;self._stage_rates=None;self._stage_imu_ns=None;self._backlash_imu_ns=None
+        self.last_controller_rates=(0.,0.);self._ramped_rates=(0.,0.)
         # Black box (user 2026-12-02): commanded rates/targets and the stage IMU yaw rate for the last seconds. Dumped
         # when the serial owner reports a position jump, next to its own dump of the raw frames: together they say
         # whether the stage really spun (gyro) and what the driver was told (F5 frame) before the reading moved.
@@ -174,7 +261,7 @@ class RealMotionBackend:
 
     def apply(self,command,now_ns):
         if command.token!=self.token or self.stop_requested:raise ValueError('backend token revoked/differs')
-        if not any((command.intent.yaw_rate_rad_s,command.intent.pitch_rate_rad_s)) and any(self.last_rates):
+        if not any((command.intent.yaw_rate_rad_s,command.intent.pitch_rate_rad_s)) and any(self.last_controller_rates):
             # A zero command (controller hold, guard, stop) interrupted motion; the controller's ramp may resume
             # where it was, so resumed motion ramps up from zero at the envelope limit instead of faulting
             # (rehearsal 2026-11-23). A jump between two moving speeds without a zero still faults.
@@ -204,34 +291,45 @@ class RealMotionBackend:
                 if new*old>=0 and abs(new)<=abs(old):return False
                 if new*old<0:return abs(new)>step+1e-9
                 return abs(new)-abs(old)>step+1e-9
-            if any(too_fast(new,old) for new,old in zip(rates,self.last_rates)):
-                if not getattr(self,'ramp_from_hold',False):
-                    soft_check.check('accel',f'acceleration exceeds approved envelope (rates {tuple(round(r,4) for r in rates)} '
-                        f'from {tuple(round(r,4) for r in self.last_rates)} over {dt*1000:.1f} ms; '
-                        f'limit {envelope.acceleration_limit} rad/s^2)')  # soft: ramped below instead
-                # The backend itself held the motors (F5 null check) while the controller ramped: ramp up from
-                # the held rates at the envelope limit instead of faulting (rehearsal 2026-11-23). Only here.
-                rates=tuple(max(old-step,min(old+step,new)) for new,old in zip(rates,self.last_rates))
-            elif any(rates):self.ramp_from_hold=False  # cleared once motion resumed within the limit
-        elif any(rates):
+            if (not getattr(self,'ramp_from_hold',False)
+                    and any(too_fast(new,old) for new,old in zip(rates,self.last_controller_rates))):
+                soft_check.check('accel',f'acceleration exceeds approved envelope (rates {tuple(round(r,4) for r in rates)} '
+                    f'from {tuple(round(r,4) for r in self.last_controller_rates)} over {dt*1000:.1f} ms; '
+                    f'limit {envelope.acceleration_limit} rad/s^2)')
+            previous=self._ramped_rates
+            if any(too_fast(new,old) for new,old in zip(rates,previous)):
+                # Resume from a null/zero hold or continue a soft clamp using the unshaped ramp history.
+                ramped=tuple(math.copysign(min(abs(new),step+(abs(old) if new*old>0 else 0.)),new)
+                             if too_fast(new,old) else new for new,old in zip(rates,previous))
+            else:
+                ramped=rates
+                if any(rates):self.ramp_from_hold=False
+        else:
             # The first command gets at most one 20ms controller period.
+            ramped=rates
             if max(map(abs,rates))>envelope.acceleration_limit*.02:
                 soft_check.check('first_accel','first command exceeds approved acceleration')
                 cap=envelope.acceleration_limit*.02
-                rates=tuple(max(-cap,min(cap,r)) for r in rates)
-        # Yaw lost motion: cross the gap quickly when the demand points against it (jetson.motion.backlash);
-        # the controller's own rate is kept for the next acceleration check and the render model.
+                ramped=tuple(max(-cap,min(cap,r)) for r in rates)
         self.last_controller_rates=rates
-        rates=(self.yaw_backlash.rate(rates[0],pose.yaw,envelope.rate_limit),rates[1])
-        if envelope.actuation=='f5_lead':return self._apply_f5(command,rates,pose,now_ns)
+        self._ramped_rates=ramped
+        rates,yaw_bound=self._shape_rates(ramped,pose,now_ns,manual=command.intent.reason=='manual')
+        if envelope.actuation=='f5_lead':return self._apply_f5(command,rates,pose,now_ns,yaw_bound=yaw_bound)
         from common.gimbal.f6_speed import f6_level_for_rate,f6_level_speed_rad_s
         # Reserve the measured quantized pulse, which can be faster than a
         # small demand. Never use the unquantized request as a travel bound.
-        actual={a.address:a.motor_sign*f6_level_speed_rad_s(f6_level_for_rate(
-            rates[a.axis=='pitch']*a.motor_sign,a.gear_ratio,envelope.rate_limit),a.gear_ratio)
-            for a in envelope.axes}
         positions=(pose.yaw,pose.pitch)
         feedback_age=max(now_ns-pose.yaw_sample_ns,now_ns-pose.pitch_sample_ns)/1e9
+        yaw_cap=envelope.rate_limit
+        if yaw_bound is not None:
+            direction,endpoint=yaw_bound
+            headroom=direction*(endpoint-pose.yaw)-envelope.rate_limit*feedback_age
+            pulse_s=math.ceil(envelope.runtime_ms/10)*.01
+            yaw_cap=min(yaw_cap,max(0.,headroom/pulse_s))
+        caps=(yaw_cap,envelope.rate_limit)
+        actual={a.address:a.motor_sign*f6_level_speed_rad_s(f6_level_for_rate(
+            rates[a.axis=='pitch']*a.motor_sign,a.gear_ratio,caps[a.axis=='pitch']),a.gear_ratio)
+            for a in envelope.axes}
         margin=envelope.stop_margin_rad+envelope.rate_limit*feedback_age
         for index,(low,high) in enumerate(((envelope.yaw_min,envelope.yaw_max),(envelope.pitch_min,envelope.pitch_max))):
             # Reserve a complete timed pulse inside travel. A velocity input
@@ -244,7 +342,7 @@ class RealMotionBackend:
         from common.gimbal.f6_speed import encode_timed_speed_payload
         writes=tuple(TimedSerialWrite(address=a.address,payload=encode_timed_speed_payload(
             rates[a.axis=='pitch']*a.motor_sign,acc=envelope.accel_byte,gear_ratio=a.gear_ratio,
-            max_rate=envelope.rate_limit,runtime_ms=envelope.runtime_ms)) for a in envelope.axes)
+            max_rate=caps[a.axis=='pitch'],runtime_ms=envelope.runtime_ms)) for a in envelope.axes)
         self.sequence+=1
         batch=SerialRuntimeBatch(serial_session=self.grant.serial_session,bridge_session=self.bridge_session,
             token=self.token,sequence=self.sequence,issued_ns=now_ns,
@@ -257,6 +355,37 @@ class RealMotionBackend:
         self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
         return self.pending.submission
 
+    def _shape_rates(self,rates,pose,now_ns,*,manual):
+        if soft_check.strict():
+            return rates,None
+        tun=hil_timing.tuning()
+        envelope=self.grant.envelope
+        limit=envelope.rate_limit
+        bl=self.yaw_backlash
+        imu=self._stage_rates if not manual else None
+        fresh_yaw=0<=now_ns-pose.yaw_sample_ns<=envelope.feedback_max_age_ns
+        fresh_pitch=0<=now_ns-pose.pitch_sample_ns<=envelope.feedback_max_age_ns
+        if manual:
+            bl.reset_gate()  # manual travel can load either side of the coupling
+        damped=list(rates)
+        if imu is not None:
+            for i,(rate,stage_rate,motor_rate,kd,encoder_fresh) in enumerate(zip(
+                    rates,imu,(pose.yaw_rate,pose.pitch_rate),(tun.yaw_stage_kd_s,tun.pitch_stage_kd_s),
+                    (fresh_yaw,fresh_pitch))):
+                if rate and kd and encoder_fresh and not self._stage_imu.opposes(stage_rate,motor_rate):
+                    direction=math.copysign(1.,rate)
+                    # A counter-moving stage can add braking effort only if the motor confirms its direction.
+                    if rate*stage_rate>=0 or (motor_rate*stage_rate>0
+                            and abs(motor_rate)>=self._stage_imu.config.sign_check_min_rate):
+                        damped[i]=direction*max(0.,min(limit,direction*(rate-kd*stage_rate)))
+        # Shape yaw from the original demand so a damped zero can't hide a reversal or trigger the floor.
+        imu_ns=self._stage_imu_ns if fresh_yaw else None
+        yaw=bl.rate(rates[0],pose.yaw,limit,now_ns=now_ns,imu_sample_ns=imu_ns,
+                    stage_rate=imu[0] if imu is not None else None)
+        if yaw==rates[0]:
+            yaw=damped[0]
+        return (yaw,damped[1]),bl.windup_limit
+
     F5_NULL_CHECK_NS=150_000_000
     F5_NULL_TOLERANCE_COUNTS=10
     # Soft mode stops HIL beyond this: an F5 frame apart from the encoder defeats the travel limits (bench
@@ -266,7 +395,7 @@ class RealMotionBackend:
     F5_TRACK_RAD=0.035  # ~2 deg static allowance: loaded standing error was <= ~0.7 deg on the bench
     F5_TRACK_LAG_S=0.15  # plus |rate| x this: pitch starts ~35-60 ms late (bench 2026-11-22)
 
-    def _apply_f5(self,command,rates,pose,now_ns):
+    def _apply_f5(self,command,rates,pose,now_ns,*,yaw_bound=None):
         """Streamed F5 lead targets; see common.gimbal.f5_position.
 
         Each motor keeps a REFERENCE position, initialised to its measured position at activation and
@@ -321,6 +450,7 @@ class RealMotionBackend:
                                  f'fix: {fix}')
             if now_ns-self.f5_null['since']<self.F5_NULL_CHECK_NS:
                 axis_rates={a.address:0. for a in envelope.axes};rates=(0.,0.)
+                yaw_bound=None;self._ramped_rates=(0.,0.)
                 self.ramp_from_hold=True  # the controller's ramp continues meanwhile; see apply()
             else:
                 self.f5_null='verified'
@@ -351,6 +481,7 @@ class RealMotionBackend:
         moving_now={}
         for a in envelope.axes:
             rate=axis_rates[a.address];low,high=limits[a.axis]
+            bound=yaw_bound if a.axis=='yaw' else None
             ref=min(high,max(low,self.f5_ref[a.address]+rate*dt));self.f5_ref[a.address]=ref
             if abs(ref-positions[a.address])>self.F5_TRACK_RAD+abs(rate)*self.F5_TRACK_LAG_S:
                 soft_check.check('f5_divergence','F5 reference/encoder divergence (stall, collision or slip)')
@@ -363,17 +494,28 @@ class RealMotionBackend:
                 elif previous.get(a.address) and not rate:
                     # Coming to rest from a limit-target move: hold where the motor is, not at the reference.
                     ref=self.f5_ref[a.address]=positions[a.address];target=ref
-                elif rate and not previous.get(a.address):
+                elif rate and bound is None and not previous.get(a.address):
                     # Sub-RPM: a short-lead target within the command deadband of the last sent one is not sent.
                     db=hil_timing.tuning().command_deadband_mrad/1000.0
                     last_target=self._sent_targets().get(a.address)
                     if db>0 and last_target is not None and abs(target-last_target)<db:
                         target=last_target;held_axes.add(a.address)
+            target_counts=f5.rad_to_counts(a,target)
+            if bound is not None:
+                direction,endpoint=bound
+                # Bound the transmitted position too, including the limit-target shortcut and rounding.
+                endpoint=max(low,min(high,endpoint))
+                if direction*(f5.counts_to_rad(a,target_counts)-endpoint)>0:
+                    target_counts=f5.rad_to_counts(a,endpoint)
+                    if direction*(f5.counts_to_rad(a,target_counts)-endpoint)>0:
+                        target_counts-=direction*a.feedback_sign
+                    target=f5.counts_to_rad(a,target_counts)
+                self.f5_ref[a.address]=min(ref,target) if direction>0 else max(ref,target)
             self._sent_targets()[a.address]=target  # survives sessions (see f5_null seeding)
             self.blackbox.record('cmd',addr=a.address,rate=round(rate,4),speed=speed,acc=envelope.accel_byte,
                 target=round(target,5),limit_mode=limit_mode)
             writes.append(TimedSerialWrite(address=a.address,function=245,lead_ns=lead_ns,
-                payload=f5.encode_payload(speed,envelope.accel_byte,f5.rad_to_counts(a,target))))
+                payload=f5.encode_payload(speed,envelope.accel_byte,target_counts)))
         # Every check above ran for this tick. An unchanged hold (zero rate, same targets) written <100 ms ago is
         # not rewritten: the drivers hold their last target, and 50 Hz hold writes left room for only 2-3
         # feedback reads per tick (per-axis feedback 65-78 ms apart, rehearsal 2026-11-23).
@@ -403,7 +545,7 @@ class RealMotionBackend:
         # change > 0.1 rad/s, or at once when starting/stopping. 50 Hz writes of two axes left feedback ~45 ms
         # apart per axis and its age crossed 100 ms during motion (rehearsal 2026-11-23).
         last_write=getattr(self,'_last_motion_write',None)
-        if (any(rates) and self.pending is None and last_write is not None and any(last_write[0])
+        if (yaw_bound is None and any(rates) and self.pending is None and last_write is not None and any(last_write[0])
                 and 0<=now_ns-last_write[1]<self.MOTION_REWRITE_NS
                 and max(abs(a-b) for a,b in zip(rates,last_write[0]))<=self.MOTION_REWRITE_RATE):
             self.last_rates=rates;self.last_command_ns=now_ns;self.last_issued_ns=command.intent.issued_monotonic_ns
@@ -538,14 +680,36 @@ class RealMotionBackend:
         yaw=next(a for a in envelope.axes if a.axis=='yaw');pitch=[a for a in envelope.axes if a.axis=='pitch']
         if len(pitch)==2 and self._pitch_twist_fault(abs(values[pitch[0].address]-values[pitch[1].address]),now_ns):
             soft_check.check('dual_pitch','dual-pitch divergence')
-        self._slip_check(now_ns,values,yaw,pitch)
+        imu=self._read_imu(now_ns)
+        self._slip_check(now_ns,values,yaw,pitch,imu)
         motor_yaw=values[yaw.address];motor_yaw_rate=rates[yaw.address];bl=self.yaw_backlash
+        pitch_axis=pitch[0].address
+        pitch_stamp=min(stamps[a.address] for a in pitch)
+        motor_pitch_rate=rates[pitch_axis]
+        strict=soft_check.strict()
+        feedback_fresh={a:0<=now_ns-stamp<=envelope.feedback_max_age_ns for a,stamp in stamps.items()}
+        self._stage_rates=None;self._stage_imu_ns=None
+        if not strict:
+            still=(all(feedback_fresh.values()) and not any(self.last_rates)
+                   and max(map(abs,rates.values()))<bl.MOVE_RATE_RAD_S)
+            self._stage_rates=self._stage_imu.update(imu,tuple(values.values()),
+                (motor_yaw_rate if feedback_fresh[yaw.address] else None,
+                 motor_pitch_rate if feedback_fresh[pitch_axis] else None),still)
+            if self._stage_rates is not None:self._stage_imu_ns=imu.t_ns
         # Moves are segmented on the controller's commanded yaw rate: the step-count rate is a 20 ms finite
         # difference that flickers around zero at rest and split moves (no width measurement, bench 2026-11-25).
-        bl.observe(now_ns,motor_yaw,getattr(self,'last_controller_rates',(0.,0.))[0],self._imu_yaw_rate)
-        stage_yaw=bl.stage(motor_yaw)
+        if not strict:
+            if bl.imu_gate:
+                if self._stage_imu_ns is not None and self._stage_imu_ns!=self._backlash_imu_ns:
+                    self._backlash_imu_ns=self._stage_imu_ns
+                    bl.observe(self._stage_imu_ns,motor_yaw,self.last_rates[0],self._stage_rates[0],bias_corrected=True)
+                elif self._stage_imu_ns is None:
+                    bl.observe(now_ns,motor_yaw,self.last_rates[0],None,bias_corrected=True)
+            else:
+                bl.observe(now_ns,motor_yaw,self.last_controller_rates[0],self._imu_yaw_rate)
+        stage_yaw=motor_yaw if strict else bl.stage(motor_yaw)
         d=(1 if motor_yaw_rate>0 else -1) if motor_yaw_rate else 0
-        stage_yaw_rate=0.0 if (bl.enabled and bl.remaining(d,motor_yaw)>1e-4) else motor_yaw_rate
+        estimated_yaw_rate=0.0 if not strict and bl.fallback_remaining(d,motor_yaw)>1e-4 else motor_yaw_rate
         model=getattr(self,'render_model',None)
         if model is not None:
             commanded=getattr(self,'last_controller_rates',(0.,0.))
@@ -553,12 +717,12 @@ class RealMotionBackend:
             if truth is not None and truth.enabled:  # predict the motor; render_pose maps it to the true stage
                 model.observe('yaw',stamps[yaw.address],motor_yaw,motor_yaw_rate,commanded[0])
             else:
-                model.observe('yaw',stamps[yaw.address],stage_yaw,stage_yaw_rate,commanded[0])
-            model.observe('pitch',stamps[pitch[0].address],values[pitch[0].address],rates[pitch[0].address],commanded[1])
-        pitch_stamp=min(stamps[a.address] for a in pitch)
-        motor=PoseSample(now_ns,motor_yaw,values[pitch[0].address],motor_yaw_rate,rates[pitch[0].address],True,
+                model.observe('yaw',stamps[yaw.address],stage_yaw,estimated_yaw_rate,commanded[0])
+            model.observe('pitch',stamps[pitch_axis],values[pitch_axis],motor_pitch_rate,commanded[1])
+        motor=PoseSample(now_ns,motor_yaw,values[pitch_axis],motor_yaw_rate,motor_pitch_rate,True,
             stamps[yaw.address],pitch_stamp)
-        stage=PoseSample(now_ns,stage_yaw,values[pitch[0].address],stage_yaw_rate,rates[pitch[0].address],True,
+        stage_rates=self._stage_rates if self._stage_rates is not None else (estimated_yaw_rate,motor_pitch_rate)
+        stage=PoseSample(now_ns,stage_yaw,values[pitch_axis],*stage_rates,True,
             stamps[yaw.address],pitch_stamp)
         return motor,stage
 
@@ -576,7 +740,18 @@ class RealMotionBackend:
         if value is not None and self.yaw_backlash.enabled:value=dict(value,yaw_backlash=self.yaw_backlash.stats())
         return value
 
-    def _slip_check(self,now_ns,values,yaw,pitch):
+    def _read_imu(self,now_ns):
+        try:
+            imu=None if self.imu is None else self.imu.latest(now_ns)
+            if (imu is not None and 0<=now_ns-imu.t_ns<=IMU_MAX_AGE_NS and len(imu.acc)==len(imu.gyro)==3
+                    and all(math.isfinite(v) for v in (*imu.acc,*imu.gyro))):
+                return imu
+        except Exception as exc:  # noqa: BLE001 - a sensor failure falls back to the encoder
+            if self.slip_error is None:_LOG.warning('stage IMU unavailable: %r',exc)
+            self.slip_error=repr(exc)
+        return None
+
+    def _slip_check(self,now_ns,values,yaw,pitch,imu):
         # Warning-only: any failure here is recorded and must never affect motion.
         tun=hil_timing.tuning()
         if not tun.slip_monitor:
@@ -584,7 +759,6 @@ class RealMotionBackend:
         try:
             # axis value -> pitch-up radians, independent of the grant's chosen feedback sign
             ups=[PITCH_UP_COUNT_SIGN.get(x.address,-1)*x.feedback_sign*values[x.address] for x in pitch]
-            imu=None if self.imu is None else self.imu.latest(now_ns)
             # The yaw backlash width adapts from the stage IMU yaw rate (backlash.observe). It was computed only
             # inside the slip monitor, which is off since 2026-11-26, so the width never adapted (2026-11-30).
             if imu is not None:
@@ -648,6 +822,7 @@ class RealMotionBackend:
             return StopEvidence(True,'serial stopped')
         self.moved_since_proof=False
         self.stop_requested=True;self.activated=False;self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None
+        self.last_controller_rates=self._ramped_rates=(0.,0.)
         self.last_issued_ns=None
         self.f5_null=None;self.f5_ref=None
         self._stop_confirmed_ns=None
@@ -665,6 +840,7 @@ class RealMotionBackend:
 
     def pause(self):
         self.pending=None;self.last_rates=(0.,0.);self.last_command_ns=None;self.last_issued_ns=None
+        self.last_controller_rates=self._ramped_rates=(0.,0.)
         self.f5_null=None;self.f5_ref=None
         # The stop goes to the drivers at once; its proof gates resume (serial resume requires it), not the
         # pause call. Waiting here blocked the bridge loop ~30 ms and staled feedback (rehearsal 2026-11-23).

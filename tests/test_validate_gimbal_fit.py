@@ -118,3 +118,46 @@ def test_existing_low_range_fit_is_not_offline_control_qualified() -> None:
         "pitch:fit_command_coverage",
         "pitch:validation_command_coverage",
     }
+
+
+def test_continuous_replay_ignores_setting_ids_and_reanchors_only_angle(tmp_path: Path) -> None:
+    csv_path = tmp_path / "chirp.csv"
+    csv_path.write_text(
+        "axis,setting_id,elapsed_s,phase,profile,cmd_rate_encoded_rad_s,angle_rad,omega_rad_s\n"
+        + "".join(f"pitch,{i},{i / 16},chirp,chirp,{(-1)**i * .5},{i / 160},0\n"
+                  for i in range(49)),
+        encoding="utf-8",
+    )
+    fit = {
+        "source": {"csv": "training.csv"},
+        "axes": {"pitch": {"selected_model": "continuous-derivative",
+                           "parameters": {"a_u": 0., "a_f": 10., "bias": 0.}}},
+    }
+    options = dict(fit_report_path=tmp_path / "fit.json", validation_csv=csv_path,
+                   axes_to_score=("pitch",))
+    default = build_validation_report(fit, **options)
+    one_second = build_validation_report(fit, continuous=True, **options)
+    half_second = build_validation_report(fit, continuous=True, reanchor_s=.5, **options)
+    measured = build_validation_report(fit, continuous=True, omega_reference="measured", **options)
+
+    assert "scoring" not in default
+    assert default["axes"]["pitch"]["metrics"]["sample_count"] == 0
+    assert one_second["scoring"] == {"mode": "continuous", "angle_reanchor_s": 1.}
+    long = one_second["axes"]["pitch"]["metrics"]
+    short = half_second["axes"]["pitch"]["metrics"]
+    assert long["sample_count"] == short["sample_count"] == 48
+    assert long["theta_sample_count"] == 45
+    assert short["theta_sample_count"] == 42
+    assert long["omega_rmse"] == short["omega_rmse"]
+    assert short["theta_rmse"] < long["theta_rmse"]
+    assert measured["axes"]["pitch"]["metrics"]["omega_rmse"] == 0.
+
+
+def test_continuous_runs_respect_time_gaps_and_step_phases() -> None:
+    from types import SimpleNamespace
+    from tools.validate_gimbal_fit import _continuous_runs
+
+    phases = ("settle", "sine", "settle", "chirp", "chirp", "step", "settle", "sine")
+    times = (0., .02, .04, 1., 1.02, 1.04, 1.06, 1.08)
+    rows = [SimpleNamespace(t=t, phase=phase) for t, phase in zip(times, phases)]
+    assert _continuous_runs(rows) == [rows[:3], rows[3:5], rows[6:]]

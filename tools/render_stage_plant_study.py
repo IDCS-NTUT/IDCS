@@ -37,7 +37,7 @@ def pair(row, first, second, digits=2):
 def parameter_value(name, value):
     if name in ('tau_s', 'delay_s'):
         return f'{1000 * value:.2f} ms'
-    if name == 'width_rad':
+    if name in ('width_rad', 'gap_offset_rad'):
         return f'{1000 * value:.2f} mrad'
     if name == 'log_stiffness_ratio':
         return f'{value:.3f} ({math.exp(value):.2f}× stiffness ratio)'
@@ -110,15 +110,17 @@ def data_sufficiency(summary):
         ('Pitch model across steps and small sines',
          f'Clearance model misses {small_misses} resolved small-sine fundamentals' if small_misses else
          'Weak across profiles',
-         'Stroke-level gyro and rest tilt capture displacement. Direct stage angle would resolve fast flank transitions.'),
+         'The fused IMU captures stroke displacement. An independent angle reference would resolve fast flank transitions.'),
         ('Pitch constant load', load_status,
          'The fitted acceleration represents torque divided by stage inertia. Independent applied torque would separate load from friction.'),
         ('Pitch gravity / centre dependence', 'Open',
          'The three training centres span about 8°. This study uses one constant across that span.'),
-        ('Initial gap and absolute offset', 'Partial',
-         'One fraction per fit recording. The gyro and accelerometer comparisons provide relative offsets.'),
-        ('Pitch gyro angle at reversals', 'Supported by rest tilt',
-         'Consecutive-rest differences limit the effect of slow gyro drift.'),
+        ('Pitch contact state at segment start', 'Measured up to a fitted common offset',
+         'Fused angle minus gain-scaled encoder in the count frame. The bootstrap interval is conditional on the model.'),
+        ('Pitch fused stage angle', 'Gravity-referenced at rest',
+         'Rest and stroke checks use the same IMU. An independent angle sensor would qualify accuracy during fast motion.'),
+        ('Pitch model generalization', pitch_acceptance(summary)[1],
+         'Compare centred and state-informed encoder replay against twice the yaw step RMSE.'),
         ('Yaw sticking', 'Observed in the training ramp',
          'Repeat low-rate strokes near breakaway at several clearances.'),
         ('Yaw sine response', 'Three resolved frequencies',
@@ -136,8 +138,19 @@ def margin_cell(row):
     return ' / '.join(values)
 
 
+def margin_reference(axis, result, row):
+    if axis != 'pitch' or not row.get('sine_run'):
+        return row['empirical_70ms']
+    points = result['holdout'][row['sine_run']]['sine']
+    f = np.array([point['frequency_hz'] for point in points])
+    response = np.array([as_complex(point['measured']) for point in points])
+    resolved = np.array([point['resolved'] for point in points])
+    loop = study.loop_response(response, f, row['kp'], row['delay_ms'])
+    return nyquist.stability_margins(f, loop, resolved, 1.)
+
+
 def margin_table(summary):
-    lines = ['| Axis / motor amplitude | Kp (1/s) | 50 ms | 70 ms | 90 ms | Legacy at 70 ms | Empirical at 70 ms |',
+    lines = ['| Axis / motor amplitude | Kp (1/s) | 50 ms | 70 ms | 90 ms | Legacy at 70 ms | Measured at 70 ms |',
              '|---|---:|---:|---:|---:|---:|---:|']
     for axis, result in summary['axes'].items():
         margins = result['margins']
@@ -149,7 +162,7 @@ def margin_table(summary):
                     and item.get('sine_run') == row.get('sine_run')]
             values = [margin_cell(item) for item in refs]
             baseline = pair(row['baseline'], 'phase_margin_deg', 'gain_margin_db')
-            empirical = pair(row['empirical_70ms'] or {}, 'phase_margin_deg', 'gain_margin_db')
+            empirical = pair(margin_reference(axis, result, row) or {}, 'phase_margin_deg', 'gain_margin_db')
             lines.append(f'| {axis.title()} {margin_case_label(axis, row)} | {kp:g} | '
                          + ' | '.join(values) + f' | {baseline} | {empirical} |')
     return lines
@@ -168,7 +181,9 @@ def margin_comparison(summary):
     lines = []
     for axis, result in summary['axes'].items():
         for row in result['margins']:
-            ref = row['empirical_70ms']
+            if row['delay_ms'] != 70:
+                continue
+            ref = margin_reference(axis, result, row)
             if ref is None:
                 continue
             old = row['baseline']
@@ -206,38 +221,43 @@ def markdown(summary):
         'The 2026-12-02 sweeps and 2026-12-03 pitch ramps use 128 microsteps and F5 acceleration byte 230. '
         'The stage is driven either by measured encoder angle or by the frozen discrete F5-limit model. '
         'Recorded IMU acquisition times are corrected for the 5.9 ms filter delay. '
-        'Per-recording residual gyro bias is the median on late rest or settle rows with low encoder speed. '
-        'The rate fits use positive gyro Y for pitch and positive gyro Z with the established X/Z '
-        'tilt projection for yaw.', '',
+        'Pitch uses a forward-only complementary filter with gyro bias tracking, tilt and rotation-induced '
+        'acceleration compensation. Yaw retains its gyro projection and per-recording late-rest bias correction.', '',
         '## Fixed split and train-only model selection', '',
         '| Axis | Training | Holdout |', '|---|---|---|',
         *(f"| {a.title()} | {', '.join(summary['train'][a])} | {', '.join(summary['held_out'][a])} |"
           for a in axes),
         '', 'The yaw 0.05 and 0.12 rad nominal sines are unresolved. '
         'Both axes were frozen before any holdout replay. Fivefold blocked CV uses whole step-and-settle '
-        'and ramp-and-settle groups plus contiguous 2 s chirp blocks. Each recording contributes equally to the rate objective. '
-        'Recorded motor input and simulated state carry across block boundaries. Each training recording’s '
-        'initial state is optimized using its included blocks. The comparison uses the preceding gain + lag '
-        'fit from the original two pitch training recordings, while its CV row refits on the expanded split.', '',
+        'and ramp-and-settle groups plus contiguous 2 s chirp blocks. Each recording has equal weight. '
+        'Pitch replays each block independently with measured initial state. Yaw carries simulated state across blocks. '
+        'The historical pitch gain + lag comparison uses its original two training recordings.', '',
         'The contact model uses relative angle δ = scale × motor angle − stage angle. '
-        'The static gap offset is absorbed into the unobserved stage origin. For δ outside ±W/2, '
-        'the spring and dashpot act on signed penetration and its derivative. Their inertia-normalized '
-        'coefficients are ωₙ² and 2ζωₙ. Stage drag is b/J times rate, and the Coulomb term caps its '
-        'impulse at the momentum needed for sticking. Pitch preload adds a signed constant acceleration '
-        'a_load = torque/J before that impulse. Positive a_load accelerates in the +gyro Y convention. '
-        'The stage starts at rest, with its initial '
-        'position inside the gap fitted as one nuisance fraction per training recording. '
-        'An unseen recording starts at gap centre. Flank-start sensitivities are reported for holdout steps. '
+        'For yaw, the static gap offset is absorbed into the unobserved stage origin. For pitch, the '
+        'shared gap offset is fitted on the training split. Initial displacement is fused stage angle '
+        'minus the fitted gain times absolute encoder angle minus the fitted offset. The encoder angle '
+        'uses the signed starting count plus the recorded relative angle, interpolated onto the IMU clock. '
+        'Elastic flank penetration is '
+        'retained. The bias-corrected fused gyro supplies initial rate. The centred replay starts '
+        'each segment at zero displacement and rate. The state-informed F5 replay also observes '
+        'the initial encoder and uses the F5 model to drive the segment thereafter. '
+        'Outside the clearance, the contact spring and dashpot act on signed penetration and its derivative. '
+        'Stage drag is inertia-normalized. The Coulomb term caps its impulse at the momentum required for sticking, '
+        'and a signed constant load term represents torque divided by inertia. '
         'The state is integrated at 1 ms or finer and sampled at IMU acquisition times. '
         'Pitch compares symmetric contact with Coulomb, adds constant load, and adds load with viscous drag. '
         'Each is evaluated with a free contact frequency and with the historical 2 Hz reference.', '',
-        'For pitch, the one-standard-error cutoff is set by the best identifiable candidate, '
-        'including the gain + lag baseline fitted on the full training split. Within that cutoff '
-        'the lowest structural parameter count wins, with fold RMSE breaking ties. '
-        'Initial states are listed separately. When contact damping is weak, the restricted alternatives '
-        'use no contact damping with supported stage drag, or the flat second-order reference ζ = 1/√2.', '',
-        '| Axis | Candidate | Parameters + initial states | Mean fold RMSE ± SE (rad/s) |',
-        '|---|---|---:|---:|',
+        'For each pitch candidate, the fused objective uses segment-relative angle and bias-corrected '
+        'rate residuals. The gyro-rate objective uses the original rest-debiased gyro rate. Both train '
+        'from measured initial state and are evaluated on the same held-back fused angle and rate. The '
+        'joint validation RMS weights the angle divided by 0.25 s and the rate equally. The reference '
+        'with the smaller joint fold mean is chosen per candidate. The one-standard-error cutoff is set '
+        'by the best identifiable candidate, with structural parameter count and then joint fold RMSE '
+        'selecting within the cutoff. When contact damping is weak, the restricted alternatives use no '
+        'contact damping with supported stage drag, or the flat second-order reference ζ = 1/√2.', '',
+        '| Axis | Candidate | Parameters + nuisance | Fused target CV (rad/s equiv.) | '
+        'Gyro-rate fit on fused CV (rad/s equiv.) | Fit used |',
+        '|---|---|---:|---:|---:|---|',
     ]
     for axis, result in axes.items():
         selection = result['selection']
@@ -245,8 +265,14 @@ def markdown(summary):
             label = row['model']
             if label == selection['selected']['model']:
                 label = f'**{label}**'
+            references = row.get('fits_by_reference')
+            rms_keys = ('mean_rmse_rad_s', 'se_rmse_rad_s')
+            def cv_text(trial):
+                return ' ± '.join(f'{trial[key]:.4f}' for key in rms_keys)
+            fused, gyro = ((cv_text(references['fused']), cv_text(references['gyro_rate']))
+                           if references else ('—', cv_text(row)))
             lines.append(f"| {axis.title()} | {label} | {row['parameters']} + {row['nuisance_parameters']} | "
-                         f"{row['mean_rmse_rad_s']:.4f} ± {row['se_rmse_rad_s']:.4f} |")
+                         f"{fused} | {gyro} | {row.get('fit_reference', 'gyro_rate')} |")
     for axis, result in axes.items():
         sel = result['selection']
         lo, hi = sel['training_band_hz']
@@ -254,7 +280,8 @@ def markdown(summary):
         if axis == 'yaw':
             cutoffs = f"The contact cutoff is {sel['one_se_threshold_rad_s']:.4f} rad/s. {cutoffs}"
         lines.extend(['', f"**{axis.title()}.** The coherent training band is {lo:.2f}–{hi:.2f} Hz. "
-                      f"{cutoffs} Overall CV prefers **{sel['overall_preferred']}**."])
+                      f"{cutoffs} Overall CV prefers **{sel['overall_preferred']}** "
+                      f"with the **{sel['selected'].get('fit_reference', 'gyro_rate')}** fit."])
     lines.extend([
         '', '### Selected stage parameters', '',
         'Intervals are 95% percentile intervals from 120 within-recording block-bootstrap refits. '
@@ -289,7 +316,7 @@ def markdown(summary):
                   f"(95% interval {interval}), or **{fraction:+.2f}×** the Coulomb torque. "
                   f"{status.capitalize()}."])
     lines.extend([
-        '', '## Why the first-order and play-only models fail', '',
+        '', '## Settled displacement and contact dynamics', '',
         'After settling, a unit-scale rigid drive or linear lag gives equal stage and motor displacement. '
         'A constant gain scales every settled stroke by the same factor. Pure play can leave the stage '
         'behind on a monotone stroke and cannot carry the stage past the motor’s displacement. '
@@ -300,7 +327,7 @@ def markdown(summary):
         'use the explicitly defined rest windows and aggregation and differ from some of the reviewed values.', '',
         'Ratios are means of signed stroke ratios, with negative / positive command directions shown '
         'in each cell. Step displacement uses pre-stroke and end-of-settle 100 ms angle medians. '
-        'Stage angle is integrated from bias-corrected +gyro Y or +gyro Z. Each simulated ratio '
+        'Pitch uses fused angle. Yaw uses the integral of bias-corrected gyro rate. Each simulated ratio '
         'uses the motor displacement of its own predictor.', '',
         '| Recording | Absolute command rate (rad/s) | Strokes (− / +) | Measured stage / motor (− / +) |',
         '|---|---:|---:|---:|',
@@ -311,9 +338,8 @@ def markdown(summary):
         lines.extend(ratio_rows(f'{axis.title()} holdout', holdout['displacement_ratios'], ('measured',)))
     lines.extend([
         '', '## Independent holdout', '',
-        'Step angle scores re-anchor each step at its start. The primary ramp angle scores '
-        're-anchor each stroke to the previous late settle, with the first stroke anchored at its start. '
-        'Rate scores use the whole recording. '
+        'Both pitch replays score angle displacement from each segment start. Pitch rate scores use '
+        'samples within the step-and-settle or ramp-and-settle windows. Yaw rate scores use the whole recording. '
         'VAF is 100 × (1 − residual variance / measured variance).', '',
         '| Recording | Model | Input | Rate RMSE (rad/s) | Angle RMSE (mrad) | Rate VAF (%) | Angle VAF (%) |',
         '|---|---|---|---:|---:|---:|---:|',
@@ -322,12 +348,17 @@ def markdown(summary):
     for name in ('pitch-steps-valid', 'pitch-ramp-c15b', 'yaw-steps-valid'):
         axis = name.split('-', 1)[0]
         holdout = axes[axis]['holdout'][name]
-        for label, key in (('Legacy', 'baseline_time'), ('Selected', 'time')):
+        replays = [('Legacy', 'baseline_time'), ('Selected centre' if axis == 'pitch' else 'Selected', 'time')]
+        if axis == 'pitch':
+            replays.append(('Selected state-informed', 'state_informed_time'))
+        for label, key in replays:
             for kind, input_label in (('stage', 'Encoder'), ('chained', 'F5 command')):
                 rate, angle = (holdout[key][f'{kind}_{field}'] for field in ('rate', 'angle'))
                 lines.append(f"| {name} | {label} | {input_label} | {rate['rmse']:.4f} | "
                              f"{1000 * angle['rmse']:.2f} | {number(rate['vaf_pct'], 1)} | "
                              f"{number(angle['vaf_pct'], 1)} |")
+        if axis == 'pitch':
+            continue
         flank = holdout['initial_flank_sensitivity']
         sensitivity.append(f"{name} flank starts give encoder rate RMSE "
                            f"{flank[0]['stage_rate']['rmse']:.4f} / {flank[1]['stage_rate']['rmse']:.4f} rad/s")
@@ -349,6 +380,7 @@ def markdown(summary):
             motor = holdout['motor_validation']['axes'][axis]['metrics']
             lines.append(f"| {name} | {motor['omega_rmse']:.4f} | {1000 * motor['theta_rmse']:.2f} |")
     lines.extend(pitch_candidate_holdout(axes))
+    lines.extend(pitch_fusion_table(summary))
     lines.extend(pitch_ramp_tables(axes['pitch']))
     if 'ramp' in axes['yaw']:
         ramp = axes['yaw']['ramp']['current']
@@ -415,7 +447,8 @@ def markdown(summary):
         'Each matched pitch row uses that December 2 stepped sine’s measured motor amplitude at every '
         'dwell, tabulated above. The model interpolates amplitude in log frequency and searches for '
         'crossovers only between adjacent resolved dwells. These reference margins follow the amplitudes '
-        'along each recorded sweep. The 60 mrad fixed scan is an extra case. The yaw reference uses '
+        'along each recorded sweep. Measured pitch margins use fused-angle phasors at the resolved dwells. '
+        'The 60 mrad fixed scan is an extra case. The yaw reference uses '
         'the 0.25 rad nominal recording (0.123–0.129 rad motor amplitude at the resolved points).', '',
         *margin_observations(summary), '',
         '| Case | Kp | Unity crossover (Hz), old / selected / empirical | '
@@ -440,37 +473,81 @@ def markdown(summary):
     return '\n'.join(lines)
 
 
+def pitch_acceptance(summary):
+    axes = summary['axes']
+    yaw = axes['yaw']['holdout']['yaw-steps-valid']['time']['stage_angle']['rmse']
+    pitch = axes['pitch']['holdout']
+    rows = [(name, pitch[name]['time']['stage_angle']['rmse'],
+             pitch[name]['state_informed_time']['stage_angle']['rmse'])
+            for name in ('pitch-steps-valid', 'pitch-ramp-c15b')]
+    centre = all(row[1] <= 2 * yaw for row in rows)
+    informed = all(row[2] <= 2 * yaw for row in rows)
+    result = f"Centre {'passes' if centre else 'fails'}, state-informed {'passes' if informed else 'fails'}"
+    return (yaw, rows), result
+
+
 def pitch_candidate_holdout(axes):
-    pitch, yaw = (axes[axis] for axis in ('pitch', 'yaw'))
+    pitch = axes['pitch']
     selection = pitch['selection']
     steps, ramp = (pitch['holdout'][name] for name in ('pitch-steps-valid', 'pitch-ramp-c15b'))
     selected = selection['selected']['model']
     fits = {fit['model']: fit for fit in (selection['selected'], *selection['other_full_train_fits'])}
     lines = [
         '', '### Pitch candidate holdout angle RMSE', '',
-        '| Candidate | Steps encoder / F5 (mrad) | c15b stroke encoder / F5 (mrad) | '
-        'c15b single-origin encoder / F5 (mrad) | Weak structural parameters |',
-        '|---|---:|---:|---:|---|',
+        '| Candidate | Steps pure / state-informed (mrad) | c15b pure / state-informed (mrad) | '
+        'Weak structural parameters |',
+        '|---|---:|---:|---|',
     ]
     for candidate in selection['candidates']:
         name = candidate['model']
         a, b = (run['candidate_time'][name] for run in (steps, ramp))
-        cells = [' / '.join(number(1000 * metrics[f'{prefix}{drive}_angle']['rmse'])
-                            for drive in ('stage', 'chained'))
-                 for metrics, prefix in ((a, ''), (b, ''), (b, 'single_origin_'))]
-        weak = ', '.join(key for key in fits[name]['unsupported'] if not key.startswith('initial:')) or '—'
+        cells = [' / '.join(number(1000 * metrics[key]['stage_angle']['rmse'])
+                            for key in ('centre', 'informed')) for metrics in (a, b)]
+        weak = ', '.join(fits[name]['unsupported']) or '—'
         label = f'**{name}**' if name == selected else name
         lines.append(f'| {label} | ' + ' | '.join(cells) + f' | {weak} |')
 
-    yaw_angle = yaw['holdout']['yaw-steps-valid']['time']['stage_angle']['rmse']
-    pitch_steps, pitch_ramp = (run['time']['stage_angle']['rmse'] / yaw_angle for run in (steps, ramp))
-    lines.extend(['', f"The selected pitch encoder-drive RMSE is **{pitch_steps:.2f}×** the yaw step "
-                  f"holdout error ({1000 * yaw_angle:.2f} mrad) on steps and **{pitch_ramp:.2f}×** on c15b."])
-    if max(pitch_steps, pitch_ramp) > 2:
-        lines.extend(['', 'The selected pitch model still exceeds twice the yaw holdout error. '
-                      'The missing measurement is synchronized, drift-free stage angle through each reversal '
-                      'and settle, referenced to the motor encoder. Independent load or shaft-torque '
-                      'measurements would help distinguish clearance, friction and preload.'])
+    (yaw, rows), result = pitch_acceptance(dict(axes=axes))
+    lines.extend(['', f'The yaw reference is **{1000 * yaw:.2f} mrad**, giving a two-times limit of '
+                  f'**{2000 * yaw:.2f} mrad**.', '',
+                  '| Encoder replay | Pure, gap centre | State-informed |',
+                  '|---|---:|---:|'])
+    for name, centre, informed in rows:
+        lines.append(f'| {name} | {1000 * centre:.2f} mrad ({centre / yaw:.2f}×) | '
+                     f'{1000 * informed:.2f} mrad ({informed / yaw:.2f}×) |')
+    lines.extend(['', f'**≤ 2× yaw on both holdouts.** {result}.'])
+    if any(max(centre, informed) > 2 * yaw for _, centre, informed in rows):
+        lines.append('The remaining error warrants independent stage-angle measurements during motion and repeat '
+                     'reversals at several positions to separate initial clearance from changing coupling or load.')
+    return lines
+
+
+def pitch_fusion_table(summary):
+    fusion = summary['axes']['pitch']['fusion']
+    c = fusion['calibration']
+    lever_x, lever_z = fusion['estimated_lever_xz_m']
+    lines = [
+        '', '### Pitch IMU fusion checks', '',
+        f"The fit-only calibration selected τ = **{c['tau_s']:.3g} s**, gyro scale **{c['gyro_scale']:.4f}**, "
+        f"and a starting bias of {1000 * c['bias_rad_s']:+.3f} mrad/s. The forward filter tracks bias online "
+        'within each recording. It downweights tilt when angular acceleration or the corrected acceleration '
+        'norm indicates motion. Time-constant trials balance rest angle, fused stroke change and integrated '
+        'bias-corrected gyro change against late-settle tilt.', '',
+        f"The fitted sensor-frame lever (x, z) is **({100 * lever_x:+.1f}, {100 * lever_z:+.1f}) cm**. "
+        f"Excluded-training-run acceleration RMS was {1000 * fusion['excluded_run_acceleration_rms_g']:.1f} milli-g "
+        f"before and {1000 * fusion['excluded_run_corrected_acceleration_rms_g']:.1f} milli-g with lever correction. "
+        f"The final estimator {'applies' if fusion['lever_applied'] else 'omits'} the fitted correction.", '',
+        'Late-settle tilt is directly observed by the same accelerometer used by the filter. '
+        'These gravity and stroke agreement checks do not measure independent dynamic angle error.', '',
+        '| Recording | Split | Rests / strokes | Fused rest RMSE (mrad) | Fused / rest-debiased gyro / corrected gyro '
+        'stroke RMSE vs tilt (mrad) |', '|---|---|---:|---:|---:|',
+    ]
+    keys = ('stroke_rmse_rad', 'gyro_stroke_rmse_rad', 'corrected_gyro_stroke_rmse_rad')
+    for name, row in fusion['accuracy'].items():
+        split = 'Fit' if name in summary['train']['pitch'] else 'Holdout'
+        rest = number(None if row['rest_rmse_rad'] is None else 1000 * row['rest_rmse_rad'])
+        changes = ' / '.join(number(None if row[key] is None else 1000 * row[key]) for key in keys)
+        lines.append(f"| {name} | {split} | {row['rests']} / {row['strokes']} | {rest} | {changes} |")
     return lines
 
 
@@ -483,18 +560,18 @@ def pitch_ramp_tables(pitch):
         'trace. The first stroke starts at the first common sample and has no pre-stroke gravity '
         'reference. A negative loss is a larger settled displacement of the stage than the motor.', '',
         '| Stroke | Command (rad/s) | Direction change | Gyro loss (mrad) | Tilt loss (mrad) | '
-        'Encoder model (mrad) | F5 command model (mrad) |',
-        '|---:|---:|---|---:|---:|---:|---:|',
+        'Fused loss (mrad) | Encoder model (mrad) | F5 command model (mrad) |',
+        '|---:|---:|---|---:|---:|---:|---:|---:|',
     ]
     for row in held_out['strokes']:
         reversal = 'First' if row['reversal'] is None else 'Reversal' if row['reversal'] else 'Repeat'
         loss = [number(1000 * row[key], 1) if row[key] is not None else '—' for key in
-                ('gyro_loss_rad', 'tilt_loss_rad', 'encoder_model_loss_rad', 'command_model_loss_rad')]
+                ('gyro_loss_rad', 'tilt_loss_rad', 'fused_loss_rad', 'encoder_model_loss_rad', 'command_model_loss_rad')]
         lines.append(f"| {row['stroke']} | {row['command_rad_s']:+.2f} | {reversal} | " + ' | '.join(loss) + ' |')
     lines.extend([
         '', 'Gravity tilt uses atan2(−acc_x, acc_z) at rests. Each stage-minus-motor series below '
         'uses its own first late settle as the common zero. The F5 column uses the simulated motor trace. '
-        'The reference records changes in relative stage position and leaves the absolute contact origin open.', '',
+        'These continuous replay diagnostics use their first rest as an origin.', '',
         '| Rest | Elapsed (s) | Tilt − encoder (mrad) | Gyro − encoder (mrad) | '
         'Selected stage − encoder (mrad) | Selected stage − F5 motor (mrad) |',
         '|---:|---:|---:|---:|---:|---:|',
@@ -691,10 +768,18 @@ def plot_overlays(overlays):
             for lo, hi in data['settle']:
                 ax.axvspan(lo, hi, color='#EDF1F4', lw=0)
             for y, label, color, style in zip(
-                signals, ('Stage IMU', 'Contact / encoder', 'Contact / F5', 'Legacy / encoder', 'Legacy / F5'),
+                signals, ('Fused IMU' if axis == 'pitch' else 'Stage IMU', 'Selected / encoder',
+                          'Selected / F5', 'Legacy / encoder', 'Legacy / F5'),
                 (DARK, *COLORS), ('-', '-', '--', ':', '-.'),
             ):
                 ax.plot(t, y, color=color, ls=style, lw=.85, label=label)
+            if axis == 'pitch':
+                if ax is angle_plot:
+                    ax.scatter(t, 1000 * data['tilt_points'], s=6, color='#838383', label='Tilt at rest')
+                    informed = 1000 * data['informed']['angles'][3]
+                else:
+                    informed = data['informed']['predicted_rate']
+                ax.plot(t, informed, color='#6D378C', lw=.9, label='State-informed / encoder')
             ax.grid(True)
             ax.margins(x=0, y=.12)
     handles, _ = axes[0, 0].get_legend_handles_labels()
@@ -707,7 +792,7 @@ def plot_pitch_ramp(data):
     fig, (angle, offset) = plt.subplots(2, 1, figsize=(10, 6.2), sharex=True, layout='constrained')
     fig.suptitle('Held-out pitch reversal ramp', fontsize=15, fontweight='bold')
     time = data['time']
-    motor, _, gyro, encoder, command = data['stroke_angles'] * 1000
+    motor, _, fused, encoder, command = data['stroke_angles'] * 1000
     rests = np.asarray(data['rest_time'])
     for ax in (angle, offset):
         for lo, hi in data['settle']:
@@ -716,13 +801,16 @@ def plot_pitch_ramp(data):
         ax.margins(x=.01, y=.12)
     for values, label, color, style in (
         (motor, 'Motor encoder', GRAY, ':'),
-        (gyro, 'Stage gyro integral', DARK, '-'),
+        (fused, 'Fused stage angle', DARK, '-'),
         (encoder, 'Model / encoder', COLORS[0], '-'),
         (command, 'Model / F5 command', COLORS[1], '--'),
     ):
         angle.plot(time, values, color=color, ls=style, lw=1, label=label)
-    full_motor, full_f5_motor, full_gyro, full_encoder, full_command = data['angles'] * 1000
-    for values, color, style in ((full_gyro - full_motor, DARK, '-'),
+    angle.plot(time, 1000 * data['informed'][3], color='#6D378C', lw=.9,
+               label='State-informed / encoder')
+    angle.scatter(time, 1000 * data['tilt_points'], s=8, color='#838383', label='Tilt at rest')
+    full_motor, full_f5_motor, _, full_encoder, full_command, full_fused = data['angles'] * 1000
+    for values, color, style in ((full_fused - full_motor, DARK, '-'),
                                  (full_encoder - full_motor, COLORS[0], '-'),
                                  (full_command - full_f5_motor, COLORS[1], '--')):
         offset.plot(time, values, color=color, ls=style, lw=1)

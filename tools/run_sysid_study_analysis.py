@@ -474,7 +474,7 @@ def summarize_response(response, min_coherence):
                 coherence=coherence.tolist(), averages=response.averages.tolist(), margins=margins)
 
 
-def describing_points(sweeps, discard_cycles):
+def describing_points(sweeps, discard_cycles, *, stage_angle=False):
     """Estimate N(A,f) from paired motor-angle and stage-angle fundamentals."""
     paired = defaultdict(list)
     for motor, stage, gyro_noise in sweeps:
@@ -490,10 +490,11 @@ def describing_points(sweeps, discard_cycles):
             cycles = math.floor((min(t[-1] + 1.5 * dt for t, dt in zip(times, dts)) - start) * f)
             for cycle in range(discard_cycles, cycles):
                 t0 = start + cycle / f
-                u, x, rate = (nyquist.cycle_phasor(t, y, t0, 1 / f, dt)
+                u, x, stage_phasor = (nyquist.cycle_phasor(t, y, t0, 1 / f, dt)
                               for t, y, dt in zip(times, values, dts))
-                if u is not None and x is not None and rate is not None:
-                    paired[f].append((u, x, rate / (2j * np.pi * f), gyro_noise))
+                if u is not None and x is not None and stage_phasor is not None:
+                    angle = stage_phasor if stage_angle else stage_phasor / (2j * np.pi * f)
+                    paired[f].append((u, x, angle, gyro_noise))
     points = {}
     for f, cycles in sorted(paired.items()):
         if len(cycles) < 2:

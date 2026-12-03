@@ -26,7 +26,8 @@ __declspec(dllexport)
 #endif
 void stage_integrate(const double *motor, size_t count, double dt, double width,
                      double stiffness, double damping, double viscous, double coulomb,
-                     double initial_fraction, double log_ratio, double a_load, double *angle, double *rate)
+                     double log_ratio, double a_load, const size_t *starts, const double *displacements,
+                     const double *rates, size_t reset_count, double *angle, double *rate)
 {
     double half = width / 2.0;
     double scale = exp(log_ratio / 4.0);
@@ -35,13 +36,16 @@ void stage_integrate(const double *motor, size_t count, double dt, double width,
     double negative_stiffness = stiffness / squared_scale;
     double positive_damping = damping * scale;
     double negative_damping = damping / scale;
-    double pos = motor[0] + half * initial_fraction;
-    double vel = 0.0;
-    double previous = motor[0];
-    angle[0] = pos;
-    rate[0] = vel;
-    for (size_t i = 1; i < count; ++i) {
+    double pos = 0.0, vel = 0.0, previous = 0.0;
+    size_t reset = 0;
+    for (size_t i = 0; i < count; ++i) {
         double current = motor[i];
+        if (reset < reset_count && i == starts[reset]) {
+            angle[i] = pos = current + displacements[reset];
+            rate[i] = vel = rates[reset++];
+            previous = current;
+            continue;
+        }
         double motor_rate = (current - previous) / dt;
         double rel0 = previous - pos;
         double rel1 = current - (pos + dt * vel);

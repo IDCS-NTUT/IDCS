@@ -1,12 +1,87 @@
 """Offline simulation of a position-driven stage with compliant backlash."""
 from __future__ import annotations
 
+import ctypes
+import hashlib
+import logging
 import math
+import os
+import shutil
+import subprocess
+import sys
+import sysconfig
+import tempfile
+from functools import cache, lru_cache
+from pathlib import Path
 
 import numpy as np
 
 
 INTERNAL_DT = .001
+LOG = logging.getLogger(__name__)
+
+
+def _build_native(source, library):
+    windows = sys.platform == 'win32'
+    names = ('gcc', 'clang', 'cl') if windows else ('cc', 'gcc', 'clang')
+    if compiler := os.environ.get('CC'):
+        names = (compiler,)
+    for name in names:
+        compiler = shutil.which(name)
+        if compiler is None:
+            continue
+        with tempfile.TemporaryDirectory(dir=library.parent) as directory:
+            output = Path(directory) / library.name
+            if Path(compiler).stem.lower() == 'cl':
+                command = [compiler, '/nologo', '/LD', '/O2', '/fp:strict', str(source), f'/Fe:{output}']
+            else:
+                shared = '-dynamiclib' if sys.platform == 'darwin' else '-shared'
+                command = [compiler, shared, '-O3', '-std=c99', '-ffp-contract=off']
+                command += [str(source), '-o', str(output)]
+                if not windows:
+                    command += ['-fPIC', '-lm']
+            try:
+                subprocess.run(command, cwd=directory, check=True, capture_output=True, timeout=60)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            # Publish a complete binary. Other processes may have populated
+            # the cache while this process was compiling.
+            try:
+                if not library.exists():
+                    output.replace(library)
+            except OSError:
+                if not library.exists():
+                    raise
+            return
+    raise OSError('no usable C compiler')
+
+
+@cache
+def _native_integrator():
+    source = Path(__file__).resolve().with_suffix('.c')
+    if sys.platform == 'win32':
+        default_cache = Path.home() / 'AppData' / 'Local'
+        cache_root = Path(os.environ.get('LOCALAPPDATA') or default_cache)
+        suffix = '.dll'
+    else:
+        cache_root = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
+        suffix = '.dylib' if sys.platform == 'darwin' else '.so'
+    directory = (cache_root / 'idcs' / 'stage-sim').resolve()
+    try:
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()[:20]
+        library = directory / f'stage-{sysconfig.get_platform()}-{digest}{suffix}'
+        if not library.is_file():
+            directory.mkdir(parents=True, exist_ok=True)
+            _build_native(source, library)
+        function = ctypes.CDLL(str(library)).stage_integrate
+    except (OSError, AttributeError) as exc:
+        LOG.info('Stage integrator: Python reference (%s)', exc)
+        return None
+    vector = np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags=('C_CONTIGUOUS', 'ALIGNED'))
+    function.argtypes = [vector, ctypes.c_size_t, *([ctypes.c_double] * 7), vector, vector]
+    function.restype = None
+    LOG.info('Stage integrator: compiled C')
+    return function
 
 
 def _contact(p0, p1, stiffness, damping):
@@ -21,7 +96,7 @@ def _contact(p0, p1, stiffness, damping):
     return fraction * stiffness * penetration, fraction * damping
 
 
-def _integrate(motor, dt, width, wn, zeta, viscous, coulomb, initial_fraction):
+def _integrate_python(motor, dt, width, wn, zeta, viscous, coulomb, initial_fraction):
     """Motor position is in stage coordinates and stage starts at rest."""
     angle, rate = [0.] * len(motor), [0.] * len(motor)
     half, stiffness, damping = width / 2, wn**2, 2 * wn * zeta
@@ -49,13 +124,16 @@ def _integrate(motor, dt, width, wn, zeta, viscous, coulomb, initial_fraction):
     return np.asarray(angle), np.asarray(rate)
 
 
-def simulate(params, time, motor, initial_fraction=0.):
-    """Return angle and rate on a uniform grid of at most 1 ms.
+def _integrate(motor, dt, width, wn, zeta, viscous, coulomb, initial_fraction):
+    native = _native_integrator()
+    if native is None:
+        return _integrate_python(motor.tolist(), dt, width, wn, zeta, viscous, coulomb, initial_fraction)
+    angle, rate = np.empty_like(motor), np.empty_like(motor)
+    native(motor, len(motor), dt, width, wn**2, 2 * wn * zeta, viscous, coulomb, initial_fraction, angle, rate)
+    return angle, rate
 
-    The input motor angle is interpolated onto this grid by the caller.
-    ``initial_fraction`` is the starting stage displacement from gap centre
-    divided by half-width. The angle origin absorbs the static gap offset.
-    """
+
+def _uniform_drive(time, motor):
     time, motor = np.asarray(time, dtype=float), np.asarray(motor, dtype=float)
     if time.ndim != 1 or time.shape != motor.shape or len(time) < 2:
         raise ValueError('stage simulation requires paired time and motor samples')
@@ -63,17 +141,50 @@ def simulate(params, time, motor, initial_fraction=0.):
     if (dt <= 0 or dt > INTERNAL_DT * (1 + 1e-9)
             or not np.allclose(np.diff(time), dt, rtol=1e-9, atol=1e-12)):
         raise ValueError('stage simulation requires a uniform grid of at most 1 ms')
-    delay = params.get('delay_s', 0.)
-    if delay:
-        motor = np.interp(time - delay, time, motor)
-    return _integrate((params['gain'] * motor).tolist(), dt, params['width_rad'],
+    return time, motor, dt
+
+
+def _delayed_drive(time, motor, delay):
+    return np.interp(time - delay, time, motor) if delay else motor
+
+
+def _simulate_on_grid(params, dt, motor, initial_fraction):
+    return _integrate(params['gain'] * motor, dt, params['width_rad'],
                       params['wn_rad_s'], params['zeta'], params.get('viscous_per_s', 0.),
                       params.get('coulomb_rad_s2', 0.), initial_fraction)
+
+
+def simulate(params, time, motor, initial_fraction=0.):
+    """Return angle and rate on a uniform grid of at most 1 ms.
+
+    The input motor angle is interpolated onto this grid by the caller.
+    ``initial_fraction`` is the starting stage displacement from gap centre
+    divided by half-width. The angle origin absorbs the static gap offset.
+    """
+    time, motor, dt = _uniform_drive(time, motor)
+    drive = _delayed_drive(time, motor, params.get('delay_s', 0.))
+    return _simulate_on_grid(params, dt, drive, initial_fraction)
 
 
 def sample_rate(params, time, motor, sample_times, initial_fraction=0.):
     _, rate = simulate(params, time, motor, initial_fraction)
     return np.interp(sample_times, time, rate)
+
+
+def rate_sampler(time, motor, sample_times):
+    """Prepare a fixed recording for repeated residual evaluations in one fit."""
+    time, motor, dt = _uniform_drive(time, motor)
+
+    @lru_cache(maxsize=3)
+    def delayed(delay):
+        # The Jacobian usually reuses the centre delay and perturbs it twice.
+        return _delayed_drive(time, motor, delay)
+
+    def sample(params, initial_fraction):
+        _, rate = _simulate_on_grid(params, dt, delayed(params.get('delay_s', 0.)), initial_fraction)
+        return np.interp(sample_times, time, rate)
+
+    return sample
 
 
 def harmonic(params, frequency, amplitude):

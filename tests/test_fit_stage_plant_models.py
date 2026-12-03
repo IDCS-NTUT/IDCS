@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-import numpy as np
-from numpy.testing import assert_allclose
+from types import SimpleNamespace
 
+import numpy as np
+from numpy.testing import assert_allclose, assert_array_equal
+
+from tools import fit_stage_plant_models as model
 from tools.fit_stage_plant_models import (
     DT, angle_from_rate, linear_stage, play_fundamental, play_position, stage_filter, yaw_evidence_band,
 )
@@ -59,3 +62,27 @@ def test_yaw_margin_evidence_uses_measured_motor_amplitude() -> None:
     assert yaw_evidence_band(.12, points) == (.2, .7)
     assert yaw_evidence_band(.25, points) is None
     assert yaw_evidence_band(None, points) is None
+
+
+def test_parallel_cv_and_bootstrap_match_serial() -> None:
+    structure = model.ContactStructure(delay=True, fixed=(('wn_rad_s', 22.), ('zeta', .4)))
+    grid = np.arange(801) * model.inertia.INTERNAL_DT
+    time = grid[::5]
+    runs = []
+    for i in range(2):
+        run = SimpleNamespace(name=f'run-{i}', inertia_grid=grid,
+                              inertia_drive=.15 * np.sin((20 + i) * grid), time=time,
+                              blocks=np.arange(len(time)) // 16)
+        params = dict(structure.fixed, contact=True, gain=.85, width_rad=.04, delay_s=.012)
+        predicted = model.predict_rate(run, params)
+        sample = model.inertia.rate_sampler(run.inertia_grid, run.inertia_drive, run.time)
+        assert_array_equal(sample(params, 0.), predicted)
+        assert_array_equal(sample(params, 0.), predicted)
+        run.rate = predicted + .02 * np.sin((8 + i) * time)
+        runs.append(run)
+    values = np.array([.045, .9, .015, 0., 0.])
+    serial = model.bootstrap_intervals(runs, structure, values, count=8)
+    serial_cv = model.cv_score(runs, structure)
+    with model._fit_pool(runs, 2) as pool:
+        assert model.bootstrap_intervals(runs, structure, values, count=8, pool=pool) == serial
+        assert model.cv_score(runs, structure, pool=pool) == serial_cv

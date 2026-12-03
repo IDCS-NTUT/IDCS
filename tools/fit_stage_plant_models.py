@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import math
+import os
 import subprocess
 import sys
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
+from itertools import product, repeat
 from pathlib import Path
 
 import numpy as np
@@ -40,6 +45,7 @@ DISCARD_CYCLES = 1
 DT = .005
 FOLDS = 5
 BOOTSTRAPS = 120
+DEFAULT_JOBS = os.cpu_count() or 1
 MAX_FIT_HZ = 4.
 GRID = np.geomspace(.1, 8., 400)
 CONTACT_GRID = np.unique(np.r_[np.geomspace(.005, 8., 145), np.geomspace(.07, 3., 180)])
@@ -352,11 +358,13 @@ def fit_contact(runs, model, weights, seed):
     bounds = [CONTACT_PARAMETERS[key] for key in model.names] + [(0., -1., 1.)] * len(runs)
     guess, low, high = np.array(bounds).T
     span = high - low
+    samplers = [inertia.rate_sampler(run.inertia_grid, run.inertia_drive, run.time) for run in runs]
 
     def residual(normalized):
         params = parameters(model, low + normalized * span, runs)
-        return np.concatenate([(predict_rate(run, params) - run.rate) * weight
-                               for run, weight in zip(runs, weights)])
+        initial = params['initial_fractions']
+        return np.concatenate([(sample(params, initial[run.name]) - run.rate) * weight
+                               for run, weight, sample in zip(runs, weights, samplers)])
 
     def jacobian(x):
         # Contact transitions are not differentiable at sample boundaries.
@@ -385,32 +393,76 @@ def validation_error(runs, params, masks):
                                   for run, mask in zip(runs, masks) if np.any(mask)])))
 
 
-def cv_score(runs, model):
-    errors, fits = [], []
-    for fold in range(FOLDS):
-        valid = [run.blocks % FOLDS == fold for run in runs]
-        fit = fit_model(runs, model, [~mask for mask in valid])
-        params = parameters(model, fit, runs)
-        fits.append(params)
-        errors.append(validation_error(runs, params, valid))
+_worker_runs = ()
+
+
+def _initialize_fit_worker(runs):
+    global _worker_runs
+    _worker_runs = runs
+
+
+def _fit_pool(runs, jobs):
+    if jobs == 1:
+        return nullcontext()
+    workers = min(61, jobs) if sys.platform == 'win32' else jobs
+    return ProcessPoolExecutor(max_workers=workers, initializer=_initialize_fit_worker, initargs=(runs,))
+
+
+def _cv_fold(runs, task):
+    model, fold = task
+    valid = [run.blocks % FOLDS == fold for run in runs]
+    fit = fit_model(runs, model, [~mask for mask in valid])
+    params = parameters(model, fit, runs)
+    return validation_error(runs, params, valid), params
+
+
+def _worker_cv_fold(task):
+    return _cv_fold(_worker_runs, task)
+
+
+def _cv_summary(runs, model, folds):
+    errors, fits = zip(*folds)
     errors = np.asarray(errors)
     nuisance = len(runs) if isinstance(model, ContactStructure) else 0
     return dict(model=model.label, parameters=len(model.names), nuisance_parameters=nuisance,
                 fold_rmse_rad_s=errors.tolist(),
-                fold_parameters=fits,
+                fold_parameters=list(fits),
                 mean_rmse_rad_s=float(errors.mean()), se_rmse_rad_s=float(errors.std(ddof=1) / np.sqrt(FOLDS)))
 
 
-def bootstrap_intervals(runs, model, values, count=BOOTSTRAPS):
+def _cv_scores(runs, models, pool):
+    tasks = product(models, range(FOLDS))
+    folds = ([_cv_fold(runs, task) for task in tasks] if pool is None
+             else list(pool.map(_worker_cv_fold, tasks)))
+    return [_cv_summary(runs, model, folds[i * FOLDS:(i + 1) * FOLDS])
+            for i, model in enumerate(models)]
+
+
+def cv_score(runs, model, pool=None):
+    return _cv_scores(runs, [model], pool)[0]
+
+
+def _bootstrap_masks(runs, count):
+    # Draw in replicate and run order before dispatch, preserving the original
+    # RNG stream regardless of how workers are scheduled.
     rng = np.random.default_rng(20261203)
-    refits = []
     for _ in range(count):
         masks = []
         for run in runs:
             groups = int(run.blocks.max() + 1)
             multiplicities = rng.multinomial(groups, np.full(groups, 1 / groups))
             masks.append(np.sqrt(multiplicities[run.blocks]))
-        refits.append(fit_model(runs, model, masks, values))
+        yield masks
+
+
+def _worker_bootstrap_fit(model, masks, values):
+    return fit_model(_worker_runs, model, masks, values)
+
+
+def bootstrap_intervals(runs, model, values, count=BOOTSTRAPS, pool=None):
+    masks = _bootstrap_masks(runs, count)
+    refits = ([fit_model(runs, model, mask, values) for mask in masks] if pool is None
+              else list(pool.map(_worker_bootstrap_fit, repeat(model), masks, repeat(values))))
     draws = np.asarray(refits)
     interval = np.quantile(draws, (.025, .975), axis=0).T
     correlation = None
@@ -442,14 +494,14 @@ def identifiability(intervals, max_hz):
     return reason
 
 
-def select_model(runs, axis):
+def select_model(runs, axis, pool=None):
     candidates = [Structure(order, delay, axis == 'yaw')
                   for order in (0, 1, 2) for delay in (False, True)]
     if axis == 'yaw':
         candidates.insert(0, Structure(0))
         candidates.append(Structure(1, play=True, snap=True))
     masks = [np.ones(len(run.time), dtype=bool) for run in runs]
-    results = [cv_score(runs, model) for model in candidates]
+    results = _cv_scores(runs, candidates, pool)
     best = min(results, key=lambda item: item['mean_rmse_rad_s'])
     cutoff = best['mean_rmse_rad_s'] + best['se_rmse_rad_s']
     order = sorted(range(len(candidates)), key=lambda i: (
@@ -461,7 +513,7 @@ def select_model(runs, axis):
         model = candidates[i]
         values = fit_model(runs, model, masks)
         params = parameters(model, values)
-        intervals, tradeoff = bootstrap_intervals(runs, model, values)
+        intervals, tradeoff = bootstrap_intervals(runs, model, values, pool=pool)
         weak = identifiability(intervals, MAX_FIT_HZ)
         result = dict(model=model.label, values=params, interval_95=intervals, unsupported=weak,
                       delay_dynamic_correlation=tradeoff)
@@ -475,7 +527,7 @@ def select_model(runs, axis):
     if joint != model and not any(item['model'] == joint.label for item in rejected):
         trial = fit_model(runs, joint, masks)
         trial_params = parameters(joint, trial)
-        trial_intervals, correlation = bootstrap_intervals(runs, joint, trial)
+        trial_intervals, correlation = bootstrap_intervals(runs, joint, trial, pool=pool)
         rejected.append(dict(model=joint.label, values=trial_params, interval_95=trial_intervals,
                              unsupported=identifiability(trial_intervals, MAX_FIT_HZ),
                              delay_dynamic_correlation=correlation))
@@ -521,25 +573,22 @@ def contact_identifiability(intervals, band):
     return weak
 
 
-def select_contact_model(runs, axis):
+def select_contact_model(runs, axis, pool=None):
     band = training_band(runs)
     masks = [np.ones(len(run.time), dtype=bool) for run in runs]
     baseline = BASELINE[axis]
     old = parameters(baseline, fit_model(runs, baseline, masks))
-    old_cv = cv_score(runs, baseline)
     candidates = [ContactStructure(viscous, coulomb, delay)
                   for viscous, coulomb in ((False, False), (True, False), (False, True), (True, True))
                   for delay in (False, True)]
-    scores, details = {}, {}
+    old_cv, *contact_scores = _cv_scores(runs, [baseline, *candidates], pool)
+    scores, details = dict(zip(candidates, contact_scores)), {}
 
-    def assess(model):
-        if model not in scores:
-            scores[model] = cv_score(runs, model)
-            print(f'{axis}: {model.label}, CV {scores[model]["mean_rmse_rad_s"]:.4f}', flush=True)
-        return scores[model]
+    def report_score(model):
+        print(f'{axis}: {model.label}, CV {scores[model]["mean_rmse_rad_s"]:.4f}', flush=True)
 
     for candidate in candidates:
-        assess(candidate)
+        report_score(candidate)
     best = min(scores.values(), key=lambda row: row['mean_rmse_rad_s'])
     cutoff = best['mean_rmse_rad_s'] + best['se_rmse_rad_s']
 
@@ -554,7 +603,7 @@ def select_contact_model(runs, axis):
         model = min((trial for trial in scores if trial not in details), key=rank)
         values = fit_model(runs, model, masks)
         params = parameters(model, values, runs)
-        intervals, tradeoff = bootstrap_intervals(runs, model, values)
+        intervals, tradeoff = bootstrap_intervals(runs, model, values, pool=pool)
         weak = contact_identifiability(intervals, band)
         detail = dict(model=model.label, values=params, interval_95=intervals, unsupported=weak,
                       fixed=dict(model.fixed), delay_dynamic_correlation=tradeoff)
@@ -580,8 +629,9 @@ def select_contact_model(runs, axis):
         restricted = ContactStructure(model.viscous and 'viscous_per_s' not in weak,
                                       model.coulomb and 'coulomb_rad_s2' not in weak,
                                       model.delay and 'delay_s' not in weak, tuple(sorted(fix.items())))
-        if restricted != model:
-            assess(restricted)
+        if restricted not in scores:
+            scores[restricted] = cv_score(runs, restricted, pool)
+            report_score(restricted)
     else:
         model = min(details, key=rank)
     selected = details[model]
@@ -984,9 +1034,12 @@ def fit_frozen_motor(raw, axis, output):
     return fixed, report, fit_path
 
 
-def run_study(raw, output, empirical_path=None):
+def run_study(raw, output, empirical_path=None, jobs=DEFAULT_JOBS):
     from tools import render_stage_plant_study as render
 
+    if jobs < 1:
+        raise ValueError('jobs must be at least 1')
+    inertia._native_integrator()
     output.mkdir(parents=True, exist_ok=True)
     summary = dict(format='idcs.camera_stage_plant_study', version=2, raw_directory=str(raw),
                    train=TRAIN, held_out=HOLDOUT, unresolved=UNRESOLVED,
@@ -999,7 +1052,8 @@ def run_study(raw, output, empirical_path=None):
         print(f'{axis}: fitting on training recordings', flush=True)
         mapping = training_imu_mapping(raw, axis)
         runs = [load_run(raw, name, mapping) for name in TRAIN[axis]]
-        old, params, model = select_contact_model(runs, axis)
+        with _fit_pool(runs, jobs) as pool:
+            old, params, model = select_contact_model(runs, axis, pool)
         fixed, report, fit_path = fit_frozen_motor(raw, axis, output)
         fits[axis] = mapping, runs, old, params, fixed, report, fit_path
         result = dict(imu_mapping=mapping, selection=model, motor_model=fixed,
@@ -1069,8 +1123,13 @@ def main(argv=None):
     parser.add_argument('raw', type=Path, help='directory with the recorded CSV and JSON pairs')
     parser.add_argument('--output-dir', type=Path, default=Path('out/sysid-20261203-stage'))
     parser.add_argument('--empirical-summary', type=Path, help='12-02 empirical summary.json')
+    parser.add_argument('--jobs', type=int, default=DEFAULT_JOBS, help='fit workers (default: CPU count)')
     args = parser.parse_args(argv)
-    run_study(args.raw, args.output_dir, args.empirical_summary)
+    if args.jobs < 1:
+        parser.error('--jobs must be at least 1')
+    logging.basicConfig(format='%(message)s')
+    inertia.LOG.setLevel(logging.INFO)
+    run_study(args.raw, args.output_dir, args.empirical_summary, args.jobs)
 
 
 if __name__ == '__main__':

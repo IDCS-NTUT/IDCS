@@ -95,6 +95,8 @@ class HilTuning:
     sim_stage_pitch_gain: float = 0.9       # pitch stage / motor (measured 0.84-0.94)
     sim_stage_pitch_delay_ms: float = 15.0   # pitch pure delay (measured ~15 ms)
     sim_stage_pitch_lag_ms: float = 40.0     # pitch first-order lag (measured 26-60 ms)
+    sim_stage_yaw_contact: dict | None = None    # backlash-with-inertia stage per axis (sysid 2026-12-03), replaces
+    sim_stage_pitch_contact: dict | None = None  # that axis's model above; None = off. tools/export_sim_stage_params.py
     coupling_warning: bool = True            # warn-only loose pitch coupling (stage IMU vs motor at rests; user 2026-11-29)
     coupling_min_ratio: float = 0.70         # warn when the stage turns less than this x the motor per swing (median of 3)
     coupling_creep_deg: float = 2.0          # warn when the stage-motor offset at the same position moved more than this

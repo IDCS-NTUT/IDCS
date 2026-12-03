@@ -130,8 +130,14 @@ class SimulatedMountConfig:
 
 def _stage_items(config: Mapping[str, Any]) -> tuple:
     tun = ((config.get("resident_hil") or {}).get("tuning") or {})
-    return (("yaw_play_rad", float(tun.get("sim_stage_yaw_play_mrad", 0.0)) / 1000),
-            ("yaw_lag_s", float(tun.get("sim_stage_yaw_lag_ms", 0.0)) / 1000),
-            ("pitch_gain", float(tun.get("sim_stage_pitch_gain", 1.0))),
-            ("pitch_delay_s", float(tun.get("sim_stage_pitch_delay_ms", 0.0)) / 1000),
-            ("pitch_lag_s", float(tun.get("sim_stage_pitch_lag_ms", 0.0)) / 1000))
+    items = (("yaw_play_rad", float(tun.get("sim_stage_yaw_play_mrad", 0.0)) / 1000),
+             ("yaw_lag_s", float(tun.get("sim_stage_yaw_lag_ms", 0.0)) / 1000),
+             ("pitch_gain", float(tun.get("sim_stage_pitch_gain", 1.0))),
+             ("pitch_delay_s", float(tun.get("sim_stage_pitch_delay_ms", 0.0)) / 1000),
+             ("pitch_lag_s", float(tun.get("sim_stage_pitch_lag_ms", 0.0)) / 1000))
+    # Optional backlash-with-inertia stage per axis (sysid 2026-12-03; tools/export_sim_stage_params.py writes these).
+    for axis in ("yaw", "pitch"):
+        contact = tun.get(f"sim_stage_{axis}_contact")
+        if contact:
+            items += ((f"{axis}_contact", tuple(sorted((str(k), float(v)) for k, v in dict(contact).items()))),)
+    return items

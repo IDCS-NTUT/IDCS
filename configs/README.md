@@ -45,6 +45,7 @@ sim/         simulator scenes and modes
   mode_hil.yaml    render from the real mount's measured pose
   mode_simulated_mount.yaml  simulated mount, no hardware
   renderer.yaml    OpenGL renderer look (read by the renderer directly)
+  stage_contact.yaml  opt-in SIM camera-stage contact models (sysid 2026-12-03; tools/export_sim_stage_params.py)
   visual_lock_trial.yaml  documented isolated manual ROI/VPI trial (docs/visual_lock.md)
 pc/          operator_local.yaml: PC camera viewer's local operator preferences
 recorder/    flight recorder profiles (jetson, sim, hil_pc)

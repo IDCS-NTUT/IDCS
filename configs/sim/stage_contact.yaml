@@ -1,0 +1,18 @@
+# SIM camera-stage contact models, exported from deployments/sysid-20261203-stage/summary.json (study 2026-12-03, fused pitch)
+# (tools/export_sim_stage_params.py; do not edit by hand). Load after configs/base.
+resident_hil:
+  tuning:
+    sim_stage_yaw_contact:   # backlash + inertia + viscous + Coulomb + zeta fixed at 0
+      gain: 0.980156
+      width_rad: 0.0923006
+      wn_rad_s: 11.957
+      zeta: 0
+      viscous_per_s: 2.66498
+      coulomb_rad_s2: 4.18978
+    sim_stage_pitch_contact:   # backlash + inertia + Coulomb + constant load
+      gain: 0.939238
+      width_rad: 0.106808
+      wn_rad_s: 7.07839
+      zeta: 0.920832
+      coulomb_rad_s2: 0.777238
+      a_load_rad_s2: 0.865677

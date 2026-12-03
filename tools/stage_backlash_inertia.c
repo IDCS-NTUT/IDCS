@@ -26,7 +26,7 @@ __declspec(dllexport)
 #endif
 void stage_integrate(const double *motor, size_t count, double dt, double width,
                      double stiffness, double damping, double viscous, double coulomb,
-                     double initial_fraction, double log_ratio, double *angle, double *rate)
+                     double initial_fraction, double log_ratio, double a_load, double *angle, double *rate)
 {
     double half = width / 2.0;
     double scale = exp(log_ratio / 4.0);
@@ -57,7 +57,7 @@ void stage_integrate(const double *motor, size_t count, double dt, double width,
             contact_drag = positive + negative;
         }
         double drag = (viscous + contact_drag) * dt / 2.0;
-        double momentum = vel * (1.0 - drag) + dt * (spring + contact_drag * motor_rate);
+        double momentum = vel * (1.0 - drag) + dt * (spring + contact_drag * motor_rate + a_load);
         double impulse = fabs(momentum) - coulomb * dt;
         double new_vel = copysign(impulse < 0.0 ? 0.0 : impulse, momentum) / (1.0 + drag);
         pos += dt * (vel + new_vel) / 2.0;

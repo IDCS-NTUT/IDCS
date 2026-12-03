@@ -71,6 +71,32 @@ def test_zero_log_ratio_retains_symmetric_response() -> None:
         assert_allclose(original, explicit, rtol=0, atol=0)
 
 
+def test_zero_load_preserves_the_unloaded_model() -> None:
+    time = np.arange(3001) * INTERNAL_DT
+    motor = .12 * np.sin(4. * time)
+    params = dict(gain=.9, width_rad=.08, wn_rad_s=19., zeta=.4, coulomb_rad_s2=1.)
+    explicit = dict(params, a_load_rad_s2=0.)
+    assert_allclose(simulate(explicit, time, motor, -.3), simulate(params, time, motor, -.3), atol=0., rtol=0.)
+    assert harmonic(explicit, .4, .025) == harmonic(params, .4, .025) == 0j
+
+
+def test_load_maintains_contact_through_a_slow_reversal() -> None:
+    time = np.arange(13001) * INTERNAL_DT
+    motor = np.interp(time, [0., 2., 6., 7., 11., 13.], [0., 0., .2, .2, 0., 0.])
+    params = dict(gain=1., width_rad=.08, wn_rad_s=20., zeta=.5, coulomb_rad_s2=1.)
+    unloaded, _ = simulate(params, time, motor)
+    loaded = dict(params, a_load_rad_s2=-2.)
+    angle, rate = simulate(loaded, time, motor)
+    reflected, _ = simulate(dict(loaded, a_load_rad_s2=2.), time, -motor)
+    half = params['width_rad'] / 2
+    assert np.all(angle[time >= 2.] < motor[time >= 2.] - half)
+    assert unloaded[-1] > motor[-1] + half
+    assert abs(angle[7000] - angle[2000] - .2) < .01
+    assert_allclose(reflected, -angle, atol=1e-12)
+    assert_allclose(rate[-1], 0., atol=1e-10)
+    assert abs(harmonic(loaded, .4, .02)) > .5
+
+
 def test_compiled_integrator_matches_python_with_contact_friction_and_delay(monkeypatch) -> None:
     if inertia._native_integrator() is None:
         pytest.skip('no usable C compiler or cached stage library')
@@ -87,7 +113,8 @@ def _check_integrator_parity(monkeypatch, rng, ratio):
                 motor = .18 * np.sin(time * rng.uniform(3., 30.)) + .05 * np.cos(time * 17)
                 params = dict(gain=rng.uniform(.45, 1.5), width_rad=width, wn_rad_s=rng.uniform(3., 75.),
                               zeta=rng.uniform(0., 1.5), viscous_per_s=rng.uniform(0., 35.),
-                              coulomb_rad_s2=coulomb, delay_s=delay, log_stiffness_ratio=ratio)
+                              coulomb_rad_s2=coulomb, delay_s=delay, log_stiffness_ratio=ratio,
+                              a_load_rad_s2=rng.uniform(-4., 4.))
                 initial = rng.uniform(-1., 1.)
                 compiled = simulate(params, time, motor, initial)
                 with monkeypatch.context() as patch:

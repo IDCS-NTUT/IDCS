@@ -78,7 +78,7 @@ def _native_integrator():
         LOG.info('Stage integrator: Python reference (%s)', exc)
         return None
     vector = np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags=('C_CONTIGUOUS', 'ALIGNED'))
-    function.argtypes = [vector, ctypes.c_size_t, *([ctypes.c_double] * 8), vector, vector]
+    function.argtypes = [vector, ctypes.c_size_t, *([ctypes.c_double] * 9), vector, vector]
     function.restype = None
     LOG.info('Stage integrator: compiled C')
     return function
@@ -96,7 +96,7 @@ def _contact(p0, p1, stiffness, damping):
     return fraction * stiffness * penetration, fraction * damping
 
 
-def _integrate_python(motor, dt, width, wn, zeta, viscous, coulomb, initial_fraction, log_ratio=0.):
+def _integrate_python(motor, dt, width, wn, zeta, viscous, coulomb, initial_fraction, log_ratio=0., a_load=0.):
     """Motor position is in stage coordinates and stage starts at rest."""
     angle, rate = [0.] * len(motor), [0.] * len(motor)
     half, stiffness, damping = width / 2, wn**2, 2 * wn * zeta
@@ -121,7 +121,7 @@ def _integrate_python(motor, dt, width, wn, zeta, viscous, coulomb, initial_frac
         # Midpoint viscous/contact damping and a Coulomb impulse capped at
         # the momentum required to stop (also gives static breakaway).
         drag = (viscous + contact_drag) * dt / 2
-        momentum = vel * (1 - drag) + dt * (spring + contact_drag * motor_rate)
+        momentum = vel * (1 - drag) + dt * (spring + contact_drag * motor_rate + a_load)
         new_vel = math.copysign(max(abs(momentum) - coulomb * dt, 0.), momentum) / (1 + drag)
         pos += dt * (vel + new_vel) / 2
         angle[i], rate[i] = pos, new_vel
@@ -129,13 +129,14 @@ def _integrate_python(motor, dt, width, wn, zeta, viscous, coulomb, initial_frac
     return np.asarray(angle), np.asarray(rate)
 
 
-def _integrate(motor, dt, width, wn, zeta, viscous, coulomb, initial_fraction, log_ratio=0.):
+def _integrate(motor, dt, width, wn, zeta, viscous, coulomb, initial_fraction, log_ratio=0., a_load=0.):
     native = _native_integrator()
     if native is None:
-        return _integrate_python(motor.tolist(), dt, width, wn, zeta, viscous, coulomb, initial_fraction, log_ratio)
+        return _integrate_python(motor.tolist(), dt, width, wn, zeta, viscous, coulomb,
+                                 initial_fraction, log_ratio, a_load)
     angle, rate = np.empty_like(motor), np.empty_like(motor)
     native(motor, len(motor), dt, width, wn**2, 2 * wn * zeta, viscous, coulomb, initial_fraction, log_ratio,
-           angle, rate)
+           a_load, angle, rate)
     return angle, rate
 
 
@@ -158,7 +159,7 @@ def _simulate_on_grid(params, dt, motor, initial_fraction):
     return _integrate(params['gain'] * motor, dt, params['width_rad'],
                       params['wn_rad_s'], params['zeta'], params.get('viscous_per_s', 0.),
                       params.get('coulomb_rad_s2', 0.), initial_fraction,
-                      params.get('log_stiffness_ratio', 0.))
+                      params.get('log_stiffness_ratio', 0.), params.get('a_load_rad_s2', 0.))
 
 
 def simulate(params, time, motor, initial_fraction=0.):
@@ -198,7 +199,7 @@ def harmonic(params, frequency, amplitude):
     """Stage/motor angle first harmonic after periodic drive from gap centre."""
     if amplitude <= 0 or frequency <= 0:
         raise ValueError('frequency and amplitude must be positive')
-    if 2 * params['gain'] * amplitude <= params['width_rad']:
+    if not params.get('a_load_rad_s2', 0.) and 2 * params['gain'] * amplitude <= params['width_rad']:
         # A stage at the neutral angle can stay entirely in the clearance.
         return 0j
     samples = 4 * math.ceil(1 / (4 * frequency * INTERNAL_DT))

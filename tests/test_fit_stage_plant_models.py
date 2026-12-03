@@ -115,3 +115,51 @@ def test_pitch_ramp_loss_uses_settled_displacement_and_independent_tilt_origin()
                      second['encoder_model_loss_rad'], second['command_model_loss_rad']],
                     [.06, .06, .09, .06])
     assert_allclose(result['rest_angle_scores']['gyro']['rmse'], 0., atol=1e-12)
+
+
+def test_ramp_angle_rmse_reanchors_at_the_previous_rest(tmp_path, monkeypatch) -> None:
+    time = np.linspace(0., 3., 301)
+    run = SimpleNamespace(name='pitch-ramp-test', time=time, angle=np.zeros_like(time),
+                          rate=np.full_like(time, .02), steps=((0., 1., .2), (2., 3., -.2)),
+                          tilt=np.zeros_like(time))
+    (tmp_path / 'pitch-ramp-test.csv').write_text('phase,elapsed_s,phase_elapsed_s\nsettle,1.0,0.2\n')
+    monkeypatch.setattr(model, 'predict_rate', lambda *args: np.zeros_like(time))
+    metrics, overlay = model.time_validation(tmp_path, run, {}, {},
+                                             dict(t=time, theta_pred=run.angle, omega_pred=run.angle))
+    rest_angle = .02 * np.median(time[(time >= .9) & (time <= 1.)])
+    expected = .02 * time[200:] - rest_angle
+    assert_allclose(overlay['angles'][2, 200:], expected)
+    assert_allclose(metrics['segments'][1]['stage_angle']['rmse'], np.sqrt(np.mean(expected**2)))
+    assert metrics['stage_angle']['rmse'] < metrics['single_origin_stage_angle']['rmse']
+
+
+def test_load_interval_requires_a_resolved_sign() -> None:
+    assert 'a_load_rad_s2' in model.ContactStructure(load=True).names
+    assert 'a_load_rad_s2' not in model.ContactStructure().names
+    assert 'a_load_rad_s2' in model.contact_identifiability({'a_load_rad_s2': (-.4, .03)}, (.2, 4.))
+    assert model.contact_identifiability({'a_load_rad_s2': (-3., -.4)}, (.2, 4.)) == {}
+
+
+def test_pitch_matched_margin_uses_frequency_specific_motor_amplitude(monkeypatch) -> None:
+    observed = []
+    monkeypatch.setattr(model, 'CONTACT_GRID', np.array([.1, .2, .4, .8, 1.]))
+    monkeypatch.setattr(model.study, 'candidate_response', lambda fixed, f: np.ones(len(f), dtype=complex))
+
+    def fundamental(params, f, a):
+        observed.append((f, a))
+        return 1j
+
+    monkeypatch.setattr(model, 'stage_fundamental', fundamental)
+    holdout = {}
+    empirical = {}
+    for name, values in [('pitch-sine-0p05', (.021, .027)), ('pitch-sine-0p12', (.061, .031))]:
+        holdout[name] = {'sine': [dict(frequency_hz=f, motor_amplitude_rad=a, resolved=True)
+                                  for f, a in zip((.2, .8), values)]}
+        empirical['pitch', name, 3] = {'phase_margin_deg': 50.}
+    rows, _ = model.nonlinear_margins('pitch', {}, {'gain': 1.}, {}, empirical, holdout)
+    assert_allclose(observed[:6], [[.2, .021], [.4, .024], [.8, .027],
+                                   [.2, .061], [.4, .046], [.8, .031]])
+    matched = [row for row in rows if row['empirical_70ms']]
+    assert [row['sine_run'] for row in matched] == list(holdout)
+    assert all(row['evidence_bands_hz'] == [(.2, .8)] for row in matched)
+    assert all(row['empirical_70ms'] is None for row in rows if row['amplitude_rad'] == .06)

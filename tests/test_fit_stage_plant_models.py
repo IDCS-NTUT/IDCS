@@ -86,3 +86,32 @@ def test_parallel_cv_and_bootstrap_match_serial() -> None:
     with model._fit_pool(runs, 2) as pool:
         assert model.bootstrap_intervals(runs, structure, values, count=8, pool=pool) == serial
         assert model.cv_score(runs, structure, pool=pool) == serial_cv
+
+
+
+def test_equal_flank_stiffness_inside_interval_is_weak() -> None:
+    structure = model.ContactStructure(asymmetric=True)
+    assert 'log_stiffness_ratio' not in model.ContactStructure().names
+    assert structure.names[-1] == 'log_stiffness_ratio'
+    assert 'log_stiffness_ratio' in model.contact_identifiability(
+        {'log_stiffness_ratio': (-.2, .7)}, (.2, 4.))
+    assert model.contact_identifiability({'log_stiffness_ratio': (.4, .7)}, (.2, 4.)) == {}
+
+
+def test_pitch_ramp_loss_uses_settled_displacement_and_independent_tilt_origin() -> None:
+    time = np.linspace(0, 2, 201)
+    motor = np.interp(time, [0., .8, 1., 1.8, 2.], [0., .2, .2, 0., 0.])
+    gyro = np.interp(time, [0., .8, 1., 1.8, 2.], [0., .18, .18, .04, .04])
+    encoder = np.interp(time, [0., .8, 1., 1.8, 2.], [0., .17, .17, .06, .06])
+    command_motor = .9 * motor
+    command = np.interp(time, [0., .8, 1., 1.8, 2.], [0., .16, .16, .04, .04])
+    run = SimpleNamespace(name='pitch-ramp-test', time=time,
+                          steps=((0., 1., .2), (1., 2., -.2)), tilt=.35 + gyro)
+    result, _ = model.pitch_ramp_validation(run, (motor, command_motor, gyro, encoder, command), [])
+    first, second = result['strokes']
+    assert first['reversal'] is None and first['tilt_loss_rad'] is None
+    assert second['reversal']
+    assert_allclose([second['gyro_loss_rad'], second['tilt_loss_rad'],
+                     second['encoder_model_loss_rad'], second['command_model_loss_rad']],
+                    [.06, .06, .09, .06])
+    assert_allclose(result['rest_angle_scores']['gyro']['rmse'], 0., atol=1e-12)

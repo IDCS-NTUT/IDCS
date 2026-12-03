@@ -39,6 +39,8 @@ def parameter_value(name, value):
         return f'{1000 * value:.2f} ms'
     if name == 'width_rad':
         return f'{1000 * value:.2f} mrad'
+    if name == 'log_stiffness_ratio':
+        return f'{value:.3f} ({math.exp(value):.2f}× stiffness ratio)'
     if name == 'wn_rad_s':
         return f'{value:.2f} rad/s ({value / (2 * np.pi):.2f} Hz)'
     if name == 'viscous_per_s':
@@ -56,13 +58,19 @@ def data_sufficiency(summary):
     pitch, yaw = (summary['axes'][axis] for axis in ('pitch', 'yaw'))
     small_sine = pitch['holdout']['pitch-sine-0p05']['sine']
     small_misses = sum(row['resolved'] and abs(as_complex(row['predicted_stage'])) < 1e-9 for row in small_sine)
+    asymmetry = pitch['selection']['asymmetry']
+    picked = pitch['selection']['selected']
+    asym_status = ('Supported within this model' if 'log_stiffness_ratio' in picked['values'] else
+                   asymmetry['unsupported'].get('log_stiffness_ratio', 'Omitted by the one-SE rule'))
     cases = []
     for axis, result in (('Pitch', pitch), ('Yaw', yaw)):
         selected = result['selection']['selected']
         fixed = selected['fixed']
         weak = selected['unsupported']
         for name, label, evidence in (
-            ('width_rad', 'effective clearance', 'Repeat controlled reversals with direct stage angle.'),
+            ('width_rad', 'effective clearance',
+             'Four slow-ramp runs show bounded, repeating rest offsets.' if axis == 'Pitch' else
+             'Repeat controlled reversals with direct stage angle.'),
             ('wn_rad_s', 'contact natural frequency', 'Repeat sweeps across the resonance at matched motor amplitudes.'),
             ('zeta', 'contact damping', 'Use synchronized stage angle and force to separate contact and stage drag.'),
             ('viscous_per_s', 'viscous drag', 'Repeat reversals and ring-down at several speeds.'),
@@ -86,10 +94,12 @@ def data_sufficiency(summary):
          f'Clearance model misses {small_misses} resolved small-sine fundamentals' if small_misses else
          'Weak across profiles',
          'Repeat steps and broadband sweeps at measured 25 and 60 mrad motor amplitudes.'),
-        ('Pitch direction asymmetry', 'Unestablished in training',
-         'Repeat both motion directions at fixed preload and stage angle.'),
+        ('Pitch direction asymmetry', asym_status,
+         'The ramps distinguish first reversals from repeated directions. Repeat both directions at controlled preload.'),
+        ('Pitch gravity / centre dependence', 'Open',
+         'The three centres span about 8°. Wider travel and controlled preload are needed to separate gravity and clearance.'),
         ('Initial gap and absolute offset', 'Partial',
-         'The gyro observes motion. A synchronized absolute stage-angle measurement would anchor the offset.'),
+         'One fraction per fit recording. Rest tilt checks angle changes but leaves the contact origin and static preload confounded.'),
         ('Yaw sticking', 'Observed in the training ramp',
          'Repeat low-rate strokes near breakaway at several clearances.'),
         ('Yaw sine response', 'Three resolved frequencies',
@@ -154,21 +164,42 @@ def margin_comparison(summary):
 
 def margin_observations(summary):
     pitch, yaw = (summary['axes'][axis]['margins'] for axis in ('pitch', 'yaw'))
-    early_pitch = [row for row in pitch if row['delay_ms'] == 70 and row['amplitude_rad'] == .06
-                   and row['kp'] in (3, 4)]
     yaw_ref = next(row for row in yaw if row['delay_ms'] == 70 and row['amplitude_rad'] == .12 and row['kp'] == 3)
     phase = 'phase_margin_deg'
     gain_cross = 'gain_crossover_hz'
     phase_cross = 'phase_crossover_hz'
     observations = []
-    if all(row['empirical_70ms'] and row[gain_cross] is not None and row['evidence_bands_hz']
-           and row[gain_cross] < row['evidence_bands_hz'][0][0] for row in early_pitch):
-        crosses = ' and '.join(number(row[gain_cross], 3) for row in early_pitch)
-        observations.append(f'At 70 ms and pitch Kp 3 and 4, the attenuated 0.06 rad fundamental puts '
-                            f'unity at {crosses} Hz, below the matched band. The gap and breakaway '
-                            'produce excess lag and a larger phase-margin deficit than the legacy model. '
-                            'The low-amplitude chirp also exposes the mismatch. Raw rate error gives '
-                            'the larger step transients more influence even with equal recording weights.')
+    pitch_ref = [row for row in pitch if row['delay_ms'] == 70 and row['amplitude_rad'] == .06
+                 and row['empirical_70ms'] and row['empirical_70ms'][phase] is not None]
+    for row in pitch_ref:
+        ref = row['empirical_70ms']
+        if row[phase] is None:
+            observations.append(f"At pitch Kp {row['kp']:g}, the model scan has no unity crossing "
+                                f"while the measured response crosses at {number(ref[gain_cross], 3)} Hz.")
+        else:
+            observations.append(f"At pitch Kp {row['kp']:g}, the model and empirical unity crossings "
+                                f"are {number(row[gain_cross], 3)} and {number(ref[gain_cross], 3)} Hz, "
+                                f"with PM {number(row[phase])}° and {number(ref[phase])}°.")
+    sine = summary['axes']['pitch']['holdout']['pitch-sine-0p12']['sine']
+    rows = [row for row in sine if row.get('moving_motor_error') and row['frequency_hz'] <= 1]
+    if rows:
+        observations.extend(['', '| 12-02 pitch sine frequency (Hz) | Motor amplitude (mrad) | '
+                             'Stage harmonic error (dB / °) | F5 moving-branch error (dB / °) |',
+                             '|---|---:|---:|---:|'])
+        for row in rows:
+            stage = pair(row['stage_error'] or {}, 'gain_db', 'phase_deg')
+            motor = pair(row['moving_motor_error'], 'gain_db', 'phase_deg')
+            observations.append(f"| {row['frequency_hz']:g} | {1000 * row['motor_amplitude_rad']:.1f} | {stage} | {motor} |")
+        low = [row for row in rows if row['frequency_hz'] <= .7 and row['stage_error']]
+        if low and all(row['stage_error']['phase_deg'] < 0 for row in low):
+            stage_lag = [-row['stage_error']['phase_deg'] for row in low]
+            motor_lag = [row['moving_motor_error']['phase_deg'] for row in low]
+            observations.extend(['', 'Each error is model over measured. '
+                                 f'Through {low[-1]["frequency_hz"]:g} Hz, the fitted stage contributes '
+                                 f'{min(stage_lag):.0f}–{max(stage_lag):.0f}° of excess lag, '
+                                 f'while the moving-branch motor approximation differs by '
+                                 f'{max(map(abs, motor_lag)):.0f}° or less. The low-amplitude stage '
+                                 'response accounts for most of the phase-margin deficit there.', ''])
     empirical = yaw_ref['empirical_70ms']
     if empirical and yaw_ref[phase] is not None and empirical[phase] is not None:
         observations.append(f"At 70 ms and yaw Kp 3, the 0.12 rad estimate gives "
@@ -183,7 +214,7 @@ def markdown(summary):
     axes = summary['axes']
     lines = [
         '# Camera-stage system identification with backlash and inertia', '',
-        'The 2026-12-02 recordings use 128 microsteps and F5 acceleration byte 230. '
+        'The 2026-12-02 sweeps and 2026-12-03 pitch ramps use 128 microsteps and F5 acceleration byte 230. '
         'The stage is driven either by measured encoder angle or by the frozen discrete F5-limit model. '
         'Recorded IMU acquisition times are corrected for the 5.9 ms filter delay. '
         'Per-recording residual gyro bias is the median on late rest or settle rows with low encoder speed. '
@@ -195,8 +226,10 @@ def markdown(summary):
           for a in axes),
         '', 'The yaw 0.05 and 0.12 rad nominal sines are unresolved. '
         'Both axes were frozen before any holdout replay. Fivefold blocked CV uses whole step-and-settle '
-        'groups and contiguous 2 s chirp blocks. Each recording contributes equally to the rate objective. '
-        'Recorded motor input and simulated state carry across block boundaries.', '',
+        'and ramp-and-settle groups plus contiguous 2 s chirp blocks. Each recording contributes equally to the rate objective. '
+        'Recorded motor input and simulated state carry across block boundaries. Each training recording’s '
+        'initial state is optimized using its included blocks. The comparison uses the preceding gain + lag '
+        'fit from the original two pitch training recordings, while its CV row refits on the expanded split.', '',
         'The contact model uses relative angle δ = scale × motor angle − stage angle. '
         'The static gap offset is absorbed into the unobserved stage origin. For δ outside ±W/2, '
         'the spring and dashpot act on signed penetration and its derivative. Their inertia-normalized '
@@ -204,15 +237,16 @@ def markdown(summary):
         'impulse at the momentum needed for sticking. The stage starts at rest, with its initial '
         'position inside the gap fitted as one nuisance fraction per training recording. '
         'An unseen recording starts at gap centre. Flank-start sensitivities are reported for holdout steps. '
-        'The state is integrated at 1 ms or finer and sampled at IMU acquisition times. The pitch fit uses '
-        'one symmetric clearance and friction law for both directions.', '',
-        'The one-standard-error rule first ranks identifiable contact candidates by number of structural '
-        'parameters and then by fold RMSE. The two recording-specific start fractions are listed separately. '
-        'The pitch reference is 2 Hz, near the centre of the 1.5–2.2 Hz training chirp shoulder. '
-        'A frequency interval extending above the coherent band instead uses its upper bin. Contact damping may '
-        'be dropped when viscous drag is resolved. Otherwise ζ = 1/√2 is the reference for a flat '
-        'second-order denominator. The legacy model also competes in the overall '
-        'one-standard-error comparison. Both legacy and contact fits proceed to holdout.', '',
+        'The state is integrated at 1 ms or finer and sampled at IMU acquisition times. The pitch trials '
+        'allow separate flank stiffness with a common damping ratio. The natural frequency is the geometric '
+        'mean of the flank frequencies in that variant. A static shift of the gap centre leaves relative '
+        'motion unchanged when the initial state and angle origin can shift with it.', '',
+        'The one-standard-error rule ranks supported contact candidates by structural parameter count '
+        'and then fold RMSE. Initial states are listed separately. Pitch uses the historical 2 Hz '
+        'reference only when the competitive free-frequency fits cannot establish the frequency. '
+        'When contact damping is weak, the restricted alternatives use no contact damping with supported '
+        'stage drag, or the flat second-order reference ζ = 1/√2. The gain + lag baseline also '
+        'competes in the overall one-standard-error comparison.', '',
         '| Axis | Candidate | Parameters + initial states | Mean fold RMSE ± SE (rad/s) |',
         '|---|---|---:|---:|',
     ]
@@ -251,11 +285,17 @@ def markdown(summary):
             status = 'Fixed' if key in selected['fixed'] else selected['unsupported'].get(key, 'Supported within fit')
             lines.append(f'| {axis.title()} | {key} | {parameter_value(key, value)} | {interval} | {status} |')
         for trial in selection['other_full_train_fits']:
-            for key in sorted(set(trial['unsupported']) & {'wn_rad_s', 'zeta', 'delay_s'}):
+            for key in sorted(set(trial['unsupported']) & {'wn_rad_s', 'zeta', 'delay_s', 'log_stiffness_ratio'}):
                 interval = ' to '.join(parameter_value(key, x) for x in trial['interval_95'][key])
                 notes.extend(['', f"{axis.title()} trial {trial['model']} gave {key} interval {interval}. "
                               f"{trial['unsupported'][key].capitalize()}."])
     lines.extend(notes)
+    asymmetry = axes['pitch']['selection']['asymmetry']
+    ratio = asymmetry['values']['log_stiffness_ratio']
+    interval = ' to '.join(f'{math.exp(x):.2f}' for x in asymmetry['interval_95']['log_stiffness_ratio'])
+    status = asymmetry['unsupported'].get('log_stiffness_ratio', 'interval separates the flanks')
+    lines.extend(['', f'The paired asymmetric pitch fit gives a flank stiffness ratio K+/K− of '
+                  f'{math.exp(ratio):.2f} with a 95% interval of {interval}. {status.capitalize()}.'])
     lines.extend([
         '', '## Why the first-order and play-only models fail', '',
         'After settling, a unit-scale rigid drive or linear lag gives equal stage and motor displacement. '
@@ -279,22 +319,24 @@ def markdown(summary):
         lines.extend(ratio_rows(f'{axis.title()} holdout', holdout['displacement_ratios'], ('measured',)))
     lines.extend([
         '', '## Independent holdout', '',
-        'Angle scores re-anchor each step at its start. Rate scores use the whole recording. '
+        'Step angle scores re-anchor each step at its start. The ramp angle scores use one origin '
+        'at the first sample and cover the full recording. Rate scores use the whole recording. '
         'VAF is 100 × (1 − residual variance / measured variance).', '',
-        '| Axis | Model | Input | Rate RMSE (rad/s) | Angle RMSE (mrad) | Rate VAF (%) | Angle VAF (%) |',
+        '| Recording | Model | Input | Rate RMSE (rad/s) | Angle RMSE (mrad) | Rate VAF (%) | Angle VAF (%) |',
         '|---|---|---|---:|---:|---:|---:|',
     ])
     sensitivity = []
-    for axis, result in axes.items():
-        holdout = result['holdout'][f'{axis}-steps-valid']
+    for name in ('pitch-steps-valid', 'pitch-ramp-c15b', 'yaw-steps-valid'):
+        axis = name.split('-', 1)[0]
+        holdout = axes[axis]['holdout'][name]
         for label, key in (('Legacy', 'baseline_time'), ('Backlash + inertia', 'time')):
-            for kind, name in (('stage', 'Encoder'), ('chained', 'F5 command')):
+            for kind, input_label in (('stage', 'Encoder'), ('chained', 'F5 command')):
                 rate, angle = (holdout[key][f'{kind}_{field}'] for field in ('rate', 'angle'))
-                lines.append(f"| {axis.title()} | {label} | {name} | {rate['rmse']:.4f} | "
+                lines.append(f"| {name} | {label} | {input_label} | {rate['rmse']:.4f} | "
                              f"{1000 * angle['rmse']:.2f} | {number(rate['vaf_pct'], 1)} | "
                              f"{number(angle['vaf_pct'], 1)} |")
         flank = holdout['initial_flank_sensitivity']
-        sensitivity.append(f"{axis.title()} flank starts give encoder rate RMSE "
+        sensitivity.append(f"{name} flank starts give encoder rate RMSE "
                            f"{flank[0]['stage_rate']['rmse']:.4f} / {flank[1]['stage_rate']['rmse']:.4f} rad/s")
     lines.extend([
         '', '. '.join(sensitivity) + '.', '',
@@ -313,6 +355,7 @@ def markdown(summary):
                 continue
             motor = holdout['motor_validation']['axes'][axis]['metrics']
             lines.append(f"| {name} | {motor['omega_rmse']:.4f} | {1000 * motor['theta_rmse']:.2f} |")
+    lines.extend(pitch_ramp_tables(axes['pitch']))
     if 'ramp' in axes['yaw']:
         ramp = axes['yaw']['ramp']['current']
         lines.extend(['', f"At 0.05 rad/s commanded on the training yaw ramp, the measured and modeled "
@@ -386,7 +429,7 @@ def markdown(summary):
         'Phase crossover (Hz), old / contact / empirical | Contact − empirical PM (°) | '
         'Contact − empirical GM (dB) |',
         '|---|---:|---:|---:|---:|---:|', *margin_comparison(summary),
-        '', '## Data sufficiency', '', '| Element | Assessment | Evidence that would resolve ambiguity |',
+        '', '## Data sufficiency', '', '| Element | Assessment | Evidence and remaining limits |',
         '|---|---|---|',
         *(f'| {label} | {status} | {evidence} |' for label, status, evidence in summary['data_sufficiency']),
         '', '## Figures and reproducibility', '',
@@ -394,11 +437,55 @@ def markdown(summary):
         '- Yaw Bode and Nyquist. [PDF](yaw_bode_nyquist.pdf) · [PNG](yaw_bode_nyquist.png)',
         '- Yaw describing-function Nyquist. [PDF](describing_function_nyquist.pdf) · [PNG](describing_function_nyquist.png)',
         '- Held-out replay overlays. [PDF](plant_validation_overlays.pdf) · [PNG](plant_validation_overlays.png)',
+        '- Held-out pitch ramp. [PDF](pitch_ramp_validation.pdf) · [PNG](pitch_ramp_validation.png)',
         '- [Complete per-fold, per-stroke and per-frequency results](summary.json)', '',
-        'Run python -m tools.fit_stage_plant_models <raw-directory>. The optional --empirical-summary '
-        'argument defaults to ../analysis/summary.json relative to the raw directory.', '',
+        'Run `python -m tools.fit_stage_plant_models <12-02-raw-directory> '
+        '--pitch-ramp-dir <12-03-ramp-directory>`. The optional `--empirical-summary` argument defaults '
+        'to ../analysis/summary.json relative to the raw directory.', '',
+        f"Study wall time through figure export was {summary['wall_time_s']:.1f} s.", '',
     ])
     return '\n'.join(lines)
+
+
+def pitch_ramp_tables(pitch):
+    held_out = pitch['holdout']['pitch-ramp-c15b']['ramp']
+    lines = [
+        '', '### Pitch ramp reversal and rest checks', '',
+        'Signed loss is the directed motor displacement minus the directed stage displacement '
+        'between late-settle medians (last 100 ms). Each predictor uses its corresponding motor '
+        'trace. The first stroke starts at the first common sample and has no pre-stroke gravity '
+        'reference. A negative loss is a larger settled displacement of the stage than the motor.', '',
+        '| Stroke | Command (rad/s) | Direction change | Gyro loss (mrad) | Tilt loss (mrad) | '
+        'Encoder model (mrad) | F5 command model (mrad) |',
+        '|---:|---:|---|---:|---:|---:|---:|',
+    ]
+    for row in held_out['strokes']:
+        reversal = 'First' if row['reversal'] is None else 'Reversal' if row['reversal'] else 'Repeat'
+        loss = [number(1000 * row[key], 1) if row[key] is not None else '—' for key in
+                ('gyro_loss_rad', 'tilt_loss_rad', 'encoder_model_loss_rad', 'command_model_loss_rad')]
+        lines.append(f"| {row['stroke']} | {row['command_rad_s']:+.2f} | {reversal} | " + ' | '.join(loss) + ' |')
+    lines.extend([
+        '', 'Gravity tilt uses atan2(−acc_x, acc_z) at rests. Each trace is aligned at the first late settle '
+        'for this check. The table scores the remaining rests. The rate fit and main holdout angle scores '
+        'use the bias-corrected gyro, independently of this alignment. The tilt−motor span '
+        'checks how tightly the rest offsets stay bounded and includes the effects of scale '
+        'and residual preload.', '',
+        '| Ramp | Split | Tilt/motor correlation | Tilt−motor offset span (mrad) | Tilt vs gyro RMSE (mrad) | '
+        'Tilt vs encoder model RMSE (mrad) | Tilt vs command model RMSE (mrad) |',
+        '|---|---|---:|---:|---:|---:|---:|',
+    ])
+    for name, row in (*pitch['training_ramps'].items(), ('pitch-ramp-c15b', held_out)):
+        metrics = row['rest_angle_scores']
+        errors = [1000 * metrics[key]['rmse'] for key in ('gyro', 'model_encoder', 'model_f5')]
+        lines.append(f"| {name} | {'Holdout' if row is held_out else 'Train'} | "
+                     f"{row['tilt_motor_correlation']:.3f} | {1000 * row['tilt_motor_offset_span_rad']:.1f} | "
+                     + ' | '.join(number(value, 1) for value in errors) + ' |')
+    reversals = [row for row in held_out['strokes'] if row['reversal']]
+    excess = sum(row['encoder_model_loss_rad'] > row['gyro_loss_rad'] for row in reversals)
+    lines.extend(['', f'The encoder-driven fit exceeds the gyro-derived loss on {excess} of '
+                  f'{len(reversals)} reversals. The rest-tilt errors also show a residual '
+                  'mismatch in the settled waveform.'])
+    return lines
 
 
 def as_complex(item):
@@ -572,6 +659,37 @@ def plot_overlays(overlays):
     return fig
 
 
+def plot_pitch_ramp(data):
+    fig, (angle, offset) = plt.subplots(2, 1, figsize=(10, 6.2), sharex=True, layout='constrained')
+    fig.suptitle('Held-out pitch reversal ramp', fontsize=15, fontweight='bold')
+    time = data['time']
+    motor, _, gyro, encoder, command = data['angles'] * 1000
+    rests = np.asarray(data['rest_time'])
+    tilt = np.asarray(data['rest_tilt']) * 1000
+    for ax in (angle, offset):
+        for lo, hi in data['settle']:
+            ax.axvspan(lo, hi, color='#EDF1F4', lw=0)
+        ax.grid(True)
+        ax.margins(x=.01, y=.12)
+    angle.plot(time, motor, color=GRAY, lw=1, label='Motor encoder')
+    for values, label, color, style in (
+        (gyro, 'Stage gyro integral', DARK, '-'),
+        (encoder, 'Model / encoder', COLORS[0], '-'),
+        (command, 'Model / F5 command', COLORS[1], '--'),
+    ):
+        angle.plot(time, values, color=color, ls=style, lw=1, label=label)
+    for values, color in ((gyro, DARK), (encoder, COLORS[0])):
+        offset.plot(time, values - motor, color=color, lw=1)
+    for ax, values in ((angle, tilt), (offset, tilt - np.interp(rests, time, motor))):
+        ax.scatter(rests, values, color=COLORS[2], edgecolors='white', linewidths=.4, s=28, zorder=5,
+                   label='Accelerometer at rest')
+    angle.set_ylabel('Angle change (mrad)')
+    offset.set(ylabel='Stage minus motor (mrad)', xlabel='Elapsed time (s)')
+    handles, _ = angle.get_legend_handles_labels()
+    angle.legend(handles=handles + [Patch(facecolor='#EDF1F4', label='Settle')], ncol=3)
+    return fig
+
+
 def figures(output, summary, overlays):
     with plt.rc_context(LAYOUT):
         pitch, yaw = (summary['axes'][axis] for axis in ('pitch', 'yaw'))
@@ -580,6 +698,7 @@ def figures(output, summary, overlays):
             ('yaw_bode_nyquist', lambda: plot_bode_nyquist('yaw', yaw)),
             ('describing_function_nyquist', lambda: plot_describing(yaw)),
             ('plant_validation_overlays', lambda: plot_overlays(overlays)),
+            ('pitch_ramp_validation', lambda: plot_pitch_ramp(overlays['pitch_ramp'])),
         ]
         for name, build in builders:
             fig = build()

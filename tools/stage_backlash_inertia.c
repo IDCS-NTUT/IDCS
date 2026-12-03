@@ -26,9 +26,15 @@ __declspec(dllexport)
 #endif
 void stage_integrate(const double *motor, size_t count, double dt, double width,
                      double stiffness, double damping, double viscous, double coulomb,
-                     double initial_fraction, double *angle, double *rate)
+                     double initial_fraction, double log_ratio, double *angle, double *rate)
 {
     double half = width / 2.0;
+    double scale = exp(log_ratio / 4.0);
+    double squared_scale = scale * scale;
+    double positive_stiffness = stiffness * squared_scale;
+    double negative_stiffness = stiffness / squared_scale;
+    double positive_damping = damping * scale;
+    double negative_damping = damping / scale;
     double pos = motor[0] + half * initial_fraction;
     double vel = 0.0;
     double previous = motor[0];
@@ -40,13 +46,13 @@ void stage_integrate(const double *motor, size_t count, double dt, double width,
         double rel0 = previous - pos;
         double rel1 = current - (pos + dt * vel);
         double spring, contact_drag;
-        if (width == 0.0) {
+        if (width == 0.0 && log_ratio == 0.0) {
             spring = stiffness * (rel0 + rel1) / 2.0;
             contact_drag = damping;
         } else {
             double positive, negative;
-            double push = contact(rel0 - half, rel1 - half, stiffness, damping, &positive);
-            double pull = contact(-rel0 - half, -rel1 - half, stiffness, damping, &negative);
+            double push = contact(rel0 - half, rel1 - half, positive_stiffness, positive_damping, &positive);
+            double pull = contact(-rel0 - half, -rel1 - half, negative_stiffness, negative_damping, &negative);
             spring = push - pull;
             contact_drag = positive + negative;
         }

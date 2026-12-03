@@ -47,10 +47,39 @@ def test_centered_subgap_harmonic_is_exactly_zero() -> None:
     assert harmonic(params, 1., .05) == 0j
 
 
+def test_asymmetric_stiffness_distinguishes_flanks_and_reflects_with_drive() -> None:
+    time = np.arange(1601) * INTERNAL_DT
+    motor = np.minimum(.25 * time, .18)
+    params = dict(gain=1., width_rad=.04, wn_rad_s=21., zeta=.3, coulomb_rad_s2=1.,
+                  log_stiffness_ratio=np.log(4.))
+    forward, forward_rate = simulate(params, time, motor, .3)
+    backward, _ = simulate(params, time, -motor, -.3)
+    reflected, reflected_rate = simulate(dict(params, log_stiffness_ratio=-np.log(4.)),
+                                         time, -motor, -.3)
+    assert forward[-1] > -backward[-1]
+    assert_allclose(forward, -reflected, rtol=0, atol=2e-12)
+    assert_allclose(forward_rate, -reflected_rate, rtol=0, atol=2e-12)
+
+
+def test_zero_log_ratio_retains_symmetric_response() -> None:
+    time = np.arange(1601) * INTERNAL_DT
+    motor = .13 * np.sin(13. * time)
+    for width in (0., .07):
+        params = dict(gain=.85, width_rad=width, wn_rad_s=21., zeta=.3, viscous_per_s=1.)
+        original = simulate(params, time, motor, -.2)
+        explicit = simulate(dict(params, log_stiffness_ratio=0.), time, motor, -.2)
+        assert_allclose(original, explicit, rtol=0, atol=0)
+
+
 def test_compiled_integrator_matches_python_with_contact_friction_and_delay(monkeypatch) -> None:
     if inertia._native_integrator() is None:
         pytest.skip('no usable C compiler or cached stage library')
     rng = np.random.default_rng(401)
+    for ratio in (0., np.log(.3), np.log(3.)):
+        _check_integrator_parity(monkeypatch, rng, ratio)
+
+
+def _check_integrator_parity(monkeypatch, rng, ratio):
     time = .025 + np.arange(5301) * INTERNAL_DT
     for width in (0., .04, .14):
         for coulomb in (0., rng.uniform(.1, 8.)):
@@ -58,7 +87,7 @@ def test_compiled_integrator_matches_python_with_contact_friction_and_delay(monk
                 motor = .18 * np.sin(time * rng.uniform(3., 30.)) + .05 * np.cos(time * 17)
                 params = dict(gain=rng.uniform(.45, 1.5), width_rad=width, wn_rad_s=rng.uniform(3., 75.),
                               zeta=rng.uniform(0., 1.5), viscous_per_s=rng.uniform(0., 35.),
-                              coulomb_rad_s2=coulomb, delay_s=delay)
+                              coulomb_rad_s2=coulomb, delay_s=delay, log_stiffness_ratio=ratio)
                 initial = rng.uniform(-1., 1.)
                 compiled = simulate(params, time, motor, initial)
                 with monkeypatch.context() as patch:

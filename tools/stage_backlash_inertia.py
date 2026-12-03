@@ -78,7 +78,7 @@ def _native_integrator():
         LOG.info('Stage integrator: Python reference (%s)', exc)
         return None
     vector = np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags=('C_CONTIGUOUS', 'ALIGNED'))
-    function.argtypes = [vector, ctypes.c_size_t, *([ctypes.c_double] * 7), vector, vector]
+    function.argtypes = [vector, ctypes.c_size_t, *([ctypes.c_double] * 8), vector, vector]
     function.restype = None
     LOG.info('Stage integrator: compiled C')
     return function
@@ -96,10 +96,15 @@ def _contact(p0, p1, stiffness, damping):
     return fraction * stiffness * penetration, fraction * damping
 
 
-def _integrate_python(motor, dt, width, wn, zeta, viscous, coulomb, initial_fraction):
+def _integrate_python(motor, dt, width, wn, zeta, viscous, coulomb, initial_fraction, log_ratio=0.):
     """Motor position is in stage coordinates and stage starts at rest."""
     angle, rate = [0.] * len(motor), [0.] * len(motor)
     half, stiffness, damping = width / 2, wn**2, 2 * wn * zeta
+    # wn is the geometric mean of the two contact frequencies. Preserve
+    # the damping ratio on each flank at its own frequency.
+    scale = math.exp(log_ratio / 4)
+    positive_stiffness, negative_stiffness = stiffness * scale**2, stiffness / scale**2
+    positive_damping, negative_damping = damping * scale, damping / scale
     pos, vel = motor[0] + half * initial_fraction, 0.
     angle[0] = pos
     previous = motor[0]
@@ -107,11 +112,11 @@ def _integrate_python(motor, dt, width, wn, zeta, viscous, coulomb, initial_frac
         current = motor[i]
         motor_rate = (current - previous) / dt
         rel0, rel1 = previous - pos, current - (pos + dt * vel)
-        if width == 0:
+        if width == 0 and log_ratio == 0:
             spring, contact_drag = stiffness * (rel0 + rel1) / 2, damping
         else:
-            push, positive = _contact(rel0 - half, rel1 - half, stiffness, damping)
-            pull, negative = _contact(-rel0 - half, -rel1 - half, stiffness, damping)
+            push, positive = _contact(rel0 - half, rel1 - half, positive_stiffness, positive_damping)
+            pull, negative = _contact(-rel0 - half, -rel1 - half, negative_stiffness, negative_damping)
             spring, contact_drag = push - pull, positive + negative
         # Midpoint viscous/contact damping and a Coulomb impulse capped at
         # the momentum required to stop (also gives static breakaway).
@@ -124,12 +129,13 @@ def _integrate_python(motor, dt, width, wn, zeta, viscous, coulomb, initial_frac
     return np.asarray(angle), np.asarray(rate)
 
 
-def _integrate(motor, dt, width, wn, zeta, viscous, coulomb, initial_fraction):
+def _integrate(motor, dt, width, wn, zeta, viscous, coulomb, initial_fraction, log_ratio=0.):
     native = _native_integrator()
     if native is None:
-        return _integrate_python(motor.tolist(), dt, width, wn, zeta, viscous, coulomb, initial_fraction)
+        return _integrate_python(motor.tolist(), dt, width, wn, zeta, viscous, coulomb, initial_fraction, log_ratio)
     angle, rate = np.empty_like(motor), np.empty_like(motor)
-    native(motor, len(motor), dt, width, wn**2, 2 * wn * zeta, viscous, coulomb, initial_fraction, angle, rate)
+    native(motor, len(motor), dt, width, wn**2, 2 * wn * zeta, viscous, coulomb, initial_fraction, log_ratio,
+           angle, rate)
     return angle, rate
 
 
@@ -151,7 +157,8 @@ def _delayed_drive(time, motor, delay):
 def _simulate_on_grid(params, dt, motor, initial_fraction):
     return _integrate(params['gain'] * motor, dt, params['width_rad'],
                       params['wn_rad_s'], params['zeta'], params.get('viscous_per_s', 0.),
-                      params.get('coulomb_rad_s2', 0.), initial_fraction)
+                      params.get('coulomb_rad_s2', 0.), initial_fraction,
+                      params.get('log_stiffness_ratio', 0.))
 
 
 def simulate(params, time, motor, initial_fraction=0.):

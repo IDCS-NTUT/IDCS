@@ -9,6 +9,7 @@ import math
 import os
 import subprocess
 import sys
+from time import perf_counter
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
@@ -29,13 +30,15 @@ from tools.fit_gimbal_response import (
 from tools.validate_gimbal_fit import build_validation_report
 
 TRAIN = {
-    'pitch': ('pitch-steps-train', 'pitch-chirp-0p12'),
+    'pitch': ('pitch-steps-train', 'pitch-chirp-0p12', 'pitch-ramp-c11', 'pitch-ramp-c15a', 'pitch-ramp-c19'),
     'yaw': ('yaw-steps-train', 'yaw-ramp'),
 }
 HOLDOUT = {
-    'pitch': ('pitch-steps-valid', 'pitch-sine-0p05', 'pitch-sine-0p12'),
+    'pitch': ('pitch-steps-valid', 'pitch-sine-0p05', 'pitch-sine-0p12', 'pitch-ramp-c15b'),
     'yaw': ('yaw-steps-valid', 'yaw-sine-0p25', 'yaw-chirp-0p12'),
 }
+PITCH_RAMPS = (*TRAIN['pitch'][2:], HOLDOUT['pitch'][-1])
+PITCH_REFERENCE_HZ = 2.
 UNRESOLVED = ('yaw-sine-0p05', 'yaw-sine-0p12')
 GAINS = {'pitch': (3, 4, 5, 7), 'yaw': (1.5, 2, 3)}
 DELAYS = (50, 70, 90)
@@ -72,6 +75,7 @@ class Run:
     noise: float
     chirp_band: tuple[float, float] | None
     legacy_ramp: study.Ramp | None
+    tilt: np.ndarray | None
 
 
 @dataclass(frozen=True)
@@ -100,6 +104,7 @@ class ContactStructure:
     coulomb: bool = False
     delay: bool = False
     fixed: tuple[tuple[str, float], ...] = ()
+    asymmetric: bool = False
 
     @property
     def names(self):
@@ -107,11 +112,14 @@ class ContactStructure:
         names += ('viscous_per_s',) if self.viscous else ()
         names += ('coulomb_rad_s2',) if self.coulomb else ()
         names += ('delay_s',) if self.delay else ()
+        names += ('log_stiffness_ratio',) if self.asymmetric else ()
         return tuple(name for name in names if name not in dict(self.fixed))
 
     @property
     def label(self):
         terms = ['backlash + inertia']
+        if self.asymmetric:
+            terms.append('asymmetric stiffness')
         if self.viscous:
             terms.append('viscous')
         if self.coulomb:
@@ -140,16 +148,22 @@ CONTACT_PARAMETERS = {
     'viscous_per_s': (3., 0., 35.),
     'coulomb_rad_s2': (1., 0., 16.),
     'delay_s': (.025, 0., .15),
+    'log_stiffness_ratio': (0., -np.log(9.), np.log(9.)),
 }
 BASELINE = {'pitch': Structure(1), 'yaw': Structure(1, play=True)}
 
 
-def training_imu_mapping(raw, axis):
+def recording_path(raw, name, pitch_ramps=None):
+    directory = pitch_ramps if pitch_ramps is not None and name in PITCH_RAMPS else raw
+    return directory / (name + '.csv')
+
+
+def training_imu_mapping(raw, axis, pitch_ramps=None):
     """Determine signs from synchronized encoder-rate versus gyro correlations."""
     records = {}
     blocks = []
     for name in TRAIN[axis]:
-        path = raw / (name + '.csv')
+        path = recording_path(raw, name, pitch_ramps)
         motor_rate = nyquist.read_sweep(path, study.COMMAND, study.OMEGA)
         rows = [row for row in study.csv_rows(path)
                 if row.get('imu_t_ns') and row.get('encoder_sample_monotonic_ns')
@@ -226,8 +240,8 @@ def play_fundamental(amplitude, width):
     return np.where(inside, real - 1j * r * (2 - r) / np.pi, 0j)
 
 
-def load_run(raw, name, mapping):
-    path = raw / (name + '.csv')
+def load_run(raw, name, mapping, pitch_ramps=None):
+    path = recording_path(raw, name, pitch_ramps)
     manifest = study.read_json(path.with_suffix('.json'))
     metadata = manifest['args']
     motor = nyquist.read_sweep(path, study.COMMAND, study.ENCODER)
@@ -275,10 +289,16 @@ def load_run(raw, name, mapping):
     chirp_band = tuple(map(float, metadata['chirp'].split(',')[:2])) if metadata.get('chirp') else None
     channel = 'xyz'.index(mapping['channel'])
     axis_gyro = sign * (xyz[keep, channel] - bias[channel])
+    # Gravity projection in the +gyro Y angle convention, independent of
+    # the gyro integration and the legacy complementary-filtered ramp trace.
+    tilt = None
+    if name in PITCH_RAMPS:
+        acceleration = np.array([(float(row['acc_x']), float(row['acc_z'])) for row in imu_rows])[keep]
+        tilt = sign * np.arctan2(-acceleration[:, 0], acceleration[:, 1])
     return Run(name, motor, imu, t, np.interp(t, motor.t_output, motor.y), rate, axis_gyro,
                grid, drive, high_grid, high_drive,
                turning_points(drive), steps, blocks, bias, int(rest.sum()),
-               manifest['imu_bias']['std_rad_s'], chirp_band, legacy_ramp)
+               manifest['imu_bias']['std_rad_s'], chirp_band, legacy_ramp, tilt)
 
 
 def stage_filter(params, t, position):
@@ -294,14 +314,19 @@ def stage_filter(params, t, position):
     return params['gain'] * np.interp(t - delay, t, u, left=u[0])
 
 
+def contact_inputs(run, params, motor_angle, initial):
+    if motor_angle is None:
+        grid, drive = run.inertia_grid, run.inertia_drive
+    else:
+        grid, drive = grid_for(*motor_angle, dt=inertia.INTERNAL_DT)
+    if initial is None:
+        initial = params.get('initial_fractions', {}).get(run.name, 0.)
+    return grid, drive, initial
+
+
 def predict_rate(run, params, motor_angle=None, initial=None):
     if params.get('contact'):
-        if motor_angle is None:
-            grid, drive = run.inertia_grid, run.inertia_drive
-        else:
-            grid, drive = grid_for(*motor_angle, dt=inertia.INTERNAL_DT)
-        if initial is None:
-            initial = params.get('initial_fractions', {}).get(run.name, 0.)
+        grid, drive, initial = contact_inputs(run, params, motor_angle, initial)
         return inertia.sample_rate(params, grid, drive, run.time, initial)
     if motor_angle is None:
         grid, drive, turns = run.grid, run.drive, run.turns
@@ -360,11 +385,20 @@ def fit_contact(runs, model, weights, seed):
     span = high - low
     samplers = [inertia.rate_sampler(run.inertia_grid, run.inertia_drive, run.time) for run in runs]
 
+    def run_residual(index, params):
+        run = runs[index]
+        initial = params['initial_fractions'][run.name]
+        return (samplers[index](params, initial) - run.rate) * weights[index]
+
+    def unpack(normalized):
+        return parameters(model, low + normalized * span, runs)
+
     def residual(normalized):
-        params = parameters(model, low + normalized * span, runs)
-        initial = params['initial_fractions']
-        return np.concatenate([(sample(params, initial[run.name]) - run.rate) * weight
-                               for run, weight, sample in zip(runs, weights, samplers)])
+        params = unpack(normalized)
+        return np.concatenate([run_residual(i, params) for i in range(len(runs))])
+
+    offsets = np.cumsum([0, *(len(run.rate) for run in runs)])
+    structural = len(model.names)
 
     def jacobian(x):
         # Contact transitions are not differentiable at sample boundaries.
@@ -372,12 +406,25 @@ def fit_contact(runs, model, weights, seed):
         step = .0015
         directions = np.eye(len(x)) * step
         left, right = np.maximum(x - directions, 0.), np.minimum(x + directions, 1.)
-        return np.column_stack([(residual(b) - residual(a)) / (b[i] - a[i])
-                                for i, (a, b) in enumerate(zip(left, right))])
+        result = np.zeros((offsets[-1], len(x)))
+        for i, (a, b) in enumerate(zip(left, right)):
+            divisor = b[i] - a[i]
+            if i < structural:
+                result[:, i] = (residual(b) - residual(a)) / divisor
+            else:
+                # This initial clearance affects only its own recording.
+                index = i - structural
+                part = slice(offsets[index], offsets[index + 1])
+                result[part, i] = (run_residual(index, unpack(b)) - run_residual(index, unpack(a))) / divisor
+        return result
 
     if seed is None:
         seeds = [guess]
         alternate = {'width_rad': .19, 'wn_rad_s': 30., 'zeta': .6, 'delay_s': .06}
+        if all(run.name.startswith('pitch-') for run in runs):
+            # Slow reversals support a narrower initial search seed than yaw.
+            guess[model.names.index('width_rad')] = .055
+            alternate['width_rad'] = .09
         seeds.append(np.array([alternate.get(name, value) for name, value in zip(model.names, guess)]
                               + [0.] * len(runs)))
     else:
@@ -536,7 +583,7 @@ def select_model(runs, axis, pool=None):
 
 
 def training_band(runs):
-    """Contiguous encoder-to-stage coherence support, pooled across a run pair."""
+    """Contiguous encoder-to-stage coherence support across the training recordings."""
     spectra = []
     for run in runs:
         sweep = run.imu
@@ -566,6 +613,8 @@ def contact_identifiability(intervals, band):
         tolerance = .015 * (upper - lower)
         if name == 'wn_rad_s' and hi > 2 * np.pi * band[1]:
             weak[name] = f'95% interval extends above the {band[1]:.2f} Hz coherent training band'
+        elif name == 'log_stiffness_ratio' and lo <= 0 <= hi:
+            weak[name] = '95% interval includes equal stiffness'
         elif name == 'delay_s' and lo < inertia.INTERNAL_DT:
             weak[name] = '95% interval reaches the 1 ms integration step'
         elif lo <= lower + tolerance or hi >= upper - tolerance:
@@ -646,6 +695,98 @@ def select_contact_model(runs, axis, pool=None):
         other_full_train_fits=[detail for trial, detail in details.items() if trial != model])
 
 
+def select_pitch_model(runs, pool=None):
+    """Fit pitch without using holdout or the rest-tilt check for model selection."""
+    band = training_band(runs)
+    masks = [np.ones(len(run.time), dtype=bool) for run in runs]
+    baseline = BASELINE['pitch']
+    legacy_runs = runs[:2]
+    old = parameters(baseline, fit_model(legacy_runs, baseline, masks[:2]))
+    options = list(product((False, True), repeat=4))
+    free = [ContactStructure(v, c, d, asymmetric=a) for a, v, c, d in options]
+    baseline_cv, *free_cv = _cv_scores(runs, [baseline, *free], pool)
+    scores = dict(zip(free, free_cv))
+    details = {}
+
+    def one_se(rows):
+        best = min(rows, key=lambda row: row['mean_rmse_rad_s'])
+        return best['mean_rmse_rad_s'] + best['se_rmse_rad_s']
+
+    def error(model):
+        return scores[model]['mean_rmse_rad_s']
+
+    def assess(model):
+        if model not in details:
+            values = fit_model(runs, model, masks)
+            intervals, correlation = bootstrap_intervals(runs, model, values, pool=pool)
+            weak = contact_identifiability(intervals, band)
+            details[model] = dict(model=model.label, values=parameters(model, values, runs),
+                                  interval_95=intervals, unsupported=weak, fixed=dict(model.fixed),
+                                  delay_dynamic_correlation=correlation)
+            print(f'pitch: {model.label}, CV {error(model):.4f}, weak {list(weak)}', flush=True)
+        return details[model]
+
+    def shortlist(models):
+        cutoff = one_se([scores[trial] for trial in models])
+        return sorted((trial for trial in models if error(trial) <= cutoff),
+                      key=lambda trial: (len(trial.names), error(trial)))
+
+    def supported(model):
+        return not any(not key.startswith('initial:') for key in assess(model)['unsupported'])
+
+    # A flat contact denominator is an established restricted alternative when
+    # the data put the damping interval against its bounds.
+    def with_reference_damping(models):
+        restricted = []
+        for model in shortlist(models):
+            weak = assess(model)['unsupported']
+            zeta = 0. if model.viscous and 'viscous_per_s' not in weak else .7071
+            if 'zeta' in weak:
+                restricted.append(replace(model, fixed=(*model.fixed, ('zeta', zeta))))
+            elif supported(model):
+                break
+        restricted = list(dict.fromkeys(restricted))
+        if restricted:
+            scores.update(zip(restricted, _cv_scores(runs, restricted, pool)))
+        return models + restricted
+
+    eligible = with_reference_damping(free)
+    selected = next((trial for trial in shortlist(eligible) if supported(trial)), None)
+    if selected is None:
+        if not any('wn_rad_s' in assess(trial)['unsupported'] for trial in shortlist(eligible)):
+            raise ValueError('pitch: no supported free-frequency contact fit within one standard error')
+        fixed = [replace(trial, fixed=(('wn_rad_s', 2 * np.pi * PITCH_REFERENCE_HZ),)) for trial in free]
+        scores.update(zip(fixed, _cv_scores(runs, fixed, pool)))
+        eligible = with_reference_damping(fixed)
+        # An unsupported trial cannot set the one-SE cutoff. Recompute it
+        # when all candidates in the current shortlist fail identifiability.
+        while eligible:
+            competitive = shortlist(eligible)
+            selected = next((trial for trial in competitive if supported(trial)), None)
+            if selected is not None:
+                break
+            eligible = [trial for trial in eligible if trial not in competitive]
+        if selected is None:
+            raise ValueError('pitch: no identifiable reference-frequency contact fit')
+
+    # Diagnose separate stiffness even when the simpler model wins. Use the
+    # same remaining terms as the selected fit for the paired comparison.
+    asymmetric = replace(selected, asymmetric=True)
+    if asymmetric not in scores:
+        scores[asymmetric] = cv_score(runs, asymmetric, pool)
+    asymmetry = assess(asymmetric)
+    selected_detail = assess(selected)
+    cutoff = one_se([scores[trial] for trial in eligible])
+    overall_cutoff = one_se([baseline_cv, *(scores[trial] for trial in eligible)])
+    preferred = baseline.label if baseline_cv['mean_rmse_rad_s'] <= overall_cutoff else selected.label
+    return old, selected_detail['values'], dict(
+        baseline=dict(model=baseline.label, values=old, train=[run.name for run in legacy_runs]),
+        candidates=[baseline_cv, *scores.values()], training_band_hz=band,
+        one_se_threshold_rad_s=cutoff, overall_one_se_threshold_rad_s=overall_cutoff,
+        overall_preferred=preferred, selected=selected_detail, asymmetry=asymmetry,
+        other_full_train_fits=[detail for trial, detail in details.items() if trial != selected])
+
+
 def motor_replay(path, fixed):
     samples, _ = load_sweep_samples(path)
     samples = with_f5_limit_geometry(samples, _load_manifest(path.with_suffix('.json')))
@@ -702,15 +843,23 @@ def score(actual, predicted):
 
 def time_validation(raw, run, params, fixed, sim=None):
     path = raw / (run.name + '.csv')
-    predicted = predict_rate(run, params)
     # Replay the motor once across the whole recording to preserve play history.
     if sim is None:
         sim = motor_replay(path, fixed)
     motor = sim['t'], sim['theta_pred']
-    chained = predict_rate(run, params, motor)
+
+    def replay(source=None):
+        if run.tilt is not None and params.get('contact'):
+            grid, drive, initial = contact_inputs(run, params, source, None)
+            angle, rate = inertia.simulate(params, grid, drive, initial)
+            at_imu = np.interp(run.time, grid, angle)
+            return np.interp(run.time, grid, rate), at_imu - at_imu[0]
+        rate = predict_rate(run, params, source)
+        return rate, angle_from_rate(run.time, rate)
+
+    predicted, stage_model = replay()
+    chained, chain_angle = replay(motor)
     stage_angle = angle_from_rate(run.time, run.rate)
-    stage_model = angle_from_rate(run.time, predicted)
-    chain_angle = angle_from_rate(run.time, chained)
     traces = [run.angle, np.interp(run.time, *motor), stage_angle, stage_model, chain_angle]
     angles = np.full((len(traces), len(run.time)), np.nan)
     segments = []
@@ -724,8 +873,9 @@ def time_validation(raw, run, params, fixed, sim=None):
         segments.append(dict(start_s=float(run.time[lo]), end_s=float(run.time[hi - 1]),
                              stage_angle=score(angles[2, sl], angles[3, sl]),
                              chained_angle=score(angles[2, sl], angles[4, sl])))
-    metrics = dict(stage_rate=score(run.rate, predicted), stage_angle=score(angles[2], angles[3]),
-                   chained_rate=score(run.rate, chained), chained_angle=score(angles[2], angles[4]),
+    comparison = traces if run.tilt is not None else angles
+    metrics = dict(stage_rate=score(run.rate, predicted), stage_angle=score(comparison[2], comparison[3]),
+                   chained_rate=score(run.rate, chained), chained_angle=score(comparison[2], comparison[4]),
                    segments=segments)
     phases = [(study.number(row['elapsed_s']) - study.number(row['phase_elapsed_s']),
                study.number(row['elapsed_s'])) for row in study.csv_rows(path) if row['phase'] == 'settle']
@@ -733,11 +883,58 @@ def time_validation(raw, run, params, fixed, sim=None):
     settle = {}
     for start, end in phases:
         settle[round(start, 6)] = end
-    return metrics, dict(time=run.time, angles=angles, stage_rate=run.rate, predicted_rate=predicted,
+    return metrics, dict(time=run.time, angles=angles, full_angles=traces, stage_rate=run.rate, predicted_rate=predicted,
                          chained_rate=chained, motor_rate=np.gradient(run.angle, run.time),
                          motor_angle_full=traces[1],
                          motor_model_rate=np.interp(run.time, sim['t'], sim['omega_pred']),
                          settle=list(settle.items()))
+
+
+def pitch_ramp_validation(run, traces, settle):
+    """Compare cumulative angle and signed motor-minus-stage loss at rest."""
+    time = run.time
+    names = ('encoder', 'f5_motor', 'gyro', 'model_encoder', 'model_f5')
+    # Each point is the final 100 ms of an observed settle, using a single
+    # angular zero across the recording. The first stroke has no pre-rest.
+    points = []
+    for _, end, command in run.steps:
+        window = (time >= end - .1) & (time <= end)
+        if window.sum() < 2:
+            raise ValueError(f'{run.name}: incomplete late-rest window')
+        values = dict(zip(names, map(float, np.median(np.asarray(traces)[:, window], axis=1))))
+        values.update(time_s=float(np.median(time[window])), tilt=float(np.median(run.tilt[window])),
+                      command_rad_s=float(command))
+        points.append(values)
+    anchor = points[0]
+    gravity = np.array([p['tilt'] for p in points])
+    rest_scores = {}
+    for key in ('gyro', 'model_encoder', 'model_f5'):
+        relative = np.array([p[key] - anchor[key] for p in points])
+        rest_scores[key] = score(gravity[1:] - gravity[0], relative[1:])
+
+    strokes = []
+    for index, point in enumerate(points):
+        initial = points[index - 1] if index else dict(zip(names, (float(trace[0]) for trace in traces)))
+        command = point['command_rad_s']
+        sign = math.copysign(1., command)
+        delta = {key: point[key] - initial[key] for key in names}
+        tilt_delta = point['tilt'] - initial['tilt'] if index else None
+        strokes.append(dict(
+            stroke=index + 1, command_rad_s=command,
+            reversal=(sign * initial['command_rad_s'] < 0) if index else None,
+            encoder_delta_rad=delta['encoder'], f5_motor_delta_rad=delta['f5_motor'],
+            gyro_loss_rad=sign * (delta['encoder'] - delta['gyro']),
+            tilt_loss_rad=sign * (delta['encoder'] - tilt_delta) if index else None,
+            encoder_model_loss_rad=sign * (delta['encoder'] - delta['model_encoder']),
+            command_model_loss_rad=sign * (delta['f5_motor'] - delta['model_f5']),
+        ))
+    motor = np.array([p['encoder'] for p in points])
+    result = dict(strokes=strokes, rests=points, rest_angle_scores=rest_scores,
+                  tilt_motor_correlation=float(np.corrcoef(gravity, motor)[0, 1]),
+                  tilt_motor_offset_span_rad=float(np.ptp(gravity - motor)))
+    overlay = dict(time=time, settle=settle, angles=np.asarray(traces) - np.asarray(traces)[:, :1],
+                   rest_time=[point['time_s'] for point in points], rest_tilt=gravity - gravity[0] + anchor['gyro'])
+    return result, overlay
 
 
 def displacement_ratios(run, old_trace, new_trace):
@@ -850,6 +1047,11 @@ def contact_sine_validation(raw, run, params, old, fixed):
         e2e = point.gain * point.motor_gain if point is not None else complex(np.nan, np.nan)
         measured_stage = row['measured_stage']
         measured = row['measured']
+        stage_value = complex(measured_stage['real'], measured_stage['imag'])
+        chained_value = complex(measured['real'], measured['imag'])
+        if run.motor.axis == 'pitch' and row['resolved'] and abs(stage_value) > 0:
+            branch = study.candidate_response(fixed, np.array([f]))[0]
+            row['moving_motor_error'] = complex_error(chained_value / stage_value, branch)
         row.update(old_stage_error=row.get('stage_error'), old_chained_error=row.get('chained_error'),
                    predicted_stage=complex_dict(predicted), predicted=complex_dict(e2e),
                    encoder_replay_stage=complex_dict(encoder[f].gain) if f in encoder else None,
@@ -1034,14 +1236,15 @@ def fit_frozen_motor(raw, axis, output):
     return fixed, report, fit_path
 
 
-def run_study(raw, output, empirical_path=None, jobs=DEFAULT_JOBS):
+def run_study(raw, output, empirical_path=None, jobs=DEFAULT_JOBS, pitch_ramps=None):
     from tools import render_stage_plant_study as render
 
     if jobs < 1:
         raise ValueError('jobs must be at least 1')
+    started = perf_counter()
     inertia._native_integrator()
     output.mkdir(parents=True, exist_ok=True)
-    summary = dict(format='idcs.camera_stage_plant_study', version=2, raw_directory=str(raw),
+    summary = dict(format='idcs.camera_stage_plant_study', version=3, raw_directory=str(raw), pitch_ramp_directory=str(pitch_ramps or raw),
                    train=TRAIN, held_out=HOLDOUT, unresolved=UNRESOLVED,
                    settings=dict(bootstrap_replicates=BOOTSTRAPS, folds=FOLDS, baseline_dt_s=DT,
                                  grid_dt_s=inertia.INTERNAL_DT,
@@ -1050,10 +1253,13 @@ def run_study(raw, output, empirical_path=None, jobs=DEFAULT_JOBS):
     fits, overlays = {}, {}
     for axis in TRAIN:
         print(f'{axis}: fitting on training recordings', flush=True)
-        mapping = training_imu_mapping(raw, axis)
-        runs = [load_run(raw, name, mapping) for name in TRAIN[axis]]
+        mapping = training_imu_mapping(raw, axis, pitch_ramps)
+        runs = [load_run(raw, name, mapping, pitch_ramps) for name in TRAIN[axis]]
         with _fit_pool(runs, jobs) as pool:
-            old, params, model = select_contact_model(runs, axis, pool)
+            if axis == 'pitch':
+                old, params, model = select_pitch_model(runs, pool)
+            else:
+                old, params, model = select_contact_model(runs, axis, pool)
         fixed, report, fit_path = fit_frozen_motor(raw, axis, output)
         fits[axis] = mapping, runs, old, params, fixed, report, fit_path
         result = dict(imu_mapping=mapping, selection=model, motor_model=fixed,
@@ -1068,12 +1274,12 @@ def run_study(raw, output, empirical_path=None, jobs=DEFAULT_JOBS):
         print(f'{axis}: scoring frozen models on held-out recordings', flush=True)
         result = summary['axes'][axis]
         names = HOLDOUT[axis] + (UNRESOLVED if axis == 'yaw' else ())
-        holdouts = [load_run(raw, name, mapping) for name in names]
+        holdouts = [load_run(raw, name, mapping, pitch_ramps) for name in names]
         for run in training + holdouts:
             result['recordings'][run.name] = dict(imu_samples=len(run.time), rest_samples=run.rest_count,
                                                  residual_gyro_bias_xyz_rad_s=run.rest_bias.tolist())
         for run in holdouts:
-            path = raw / (run.name + '.csv')
+            path = recording_path(raw, run.name, pitch_ramps)
             is_step = bool(run.steps)
             data = result['holdout'][run.name] = {}
             if run.name not in UNRESOLVED:
@@ -1082,11 +1288,15 @@ def run_study(raw, output, empirical_path=None, jobs=DEFAULT_JOBS):
                     continuous=not is_step)
             if is_step:
                 sim = motor_replay(path, fixed)
-                data['baseline_time'], baseline_overlay = time_validation(raw, run, old, fixed, sim)
-                data['time'], overlays[axis] = time_validation(raw, run, params, fixed, sim)
-                overlays[axis]['baseline'] = baseline_overlay
-                data['displacement_ratios'] = displacement_ratios(run, baseline_overlay, overlays[axis])
-                alternate = [time_validation(raw, run, dict(params, initial_fractions={run.name: fraction}),
+                data['baseline_time'], baseline_overlay = time_validation(path.parent, run, old, fixed, sim)
+                data['time'], overlay = time_validation(path.parent, run, params, fixed, sim)
+                if run.tilt is not None:
+                    data['ramp'], overlays['pitch_ramp'] = pitch_ramp_validation(
+                        run, overlay['full_angles'], overlay['settle'])
+                else:
+                    overlays[axis] = dict(overlay, baseline=baseline_overlay)
+                data['displacement_ratios'] = displacement_ratios(run, baseline_overlay, overlay)
+                alternate = [time_validation(path.parent, run, dict(params, initial_fractions={run.name: fraction}),
                                              fixed, sim)[0] for fraction in (-1., 1.)]
                 data['initial_flank_sensitivity'] = [{key: row[key] for key in (
                     'stage_rate', 'stage_angle', 'chained_rate', 'chained_angle')} for row in alternate]
@@ -1096,6 +1306,12 @@ def run_study(raw, output, empirical_path=None, jobs=DEFAULT_JOBS):
             else:
                 data['chirp'] = chirp_validation(raw, run, params, fixed)
         if axis == 'pitch':
+            result['training_ramps'] = {}
+            for ramp in training[2:]:
+                path = recording_path(raw, ramp.name, pitch_ramps)
+                _, overlay = time_validation(path.parent, ramp, params, fixed)
+                result['training_ramps'][ramp.name], _ = pitch_ramp_validation(
+                    ramp, overlay['full_angles'], overlay['settle'])
             run = training[1]
             result['train_chirp'] = chirp_validation(raw, run, params, fixed)
             gains = [abs(complex(point['measured_stage']['real'], point['measured_stage']['imag']))
@@ -1112,16 +1328,18 @@ def run_study(raw, output, empirical_path=None, jobs=DEFAULT_JOBS):
         result['margins'], result['frequency_response'] = nonlinear_margins(
             axis, params, old, fixed, empirical, result['holdout'])
     summary['data_sufficiency'] = render.data_sufficiency(summary)
+    render.figures(output, summary, overlays)
+    summary['wall_time_s'] = perf_counter() - started
     (output / 'summary.json').write_text(
         json.dumps(study.finite_json(summary), indent=2, allow_nan=False) + '\n', encoding='utf-8')
     (output / 'REPORT.md').write_text(render.markdown(summary), encoding='utf-8')
-    render.figures(output, summary, overlays)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('raw', type=Path, help='directory with the recorded CSV and JSON pairs')
     parser.add_argument('--output-dir', type=Path, default=Path('out/sysid-20261203-stage'))
+    parser.add_argument('--pitch-ramp-dir', type=Path, help='directory with the four pitch ramps (defaults to raw)')
     parser.add_argument('--empirical-summary', type=Path, help='12-02 empirical summary.json')
     parser.add_argument('--jobs', type=int, default=DEFAULT_JOBS, help='fit workers (default: CPU count)')
     args = parser.parse_args(argv)
@@ -1129,7 +1347,7 @@ def main(argv=None):
         parser.error('--jobs must be at least 1')
     logging.basicConfig(format='%(message)s')
     inertia.LOG.setLevel(logging.INFO)
-    run_study(args.raw, args.output_dir, args.empirical_summary, args.jobs)
+    run_study(args.raw, args.output_dir, args.empirical_summary, args.jobs, args.pitch_ramp_dir)
 
 
 if __name__ == '__main__':

@@ -112,6 +112,9 @@ class LiteTrackBackend:
     def _note(self, probe_ms, tracker_ms):
         self.timings.append((round(probe_ms, 2), round(tracker_ms, 2)))
         del self.timings[:-600]
+        self.calls = getattr(self, "calls", 0) + 1
+        if self.calls <= 40 or self.calls % 100 == 0:
+            print(f"litetrack call={self.calls} probe_ms={probe_ms:.1f} tracker_ms={tracker_ms:.1f}", flush=True)
 
     def process(self, image, *, seed=None) -> Proposal:
         t0 = time.perf_counter()

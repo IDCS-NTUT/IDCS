@@ -115,7 +115,7 @@ def test_default_mode_is_untouched_and_bad_values_fail_loudly():
         tracker_mode(factory, 6, {"IDCS_ROI_TRACKER": "litetrack", "IDCS_LITETRACK_SCORE": "nan"})
     _, lock_factory, gates = tracker_mode(factory, 6, {"IDCS_ROI_TRACKER": "litetrack",
                                                        "IDCS_LITETRACK_LOST_FRAMES": "7"})
-    assert gates.lost_after_frames == 7 and isinstance(lock_factory(gates), LiteTrackLock)
+    assert gates.lost_after_frames == 7 and gates.max_gap_ns == 300_000_000 and isinstance(lock_factory(gates), LiteTrackLock)
 
 
 def test_probe_is_limited_to_the_search_window_and_pasted_in_place():

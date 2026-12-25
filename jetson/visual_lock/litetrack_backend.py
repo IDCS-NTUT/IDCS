@@ -13,7 +13,8 @@ so this mode is for bench tests, not for unattended use.
 Environment: IDCS_ROI_TRACKER=litetrack, IDCS_LITETRACK_ENGINES=<dir with litetrack_b4_*_fp16.engine>,
 IDCS_LITETRACK_VARIANT=b4, IDCS_LITETRACK_SCORE=0.3 (min accepted score),
 IDCS_LITETRACK_LOST_FRAMES=5 (consecutive low-score frames = lost), IDCS_LITETRACK_MAX_JUMP=3.0
-(box-sizes per frame; larger centre jump is rejected).
+(box-sizes per frame; larger centre jump is rejected),
+IDCS_LITETRACK_MAX_GAP_MS=300 (frame-gap gate; ~85 ms/frame here, the stock 150 ms gate drops the lock).
 """
 from __future__ import annotations
 
@@ -108,6 +109,7 @@ class LiteTrackBackend:
             kind = 1
         else:
             pointer, pitch, kind = image.pointer, 0, 2
+        self.kind = kind
         x0, y0, w, h = window if window is not None else (0, 0, self.width, self.height)
         refine = self.inner.seed_refine
         self.inner.seed_refine = False
@@ -148,7 +150,7 @@ class LiteTrackBackend:
         del self.timings[:-600]
         self.calls = getattr(self, "calls", 0) + 1
         if self.calls <= 40 or self.calls % 100 == 0:
-            print(f"litetrack call={self.calls} probe_ms={probe_ms:.1f} tracker_ms={tracker_ms:.1f}", flush=True)
+            print(f"litetrack call={self.calls} kind={getattr(self, 'kind', None)} probe_ms={probe_ms:.1f} tracker_ms={tracker_ms:.1f}", flush=True)
 
     def process(self, image, *, seed=None) -> Proposal:
         t0 = time.perf_counter()
@@ -209,7 +211,8 @@ def tracker_mode(backend_factory, min_points, environ=os.environ):
     score = _env_float("IDCS_LITETRACK_SCORE", 0.3, environ)
     lost = int(_env_float("IDCS_LITETRACK_LOST_FRAMES", 5, environ))
     jump = _env_float("IDCS_LITETRACK_MAX_JUMP", 3.0, environ)
-    gates = Gates(min_points=min_points, lost_after_frames=lost)
+    gap_ms = _env_float("IDCS_LITETRACK_MAX_GAP_MS", 300, environ)
+    gates = Gates(min_points=min_points, lost_after_frames=lost, max_gap_ns=int(gap_ms * 1e6))
 
     def factory(width, height):
         return LiteTrackBackend(backend_factory(width, height), _engine(engine_dir, variant))

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 import os
+import time
 from pathlib import Path
 
 import numpy as np
@@ -87,6 +88,7 @@ class LiteTrackBackend:
         self.width, self.height = inner.width, inner.height
         self.seed_min_points = 8   # set by the session; unused here
         self.last_gray = None
+        self.timings = []   # (probe_ms, tracker_ms) per process() call, newest last, bounded
 
     def _gray_rgb(self, image):
         import cv2
@@ -107,16 +109,26 @@ class LiteTrackBackend:
         self.last_gray = gray
         return cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
 
+    def _note(self, probe_ms, tracker_ms):
+        self.timings.append((round(probe_ms, 2), round(tracker_ms, 2)))
+        del self.timings[:-600]
+
     def process(self, image, *, seed=None) -> Proposal:
+        t0 = time.perf_counter()
         rgb = self._gray_rgb(image)
+        t1 = time.perf_counter()
         empty = np.empty((0, 2))
         if seed is not None:
             box = tuple(float(v) for v in seed)
             self.tracker.initialize(rgb, box)
+            t2 = time.perf_counter()
+            self._note((t1 - t0) * 1e3, (t2 - t1) * 1e3)
             # seed_features only has to clear the lock's texture gate; there are no corners here.
-            return Proposal(box, 0., 1., empty, empty, np.empty(0), 0.0, max(self.seed_min_points, 8))
+            return Proposal(box, 0., 1., empty, empty, np.empty(0), (t2 - t0) * 1e3, max(self.seed_min_points, 8))
         box, score = self.tracker.track(rgb)
-        return Proposal(tuple(float(v) for v in box), 0., float(score), empty, empty, np.empty(0))
+        t2 = time.perf_counter()
+        self._note((t1 - t0) * 1e3, (t2 - t1) * 1e3)
+        return Proposal(tuple(float(v) for v in box), 0., float(score), empty, empty, np.empty(0), (t2 - t0) * 1e3)
 
     def commit(self, box, *, update_template=False, retain_mask=None, replenish=True):
         # LiteTrack keeps its own state; the lock owns the accepted box. Re-centre on it so a
@@ -138,7 +150,13 @@ def _engine(engine_dir: Path, variant: str):
     key = (str(engine_dir), variant)
     if key not in _ENGINE_CACHE:
         from .litetrack_trt import TrtLiteTrack
-        _ENGINE_CACHE[key] = TrtLiteTrack(engine_dir, variant)
+        tracker = TrtLiteTrack(engine_dir, variant)
+        # Warm-up: the first TensorRT/CUDA calls cost 300-475 ms, longer than the lock's 150 ms frame-gap gate.
+        blank = np.full((720, 1280, 3), 127, np.uint8)
+        tracker.initialize(blank, (560.0, 280.0, 160.0, 160.0))
+        for _ in range(4):
+            tracker.track(blank)
+        _ENGINE_CACHE[key] = tracker
     return _ENGINE_CACHE[key]
 
 

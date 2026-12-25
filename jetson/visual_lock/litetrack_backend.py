@@ -90,24 +90,58 @@ class LiteTrackBackend:
         self.last_gray = None
         self.timings = []   # (probe_ms, tracker_ms) per process() call, newest last, bounded
 
-    def _gray_rgb(self, image):
-        import cv2
+    def _window(self, box, factor):
+        """Integer frame window covering LiteTrack's crop (sqrt(w*h)*factor around the box) or None = full frame."""
+        x, y, w, h = (float(v) for v in box)
+        size = math.ceil(math.sqrt(max(1.0, w * h)) * factor) + 4
+        x0 = max(0, int(math.floor(x + w / 2 - size / 2)))
+        y0 = max(0, int(math.floor(y + h / 2 - size / 2)))
+        x1 = min(self.width, int(math.ceil(x + w / 2 + size / 2)))
+        y1 = min(self.height, int(math.ceil(y + h / 2 + size / 2)))
+        if x1 - x0 < 16 or y1 - y0 < 16 or (x1 - x0) * (y1 - y0) >= 0.85 * self.width * self.height:
+            return None
+        return x0, y0, x1 - x0, y1 - y0
+
+    def _probe(self, image, window):
         if getattr(image, "cuda", None) is not None:
             pointer, pitch = image.cuda
             kind = 1
         else:
             pointer, pitch, kind = image.pointer, 0, 2
+        x0, y0, w, h = window if window is not None else (0, 0, self.width, self.height)
         refine = self.inner.seed_refine
         self.inner.seed_refine = False
         try:
-            _, gray = self.inner._probe_seed(pointer, pitch, kind, (0., 0., float(self.width), float(self.height)))
+            _, gray = self.inner._probe_seed(pointer, pitch, kind, (float(x0), float(y0), float(w), float(h)))
+            if gray.shape != (h, w) and window is not None:
+                # Native cropped differently than asked: fall back to the whole frame for this call.
+                x0, y0, w, h = 0, 0, self.width, self.height
+                _, gray = self.inner._probe_seed(pointer, pitch, kind, (0., 0., float(w), float(h)))
         finally:
             self.inner.seed_refine = refine
             self.inner.release_input()
-        if gray.shape != (self.height, self.width):
+        if gray.shape != (h, w):
             raise RuntimeError("litetrack frame probe returned an unexpected size")
-        self.last_gray = gray
-        return cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
+        return x0, y0, gray
+
+    def _gray_rgb(self, image, box, factor):
+        import cv2
+        x0, y0, gray = self._probe(image, self._window(box, factor))
+        canvas = np.zeros((self.height, self.width, 3), np.uint8)   # LiteTrack pads outside the frame with 0
+        canvas[y0:y0 + gray.shape[0], x0:x0 + gray.shape[1]] = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
+        self.last_gray = canvas
+        return canvas
+
+    def _dump_seed(self, rgb, box):
+        folder = os.environ.get("IDCS_LITETRACK_DUMP")
+        if not folder:
+            return
+        import cv2
+        shown = rgb.copy()
+        x, y, w, h = (int(round(v)) for v in box)
+        cv2.rectangle(shown, (x, y), (x + w, y + h), (0, 255, 0), 2)
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(Path(folder) / f"seed-{time.time_ns()}.png"), shown)
 
     def _note(self, probe_ms, tracker_ms):
         self.timings.append((round(probe_ms, 2), round(tracker_ms, 2)))
@@ -118,11 +152,14 @@ class LiteTrackBackend:
 
     def process(self, image, *, seed=None) -> Proposal:
         t0 = time.perf_counter()
-        rgb = self._gray_rgb(image)
+        seed_box = tuple(float(v) for v in seed) if seed is not None else None
+        rgb = (self._gray_rgb(image, seed_box, 2.0) if seed is not None
+               else self._gray_rgb(image, self.tracker.state, 4.0))
         t1 = time.perf_counter()
         empty = np.empty((0, 2))
         if seed is not None:
-            box = tuple(float(v) for v in seed)
+            box = seed_box
+            self._dump_seed(rgb, box)
             self.tracker.initialize(rgb, box)
             t2 = time.perf_counter()
             self._note((t1 - t0) * 1e3, (t2 - t1) * 1e3)

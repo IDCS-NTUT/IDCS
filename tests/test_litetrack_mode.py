@@ -25,7 +25,9 @@ class FakeInner:
         self.closed = self.released = 0
 
     def _probe_seed(self, pointer, pitch, kind, box):
-        return None, np.zeros((720, 1280), np.uint8)
+        x, y, w, h = (int(v) for v in box)
+        self.boxes = getattr(self, "boxes", []) + [(x, y, w, h)]
+        return None, np.full((h, w), 90, np.uint8)
 
     def release_input(self):
         self.released += 1
@@ -114,3 +116,19 @@ def test_default_mode_is_untouched_and_bad_values_fail_loudly():
     _, lock_factory, gates = tracker_mode(factory, 6, {"IDCS_ROI_TRACKER": "litetrack",
                                                        "IDCS_LITETRACK_LOST_FRAMES": "7"})
     assert gates.lost_after_frames == 7 and isinstance(lock_factory(gates), LiteTrackLock)
+
+
+def test_probe_is_limited_to_the_search_window_and_pasted_in_place():
+    s, inner, tracker = session([((524, 300.0, 64, 58), 0.8)])
+    s.seed(frame(0), Image(), SEED)
+    seed_window = inner.boxes[0]
+    assert seed_window[2] < 300 and seed_window[3] < 300          # ~2x box, not the whole frame
+    seen = {}
+    track = tracker.track
+    tracker.track = lambda rgb: (seen.update(rgb=rgb), track(rgb))[1]
+    s.update(frame(1), Image())
+    x, y, w, h = inner.boxes[1]
+    assert 200 < w < 400 and w * h < 0.3 * 1280 * 720              # ~4x box around the old box
+    rgb = seen["rgb"]
+    assert rgb.shape == (720, 1280, 3) and rgb[y + h // 2, x + w // 2, 0] == 90
+    assert rgb[0, 0, 0] == 0 and rgb[719, 1279, 0] == 0             # outside the window stays zero padding

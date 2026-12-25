@@ -1,4 +1,5 @@
-# Vendored from deployments/litetrack-trt-20261202/trt_litetrack.py (unchanged). Imports torch+tensorrt: import lazily.
+# Vendored from deployments/litetrack-trt-20261202/trt_litetrack.py; only change: TrtLiteTrack._patch hook (numpy path stays
+# the default; litetrack_backend.GpuLiteTrack overrides it). Imports torch+tensorrt: import lazily.
 """Standalone TensorRT FP16 LiteTrack runner & benchmark for Jetson Orin.
 
 Zero timm/einops dependency: uses tensorrt + torch CUDA + cv2 + numpy only.
@@ -110,9 +111,13 @@ class TrtLiteTrack:
         self.z_feat = None
         self.state = None
 
+    def _patch(self, frame, bbox, factor, size):
+        """(normalized (1,3,size,size) CUDA float tensor, resize_factor) for a crop around bbox."""
+        patch, resize_factor = _sample_target(frame, bbox, factor, size)
+        return _preprocess(patch), resize_factor
+
     def initialize(self, rgb: np.ndarray, init_bbox_xywh):
-        z_patch, resize_factor = _sample_target(rgb, init_bbox_xywh, self.template_factor, self.template_size)
-        z_t = _preprocess(z_patch)
+        z_t, resize_factor = self._patch(rgb, init_bbox_xywh, self.template_factor, self.template_size)
         w, h = float(init_bbox_xywh[2]), float(init_bbox_xywh[3])
         cx = 0.5 * self.template_size
         cy = 0.5 * self.template_size
@@ -126,8 +131,7 @@ class TrtLiteTrack:
 
     def track(self, rgb: np.ndarray):
         H, W, _ = rgb.shape
-        x_patch, resize_factor = _sample_target(rgb, self.state, self.search_factor, self.search_size)
-        x_t = _preprocess(x_patch)
+        x_t, resize_factor = self._patch(rgb, self.state, self.search_factor, self.search_size)
         out = self.trk.run({"z_feat": self.z_feat, "search": x_t})
         score = out["score_map"].float().cpu().numpy()
         size_map = out["size_map"].float().cpu().numpy()

@@ -81,6 +81,49 @@ class LiteTrackLock(VisualLock):
         return Decision(self.state, "litetrack", self.box, 0, 1.0, jump, True, False, 0, False)
 
 
+class DeviceRGBA:
+    """Zero-copy CUDA-array-interface view of the borrowed 1280x720 RGBA pitch-linear surface."""
+
+    def __init__(self, pointer, pitch, width=1280, height=720):
+        self.shape = (height, width, 4)
+        self.__cuda_array_interface__ = dict(shape=self.shape, typestr="|u1", strides=(int(pitch), 4, 1),
+                                             data=(int(pointer), False), version=2)
+
+
+def sample_gpu(frame, bbox, factor, out_size):
+    """GPU twin of litetrack_trt._sample_target + _preprocess (same crop, zero padding, bilinear resize)."""
+    import torch
+    import torch.nn.functional as F
+    x, y, w, h = (float(v) for v in bbox)
+    crop_sz = math.ceil(math.sqrt(max(1.0, w * h)) * factor)
+    x1 = round(x + 0.5 * w - crop_sz * 0.5)
+    x2, y1 = x1 + crop_sz, round(y + 0.5 * h - crop_sz * 0.5)
+    y2 = y1 + crop_sz
+    height, width = frame.shape[0], frame.shape[1]
+    x1p, x2p = max(0, -x1), max(x2 - width + 1, 0)
+    y1p, y2p = max(0, -y1), max(y2 - height + 1, 0)
+    crop = frame[y1 + y1p:y2 - y2p, x1 + x1p:x2 - x2p, :3]
+    if crop.shape[0] < 1 or crop.shape[1] < 1:
+        raise RuntimeError("litetrack crop is empty")
+    t = F.pad(crop.permute(2, 0, 1)[None].float(), (x1p, x2p, y1p, y2p))
+    t = F.interpolate(t, size=(out_size, out_size), mode="bilinear", align_corners=False) / 255.0
+    mean = torch.tensor([0.485, 0.456, 0.406], device=t.device).view(1, 3, 1, 1)
+    std = torch.tensor([0.229, 0.224, 0.225], device=t.device).view(1, 3, 1, 1)
+    return ((t - mean) / std).contiguous(), out_size / crop_sz
+
+
+def gpu_tracker(engine_dir, variant):
+    from .litetrack_trt import TrtLiteTrack
+
+    class GpuLiteTrack(TrtLiteTrack):
+        def _patch(self, frame, bbox, factor, size):
+            if isinstance(frame, np.ndarray):
+                return super()._patch(frame, bbox, factor, size)
+            return sample_gpu(frame, bbox, factor, size)
+
+    return GpuLiteTrack(engine_dir, variant)
+
+
 class LiteTrackBackend:
     """Backend-protocol adapter (process/commit/discard/release_input/close) around TrtLiteTrack."""
 
@@ -89,6 +132,8 @@ class LiteTrackBackend:
         self.width, self.height = inner.width, inner.height
         self.seed_min_points = 8   # set by the session; unused here
         self.last_gray = None
+        self.read_gpu = os.environ.get("IDCS_LITETRACK_READ", "gpu") == "gpu"
+        self.kind = None
         self.timings = []   # (probe_ms, tracker_ms) per process() call, newest last, bounded
 
     def _window(self, box, factor):
@@ -134,12 +179,30 @@ class LiteTrackBackend:
         self.last_gray = canvas
         return canvas
 
+    def _frame(self, image, box, factor):
+        """Frame for the tracker: device RGBA view (default, colour, no copy) or the probed gray window."""
+        if self.read_gpu and getattr(image, "cuda", None) is not None:
+            import torch
+            self.kind = "gpu"
+            try:
+                return torch.as_tensor(DeviceRGBA(*image.cuda, self.width, self.height), device="cuda")
+            except Exception:
+                self.read_gpu = False   # fall back for good, never half-way
+        return self._gray_rgb(image, box, factor)
+
+    def _finish_frame(self):
+        import torch
+        torch.cuda.synchronize()    # our reads are done before the borrowed surface is released
+        self.inner.release_input()
+
     def _dump_seed(self, rgb, box):
         folder = os.environ.get("IDCS_LITETRACK_DUMP")
         if not folder:
             return
         import cv2
-        shown = rgb.copy()
+        if not isinstance(rgb, np.ndarray):
+            rgb = rgb[:, :, :3].cpu().numpy()
+        shown = np.ascontiguousarray(rgb).copy()
         x, y, w, h = (int(round(v)) for v in box)
         cv2.rectangle(shown, (x, y), (x + w, y + h), (0, 255, 0), 2)
         Path(folder).mkdir(parents=True, exist_ok=True)
@@ -155,21 +218,27 @@ class LiteTrackBackend:
     def process(self, image, *, seed=None) -> Proposal:
         t0 = time.perf_counter()
         seed_box = tuple(float(v) for v in seed) if seed is not None else None
-        rgb = (self._gray_rgb(image, seed_box, 2.0) if seed is not None
-               else self._gray_rgb(image, self.tracker.state, 4.0))
-        t1 = time.perf_counter()
-        empty = np.empty((0, 2))
-        if seed is not None:
-            box = seed_box
-            self._dump_seed(rgb, box)
-            self.tracker.initialize(rgb, box)
+        self.kind = None
+        rgb = None
+        try:
+            rgb = (self._frame(image, seed_box, 2.0) if seed is not None
+                   else self._frame(image, self.tracker.state, 4.0))
+            t1 = time.perf_counter()
+            empty = np.empty((0, 2))
+            if seed is not None:
+                self._dump_seed(rgb, seed_box)
+                self.tracker.initialize(rgb, seed_box)
+                box, score = seed_box, 1.0
+            else:
+                box, score = self.tracker.track(rgb)
             t2 = time.perf_counter()
-            self._note((t1 - t0) * 1e3, (t2 - t1) * 1e3)
-            # seed_features only has to clear the lock's texture gate; there are no corners here.
-            return Proposal(box, 0., 1., empty, empty, np.empty(0), (t2 - t0) * 1e3, max(self.seed_min_points, 8))
-        box, score = self.tracker.track(rgb)
-        t2 = time.perf_counter()
+        finally:
+            if self.kind == "gpu":
+                self._finish_frame()   # release the borrowed surface even if the tracker raised
         self._note((t1 - t0) * 1e3, (t2 - t1) * 1e3)
+        if seed is not None:
+            # seed_features only has to clear the lock's texture gate; there are no corners here.
+            return Proposal(seed_box, 0., 1., empty, empty, np.empty(0), (t2 - t0) * 1e3, max(self.seed_min_points, 8))
         return Proposal(tuple(float(v) for v in box), 0., float(score), empty, empty, np.empty(0), (t2 - t0) * 1e3)
 
     def commit(self, box, *, update_template=False, retain_mask=None, replenish=True):
@@ -191,13 +260,14 @@ class LiteTrackBackend:
 def _engine(engine_dir: Path, variant: str):
     key = (str(engine_dir), variant)
     if key not in _ENGINE_CACHE:
-        from .litetrack_trt import TrtLiteTrack
-        tracker = TrtLiteTrack(engine_dir, variant)
-        # Warm-up: the first TensorRT/CUDA calls cost 300-475 ms, longer than the lock's 150 ms frame-gap gate.
-        blank = np.full((720, 1280, 3), 127, np.uint8)
-        tracker.initialize(blank, (560.0, 280.0, 160.0, 160.0))
-        for _ in range(4):
-            tracker.track(blank)
+        tracker = gpu_tracker(engine_dir, variant)
+        # Warm-up on both input paths: the first TensorRT/CUDA calls cost 300-475 ms.
+        import torch
+        for blank in (np.full((720, 1280, 3), 127, np.uint8),
+                      torch.full((720, 1280, 4), 127, dtype=torch.uint8, device="cuda")):
+            tracker.initialize(blank, (560.0, 280.0, 160.0, 160.0))
+            for _ in range(4):
+                tracker.track(blank)
         _ENGINE_CACHE[key] = tracker
     return _ENGINE_CACHE[key]
 

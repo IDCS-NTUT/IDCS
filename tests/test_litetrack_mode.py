@@ -55,6 +55,11 @@ class Image:
     cuda = (1, 1280)
 
 
+@pytest.fixture(autouse=True)
+def probe_path(monkeypatch):
+    monkeypatch.setenv("IDCS_LITETRACK_READ", "probe")   # unit tests have no real device surface
+
+
 def session(script, **gates):
     inner = FakeInner()
     tracker = FakeTracker(script)
@@ -132,3 +137,40 @@ def test_probe_is_limited_to_the_search_window_and_pasted_in_place():
     rgb = seen["rgb"]
     assert rgb.shape == (720, 1280, 3) and rgb[y + h // 2, x + w // 2, 0] == 90
     assert rgb[0, 0, 0] == 0 and rgb[719, 1279, 0] == 0             # outside the window stays zero padding
+
+
+def _numpy_reference(im, bb, factor, out):
+    import math as m
+    import cv2
+    x, y, w, h = bb
+    crop_sz = m.ceil(m.sqrt(max(1.0, w * h)) * factor)
+    x1 = round(x + 0.5 * w - crop_sz * 0.5); x2 = x1 + crop_sz
+    y1 = round(y + 0.5 * h - crop_sz * 0.5); y2 = y1 + crop_sz
+    x1p, x2p = max(0, -x1), max(x2 - im.shape[1] + 1, 0)
+    y1p, y2p = max(0, -y1), max(y2 - im.shape[0] + 1, 0)
+    crop = im[y1 + y1p:y2 - y2p, x1 + x1p:x2 - x2p, :]
+    pad = cv2.copyMakeBorder(crop, y1p, y2p, x1p, x2p, cv2.BORDER_CONSTANT)
+    arr = cv2.resize(pad, (out, out)).transpose(2, 0, 1)[None].astype(np.float32) / 255.0
+    mean = np.array([0.485, 0.456, 0.406], np.float32).reshape(1, 3, 1, 1)
+    std = np.array([0.229, 0.224, 0.225], np.float32).reshape(1, 3, 1, 1)
+    return (arr - mean) / std
+
+
+@pytest.mark.parametrize("box,factor,out", [((500, 300, 144, 144), 4.0, 256), ((30, 20, 100, 80), 4.0, 256),
+                                            ((1200, 650, 60, 60), 4.0, 256), ((600, 330, 150, 150), 2.0, 128)])
+def test_gpu_sampling_matches_the_numpy_runner(box, factor, out):
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("needs CUDA")
+    from jetson.visual_lock.litetrack_backend import DeviceRGBA, sample_gpu
+    rng = np.random.default_rng(3)
+    pitch = 1280 * 4 + 256                                   # padded pitch like an NVMM surface
+    raw = rng.integers(0, 255, (720, pitch), dtype=np.uint8)
+    dev = torch.as_tensor(raw, device="cuda")
+    frame = torch.as_tensor(DeviceRGBA(dev.data_ptr(), pitch), device="cuda")
+    rgba = raw[:, :1280 * 4].reshape(720, 1280, 4)
+    got, factor_got = sample_gpu(frame, box, factor, out)
+    want = _numpy_reference(np.ascontiguousarray(rgba[:, :, :3]), box, factor, out)
+    assert got.shape == (1, 3, out, out)
+    assert abs(factor_got - out / int(np.ceil(np.sqrt(box[2] * box[3]) * factor))) < 1e-9
+    assert float(np.abs(got.cpu().numpy() - want).max()) < 0.06     # bilinear rounding only (~1 grey level)

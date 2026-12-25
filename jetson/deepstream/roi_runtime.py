@@ -546,9 +546,11 @@ class RoiRuntime:
             writer = QueuedBoundedLog if name == 'frames' else BoundedLog
             self.logs[name] = writer(self.output / filename, limit)
         self._arm_native_profile()
-        from jetson.visual_lock.fusion import Gates
-        self.session = VisualLockSession(self.backend_factory, gates=Gates(min_points=self.min_points),
-                                         seed_output=self.output)
+        from jetson.visual_lock.litetrack_backend import tracker_mode
+        # IDCS_ROI_TRACKER=litetrack swaps the proposer and accept rule (default: NvDCF + flow, unchanged).
+        backend_factory, lock_factory, gates = tracker_mode(self.backend_factory, self.min_points)
+        self.session = VisualLockSession(backend_factory, gates=gates, seed_output=self.output,
+                                         lock_factory=lock_factory)
         self.lock_epoch += 1
         self.session.lock.track_id = (1 << 60) + self.lock_epoch * 1024
         self.session.seed_diagnostics.max_writes = 64

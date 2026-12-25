@@ -25,11 +25,12 @@ class Output:
 
 
 class VisualLockSession:
-    def __init__(self, backend_factory: Callable, gates: Gates = Gates(), *, seed_output=None):
+    def __init__(self, backend_factory: Callable, gates: Gates = Gates(), *, seed_output=None,
+                 lock_factory: Callable = VisualLock):
         self._factory = backend_factory
         self._backend = None
         self._prepared_size = None
-        self.lock = VisualLock(gates)
+        self.lock = lock_factory(gates)
         self.sequence = 0
         self.seed_diagnostics = SeedDiagnostics(seed_output) if seed_output is not None else None
 
